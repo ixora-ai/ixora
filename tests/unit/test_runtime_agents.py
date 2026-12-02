@@ -129,6 +129,7 @@ def test_the_surface_covers_what_runs_not_what_is_said() -> None:
         "dependencies": {
             "ibmi_tools": "tools: {}",
             "ibmi_tool_profiles": {"list_holds": "inspect"},
+            "ibmi_default_profile": "inspect",
             "ibmi_profiles": [{"name": "inspect", "requires": {}}],
             "skills": [],
         },
@@ -170,6 +171,123 @@ def test_the_surface_covers_what_runs_not_what_is_said() -> None:
         surface,
         with_kit,
     )
+
+
+# A definition whose declared profiles leave its built-in tools, and each
+# YAML tool it maps to no profile, without a slot (no default profile).
+_UNSLOTTED = {
+    "tools": [{"name": "run_tool", "toolkit": "ibmi"}, {"name": "run_cl"}],
+    "dependencies": {
+        "ibmi_profiles": [{"name": "default"}, {"name": "other"}],
+        "ibmi_tool_profiles": {"order_status": "default"},
+    },
+}
+
+
+def _without_profiles(config: dict[str, Any]) -> dict[str, Any]:
+    deps = {k: v for k, v in config["dependencies"].items() if k != "ibmi_profiles"}
+    return {**config, "dependencies": deps}
+
+
+def test_dropping_declarations_that_leave_tools_unslotted_changes_the_surface() -> None:
+    """Without the declarations, the built-in tools run on the ``default``
+    slot's binding (F17): its owner consented to ``order_status`` only."""
+    assert definition_surface(_without_profiles(_UNSLOTTED)) != definition_surface(
+        _UNSLOTTED
+    )
+
+
+@pytest.mark.parametrize(
+    ("config", "surface"),
+    [
+        (
+            {
+                "tools": [
+                    {"name": "run_cl", "toolkit": "ibmi"},
+                    {"name": "list_schemas", "toolkit": "ibmi"},
+                ],
+                "dependencies": {"ibmi_toolsets": ["performance"]},
+            },
+            "0aa5fdd69543fa1f685cbe7e871b828ffee95434496ffb47b5414b7e0fe6782e",
+        ),
+        (
+            {
+                "tools": [{"name": "run_tool", "toolkit": "ibmi"}],
+                "dependencies": {
+                    "ibmi_profiles": [{"name": "default"}],
+                    "ibmi_tool_profiles": {"order_status": "default"},
+                    "ibmi_default_profile": "default",
+                    "ibmi_tools": "tools: {}",
+                },
+            },
+            "a119af983bcfdb3c66e3bb4ead736d659522bbad799ffb2b3c2e1570c2586610",
+        ),
+        (
+            {
+                "tools": [{"name": "run_tool", "toolkit": "ibmi"}],
+                "dependencies": {
+                    "ibmi_profiles": [{"name": "inspect"}, {"name": "jobs"}],
+                    "ibmi_tool_profiles": {"order_status": "inspect"},
+                    "ibmi_default_profile": "inspect",
+                },
+            },
+            "48611c67fec499cb1d8e6423283f2f528cff97152e6a46f3bff7f8638586cc54",
+        ),
+    ],
+    ids=["studio", "one-profile-manifest", "profiles-with-a-default"],
+)
+def test_the_surface_of_a_definition_with_every_tool_slotted_is_unchanged(
+    config: dict[str, Any], surface: str
+) -> None:
+    """Bindings record the surface: these are the hashes the definitions
+    had before the unslotted marker, so their bindings stay in force."""
+    assert definition_surface(config) == surface
+
+
+def test_renaming_declared_profiles_reroutes_no_tool() -> None:
+    """Inside the unslotted case only the declarations' presence decides a
+    slot, so renaming them moves no tool and keeps the surface."""
+    from runtime.resolve import tool_slot
+
+    deps = _UNSLOTTED["dependencies"]
+    renamed = {
+        **_UNSLOTTED,
+        "dependencies": {**deps, "ibmi_profiles": [{"name": "a"}, {"name": "b"}]},
+    }
+    for tool in (None, "order_status", "unmapped"):
+        assert tool_slot(SimpleNamespace(dependencies=deps), tool) == tool_slot(
+            SimpleNamespace(dependencies=renamed["dependencies"]), tool
+        )
+    assert definition_surface(renamed) == definition_surface(_UNSLOTTED)
+
+
+def test_every_change_to_where_a_tool_runs_changes_the_surface() -> None:
+    """Every key ``tool_slot`` reads is in the surface: two definitions that
+    send any tool to different slots never share one."""
+    import itertools
+
+    from runtime.resolve import tool_slot
+
+    absent = object()
+    grid = {
+        "ibmi_profiles": [absent, [], [{"name": "a"}], [{"name": "a"}, {"name": "b"}]],
+        "ibmi_default_profile": [absent, "", "a", "b"],
+        "ibmi_tool_profiles": [absent, {"t": "a"}, {"t": "b"}, {"t": ""}],
+    }
+    configs = [
+        {k: v for k, v in zip(grid, values, strict=True) if v is not absent}
+        for values in itertools.product(*grid.values())
+    ]
+
+    def slots(deps: dict[str, Any]) -> tuple[str | None, ...]:
+        agent = SimpleNamespace(dependencies=deps)
+        return tuple(tool_slot(agent, tool) for tool in (None, "t", "u"))
+
+    for one, two in itertools.combinations(configs, 2):
+        if slots(one) != slots(two):
+            assert definition_surface({"dependencies": one}) != definition_surface(
+                {"dependencies": two}
+            ), (one, two)
 
 
 def test_is_manifest_managed_reads_the_stamp() -> None:

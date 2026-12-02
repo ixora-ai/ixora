@@ -67,12 +67,23 @@ class ApiError(HTTPException):
         )
 
 
+# The most validation errors one 422 lists, and the most of each part of an
+# error's location (a key the body chose) it repeats.
+_MAX_ERRORS = 20
+_MAX_LOCATION_PART = 64
+
+
 def _invalid_request(exc: RequestValidationError) -> ApiError:
-    """One readable line per validation error: ``body.port: Input should be…``."""
+    """One readable line per validation error: ``body.port: Input should be…``,
+    for the first _MAX_ERRORS of them."""
+    errors = exc.errors()
     problems = [
-        f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
-        for error in exc.errors()
+        ".".join(str(part)[:_MAX_LOCATION_PART] for part in error["loc"])
+        + f": {error['msg']}"
+        for error in errors[:_MAX_ERRORS]
     ]
+    if len(errors) > _MAX_ERRORS:
+        problems.append(f"and {len(errors) - _MAX_ERRORS:,} more errors")
     return ApiError(422, "invalid_request", "; ".join(problems) or "Invalid request")
 
 

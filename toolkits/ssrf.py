@@ -3,15 +3,19 @@
 A toolkit makes the API server open HTTP connections to a URL someone typed.
 For a toolkit whose owner is not an admin, that URL must be https and every
 address its host resolves to must be public: never loopback, private (RFC 1918,
-fc00::/7), link-local (169.254/16 with the cloud metadata address, fe80::/10),
-CGNAT (100.64/10), unspecified, multicast, or reserved; and the host must not
-be one of this stack's own services. An IPv6 address that carries an IPv4
-address (IPv4-mapped, IPv4-compatible, NAT64, 6to4, Teredo) is public only when
-that IPv4 address is. An admin's toolkit may use any http(s) URL.
+fc00::/7, site-local fec0::/10), link-local (169.254/16 with the cloud
+metadata address, fe80::/10), CGNAT (100.64/10), unspecified, multicast, or
+reserved; and the host must not be one of this stack's own services. An IPv6
+address that carries an IPv4 address (IPv4-mapped, IPv4-translated,
+IPv4-compatible, NAT64, 6to4, Teredo) is public only when that IPv4 address is. An admin's toolkit may use any http(s) URL.
 
-The check runs on add, update, test, and again when a run connects. DNS can
-still change between the check and the connect (rebinding): see
-``docs/toolkits.md``.
+The check runs on add, update, test, and again when a run connects. A
+toolkit held to public addresses then connects only to an address its connect
+resolved and checked (``app._pin_toolkit_connect``), so DNS that answers
+differently between the check and the connect (rebinding) cannot move it to a
+private one. A host that does not resolve within 3 seconds is
+refused, and so is any host while 4 lookups are already running, or while
+one for the same person is (:mod:`hostlookup`).
 
 A toolkit's and a model provider's URL carry no query string. A model
 provider's URL (:mod:`providers.service`) follows the admin rule, but with
@@ -23,9 +27,10 @@ IPv6 metadata address ``fd00:ec2::254``.
 from __future__ import annotations
 
 import ipaddress
-import socket
 from typing import Any
 from urllib.parse import urlsplit
+
+import hostlookup
 
 # The loopback name and this stack's compose service names: the repo
 # compose.yaml's, then the release deploy/compose.yaml's.
@@ -61,9 +66,14 @@ def _stack_hosts() -> set[str]:
 # they carry, so ``::127.0.0.1`` would pass on its own.
 _NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
 _IPV4_COMPATIBLE = ipaddress.IPv6Network("::/96")
+# IPv4-translated (RFC 2765, SIIT): Python's ``ipv4_mapped`` does not read it.
+_IPV4_TRANSLATED = ipaddress.IPv6Network("::ffff:0:0:0/96")
 # NAT64 for a local network (RFC 8215): where the IPv4 address sits depends on
 # the operator's prefix length, so none of it is public.
 _NAT64_LOCAL = ipaddress.IPv6Network("64:ff9b:1::/48")
+# Site-local (RFC 3879 deprecated it; some networks still route it): Python
+# counts it as global.
+_SITE_LOCAL = ipaddress.IPv6Network("fec0::/10")
 
 
 def _embedded_ipv4(ip: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
@@ -72,7 +82,7 @@ def _embedded_ipv4(ip: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
         return [ip.sixtofour]
     if ip.teredo is not None:
         return list(ip.teredo)  # the relay server and the client
-    if ip in _NAT64 or ip in _IPV4_COMPATIBLE:
+    if ip in _NAT64 or ip in _IPV4_COMPATIBLE or ip in _IPV4_TRANSLATED:
         return [ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)]
     return []
 
@@ -101,16 +111,18 @@ def _public(address: str) -> bool:
     if isinstance(ip, ipaddress.IPv6Address):
         if ip.ipv4_mapped is not None:
             return _global(ip.ipv4_mapped)
-        if ip in _NAT64_LOCAL:
+        if ip in _NAT64_LOCAL or ip in _SITE_LOCAL:
             return False
         if not all(_global(v4) for v4 in _embedded_ipv4(ip)):
             return False
     return _global(ip)
 
 
-def _resolve(host: str, port: int) -> list[tuple[Any, ...]]:
+def _resolve(host: str, port: int, person: str) -> list[tuple[Any, ...]]:
     try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        infos = hostlookup.getaddrinfo(host, port, person)
+    except hostlookup.LookupRefused as exc:
+        raise UrlRefused(str(exc)) from None
     except (OSError, UnicodeError):
         raise UrlRefused(f"{host} does not resolve") from None
     if not infos:
@@ -121,11 +133,15 @@ def _resolve(host: str, port: int) -> list[tuple[Any, ...]]:
 def check_url(
     url: str,
     *,
+    person: str,
     allow_private: bool,
     refuse_link_local: bool = False,
     refuse_query: bool = False,
 ) -> str:
     """Refuse ``url`` unless a toolkit may connect to it; returns its host.
+
+    ``person`` is who chose the URL (a toolkit's owner, the member who adds
+    it, the admin who sets a provider's URL); it bounds that person's lookups.
 
     Always: http or https, a host, no user info, no fragment. Without
     ``allow_private``: https, not a service of this stack, and every resolved
@@ -153,7 +169,7 @@ def check_url(
             "the URL must not carry a query string: a key goes in a header"
         )
     if refuse_link_local:
-        infos = _resolve(host, port or (443 if parts.scheme == "https" else 80))
+        infos = _resolve(host, port or (443 if parts.scheme == "https" else 80), person)
         if any(_link_local(str(info[4][0])) for info in infos):
             raise UrlRefused(f"{host} resolves to a link-local address")
     if allow_private:
@@ -162,7 +178,16 @@ def check_url(
         raise UrlRefused("https is required")
     if host.rstrip(".") in _stack_hosts():
         raise UrlRefused(f"{host} is a service of this stack")
-    infos = _resolve(host, port or 443)
-    if not all(_public(str(info[4][0])) for info in infos):
-        raise UrlRefused(f"{host} resolves to a private address")
+    public_addresses(host, port or 443, person)
     return host
+
+
+def public_addresses(host: str, port: int, person: str) -> list[str]:
+    """The addresses ``host`` resolves to, when every one is public; else
+    raises :class:`UrlRefused`. A connection held to public addresses dials
+    one of these, never the host name, so DNS cannot answer differently
+    between the check and the connect (``app._pin_toolkit_connect``)."""
+    addresses = [str(info[4][0]) for info in _resolve(host, port, person)]
+    if not all(_public(address) for address in addresses):
+        raise UrlRefused(f"{host} resolves to a private address")
+    return list(dict.fromkeys(addresses))

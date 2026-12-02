@@ -802,6 +802,24 @@ def test_token_mode_refuses_websockets(client: TestClient) -> None:
     assert closed.value.code == 1008
 
 
+def test_auth_refused_logs_escape_the_path(
+    client: TestClient, store: FakeStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A percent-decoded newline in the path cannot start a forged log line
+    (the WebSocket refusal needs no credential)."""
+    forged = "/x%0AINFO auth.principals: forged"
+    with caplog.at_level("WARNING", logger="auth.caller"):
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect(forged):
+                pass
+        client.get("/secrets%0Ax", headers=_member(store))
+    refused = [
+        r.getMessage() for r in caplog.records if "auth_refused" in r.getMessage()
+    ]
+    assert len(refused) == 2, refused
+    assert all("\n" not in line for line in refused)
+
+
 def test_scopes_apply_mount_relative_under_a_mount(
     add_auth: Callable[..., FastAPI],
     store: FakeStore,

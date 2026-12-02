@@ -284,7 +284,7 @@ Disable is idempotent. The last active admin cannot be disabled (`409 last_admin
 ixora users enable devuser
 ```
 
-This calls `POST /auth/users/{name}:enable`. It clears the disabled state and restores no credential. Follow it with `ixora users reset devuser` and send the new code.
+This calls `POST /auth/users/{name}:enable`. It clears the disabled state and the old password, and restores no credential. Follow it with `ixora users reset devuser` and send the new code.
 
 ## Remove a user
 
@@ -323,7 +323,7 @@ Refusals:
 | `409 bootstrap_admin` | The user is `admin` while `IXORA_ADMIN_TOKEN_SHA256` is set. Unset it and restart first. |
 | `503 vault_unavailable`, `409 credential_unreadable` | A reassigned instance toolkit's header values could not be sealed again. A dry run seals nothing, so only the real removal returns these |
 
-After the removal commits, the API evicts the removed service-account tokens from the verifier cache, retires the Mapepire pools of the removed connections and clears the skills cache. A failure here is logged, not returned. A run already in flight for the user can still write its session after the removal.
+After the removal commits, the API evicts the removed service-account tokens from the verifier cache, retires the Mapepire pools of the removed connections and clears the skills cache. A failure here is logged, not returned. A run already in flight for the user can still write its session after the removal. A schedule that a request in flight writes after the removal never fires: it is older than the next user or service account given that name.
 
 The name is free for a new invite.
 

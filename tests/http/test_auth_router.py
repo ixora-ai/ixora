@@ -7,16 +7,20 @@ passwords, cascades) and the same routes against Postgres.
 
 from __future__ import annotations
 
-from threading import BoundedSemaphore
-
+from collections import Counter
 from collections.abc import Callable, Iterator
+from contextlib import AsyncExitStack
 from datetime import UTC, datetime, timedelta
+from threading import Semaphore
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
+import anyio
+import httpx
 import jwt
 import pytest
+from anyio import to_thread
 from agno.db.schemas.service_accounts import ServiceAccount
 from agno.os.authz import Authorization
 from agno.os.service_accounts import ServiceAccountVerification, VerificationStatus
@@ -308,6 +312,27 @@ def test_malformed_logins_are_422(client: TestClient, body: dict[str, Any]) -> N
     assert response.json()["error_id"] == "invalid_request"
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["x" * 1_000_000, "x" * 65, "Bob", "local"],
+    ids=["1mb", "65-chars", "uppercase", "reserved"],
+)
+def test_a_name_no_user_can_have_is_refused_before_any_work(
+    client: TestClient, service: FakeService, name: str
+) -> None:
+    """Before the password check, the audit row and the lockout limiter: an
+    oversized name reaches none of them, nor the answer."""
+    response = client.post("/auth/login", json={"name": name, "password": PASSWORD})
+
+    assert (response.status_code, response.json()["error_id"]) == (
+        422,
+        "invalid_request",
+    )
+    assert len(response.content) < 1000
+    assert service.calls == []
+    assert router_mod._password_failures._requests == {}
+
+
 def test_ten_failed_passwords_lock_the_name(
     client: TestClient, service: FakeService
 ) -> None:
@@ -341,19 +366,278 @@ def test_the_lockout_holds_only_for_the_failing_client(
     assert response.status_code == 200
 
 
-def test_password_checks_run_a_few_at_a_time(
-    client: TestClient, service: FakeService, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    service.person("bob")
-    busy = BoundedSemaphore(1)
-    busy.acquire()  # every slot is taken
-    monkeypatch.setattr(router_mod, "_password_checks", busy)
-    monkeypatch.setattr(router_mod, "_PASSWORD_CHECK_WAIT", 0.01)
+CHECKS = router_mod.PASSWORD_CHECKS
 
-    response = client.post("/auth/login", json={"name": "bob", "password": PASSWORD})
+
+@pytest.fixture(autouse=True)
+def _no_checks_running(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Each test starts with every password check slot free, and leaves them so."""
+    monkeypatch.setattr(router_mod, "_checks_in_flight", Counter())
+    monkeypatch.setattr(router_mod, "_checks_waiting", [])
+    yield
+    assert (router_mod._checks_in_flight, router_mod._checks_waiting) == ({}, [])
+
+
+def _from(app: FastAPI, ip: str) -> httpx.AsyncClient:
+    """A client on the test's event loop whose requests come from ``ip``."""
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app, client=(ip, 50000)),
+        base_url="http://testserver",
+    )
+
+
+async def _sign_in(
+    app: FastAPI, ip: str, name: str, into: list[httpx.Response]
+) -> None:
+    async with _from(app, ip) as http:
+        into.append(
+            await http.post("/auth/login", json={"name": name, "password": PASSWORD})
+        )
+
+
+class _HeldChecks:
+    """``name``'s password checks (``service.login``) each hold their worker
+    thread until :meth:`let_go` lets them finish."""
+
+    def __init__(
+        self, service: FakeService, monkeypatch: pytest.MonkeyPatch, name: str
+    ) -> None:
+        self._started, self._gate = Semaphore(0), Semaphore(0)
+        login = service.login
+
+        def held(who: str, *args: Any, **kwargs: Any) -> SignedIn:
+            if who == name:
+                self._started.release()
+                assert self._gate.acquire(timeout=10)
+            return login(who, *args, **kwargs)
+
+        monkeypatch.setattr(service, "login", held)
+
+    async def running(self, n: int) -> None:
+        """Return once ``n`` held checks have started."""
+        with anyio.fail_after(5):
+            for _ in range(n):
+                while not self._started.acquire(blocking=False):
+                    await anyio.sleep(0.01)
+
+    def let_go(self, n: int) -> None:
+        self._gate.release(n)
+
+
+async def test_sign_ins_waiting_for_a_check_leave_the_worker_threads_free(
+    app: FastAPI, service: FakeService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sign-in that waits for a password check holds no thread of the pool
+    every sync route shares, so a flood of them stalls no other route."""
+    service.person("mallory")
+    key, _ = service.person("bob")
+    monkeypatch.setattr(router_mod, "_PASSWORD_CHECK_WAIT", 10.0)
+    held = _HeldChecks(service, monkeypatch, "mallory")
+    threads = to_thread.current_default_thread_limiter()
+    threads.total_tokens = CHECKS + 2  # one per running check, two to spare
+    flood: list[httpx.Response] = []
+    refreshed = None
+
+    async with anyio.create_task_group() as tasks:
+        for i in range(CHECKS + 8):
+            tasks.start_soon(_sign_in, app, f"198.51.100.{i}", "mallory", flood)
+        await held.running(CHECKS)
+        await anyio.sleep(0.2)  # the other eight wait for a check
+        with anyio.move_on_after(3):
+            async with _from(app, "203.0.113.9") as http:
+                refreshed = await http.post("/auth/token", headers=_bearer(key))
+        held.let_go(CHECKS + 8)
+
+    assert refreshed is not None and refreshed.status_code == 200
+    assert [r.status_code for r in flood] == [200] * (CHECKS + 8)
+
+
+async def test_one_address_cannot_keep_the_checks_from_another(
+    app: FastAPI, service: FakeService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sign-ins from one address fill every slot and queue up first, yet the
+    next slot that frees goes to a sign-in from another address."""
+    service.person("mallory")
+    service.person("bob")
+    monkeypatch.setattr(router_mod, "_PASSWORD_CHECK_WAIT", 10.0)
+    held = _HeldChecks(service, monkeypatch, "mallory")
+    flood: list[httpx.Response] = []
+    bob: list[httpx.Response] = []
+
+    async with anyio.create_task_group() as tasks:
+        for _ in range(CHECKS + 6):
+            tasks.start_soon(_sign_in, app, "198.51.100.1", "mallory", flood)
+        await held.running(CHECKS)
+        await anyio.sleep(0.2)  # six more wait for a check
+        tasks.start_soon(_sign_in, app, "203.0.113.9", "bob", bob)
+        await anyio.sleep(0.2)  # bob waits behind them
+        held.let_go(1)  # one of mallory's checks ends
+        with anyio.move_on_after(3):
+            while not bob:
+                await anyio.sleep(0.01)
+        before_the_flood = list(bob)
+        held.let_go(CHECKS + 6)
+
+    assert [r.status_code for r in before_the_flood] == [200]
+    assert [r.status_code for r in flood] == [200] * (CHECKS + 6)
+
+
+async def test_as_many_addresses_as_slots_cannot_keep_the_checks_from_another(
+    app: FastAPI, service: FakeService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Four addresses each run one check and have one more waiting. The slot
+    one of them frees goes to bob, from a fifth address, not back to it."""
+    service.person("mallory")
+    service.person("bob")
+    monkeypatch.setattr(router_mod, "_PASSWORD_CHECK_WAIT", 10.0)
+    held = _HeldChecks(service, monkeypatch, "mallory")
+    flood: list[httpx.Response] = []
+    bob: list[httpx.Response] = []
+
+    async with anyio.create_task_group() as tasks:
+        for i in range(CHECKS):
+            tasks.start_soon(_sign_in, app, f"198.51.100.{i}", "mallory", flood)
+        await held.running(CHECKS)
+        for i in range(CHECKS):  # one more each, waiting
+            tasks.start_soon(_sign_in, app, f"198.51.100.{i}", "mallory", flood)
+        await anyio.sleep(0.2)
+        tasks.start_soon(_sign_in, app, "203.0.113.9", "bob", bob)
+        await anyio.sleep(0.2)
+        held.let_go(1)  # one of mallory's checks ends
+        with anyio.move_on_after(1):
+            while not bob:
+                await anyio.sleep(0.01)
+        before_the_flood = list(bob)
+        held.let_go(2 * CHECKS)
+
+    assert [r.status_code for r in before_the_flood] == [200]
+
+
+async def test_sign_ins_from_one_address_use_every_check_and_wait_their_turn(
+    app: FastAPI, service: FakeService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Many people can share one address (a NAT, a proxy without
+    FORWARDED_ALLOW_IPS, Docker Desktop, rootless Podman). While nobody else
+    waits, their sign-ins run on every slot, and the rest wait for one rather
+    than getting 429: neither client retries a 429."""
+    service.person("bob")
+    held = _HeldChecks(service, monkeypatch, "bob")
+    signed: list[httpx.Response] = []
+
+    async with anyio.create_task_group() as tasks:
+        for _ in range(2 * CHECKS):
+            tasks.start_soon(_sign_in, app, "10.89.0.1", "bob", signed)
+        await held.running(CHECKS)
+        held.let_go(2 * CHECKS)
+
+    assert [r.status_code for r in signed] == [200] * (2 * CHECKS)
+
+
+async def test_a_sign_in_that_finds_no_check_free_in_time_gets_429(
+    app: FastAPI, service: FakeService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service.person("mallory")
+    service.person("bob")
+    monkeypatch.setattr(router_mod, "_PASSWORD_CHECK_WAIT", 0.05)
+    held = _HeldChecks(service, monkeypatch, "mallory")
+    busy: list[httpx.Response] = []
+    refused: list[httpx.Response] = []
+
+    async with anyio.create_task_group() as tasks:
+        for i in range(CHECKS):
+            tasks.start_soon(_sign_in, app, f"198.51.100.{i}", "mallory", busy)
+        await held.running(CHECKS)
+        await _sign_in(app, "203.0.113.9", "bob", refused)
+        held.let_go(CHECKS)
+
+    [response] = refused
+    assert (response.status_code, response.json()["error_id"]) == (429, "rate_limited")
+    assert response.headers["Retry-After"] == "1"
+    assert "bob" not in [args[0] for _, args in service.calls]  # never checked
+
+
+async def test_a_sign_in_past_a_full_queue_gets_429_at_once(
+    app: FastAPI, service: FakeService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The waiting sign-ins are capped, so a flood cannot grow the list each
+    freed slot searches on the event loop: one more is refused at once,
+    without waiting, and the ones queued still get their turn."""
+    service.person("mallory")
+    service.person("bob")
+    monkeypatch.setattr(router_mod, "_PASSWORD_CHECK_QUEUE", 3)
+    held = _HeldChecks(service, monkeypatch, "mallory")
+    flood: list[httpx.Response] = []
+    refused: list[httpx.Response] = []
+
+    async with anyio.create_task_group() as tasks:
+        for i in range(CHECKS + 3):
+            tasks.start_soon(_sign_in, app, f"198.51.100.{i}", "mallory", flood)
+        await held.running(CHECKS)
+        with anyio.fail_after(5):
+            while len(router_mod._checks_waiting) < 3:
+                await anyio.sleep(0.01)
+        started = anyio.current_time()
+        await _sign_in(app, "203.0.113.9", "bob", refused)
+        waited = anyio.current_time() - started
+        held.let_go(CHECKS + 3)
+
+    [response] = refused
+    assert (response.status_code, response.json()["error_id"]) == (429, "rate_limited")
+    assert response.headers["Retry-After"] == "1"
+    assert waited < 1  # not the 15 s wait
+    assert [r.status_code for r in flood] == [200] * (CHECKS + 3)
+
+
+async def test_a_sign_in_cut_short_gives_back_its_place() -> None:
+    """Cancelled while it waits (a shutdown, say) or while its check runs, a
+    sign-in leaves no waiter and no busy slot behind."""
+    async with AsyncExitStack() as running:
+        for i in range(CHECKS):
+            await running.enter_async_context(
+                router_mod._password_check(f"198.51.100.{i}")
+            )
+        with anyio.move_on_after(0.05):
+            async with router_mod._password_check("203.0.113.9"):
+                pytest.fail("no check was free")
+        assert router_mod._checks_waiting == []
+    with anyio.CancelScope() as scope:
+        async with router_mod._password_check("203.0.113.9"):
+            scope.cancel()
+            await anyio.sleep(1)
+
+
+async def test_redeeming_a_code_with_a_password_takes_a_check_slot(
+    app: FastAPI, service: FakeService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An invite or reset code hashes the new password, so it waits for a
+    password check slot like a password sign-in (F27)."""
+    monkeypatch.setattr(router_mod, "_PASSWORD_CHECK_QUEUE", 0)
+    async with AsyncExitStack() as running:
+        for i in range(CHECKS):
+            await running.enter_async_context(
+                router_mod._password_check(f"198.51.100.{i}")
+            )
+        async with _from(app, "203.0.113.9") as http:
+            response = await http.post(
+                "/auth/login", json={"code": "ixc_x", "password": PASSWORD}
+            )
 
     assert (response.status_code, response.json()["error_id"]) == (429, "rate_limited")
-    assert service.calls == []  # the password was never checked
+    assert "redeem" not in [call for call, _ in service.calls]
+
+
+def test_a_label_with_a_control_character_is_refused(
+    client: TestClient, service: FakeService
+) -> None:
+    """A NUL would fail the key's insert after the hash and leave the code
+    reusable (F27)."""
+    response = client.post(
+        "/auth/login",
+        json={"code": "ixc_x", "password": PASSWORD, "label": "laptop\u0000"},
+    )
+
+    assert response.status_code == 422
+    assert "redeem" not in [call for call, _ in service.calls]
 
 
 def test_a_reset_code_evicts_the_service_accounts_it_revoked(

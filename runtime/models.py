@@ -37,8 +37,10 @@ a new catalog or default applies without re-applying. A code-defined agent's
 default is the model its code built, or the current platform default when its
 code built it from the default (:func:`code_model`); an override is applied to
 the live object at startup (:meth:`ModelWiring.apply_overrides`) and on every
-set or clear. Other stored agents keep the model stored in their definition
-(:func:`stored_model`).
+set or clear. Other stored agents and teams run the model stored in their
+definition, which must be in the catalog: a write naming another is refused
+(``app.manifest.guard``), and a row stored before that refusal does not load
+(:func:`stored_model`, :func:`require_stored_catalog_model`).
 
 One run may pick another catalog model: ``POST /agents/{id}/runs`` with the
 form field ``model``. The run guard checks it and sets :data:`run_model` for
@@ -413,8 +415,8 @@ def build_model(model_id: str) -> Any:
     return get_model(model_id)
 
 
-def catalog_model(model: str) -> Any:
-    """A live model for ``model``, which must be in the catalog and build."""
+def require_catalog(model: str) -> None:
+    """Raise :class:`ModelNotInCatalog` unless ``model`` is in the catalog."""
     catalog = catalog_model_ids()
     if model not in catalog:
         raise ModelNotInCatalog(
@@ -422,6 +424,11 @@ def catalog_model(model: str) -> Any:
             f"it with 'ixora models add {model}', or choose one of: "
             f"{', '.join(catalog)}"
         )
+
+
+def catalog_model(model: str) -> Any:
+    """A live model for ``model``, which must be in the catalog and build."""
+    require_catalog(model)
     try:
         return build_model(model)
     except Exception as exc:
@@ -589,18 +596,60 @@ def model_candidates(
     return found
 
 
+def stored_model_ref(model: Any) -> tuple[str, bool] | None:
+    """The catalog ID (``provider:id``) a stored config's ``model`` names, and
+    whether ixora builds it (``False``: agno does); ``None`` when it names no
+    model.
+
+    A model dict naming ``anthropic``, ``openai`` or ``google`` (in any case),
+    an ``IXORA_ENDPOINTS`` name, a custom provider (by agno's provider and
+    name), or a name agno does not resolve is built by ixora, so it gets
+    ixora's endpoint URL or stored provider. A model of another agno provider,
+    a dict with no provider (agno resolves it by name) and a ``provider:id``
+    string stay with agno.
+    """
+    if isinstance(model, str):
+        provider, _, model_id = model.partition(":")
+        return f"{provider.strip().lower()}:{model_id.strip()}", False
+    if not isinstance(model, Mapping) or not model.get("id"):
+        return None
+    from agno.models.utils import _resolve_provider_key
+
+    provider = str(model.get("provider") or "").lower()
+    key = _resolve_provider_key(provider, model.get("name"))
+    if not provider:
+        return f"{key}:{model['id']}", False
+    if kinds.is_custom(key):
+        return f"{key}:{model['id']}", True
+    if (
+        provider in kinds.BUILTIN
+        or provider in kinds.endpoints()
+        or not kinds.is_agno_provider(provider)
+    ):
+        return f"{provider}:{model['id']}", True
+    return f"{key}:{model['id']}", False
+
+
+def require_stored_catalog_model(config: Mapping[str, Any]) -> None:
+    """Raise :class:`ModelNotInCatalog` when a stored agent's or team's config
+    that is not manifest-managed names a model outside the catalog. A manifest
+    agent's model is resolved by D8 (:func:`stored_model`) instead."""
+    if is_manifest_managed(config.get("metadata")):
+        return
+    ref = stored_model_ref(config.get("model"))
+    if ref is not None:
+        require_catalog(ref[0])
+
+
 def stored_model(config: Mapping[str, Any]) -> Any | None:
     """The live model a stored agent's config runs with, built before agno
     rehydrates it; ``None`` leaves the stored model to agno.
 
     - A manifest agent: the first of its candidates (D8) that builds; when
       none does, building the default raises.
-    - Another config whose model dict names ``anthropic``, ``openai`` or
-      ``google`` (in any case), an ``IXORA_ENDPOINTS`` name, a custom provider
-      (by agno's provider and name), or a name agno does not resolve:
-      ``build_model("<provider>:<id>")``, so the model gets ixora's endpoint
-      URL or stored provider.
-    - A model of another agno provider stays with agno.
+    - Another config: its model must be in the catalog, else
+      :class:`ModelNotInCatalog` is raised. ixora builds it when
+      :func:`stored_model_ref` says so; otherwise agno does.
 
     The agent id comes from the manifest definition stored beside the config:
     agno sets ``agent.id`` only after ``from_dict`` returns.
@@ -625,24 +674,12 @@ def stored_model(config: Mapping[str, Any]) -> Any | None:
                     exc_info=True,
                 )
         return build_model(candidates[-1][0])
-    model = config.get("model")
-    if not isinstance(model, Mapping) or not model.get("id"):
+    ref = stored_model_ref(config.get("model"))
+    if ref is None:
         return None
-    provider = str(model.get("provider") or "").lower()
-    if not provider:
-        return None
-    from agno.models.utils import _resolve_provider_key
-
-    key = _resolve_provider_key(provider, model.get("name"))
-    if kinds.is_custom(key):
-        return build_model(f"{key}:{model['id']}")
-    if (
-        provider in kinds.BUILTIN
-        or provider in kinds.endpoints()
-        or not kinds.is_agno_provider(provider)
-    ):
-        return build_model(f"{provider}:{model['id']}")
-    return None
+    model_id, ixora_builds = ref
+    require_catalog(model_id)
+    return build_model(model_id) if ixora_builds else None
 
 
 class ModelCatalog:

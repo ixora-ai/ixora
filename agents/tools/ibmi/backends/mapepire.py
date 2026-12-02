@@ -47,13 +47,18 @@ import regex
 import yaml
 
 from agents.config import PROJECT_TOOLS_DIR
+from auth.principals import Principal
 from config import settings
 from connections.service import ConnectionsError, ConnectionTarget
+from mapepire.connection import MAX_RESULT_BYTES, RESULT_OWNER
 from mapepire import (
+    LOOKUP_BUSY,
     MapepireAuthError,
     MapepireCertificateError,
     MapepireConnectionError,
+    MapepireLookupBusy,
     MapepireQueryError,
+    MapepireResultTooLarge,
     MapepireTimeoutError,
     QueryResult,
     get_pool,
@@ -64,20 +69,26 @@ from runtime.resolve import (
     ShadowedAgent,
     SubmitterInactive,
     UnboundProfile,
+    acting_principal,
     resolve_target,
+    submitter,
+    unattended,
 )
 from vault.errors import VaultError
 
 from ..envelope import (
     PREFLIGHT_INVALID_INPUT,
+    PREFLIGHT_READ_ONLY_VIOLATION,
     PREFLIGHT_TOOL_NOT_IN_SCOPE,
     RUNTIME_CONNECTION_UNAVAILABLE,
     RUNTIME_MAPEPIRE_AUTH_FAILED,
     RUNTIME_MAPEPIRE_TIMEOUT,
     RUNTIME_MAPEPIRE_UNREACHABLE,
     RUNTIME_PROFILE_UNBOUND,
+    RUNTIME_RESULT_TOO_LARGE,
     RUNTIME_TOOL_NOT_FOUND,
     Envelope,
+    PreflightError,
     Source,
     _error_envelope,
     elapsed_ms_since,
@@ -452,9 +463,12 @@ def _parse_tools_yaml(text: str, origin: str) -> dict[str, dict[str, Any]]:
     stored ``ibmi_tools`` string that is not a mapping reads as "no tools" and
     surfaces to the model as ``RUNTIME_TOOL_NOT_FOUND``.
     """
+    # Refuses YAML aliases: an agent's owner can write ibmi_tools directly.
+    from app.yaml_safe import load_no_aliases
+
     try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+        data = load_no_aliases(text)
+    except (yaml.YAMLError, RecursionError) as exc:  # too deeply nested
         logger.warning("ibmi: tool YAML %s does not parse: %s", origin, exc)
         return {}
     if not isinstance(data, dict):
@@ -512,8 +526,37 @@ def is_write_tool(spec: Mapping[str, Any]) -> bool:
 # tool's name, which picks the agent's profile slot).
 _YAML_TOOL_LABELS = ("run_tool", "run_write_tool")
 # Methods whose SQL comes from the model or a YAML statement: the lexical
-# read-only gate applies to them unless the connection's access is ``all``.
+# read-only gate applies to them. ``run_tool`` always passes it with no CALL;
+# the others follow the connection's access, and ``all`` lifts it.
 _GATED_LABELS = ("run_sql", *_YAML_TOOL_LABELS)
+
+
+def _query_only(tool_name: str, sql: str) -> PreflightError | None:
+    """Refuse a ``run_tool`` statement that is not one SELECT, WITH or VALUES,
+    whatever the connection's access. The refusal tells the model that the
+    agent's author must declare the tool a write: ``run_write_tool`` refuses
+    a tool that is not declared one."""
+    err = require_read_only_sql(sql)
+    if err is None or err.code != PREFLIGHT_READ_ONLY_VIOLATION:
+        return err
+    if "first_token" in err.details:
+        first = err.details["first_token"]
+        why = f"its statement starts with {first!r}" if first else "it is empty"
+    else:
+        why = err.message.removeprefix("Read-only connection: ").rstrip(".")
+    return PreflightError(
+        code=err.code,
+        message=(
+            f"run_tool runs only one SELECT, WITH or VALUES statement, and "
+            f"'{tool_name}' is not one ({why}). A tool that changes data or "
+            "calls a procedure must be declared security.readOnly: false by the "
+            "agent's author; it then runs through run_write_tool, which asks the "
+            "user to confirm each call. Tell the user."
+        ),
+        details={**err.details, "tool": tool_name},
+    )
+
+
 # Catalog listings capped at CATALOG_LIMIT rows (see build_builtin_call).
 _CATALOG_TOOLS = ("list_schemas", "list_tables_in_schema")
 
@@ -611,13 +654,27 @@ class MapepireBackend(IBMiBackend):
         target = resolved.target
         # Read-only floor on the SQL that will actually run (the raw statement
         # for ``run_sql``, the bound YAML statement for the YAML tools — an
-        # agent's inline YAML is not curated), unless the connection's JDBC
-        # job is opened for writes.
-        if label in _GATED_LABELS and target.access != "all":
+        # agent's inline YAML is not curated). ``run_tool`` pauses for no one,
+        # and a YAML tool's ``readOnly`` is its author's word, so it runs only
+        # a query whatever the access; the others are confirmation-gated and
+        # follow the connection's access.
+        if label == "run_tool":
+            err = _query_only(server_tool, sql)
+        elif label in _GATED_LABELS and target.access != "all":
             err = require_read_only_sql(sql, allow_call=target.access == "read call")
-            if err is not None:
-                return _stamp_connection(err.to_envelope(label), target, resolved.via)
-        envelope = await self._execute(server_tool, params, label, sql, binds, target)
+        else:
+            err = None
+        if err is not None:
+            return _stamp_connection(err.to_envelope(label), target, resolved.via)
+        envelope = await self._execute(
+            server_tool,
+            params,
+            label,
+            sql,
+            binds,
+            target,
+            getattr(run_context, "user_id", None),
+        )
         return _stamp_connection(envelope, target, resolved.via)
 
     async def _execute(
@@ -628,6 +685,7 @@ class MapepireBackend(IBMiBackend):
         sql: str,
         binds: list[Any],
         target: ConnectionTarget,
+        user_id: str | None,
     ) -> Envelope:
         start = time.monotonic()
         # Keyed by connection and credential version, so a password or
@@ -636,6 +694,7 @@ class MapepireBackend(IBMiBackend):
             target.server,
             jdbc_options=target.jdbc_options,
             key=target.pool_key,
+            lookup_as=target.owner,
             **self._pool_kwargs,
         )
         if server_tool == "describe_sql_object":
@@ -650,12 +709,38 @@ class MapepireBackend(IBMiBackend):
             # done. The deadline rides on the call, not the pool: a pool
             # created by another toolkit instance still honours this toolkit's
             # request_timeout.
-            result = await pool.execute(
-                sql,
-                binds or None,
-                max_rows=cap + 1,
-                page_size=min(PAGE_SIZE, cap + 1),
-                timeout=self._request_timeout,
+            # The result is charged to the person the run is for.
+            owner = RESULT_OWNER.set(await _result_owner(user_id))
+            try:
+                result = await pool.execute(
+                    sql,
+                    binds or None,
+                    max_rows=cap + 1,
+                    page_size=min(PAGE_SIZE, cap + 1),
+                    timeout=self._request_timeout,
+                    # The envelope keeps the result, and its hold.
+                    max_result_bytes=MAX_RESULT_BYTES,
+                )
+            finally:
+                RESULT_OWNER.reset(owner)
+        except MapepireResultTooLarge as exc:
+            if exc.busy:
+                advice = (
+                    "The statement is fine and need not change: run it again "
+                    "later, or ask for fewer columns or rows."
+                )
+            else:
+                advice = (
+                    "The statement is fine; ask for less: select fewer "
+                    "columns, or fewer rows (WHERE, FETCH FIRST n ROWS ONLY)."
+                )
+            return _error_envelope(
+                label,
+                RUNTIME_RESULT_TOO_LARGE,
+                f"{exc}. {advice}",
+                source=Source.RUNTIME,
+                elapsed_ms=elapsed_ms_since(start),
+                details={"retry_later": exc.busy},
             )
         except MapepireQueryError as exc:
             details = {
@@ -696,11 +781,30 @@ class MapepireBackend(IBMiBackend):
                 source=Source.RUNTIME,
                 elapsed_ms=elapsed_ms_since(start),
             )
-        except MapepireConnectionError as exc:
+        except MapepireLookupBusy:
+            # Its text names the host and whose lookup ran: through a binding
+            # the caller is not the owner, so it says only to try again.
             return _error_envelope(
                 label,
                 RUNTIME_MAPEPIRE_UNREACHABLE,
-                str(exc),
+                f"Could not open a job on connection {target.name}: {LOOKUP_BUSY}.",
+                source=Source.RUNTIME,
+                elapsed_ms=elapsed_ms_since(start),
+            )
+        except MapepireConnectionError as exc:
+            # The owner may point the connection's host name at any address:
+            # why it failed (refused, no such host, TLS, an HTTP status) would
+            # map the API's network, so only the server log has it.
+            logger.warning(
+                "ibmi: could not reach the IBM i of %s: %.300r", target.name, str(exc)
+            )
+            return _error_envelope(
+                label,
+                RUNTIME_MAPEPIRE_UNREACHABLE,
+                f"Could not reach the IBM i of connection {target.name} at its "
+                "stored address (the server log has the reason). Check that the "
+                "IBM i is up and runs the Mapepire daemon: ixora connections "
+                f"check {target.name}",
                 source=Source.RUNTIME,
                 elapsed_ms=elapsed_ms_since(start),
             )
@@ -711,6 +815,31 @@ class MapepireBackend(IBMiBackend):
         return _success_envelope(
             label, server_tool, params, result, elapsed_ms_since(start)
         )
+
+
+async def _result_owner(user_id: str | None) -> str | None:
+    """The person a call's results are charged to (mapepire's RESULT_OWNER),
+    with a service account standing for its owner: the request's principal,
+    or the submitter of the queued run. A run nobody started (agno's
+    authority says a schedule fired it, or it runs a Company Task or Routine)
+    is charged to the person who owns that schedule, Task or Routine: the
+    run's ``user_id``, which agno sets to the owner (the schedule's, or the
+    Task's creator), never to what a caller sends. ``None`` when no active
+    person owns the run: all such runs share one share."""
+    from agno.run.authorization import current_authorization
+
+    def owner() -> Principal | None:
+        principal = acting_principal()
+        if principal is None and user_id and unattended(current_authorization()):
+            principal = submitter(user_id)
+        return principal
+
+    try:
+        # Outside a request this reads the database: off the loop.
+        principal = await asyncio.to_thread(owner)
+    except SubmitterInactive:
+        return None
+    return None if principal is None else str(principal.id)
 
 
 def _stamp_connection(
@@ -806,7 +935,15 @@ class ExploreBackend(MapepireBackend):
             err = require_explore_sql(sql)
             if err is not None:
                 return err.to_envelope(label)
-        return await self._execute(server_tool, params, label, sql, binds, self._target)
+        return await self._execute(
+            server_tool,
+            params,
+            label,
+            sql,
+            binds,
+            self._target,
+            getattr(run_context, "user_id", None),
+        )
 
     def stamp(self, envelope: Envelope) -> Envelope:
         """Record the connection that explored (``meta.via = "explore"``)."""
@@ -871,7 +1008,7 @@ def _success_envelope(
         if result.update_count is not None and result.update_count >= 0:
             meta["update_count"] = result.update_count
 
-    return Envelope(
+    envelope = Envelope(
         {
             "ok": True,
             "command": label,
@@ -884,3 +1021,7 @@ def _success_envelope(
             },
         }
     )
+    # The envelope keeps the rows now, and with them their share of the memory
+    # budget: agno keeps it until the model turn's last tool call returns.
+    envelope.hold = result.hold
+    return envelope

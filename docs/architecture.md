@@ -29,9 +29,9 @@ The connection's password comes from the vault. Every job checks the connection'
 - **Single worker.** Pools live in process memory, so the API runs one uvicorn worker.
 - **Deadline.** `MCP_TOOL_TIMEOUT_SECONDS` (default 30) is the per-request Mapepire deadline.
 - **Read-only floor.** Each connection's JDBC options (default `access=read call`) apply to its jobs, so the JDBC driver refuses writes (SQLSTATE 42505). Options are stored and shown in plain text, so an option that carries a credential (`user`, any `…password` such as `key ring password`, `additional authentication factor`) is refused.
-- **Statement gate.** `require_read_only_sql` (`agents/tools/ibmi/preflight.py`) checks `validate_and_run_sql` and bound YAML statements. It allows one statement of at most 10,000 characters, starting with SELECT, WITH or VALUES (plus CALL on a `read call` connection), with no `FINAL`/`NEW`/`OLD TABLE (...)` data-change reference. A connection with `access=all` opens writes and turns this gate off. Under the approval mode `confirm`, a person confirms each call; under `bypass`, no one does ([agents.md](agents.md#approval-mode)).
+- **Statement gate.** `require_read_only_sql` (`agents/tools/ibmi/preflight.py`) checks `validate_and_run_sql` and bound YAML statements. It allows one statement of at most 10,000 characters, starting with SELECT, WITH or VALUES (plus CALL on a `read call` connection), with no `FINAL`/`NEW`/`OLD TABLE (...)` data-change reference. A connection with `access=all` opens writes and turns this gate off for `validate_and_run_sql` and `run_write_tool`. `run_tool`, which pauses for no one, always runs only one SELECT, WITH or VALUES statement, whatever the access. Under the approval mode `confirm`, a person confirms each call; under `bypass`, no one does ([agents.md](agents.md#approval-mode)).
 - **Write tools.** YAML tools marked `readOnly: false` run only through the confirmation-gated `run_write_tool`.
-- **Row cap.** `IBMI_MAX_ROWS` (default 1000) truncates ad-hoc SQL and YAML tool results and sets `meta.truncated`.
+- **Row cap.** `IBMI_MAX_ROWS` (default 1000) truncates ad-hoc SQL and YAML tool results and sets `meta.truncated`. A result too large to hold (about 64 MiB once parsed) is refused with `RUNTIME_RESULT_TOO_LARGE` instead ([auth/connections.md](auth/connections.md)).
 
 ## Model configuration
 
@@ -67,7 +67,7 @@ MapepireBackend            in-process, to the IBM i on port 8076
 
 - Tool YAML defines toolsets by domain (for example `performance`, `job_management`). An agent is granted the toolsets it needs; the names set the toolkit's scope.
 - YAML tools are not registered one by one. The agent reaches them through `list_toolsets`, `list_tools`, `describe_tool`, `run_tool` and `run_write_tool`. A run is refused until `describe_tool` has been called for that tool in the session.
-- `enabled: false` hides a tool. Parameter constraints (`enum`, `min`/`max`, `minLength`/`maxLength`, `pattern`, `itemType`) are enforced before the statement is sent; arrays expand to `IN (?, ?, ?)`. A `sensitive: true` parameter's value is masked in what the process stores and logs once the tool runs ([Redaction](#redaction)).
+- `enabled: false` hides a tool. Parameter constraints (`enum`, `min`/`max`, `minLength`/`maxLength`, `pattern`, `itemType`) are enforced before the statement is sent; arrays expand to `IN (?, ?, ?)`. A `sensitive: true` parameter's value is masked in the logs and in its run's stored rows once the tool runs, and in its spans on a best-effort basis ([Redaction](#redaction)).
 - In an agent manifest, a tool may name the profile slot it runs under (`profile:`).
 - Every agent also gets the toolkit's fixed surface: `validate_and_run_sql`, `validate_sql`, `run_cl`, `discover_services`, `list_schemas`, `list_tables`, `list_columns`, `list_related` and `describe`. `run_sql` exists but is not registered: the model's SQL entry point is the validated, confirmation-gated `validate_and_run_sql`.
 
@@ -89,19 +89,25 @@ The connection URL is built from `DB_*` (or `DATABASE_URL`) in `config/database.
 
 ### Redaction
 
-agno stores a run's input, messages, tool arguments and results, and each trace span (`AGNO_TRACING`, on by default) verbatim. One module, `vault/redact.py`, masks secrets as `********` in everything the process stores or logs. It masks:
+agno stores a run's input, messages, tool arguments and results, and each trace span (`AGNO_TRACING`, on by default) verbatim. One module, `vault/redact.py`, masks secrets as `********` in what the process logs and stores. It knows two kinds of secret:
 
-- **Known values.** Every value the vault stores or reveals, the Basic-auth value of each revealed connection password, the environment's provider keys (`KEY_VARIABLES`, custom providers, `IXORA_ENDPOINTS` key variables), `DB_PASS`, `SLACK_TOKEN` and `PARALLEL_API_KEY`, and each value passed to a tool parameter marked `sensitive: true`. Values under 4 characters are not masked. Deleting a vault secret stops masking its values.
+- **Known values.** Every value the vault stores or reveals, the Basic-auth value of each revealed connection password, the environment's provider keys (`KEY_VARIABLES`, custom providers, `IXORA_ENDPOINTS` key variables), `DB_PASS`, `SLACK_TOKEN` and `PARALLEL_API_KEY`, and each value passed to a tool parameter marked `sensitive: true`. Values under 4 characters are not masked. A value with no letter or digit is not masked in the logs; a `sensitive: true` one still masks its own run's rows. A vault value is masked once its write commits; deleting or replacing it stops masking the old value. One person keeps at most 256 stored secrets (connection passwords and toolkit header values): a new one past that is refused with 409 `credential_unreadable` and a message that names the limit. Each person keeps their newest 256 `sensitive: true` values masked in the logs (a service account's count for its owner, in a request or in the durable queue; a queued run whose account was revoked or expired counts against one shared bucket), and the instance its newest 2,048 in all; a value the vault or the environment also registered stays masked.
 - **Password syntax.** CL password keywords (`PASSWORD(…)`, `PWD(…)`, `CURPWD`, `NEWPWD`, `OLDPWD`, any `…PWD` or `…PASSWORD`, quoted or not), the positional password of `CRTUSRPRF` and `CHGUSRPRF`, SQL `SET ENCRYPTION PASSWORD`, every string literal in an `ENCRYPT_*` or `DECRYPT_*` call, and `PASSWORD => '…'` arguments such as `QSYS2.CHANGE_USER_PROFILE`'s. Special values (`*NONE`), CL variables (`&PW`) and host variables are kept.
 
 Where it applies:
 
-- **Sessions, runs and spans.** The main database is a `db.redacted.RedactingPostgresDb`; its write methods mask what agno stores. A pending, running or paused run is stored unmasked, because the job queue and the confirmation step read it back to carry on; its final save masks it. The model and the caller still see the unmasked text during the run.
-- **Offloaded tool results and agent files are not masked.** agno writes an offloaded tool result's payload, and every file of an agent's `filesystem`, through the database engine directly; only a tool result's index row (its preview) is masked. Stored agents and teams therefore cannot set `offload_tool_results` or `filesystem` ([agent-builder.md](agent-builder.md#the-manifest)).
-- **Learnings** (the learnings table and the learned-knowledge base) are shared across users. They are masked with `skills.secret_scan.redact` (credential shapes and password syntax), not with the vault's values, so a stored learning never tells a member whether a guess is another user's secret.
-- **Logs.** A log-record factory masks every record's message, traceback and stack text, for every logger, `agno` included. `app.factory` also masks `extra` fields where it prints them, and sends uncaught exceptions (main thread, other threads, unraisable) through logging. The `websockets` logger stays at `WARNING`: at `DEBUG` it logs the Mapepire upgrade's `Authorization` header.
+- **Sessions, runs and spans are never masked with a person's values.** A member reads their own rows back, and can reach rows they did not write (a session with no owner, a Task run), so a guess that came back masked would confirm another user's password. The main database is a `db.redacted.RedactingPostgresDb`; its write methods mask what agno stores with:
+  - credential shapes and password syntax (`skills.secret_scan.redact`);
+  - the instance's own values of 20 characters or more, which cannot be guessed: environment provider keys, `SLACK_TOKEN`, `PARALLEL_API_KEY`, model provider keys and instance secrets in the vault, and the header values of instance toolkits. `DB_PASS` is masked in logs only: no run carries it;
+  - a `sensitive: true` value, in the stored run row and tool-result rows of the run that passed it, and of the team or workflow run around it, whatever ends the run: it completes, pauses and is continued, is cancelled or loses its client, fails, or runs in the background or the job queue. The run is its `user_id` and `run_id`, so no other user's row is masked with the value. A run with no user (an eval, an unowned schedule) masks it in the logs only; under `IXORA_AUTH=none` every run is the local admin's. The process holds the value in memory for at most 7 days without a new value, bounded per person (512 runs, oldest dropped first; 1 MiB, newest runs kept) and in total (4,096 runs, oldest dropped first; 16 MiB, newest runs kept): a run continued after a restart, after 7 days, or after its person has started 512 newer runs that pass a sensitive value (4,096 on the instance) stores its earlier values as typed. A service account's runs count against its owner; a queued run whose account was revoked or expired counts against one shared bucket.
+  - spans, best effort: the tool's span and the later spans of its trace are masked. These spans can still hold the value: the model span that first carries the call's argument (it is stored before the tool runs), every model span of a run continued after an approval (agno traces each of its model calls on its own), and every span of a run that agno moves to a new trace (a run started inside another trace). The session row and other runs keep the value as typed.
 
-Redaction is a safety net, not a guarantee: a password in free text, with no syntax around it and not known to the process, is stored as typed.
+  So a person's own IBM i password, toolkit header or Basic value that reaches their run is stored as typed unless it matches password syntax or a credential shape. A pending, running or paused run is stored unmasked, because the job queue and the confirmation step read it back to carry on; its final save masks it, as does a terminal write that carries only a status (the job queue's cancel of a paused run). A paused run cancelled without the job queue stays PAUSED (agno records only the intent), so it is stored as is. The model and the caller still see the unmasked text during the run.
+- **Offloaded tool results and agent files are not masked.** agno writes an offloaded tool result's payload, and every file of an agent's `filesystem`, through the database engine directly; only a tool result's index row (its preview) is masked. Stored agents and teams therefore cannot set `offload_tool_results` or `filesystem` ([agent-builder.md](agent-builder.md#the-manifest)).
+- **Learnings** (the learnings table and the learned-knowledge base) are shared across users. They are masked with `skills.secret_scan.redact` (credential shapes and password syntax) alone.
+- **Logs** mask every known value and password syntax. A log-record factory masks every record's message, traceback and stack text, for every logger, `agno` included. `app.factory` also masks `extra` fields where it prints them, and sends uncaught exceptions (main thread, other threads, unraisable) through logging. The `websockets` logger stays at `WARNING`: at `DEBUG` it logs the Mapepire upgrade's `Authorization` header.
+
+Redaction is a safety net, not a guarantee: a password in free text, with no syntax or credential shape around it, is stored as typed.
 
 ### Boot migration
 
@@ -191,7 +197,7 @@ UnreachedRecorder → CORS → MCPRouting → TrailingSlash → agno RunAuthoriz
 - agno's `AuthMiddleware` verifies the credential and checks agno's route scopes, read from `app.state.scope_mappings`.
 - `CallerMiddleware` (`auth/caller.py`) resolves the ixora principal (the person; for a service account, its owner with `via="sa:<name>"`), checks the scopes of ixora's own routes (`auth/scopes.py`), refuses unmapped routes to non-admins, refuses writes to agno's `/authz` role API and agno's own `POST /service-accounts` (accounts hold a role and are minted at `POST /auth/service-accounts`), re-checks a scheduled run's owner, and writes each request's row of agno's decision trail (`auth/decisions.py`).
 - CORS is always outside agno's middleware. `restore_cors` re-installs it outside `UnreachedRecorder` too when `CORS_ORIGINS=*`, or under `IXORA_AUTH=none`, where it allows only pages on this machine.
-- `KnowledgeUrlGuard` (`knowledge/guard.py`) refuses a non-admin's knowledge URL ingestion (the `url` of `POST /knowledge/content`, and the stored URL `POST /knowledge/content/{id}/refresh` fetches) unless the URL is https and public (`400 knowledge_url_refused`).
+- `KnowledgeUrlGuard` (`knowledge/guard.py`) refuses a non-admin's knowledge URL ingestion (the `url` of `POST /knowledge/content`, and the stored URL `POST /knowledge/content/{id}/refresh` fetches) unless the URL is https and public (`400 knowledge_url_refused`), and sends what agno then fetches for a non-admin through agno's pinned public fetch (one page or file, no crawl, no redirect off the URL's origin, a parser as the only `reader_id`; no refresh of a URL row). It also refuses a non-admin's write of agno's reserved `_agno` metadata, where agno keeps a row's source (`400 knowledge_metadata_refused`), and a non-admin's refresh of a row whose source is a server path.
 
 agno's audit trail is on in token mode: the change trail of role and assignment changes and the decision trail of each authenticated request, both in `ai.agno_authz_*` and readable by admins only (`ixora audit`). The decision trail is pruned past `IXORA_AUDIT_RETENTION_DAYS`. See [auth/README.md → Audit trail](../auth/README.md#audit-trail).
 
@@ -209,6 +215,24 @@ The full request lifecycle, from sign-in to the IBM i job, is in [docs/auth/READ
 - **Base URL.** `http://localhost:8000` for the repo's compose stack and the release compose file (unless `IXORA_API_PORT` changes it).
 - **Credential.** Send `Authorization: Bearer <token>`, where the token is an access JWT or a service-account token (`agno_pat_…`). To get a JWT, `POST /auth/token` with `Authorization: Bearer <ixp_ sign-in key>`.
 - **Schema.** `GET /openapi.json` (public), or `ixora docs`.
+- **Body size.** Each route accepts a request body up to its allowance (`app/body_limit.py`), whether or not the caller is signed in. A larger body is refused with `413 request_too_large` before the API reads it, with or without `Content-Length`.
+
+  | Route | Allowance |
+  |---|---|
+  | `POST /auth/login` | 16 KiB |
+  | `POST /manifests:apply`, `POST /manifests:diff`, `PUT /agents/{id}/bindings`, `POST /connections/{ref}/explore`, `POST /skills` | 4 MiB |
+  | `POST /agents/{id}/runs`, `POST /teams/{id}/runs` (attachments), `POST /knowledge/content` (uploads) | 32 MiB |
+  | Every other route | 1 MiB |
+
+  The limit sits just inside CORS, so a browser can read the 413, and outside agno's auth.
+
+  The limit bounds each request, not how many arrive at once. Parsing a body costs more memory than the body itself. Measured as the API process's peak resident memory for one request at its allowance (amplifying JSON for the JSON routes), it is about:
+  - under 1 MiB for a 16 KiB login;
+  - 80 to 106 MiB for a 1 MiB JSON body;
+  - 116 to 135 MiB for a 4 MiB manifest;
+  - 127 to 154 MiB for a 32 MiB run upload, because the run guard buffers the body before the route parses it.
+
+  So about 25 maximum-size uploads at once fill a 4 GiB container.
 
 ```bash
 curl -s -X POST http://localhost:8000/auth/token -H "Authorization: Bearer $IXP_KEY"
@@ -239,7 +263,7 @@ agno continues a paused run without claiming it, so two continues of one run tha
 - A continue that answers requirements of a run stored as `PENDING` or `RUNNING`, read under the claim, gets `409 run_running` (on MCP, a tool error). A background continue keeps running after its client leaves, while its claim ends with the request.
 - A run that rode the durable queue is also guarded by agno: the continue moves its ticket from paused to queued in one conditional write, and agno refuses the other doors while the ticket is open. A second streamed `background=true` continue sent while the first one's stream is open gets `409 run_continue_in_progress`, not agno's attach to the accepted continue; a later non-streamed one gets agno's queued continue (`202`).
 - The claim ends when the continue ends, including one that fails, so the run can be continued again. A later repeat of a finished continue runs nothing: agno does not run a call that already has a result.
-- Each claim in flight holds one database connection from a pool of its own, outside the request pool: at most 20 per API process (`CLAIM_CONNECTIONS`), counted against Postgres `max_connections` with the request pool. An Ixora Assistant approval holds two (its own run and the child run). A continue that finds the pool full within a second gets `503 run_continue_busy` with `Retry-After: 1` (on MCP, a tool error), and nothing of it runs.
+- Each claim in flight holds one database connection from a pool of its own, outside the request pool: at most 20 per API process (`CLAIM_CONNECTIONS`), counted against Postgres `max_connections` with the request pool. An Ixora Assistant approval holds two (its own run and the child run). A continue that finds the pool full within a second gets `503 run_continue_busy` with `Retry-After: 1` (on MCP, a tool error), and nothing of it runs. One person (their service accounts included) holds at most 8 claims at once per process (`CLAIMS_PER_PERSON`); a continue over that gets `429 run_continue_limit` with `Retry-After: 1`, so one person cannot take the whole pool.
 - Not covered: workflow runs; and a continue whose process dies after its calls ran but before the run was saved (the run still reads PAUSED).
 - A background continue (`stream=true`, `background=true`, on a run that did not ride the durable queue) whose process dies mid-continue leaves the run stored as `RUNNING` with its calls unanswered. A continue that answers them gets `409 run_running` from then on, and cancelling the run does not change it. A continue with no `tools` or `requirements` finishes the run without running the pending calls; then run the request again.
 
@@ -253,6 +277,7 @@ agno continues a paused run without claiming it, so two continues of one run tha
 | `app/_approval_mode.py` | `agno.agent._tools.determine_tools_for_model`, `agno.team._tools._determine_tools_for_model` (private) | Apply an agent's approval mode, or the instance default for a team leader, to the run's own copies of its tools ([agents.md](agents.md#approval-mode)) |
 | `app/_anthropic_strict_tools.py` | Anthropic request building | Strip schema keywords Anthropic refuses with structured output |
 | `app/_describe_no_connect.py` | the agent describe path | List an agent's tools without connecting its MCP toolkits |
+| `app/_pin_toolkit_connect.py` | `agno.tools.mcp.mcp._build_fastmcp_client` | A toolkit held to public addresses connects only to an address it resolved and checked (no DNS rebinding past the URL check) |
 
 `app/_approval_mode.py` relies on three things agno does not promise: every run path in `agno.agent._run` and `agno.team._run` imports the function it wraps inside the function that calls it (`Team._determine_tools_for_model` looks it up on `agno.team._tools`), each run gets its own copy of every `Function` (the patch also skips, and logs as an error, a `Function` that is the toolkit's own), and the model loop decides to pause from `requires_confirmation` on those copies. The boot stops when either function is gone, loses its `agent` (or `team`) or `run_response` parameter, or is imported at module level in `agno.agent._run`, `agno.team._run` or `agno.team.team`. `tests/unit/test_approval_mode.py` runs real agent and team runs (`run` and `arun`, streamed and not, and a continue) and fails when agno moves the pause decision or stops copying tools per run. Check both after an agno upgrade.
 

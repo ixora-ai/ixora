@@ -54,7 +54,17 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from pydantic import SecretStr
-from sqlalchemy import ColumnElement, Row, Select, delete, insert, select, text, update
+from sqlalchemy import (
+    ColumnElement,
+    Row,
+    Select,
+    delete,
+    func,
+    insert,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
@@ -85,11 +95,18 @@ SLACK_URL = "https://slack.com/api"
 BUILTIN_IDS: dict[str, str] = {WEB: WEB_ID, SLACK: SLACK_ID}
 TRANSPORTS: tuple[str, ...] = ("streamable-http", "sse")
 DEFAULT_TIMEOUT = 30
+# Every header value is masked in every log line (vault.redact), so what one
+# person can store is bounded.
+MAX_HEADERS = 20
+MAX_HEADER_VALUE = 8192
+MAX_PERSONAL_TOOLKITS = 50
 
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
 _PREFIX = re.compile(r"[A-Za-z0-9_-]{1,32}")
 # RFC 7230 token.
 _HEADER = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+# Not allowed in a header value (RFC 7230 allows a tab).
+_CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
 # Set by the HTTP or MCP client itself.
 _CLIENT_HEADERS = frozenset(
     {
@@ -379,6 +396,8 @@ def _header_values(
     headers: Mapping[str, SecretStr] | None,
 ) -> dict[str, tuple[str, SecretStr]]:
     """``{lower name: (name as given, value)}``."""
+    if len(headers or {}) > MAX_HEADERS:
+        raise InvalidToolkit(f"headers: at most {MAX_HEADERS} per toolkit")
     out: dict[str, tuple[str, SecretStr]] = {}
     for given, value in (headers or {}).items():
         lower = given.lower()
@@ -390,6 +409,12 @@ def _header_values(
             raise InvalidToolkit(f"headers: {given} is given twice")
         if not value.get_secret_value():
             raise InvalidToolkit(f"headers: {given} has no value")
+        if len(value.get_secret_value()) > MAX_HEADER_VALUE:
+            raise InvalidToolkit(
+                f"headers: {given} is longer than {MAX_HEADER_VALUE} characters"
+            )
+        if _CONTROL.search(value.get_secret_value()):
+            raise InvalidToolkit(f"headers: {given} has a control character")
         out[lower] = (given, value)
     return out
 
@@ -556,6 +581,23 @@ class ToolkitsService:
             raise NotToolkitOwner(f"Toolkit {label} — only {who} can {verb} it.")
         return stored
 
+    @staticmethod
+    def _personal_count(tx: Any, principal: Principal) -> int:
+        """Their personal toolkits, with their principal row locked, so
+        concurrent adds cannot pass the bound."""
+        tx.execute(
+            select(principals.c.id)
+            .where(principals.c.id == principal.id)
+            .with_for_update()
+        )
+        return tx.execute(
+            select(func.count())
+            .select_from(toolkits)
+            .where(
+                (toolkits.c.scope == PERSONAL) & (toolkits.c.owner_id == principal.id)
+            )
+        ).scalar_one()
+
     def _header_secrets(self, stored: StoredToolkit) -> dict[str, SecretRef]:
         """The toolkit's header secrets by lower-case header name."""
         prefix = f"{stored.toolkit.id}/"
@@ -628,9 +670,11 @@ class ToolkitsService:
 
     def used_by(self, toolkit_id: UUID | str) -> builtins.list[str]:
         """Components whose current config names the toolkit in
-        ``dependencies.toolkits`` (live components only); a built-in one is
-        its :data:`BUILTIN_IDS` entry."""
+        ``dependencies.toolkits`` (live, manifest-managed components only: the
+        only configs a toolkit attaches to); a built-in one is
+        its :data:`BUILTIN_IDS` entry. A marker that is not a list names none."""
         from db import get_postgres_db
+        from runtime.agents import MANAGED_BY
 
         agno = get_postgres_db()
         schema = agno.db_schema
@@ -640,13 +684,20 @@ class ToolkitsService:
             JOIN "{schema}"."{agno.component_configs_table_name}" cc
               ON cc.component_id = c.component_id AND cc.version = c.current_version
             JOIN LATERAL jsonb_array_elements(
-              COALESCE(cc.config->'dependencies'->'toolkits', '[]'::jsonb)
+              CASE WHEN jsonb_typeof(cc.config->'dependencies'->'toolkits') = 'array'
+                THEN cc.config->'dependencies'->'toolkits' ELSE '[]'::jsonb END
             ) AS t ON TRUE
             WHERE c.deleted_at IS NULL AND t->>'id' = :id
+              AND cc.config->'metadata'->'ixora'->>'managed_by' = :managed_by
             ORDER BY c.component_id
         """)
         with self._db().connect() as db:
-            return [str(r[0]) for r in db.execute(sql, {"id": str(toolkit_id)})]
+            return [
+                str(r[0])
+                for r in db.execute(
+                    sql, {"id": str(toolkit_id), "managed_by": MANAGED_BY}
+                )
+            ]
 
     # -- writes --------------------------------------------------------------
 
@@ -692,6 +743,7 @@ class ToolkitsService:
         header_values = _header_values(headers)
         check_url(
             url,
+            person=principal.name,
             allow_private=scope == INSTANCE or principal.is_admin,
             refuse_query=True,
         )
@@ -700,6 +752,13 @@ class ToolkitsService:
         toolkit_id = uuid4()
         try:
             with self._db().begin() as tx:
+                if scope == PERSONAL and self._personal_count(tx, principal) >= (
+                    MAX_PERSONAL_TOOLKITS
+                ):
+                    raise InvalidToolkit(
+                        f"You have {MAX_PERSONAL_TOOLKITS} personal toolkits, the "
+                        "most one person may keep: remove one first"
+                    )
                 tx.execute(
                     insert(toolkits).values(
                         id=toolkit_id,
@@ -776,9 +835,12 @@ class ToolkitsService:
         url = values.get("url", current.url)
         url_changed = url != current.url
         if url_changed:
-            # The toolkit decides, not the caller: an instance toolkit, or its
-            # owner's current role.
-            check_url(url, allow_private=stored.allow_private, refuse_query=True)
+            check_url(
+                url,
+                person=current.owner or "",
+                allow_private=_may_reach_private(stored, principal),
+                refuse_query=True,
+            )
 
         header_values = _header_values(headers)
         names = {given.lower(): given for given in current.header_names}
@@ -791,6 +853,8 @@ class ToolkitsService:
         for lower in remove:
             names.pop(lower)
         names |= {lower: given for lower, (given, _) in header_values.items()}
+        if len(names) > MAX_HEADERS:
+            raise InvalidToolkit(f"headers: at most {MAX_HEADERS} per toolkit")
         if url_changed:
             missing = [
                 given for lower, given in names.items() if lower not in header_values
@@ -899,6 +963,8 @@ class ToolkitsService:
                     agent_id=agent_id,
                     run_id=run_id,
                     bound=_bound(toolkit.id, lower, toolkit.url),
+                    # Only admins add one: its values are the instance's.
+                    instance=toolkit.scope == INSTANCE,
                 )
                 .get_secret_value()
             )
@@ -939,10 +1005,15 @@ class ToolkitsService:
         if stored.suspended:
             raise ToolkitOwnerDisabled(name, toolkit.owner)
         host = await asyncio.to_thread(
-            check_url, toolkit.url, allow_private=stored.allow_private
+            check_url,
+            toolkit.url,
+            person=toolkit.owner or "",
+            allow_private=_may_reach_private(stored, principal),
         )
         headers = await asyncio.to_thread(self.reveal_headers, stored, actor=principal)
-        offered = await _list_tools(_unfiltered(stored, headers), host)
+        offered = await _list_tools(
+            _unfiltered(stored, headers, _may_reach_private(stored, principal)), host
+        )
         include, exclude = toolkit.include_tools, toolkit.exclude_tools
         prefix = toolkit.tool_name_prefix
         return TestResult(
@@ -968,7 +1039,20 @@ class ToolkitsService:
         )
 
 
-def _unfiltered(stored: StoredToolkit, headers: dict[str, str]) -> IxoraMCPTools:
+def _may_reach_private(stored: StoredToolkit, principal: Principal) -> bool:
+    """Whether ``principal`` may point (update) or connect (test) ``stored`` at
+    a private address: an instance toolkit, or a personal one whose owner is an
+    enabled admin and whose caller holds ``agent_os:admin``, as on add. An
+    admin's member-scoped service account acts as the admin but gets no more
+    than a member's reach."""
+    return stored.toolkit.scope == INSTANCE or (
+        stored.allow_private and principal.is_admin
+    )
+
+
+def _unfiltered(
+    stored: StoredToolkit, headers: dict[str, str], allow_private: bool
+) -> IxoraMCPTools:
     from toolkits.runtime import IxoraMCPTools
 
     return IxoraMCPTools(
@@ -978,6 +1062,7 @@ def _unfiltered(stored: StoredToolkit, headers: dict[str, str]) -> IxoraMCPTools
         confirm=[],
         tool_name_prefix=None,
         headers=(lambda _run_id: headers) if headers else None,
+        allow_private=allow_private,
     )
 
 

@@ -893,6 +893,31 @@ def test_ids_of_other_components_are_refused(client, db) -> None:
     assert resp.json()["current_version"] is None
 
 
+@pytest.mark.parametrize("deleted_at", [None, 1700000000])
+def test_another_members_hidden_id_is_refused_without_telling_why(
+    client, db, deleted_at
+) -> None:
+    """F38: a draft or archived row agno's catalog rule hides from adam gets
+    the same vague answer, whether it is live or archived."""
+    hidden = {
+        "component_type": "team",
+        "current_version": None,
+        "deleted_at": deleted_at,
+        "metadata": {},
+        "user_id": "eve",
+    }
+
+    def get_component(agent_id, user_id=None, include_deleted=False):
+        return hidden if user_id is None else None
+
+    db.get_component.side_effect = get_component
+    resp = client.post("/manifests:diff", json=load_bundle(ORDER_HOLDS_FILE))
+    assert resp.status_code == 409
+    assert resp.json()["error_id"] == "agent_id_taken"
+    assert resp.json()["detail"] == "'order-holds' is not available; choose another id."
+    assert resp.json()["current_version"] is None
+
+
 def test_the_id_of_a_code_defined_agent_is_refused(client, db, monkeypatch) -> None:
     monkeypatch.setattr(apply_mod, "code_components", lambda agent_id: [object()])
     resp = client.post("/manifests:diff", json=load_bundle(ORDER_HOLDS_FILE))
@@ -919,6 +944,37 @@ def test_invalid_bundles(client) -> None:
     assert resp.json()["error_id"] == "invalid_request"
     assert (
         "body.manifest.stage: Extra inputs are not permitted" in (resp.json()["detail"])
+    )
+
+
+def test_a_diff_refuses_yaml_aliases_before_expanding_them(client) -> None:
+    """Aliased YAML loads small and expands when the definition is serialized:
+    nine levels of nine is under a kilobyte and about 390 million values."""
+    levels = "".join(
+        f"      l{n}: &l{n} [{', '.join([f'*l{n - 1}'] * 4)}]\n" for n in range(1, 4)
+    )
+    tool_file = (
+        "tools:\n"
+        "  rows:\n"
+        "    description: Rows of one table\n"
+        "    statement: SELECT * FROM APPLIB.T\n"
+        "    metadata:\n"
+        "      l0: &l0 [x, x, x, x]\n" + levels
+    )
+    body = {
+        "manifest": {
+            "kind": "Agent",
+            "id": "t-agent",
+            "name": "T Agent",
+            "tools": {"ibmi_files": ["t.yaml"]},
+        },
+        "files": {"t.yaml": tool_file},
+    }
+    resp = client.post("/manifests:diff", json=body)
+    assert resp.status_code == 400
+    assert resp.json()["error_id"] == "manifest_invalid"
+    assert (
+        "anchors and aliases (&name, *name) are not allowed" in (resp.json()["detail"])
     )
 
 

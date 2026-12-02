@@ -21,26 +21,68 @@ Conventions:
 
 from __future__ import annotations
 
+import json
+from collections import Counter
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from agno.registry._reserved import RESERVED_MANAGER_IDS
 from agno.utils.string import validate_component_id
+from annotated_types import MaxLen
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
     StringConstraints,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
 
 from connections.signon import SpecialAuthority
-from runtime.authority import Finding
+from runtime.authority import MAX_CHECKED, Finding
 
 API_VERSION: Literal["ixora/v2"] = "ixora/v2"
+# The most each list and map of a manifest holds, and the most JSON each
+# free-form field holds: at least 10 times the largest real value, or bounded by
+# a catalogue or store (the table in docs/agent-builder.md says which). Every
+# entry costs compile, and many cost the checks, memory; a body past one is
+# refused before pydantic builds its entries (_Strict) and before compile. The
+# declared requirements of all profiles together are at most MAX_CHECKED, the
+# checks' cap, and tools.ibmi with its ibmi_files at most MAX_MANIFEST_TOOLS
+# (bundle.resolve_tools).
+MAX_PROFILES = 32
+MAX_BUNDLE_FILES = 256
+MAX_MANIFEST_TOOLS = 1000
+# The JSON values (each mapping, list and scalar, at any depth) of all SQL tools
+# of a manifest together, tools.ibmi and its ibmi_files: compile writes each
+# into the canonical YAML, about 0.24 KB apiece. All 176 curated tools hold
+# 2,927; the largest real manifest 109.
+MAX_TOOL_VALUES = 32768
+TOO_MANY_TOOL_VALUES = (
+    f"the SQL tools hold at most {MAX_TOOL_VALUES:,} JSON values together "
+    "(tools.ibmi and tools.ibmi_files)"
+)
+# toolsets, toolkits and skills: each is named once and must exist, so the
+# toolset catalogue, the toolkit store and the skill store bound them; this is
+# a backstop against a body full of names nobody has looked up yet.
+MAX_NAMED = 256
+MAX_TOOLKIT_TOOLS = 1024  # each of a toolkit's include_tools, exclude_tools, confirm
+MAX_JSON_BYTES = 64 * 1024  # metadata, options, one inline tool, as canonical JSON
+# A name the responses repeat: a tool's in every reference and check of the
+# objects its statement names, a requirement's object, type, authority,
+# privilege or function usage in each finding, and toolset, toolkit and skill
+# names. The longest real one is a curated tool's 52 characters.
+MAX_NAME_LENGTH = 1024
+# The agent's and a profile's description; the longest real is 149 characters.
+MAX_DESCRIPTION = 2048
+# A bundle file, and instructions written inline: a model's context is far
+# smaller, and the longest real instructions are 1,277 bytes.
+MAX_FILE_BYTES = 256 * 1024
+_REQUIRES_KINDS = ("objects", "sql_privileges", "special_authorities", "function_usage")
 
 SlotName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]
+Name = Annotated[str, StringConstraints(max_length=MAX_NAME_LENGTH)]
 # Where a skill or toolkit lives; a bare name resolves personal → instance → builtin.
 Scope = Literal["personal", "instance", "builtin"]
 
@@ -54,8 +96,104 @@ class ManifestError(ValueError):
         self.detail = detail
 
 
+def brief(items: list[Any]) -> str:
+    """The first few of ``items``, each cut short, for a refusal's message."""
+    shown = ", ".join(repr(str(item)[:32]) for item in items[:3])
+    return shown + (", ..." if len(items) > 3 else "")
+
+
+def within_limits(model: type[BaseModel], data: Any) -> Any:
+    """``data``, or refuse it before any entry is validated: a mapping with
+    more keys than ``model`` declares, where pydantic would build one error
+    for each unknown key; or a list or map in it longer than its field's
+    ``max_length``, where pydantic would check the length only after
+    validating them all."""
+    if isinstance(data, dict):
+        if len(data) > len(model.model_fields):
+            known = {field.alias or name for name, field in model.model_fields.items()}
+            unknown = [key for key in data if key not in known]
+            raise ValueError(f"{len(unknown):,} unknown keys: {brief(unknown)}")
+        for name, field in model.model_fields.items():
+            value = data.get(field.alias or name)
+            limit = next(
+                (m.max_length for m in field.metadata if isinstance(m, MaxLen)), None
+            )
+            if (
+                limit is not None
+                and isinstance(value, list | dict)
+                and len(value) > limit
+            ):
+                raise ValueError(
+                    f"{name}: at most {limit:,} entries; this has {len(value):,}"
+                )
+    return data
+
+
+def refuse_long_tool_names(names: list[Any]) -> None:
+    """Refuse a tool name past MAX_NAME_LENGTH, before any message repeats it."""
+    long = [
+        name for name in names if isinstance(name, str) and len(name) > MAX_NAME_LENGTH
+    ]
+    if long:
+        raise ValueError(
+            f"a tool's name is at most {MAX_NAME_LENGTH:,} characters; these "
+            f"are longer: {brief(long)}"
+        )
+
+
+def json_values(value: Any, stop: int) -> int:
+    """How many JSON values ``value`` holds, itself included, counting no
+    further than ``stop + 1``."""
+    count, pending = 0, [value]
+    while pending and count <= stop:
+        item = pending.pop()
+        count += 1
+        if isinstance(item, dict):
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    return count
+
+
+def tool_values(tools: dict[str, Any], counted: int = 0) -> int:
+    """``counted`` plus the JSON values of each tool's spec in ``tools``,
+    counting no further than one past MAX_TOOL_VALUES."""
+    for spec in tools.values():
+        counted += json_values(spec, MAX_TOOL_VALUES - counted)
+        if counted > MAX_TOOL_VALUES:
+            break
+    return counted
+
+
+def within_json_bytes(value: Any, field: str) -> Any:
+    """``value``, or refuse it past MAX_JSON_BYTES as canonical JSON."""
+    try:
+        size = len(
+            json.dumps(
+                value,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+                default=str,
+            ).encode()
+        )
+    except RecursionError:
+        raise ValueError(f"{field}: nested too deeply") from None
+    if size > MAX_JSON_BYTES:
+        raise ValueError(
+            f"{field}: at most {MAX_JSON_BYTES // 1024} KiB as JSON; this is "
+            f"{size:,} bytes"
+        )
+    return value
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _within_limits(cls, data: Any) -> Any:
+        return within_limits(cls, data)
 
 
 class FileRef(_Strict):
@@ -69,7 +207,7 @@ class SkillRef(_Strict):
     the client only, by local folder path — the CLI pushes it and rewrites the
     reference to ``{name, version}`` before sending the bundle."""
 
-    name: str | None = Field(default=None, description="Skill name in the store.")
+    name: Name | None = Field(default=None, description="Skill name in the store.")
     scope: Scope | None = Field(
         default=None,
         description=(
@@ -77,7 +215,7 @@ class SkillRef(_Strict):
             "instance one, else the builtin one."
         ),
     )
-    owner: str | None = Field(
+    owner: Name | None = Field(
         default=None,
         description=(
             "Another member's personal skill (implies scope: personal). The "
@@ -109,7 +247,7 @@ class ToolkitRef(_Strict):
     """A toolkit by name, narrowed for this agent. Options only narrow what the
     stored toolkit offers; its URL and credentials are never the manifest's."""
 
-    name: str = Field(description="Toolkit name (see `ixora toolkits list`).")
+    name: Name = Field(description="Toolkit name (see `ixora toolkits list`).")
     scope: Scope | None = Field(
         default=None,
         description=(
@@ -117,15 +255,19 @@ class ToolkitRef(_Strict):
             "instance one, else the builtin one."
         ),
     )
-    include_tools: list[str] | None = Field(
+    include_tools: list[Name] | None = Field(
         default=None,
+        max_length=MAX_TOOLKIT_TOOLS,
         description="Only these of the toolkit's tools (narrows its include_tools).",
     )
-    exclude_tools: list[str] = Field(
-        default_factory=list, description="Tools to leave out, besides the toolkit's."
-    )
-    confirm: list[str] = Field(
+    exclude_tools: list[Name] = Field(
         default_factory=list,
+        max_length=MAX_TOOLKIT_TOOLS,
+        description="Tools to leave out, besides the toolkit's.",
+    )
+    confirm: list[Name] = Field(
+        default_factory=list,
+        max_length=MAX_TOOLKIT_TOOLS,
         description="Tools that pause the run for approval, besides the toolkit's.",
     )
 
@@ -134,41 +276,56 @@ class RequiredObject(_Strict):
     """Authority to one IBM i object, as ``GRTOBJAUT`` would grant it."""
 
     object: str = Field(
+        max_length=MAX_NAME_LENGTH,
         pattern=r"^[^/\s]+(/[^/\s]+)?$",
         description="LIBRARY for a *LIB, else LIBRARY/OBJECT (e.g. ORDLIB/ORDHDR).",
     )
     type: str = Field(
-        pattern=r"^\*[A-Z]+$", description='Object type, e.g. "*LIB", "*FILE".'
+        max_length=MAX_NAME_LENGTH,
+        pattern=r"^\*[A-Z]+$",
+        description='Object type, e.g. "*LIB", "*FILE".',
     )
     authority: str = Field(
-        min_length=1, description='Authority, e.g. "*USE", "*CHANGE", "*EXECUTE".'
+        min_length=1,
+        max_length=MAX_NAME_LENGTH,
+        description='Authority, e.g. "*USE", "*CHANGE", "*EXECUTE".',
     )
 
 
 class SqlPrivilege(_Strict):
     """An SQL privilege, as ``GRANT <privilege> ON <on>`` would grant it."""
 
-    privilege: str = Field(min_length=1, description="e.g. EXECUTE, SELECT.")
+    privilege: str = Field(
+        min_length=1, max_length=MAX_NAME_LENGTH, description="e.g. EXECUTE, SELECT."
+    )
     on: str = Field(
-        min_length=1, description="e.g. PROCEDURE ORDLIB.RELEASE_HOLD, TABLE X.Y."
+        min_length=1,
+        max_length=MAX_NAME_LENGTH,
+        description="e.g. PROCEDURE ORDLIB.RELEASE_HOLD, TABLE X.Y.",
     )
 
 
 class Requires(_Strict):
     """What a slot's user profile needs. Guidance: reported, never enforced."""
 
-    objects: list[RequiredObject] = Field(default_factory=list)
-    sql_privileges: list[SqlPrivilege] = Field(default_factory=list)
-    special_authorities: list[SpecialAuthority] = Field(default_factory=list)
-    function_usage: list[str] = Field(
-        default_factory=list, description="Function usage ids, e.g. QIBM_DB_SQLADM."
+    objects: list[RequiredObject] = Field(default_factory=list, max_length=MAX_CHECKED)
+    sql_privileges: list[SqlPrivilege] = Field(
+        default_factory=list, max_length=MAX_CHECKED
+    )
+    special_authorities: list[SpecialAuthority] = Field(
+        default_factory=list, max_length=MAX_CHECKED
+    )
+    function_usage: list[Name] = Field(
+        default_factory=list,
+        max_length=MAX_CHECKED,
+        description="Function usage ids, e.g. QIBM_DB_SQLADM.",
     )
 
 
 class Profile(_Strict):
     """A slot: the authority a set of the agent's tools needs."""
 
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION)
     requires: Requires = Field(default_factory=Requires)
 
 
@@ -180,12 +337,14 @@ class ManifestTools(_Strict):
             "their own `profile:`. Defaults to the only slot when there is one."
         ),
     )
-    toolsets: list[str] = Field(
+    toolsets: list[Name] = Field(
         default_factory=list,
+        max_length=MAX_NAMED,
         description="Curated IBM i toolset names (see GET /toolsets).",
     )
-    ibmi: dict[str, dict[str, Any]] = Field(
+    ibmi: dict[Name, dict[str, Any]] = Field(
         default_factory=dict,
+        max_length=MAX_MANIFEST_TOOLS,
         description=(
             "SQL tools keyed by tool name — the `tools:` block of a "
             "sql-tools-config file."
@@ -193,19 +352,44 @@ class ManifestTools(_Strict):
     )
     ibmi_files: list[str] = Field(
         default_factory=list,
+        max_length=MAX_BUNDLE_FILES,
         description=(
             "sql-tools-config files whose `tools:` blocks join `ibmi`. Paths "
             "are relative to the manifest."
         ),
     )
-    toolkits: list[str | ToolkitRef] = Field(
+    toolkits: list[Name | ToolkitRef] = Field(
         default_factory=list,
+        max_length=MAX_NAMED,
         description=(
             "External MCP servers stored on the instance (ixora toolkits add); "
             "tools.toolsets are curated IBM i SQL bundles. Every call sends "
             "data to the toolkit's host, outside the instance."
         ),
     )
+
+    @field_validator("ibmi", mode="before")
+    @classmethod
+    def _small_tools(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        refuse_long_tool_names(list(value))
+        for name, spec in value.items():
+            within_json_bytes(spec, f"tool {name!r}")
+        if tool_values(value) > MAX_TOOL_VALUES:
+            raise ValueError(TOO_MANY_TOOL_VALUES)
+        return value
+
+    @field_validator("toolsets", mode="before")
+    @classmethod
+    def _unique_toolsets(cls, value: Any) -> Any:
+        if not isinstance(value, list):
+            return value
+        names = Counter(name for name in value if isinstance(name, str))
+        repeated = sorted(name for name, n in names.items() if n > 1)
+        if repeated:
+            raise ValueError(f"listed more than once: {brief(repeated)}")
+        return value
 
 
 class AgentManifest(_Strict):
@@ -217,7 +401,7 @@ class AgentManifest(_Strict):
     kind: Literal["Agent"]
     id: str = Field(description="Stable agent id (URL-safe, no whitespace).")
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION)
     instructions: str | FileRef | None = Field(
         default=None, description="System instructions, inline or `{file: path}`."
     )
@@ -230,13 +414,15 @@ class AgentManifest(_Strict):
     )
     profiles: dict[SlotName, Profile] = Field(
         default_factory=dict,
+        max_length=MAX_PROFILES,
         description=(
             "Profile slots. None declared means one implicit slot, `default`."
         ),
     )
     tools: ManifestTools = Field(default_factory=ManifestTools)
-    skills: list[str | SkillRef] = Field(
+    skills: list[Name | SkillRef] = Field(
         default_factory=list,
+        max_length=MAX_NAMED,
         description=(
             "Platform skills: a name (its latest version), `owner/name` or "
             "{name, owner} for another member's personal skill, {name, "
@@ -265,6 +451,47 @@ class AgentManifest(_Strict):
         ),
     )
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("options", "metadata", mode="before")
+    @classmethod
+    def _small_json(cls, value: Any, info: ValidationInfo) -> Any:
+        return within_json_bytes(value, str(info.field_name))
+
+    @field_validator("instructions", mode="before")
+    @classmethod
+    def _short_instructions(cls, value: Any) -> Any:
+        """Inline instructions as long as a referenced file, at most."""
+        if isinstance(value, str):
+            size = len(value.encode("utf-8", "surrogatepass"))
+            if size > MAX_FILE_BYTES:
+                raise ValueError(
+                    f"at most {MAX_FILE_BYTES // 1024} KiB, as a file; this is "
+                    f"{size:,} bytes"
+                )
+        return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _few_requirements(cls, data: Any) -> Any:
+        """Counted before any requirement is validated; a shape that is not
+        lists in mappings is left to validation to report."""
+        profiles = data.get("profiles") if isinstance(data, dict) else None
+        declared = 0
+        for profile in profiles.values() if isinstance(profiles, dict) else []:
+            requires = profile.get("requires") if isinstance(profile, dict) else None
+            if isinstance(requires, dict):
+                declared += sum(
+                    len(entries)
+                    for kind in _REQUIRES_KINDS
+                    if isinstance(entries := requires.get(kind), list)
+                )
+        if declared > MAX_CHECKED:
+            raise ValueError(
+                f"the profiles declare at most {MAX_CHECKED:,} requirements "
+                f"together (objects, sql_privileges, special_authorities and "
+                f"function_usage); these declare {declared:,}"
+            )
+        return data
 
     @field_validator("id")
     @classmethod
@@ -296,6 +523,7 @@ class Bundle(_Strict):
     manifest: AgentManifest
     files: dict[str, str] = Field(
         default_factory=dict,
+        max_length=MAX_BUNDLE_FILES,
         description="Referenced files by path relative to the manifest, as text.",
     )
     source: SourceInfo = Field(default_factory=SourceInfo)

@@ -16,12 +16,17 @@ connections without the admin role is ``admin_required`` (403). A stored
 password that no longer decrypts (its row was edited outside ixora, or its key
 left the keyring) is ``credential_unreadable`` (409): remove the connection and
 add it again. No default is ``no_default_connection`` (404); another owner's
-connection as the default is ``connection_not_owned`` (403).
+connection as the default is ``connection_not_owned`` (403). A sign-on (add,
+check, update) the service holds is ``rate_limited`` (429): sign-ons as that
+profile on that system are on hold after rejections in a row, one of the
+caller's is in progress, or too many of the caller's were rejected.
 
 ``POST /{ref}/explore`` reads the IBM i as one of the caller's own connections,
 read-only (:mod:`connections.explore`); another owner's is
 ``connection_not_owned`` (403), admins included, and a manifest SQL tool it
-cannot resolve is ``manifest_invalid`` (400) or ``unknown_tool`` (422).
+cannot resolve is ``manifest_invalid`` (400) or ``unknown_tool`` (422). A
+caller with ``EXPLORE_REQUESTS_PER_PERSON`` explore requests open (each until
+its response has been read) is ``rate_limited`` (429).
 """
 
 from __future__ import annotations
@@ -48,6 +53,7 @@ from connections.service import (
     ConnectionNotOwned,
     InvalidConnection,
     SignOnFailed,
+    SignOnThrottled,
     get_connections_service,
 )
 from runtime import bindings
@@ -60,6 +66,7 @@ _REFUSALS: dict[type[Exception], tuple[int, str]] = {
     ConnectionNameTaken: (409, "connection_name_taken"),
     ConnectionInUse: (409, "connection_in_use"),
     SignOnFailed: (400, "signon_failed"),
+    SignOnThrottled: (429, "rate_limited"),
     CertificateMismatch: (400, "certificate_mismatch"),
     VaultUnavailable: (503, "vault_unavailable"),
     VaultError: (409, "credential_unreadable"),
@@ -149,10 +156,14 @@ def _with_agents(conn: Connection) -> BoundConnection:
 
 
 @connections_router.post("/probe", response_model=CertificateInfo)
-async def probe_certificate(body: ProbeBody) -> CertificateInfo:
+async def probe_certificate(
+    body: ProbeBody, principal: Principal = Depends(current_principal)
+) -> CertificateInfo:
     """The TLS certificate the host's Mapepire daemon presents, to confirm
     before ``POST /connections`` pins it."""
-    return await get_connections_service().probe_certificate(body.host, body.port)
+    return await get_connections_service().probe_certificate(
+        body.host, body.port, person=principal.name
+    )
 
 
 @connections_router.post("", status_code=201, response_model=Connection)
@@ -232,12 +243,15 @@ def check_connection(
 
 @connections_router.post("/{ref:path}/explore")
 async def explore_connection(
-    ref: str, body: ExploreRequest, principal: Principal = Depends(current_principal)
+    ref: str,
+    body: ExploreRequest,
+    request: Request,
+    principal: Principal = Depends(current_principal),
 ) -> dict[str, Any]:
     """Run one read-only exploration operation as one of the caller's own
     connections: its profile, JDBC options (access at most ``read call``), and
     library list. Statement outcomes are an Envelope (HTTP 200, ``ok`` true or false)."""
-    return await explore(principal, ref, body.root)
+    return await explore(principal, ref, body.root, request.scope.get("state"))
 
 
 @connections_router.get("/{ref:path}", response_model=BoundConnection)

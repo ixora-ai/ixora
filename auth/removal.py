@@ -36,7 +36,9 @@ the Mapepire pools of the removed connections (:attr:`Removal.token_hashes`,
 :attr:`Removal.pools`).
 
 A run already in flight for the user can still write its session after the
-removal commits.
+removal commits. A request in flight can also write a schedule under the freed
+name; a schedule older than its owner never fires (:mod:`app._schedule_owner`),
+so it cannot run as the next user or account given that name.
 """
 
 from __future__ import annotations

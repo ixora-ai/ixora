@@ -215,6 +215,28 @@ def test_canonicalize_invalid_yaml_returns_errors() -> None:
     assert errors  # missing required description
 
 
+def test_canonicalize_refuses_yaml_aliases() -> None:
+    # yaml.dump would keep the alias, and the stored YAML would expand later.
+    aliased = (
+        _VALID_TOOL_YAML.rstrip("\n")
+        + "\n    metadata:\n      a: &a [x, x]\n      b: [*a, *a]\n"
+    )
+    canonical, errors = _canonicalize_tools_yaml(aliased)
+    assert canonical is None
+    assert len(errors) == 1
+    assert errors[0].startswith("Invalid YAML: ")
+    assert "anchors and aliases (&name, *name) are not allowed" in errors[0]
+
+
+def test_canonicalize_refuses_deeply_nested_yaml() -> None:
+    nested = _VALID_TOOL_YAML.rstrip("\n") + (
+        "\n    metadata: " + "[" * 2000 + "]" * 2000 + "\n"
+    )
+    canonical, errors = _canonicalize_tools_yaml(nested)
+    assert canonical is None
+    assert len(errors) == 1 and errors[0].startswith("Invalid YAML: ")
+
+
 def test_build_dependencies_stores_yaml_string() -> None:
     canonical, _ = _canonicalize_tools_yaml(_VALID_TOOL_YAML)
     deps = _build_dependencies("jobs", ["daily_health"], ibmi_tools_yaml=canonical)

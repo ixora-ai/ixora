@@ -26,10 +26,10 @@ Model entries are built with `agents.base.get_model`, so a model on a named endp
 A stored agent's model does not depend on this list. Before agno rehydrates a stored agent, `app/_agent_load.py` replaces its model with a live one (`runtime/models.py:stored_model`), and agno keeps a model instance as it is:
 
 - a manifest agent: its override, else its manifest's model while the catalog holds it, else the instance default; the first that builds;
-- another stored agent whose model names `anthropic`, `openai` or `google`, a custom provider (resolved from agno's provider and name, so `xiaomi mimo` is `xiaomi`), an `IXORA_ENDPOINTS` name, or a name agno does not know: built through `agents.base.get_model`, so it gets its endpoint URL or stored provider;
-- a model of another agno provider (for example `ollama`) is left to agno.
+- another stored agent or team: its model must be in the catalog. One outside it does not load: a run answers 422 with the catalog message, and listings leave the component out. There is no fallback to the default. A catalog model that names `anthropic`, `openai` or `google`, a custom provider (resolved from agno's provider and name, so `xiaomi mimo` is `xiaomi`), an `IXORA_ENDPOINTS` name, or a name agno does not know is built through `agents.base.get_model`, so it gets its endpoint URL or stored provider;
+- a catalog model of another agno provider (for example `ollama`), and a stored team's model, are left to agno.
 
-So a model added or removed through the API applies on the next load in every process on the database, and a removed model never leaves a stored agent unable to load.
+So a model added or removed through the API applies on the next load in every process on the database. A removed model never leaves a manifest agent unable to load; a Studio agent or team on it stops loading until its model is changed or the model is added back.
 
 Vector databases are the live instances because the registry deduplicates by `id`, and `PgVector` derives its id from `(db_url, table)`. A rebuilt copy would share the id with the live instance and collide every time AgentOS walks a component's knowledge.
 
@@ -37,9 +37,10 @@ Vector databases are the live instances because the registry deduplicates by `id
 
 A stored agent's tools are serialized `Function` dicts. On load, agno 3.0's `Registry.rehydrate_functions()` resolves each one by `(toolkit, name)`:
 
-1. `Function.from_dict()` restores what the config owns: description, parameter schema, `requires_confirmation`.
+1. `Function.from_dict()` restores what the config owns: description and parameter schema.
 2. The stored `toolkit` key selects the registry toolkit. A strict load, which AgentOS uses for stored components, refuses the name-only fallback.
 3. The matched registry function supplies the entrypoint and every `RUNTIME_ONLY_FIELDS` value (`pre_hook`, `tool_hooks`, `skip_entrypoint_processing`, and others). The `describe_tool`-before-`run_tool` pre-hook therefore survives the database round trip.
+4. The matched registry function also supplies `requires_confirmation`, `external_execution` and `approval_type`, whatever the stored dict says. agno keeps the stored values; `app/_agent_load.py` adds these fields to `RUNTIME_ONLY_FIELDS`, so a stored config cannot turn off a tool's confirmation in other users' runs. Only the approval mode clears a confirmation ([agents.md](agents.md#approval-mode)).
 
 Two rules follow:
 
@@ -54,7 +55,7 @@ agno 3.0 restores `tools`, `knowledge`, `learning`, and `db` through the registr
 
 Stored toolkits (external MCP servers) are not registry entries either. The same wrapper reads the config's `dependencies.toolkits` marker and appends an agno `MCPTools` for each stored toolkit, the provider's `query_web` tool for `web`, and a fresh `SlackTools` narrowed by the marker for `slack`. Details: [toolkits.md](toolkits.md#at-run-time).
 
-Before agno builds a stored agent, the wrapper drops the config keys no stored component carries: `filesystem`, `offload_tool_results` and `save_response_to_file` (`runtime.agents.REFUSED_CONFIG_KEYS`). A second wrapper, of `agno.team._storage.from_dict`, drops them from stored teams. `resolve_db_from_config` is rebound in agno's agent, team and workflow loaders, so every stored component runs on the OS database whatever its `db` names. See [agent-builder.md](agent-builder.md#ownership-versions-and-wiring).
+Before agno builds a stored agent, the wrapper drops the config keys no stored component carries: `filesystem`, `offload_tool_results` and `save_response_to_file` (`runtime.agents.REFUSED_CONFIG_KEYS`), and an inline `learning` config (anything but a bool or `{"name": "<machine>"}`), whose stores agno would import by the `schema` path they name. A second wrapper, of `agno.team._storage.from_dict`, drops them from stored teams. `resolve_db_from_config` is rebound in agno's agent, team and workflow loaders, so every stored component runs on the OS database whatever its `db` names. See [agent-builder.md](agent-builder.md#ownership-versions-and-wiring).
 
 ## YAML tools are not in the registry
 

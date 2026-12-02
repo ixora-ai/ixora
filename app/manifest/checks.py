@@ -48,10 +48,13 @@ either direction: a declared ``QSYS2/SYS_STATUS`` is never reported unused.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
-from collections.abc import Collection, Iterable, Mapping
+import time
+from collections import Counter
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar
 
 from app.manifest.ibm_services import SERVICES_DOC, ServiceAuthority, service_authority
 from app.manifest.schema import (
@@ -62,9 +65,23 @@ from app.manifest.schema import (
     Requires,
     StaticCheck,
 )
-from connections.service import ConnectionTarget, get_connections_service
+from connections.service import (
+    CHECK_RESULT_BYTES,
+    ConnectionTarget,
+    get_connections_service,
+)
 from connections.signon import SPECIAL_AUTHORITIES
-from runtime.authority import table_names
+from mapepire import (
+    LOOKUP_BUSY,
+    MapepireAuthError,
+    MapepireCertificateError,
+    MapepireConnectionError,
+    MapepireLookupBusy,
+    MapepireResultTooLarge,
+)
+from runtime.authority import MAX_CHECKED, table_names
+
+logger = logging.getLogger(__name__)
 
 PARSE_STATEMENT = (
     "SELECT NAME_TYPE, SCHEMA, NAME, USAGE_TYPE FROM TABLE(QSYS2.PARSE_STATEMENT("
@@ -216,20 +233,92 @@ def _tables_used(rows: list[dict[str, Any]]) -> list[str]:
     ]
 
 
-async def _names(target: ConnectionTarget, objects: set[str]) -> _Names:
+# A diff's check queries run at most CHECKS_AT_ONCE at a time, whatever the
+# number of tools and slots, and each is reduced to what the checks keep (a
+# failure to its note) before the next starts. Each takes at most
+# connections.service.CHECK_RESULT_BYTES once parsed. Statements are parsed
+# CHECKS_AT_ONCE at a time in tool-name order, and none starts later than
+# CHECK_WAIT_SECONDS after the first; the table and schema lookups wait for a
+# turn at most CHECK_WAIT_SECONDS. So a daemon that answers slowly holds each
+# phase of a diff that long plus one statement, as the pool's acquire timeout
+# did before the limit.
+CHECKS_AT_ONCE = 8
+CHECK_WAIT_SECONDS = 30.0
+# A diff checks at most runtime.authority.MAX_CHECKED declared requirements,
+# tools and objects together: first each checked profile's declared
+# requirements, in profile and list order (each a table-name lookup or an entry
+# to compare); then the free-form tools, in tool-name order (each a note); then
+# the other tools, in tool-name order, each costing the objects its statement
+# names (PARSE_STATEMENT rows, each use of a function one: a row, its table
+# names and a Reference), and at least one (its query, and a note if it fails).
+# Past it, the rest are not checked, with one note per profile.
+_REQUIREMENT_KINDS = (
+    "objects",
+    "sql_privileges",
+    "special_authorities",
+    "function_usage",
+)
+# A table-name lookup or a tool that waited past CHECK_WAIT_SECONDS for its turn.
+_WAITED: Any = object()
+# A tool past MAX_CHECKED.
+_PAST_CAP: Any = object()
+# The PARSE_STATEMENT result columns the checks read, at their lengths: the
+# result rows (ROW_TYPE 'R') of QSYS2.PARSE_STATEMENT in QSYS2.SYSPARMS, read
+# on an IBM i. A row with a longer value is not the IBM i's.
+_PARSED_COLUMNS = {"NAME_TYPE": 30, "SCHEMA": 128, "NAME": 128, "USAGE_TYPE": 17}
+_T = TypeVar("_T")
+
+
+async def _limited(
+    limit: asyncio.Semaphore,
+    timed_out: _T,
+    check: Callable[..., Awaitable[_T]],
+    *args: Any,
+) -> _T:
+    """``check(*args)`` in its turn, or ``timed_out`` when no turn comes within
+    :data:`CHECK_WAIT_SECONDS`."""
+    try:
+        async with asyncio.timeout(CHECK_WAIT_SECONDS):
+            await limit.acquire()
+    except TimeoutError:
+        return timed_out
+    try:
+        return await check(*args)
+    finally:
+        limit.release()
+
+
+async def _names(
+    target: ConnectionTarget,
+    objects: set[str],
+    limit: asyncio.Semaphore,
+    deadline: float,
+) -> tuple[_Names, bool]:
     """Both names of each non-IBM ``LIB/NAME`` in ``objects`` the connection
-    can see."""
+    can see, looked up CHECKS_AT_ONCE at a time, and whether some were not
+    looked up: their turn did not come before ``deadline``."""
     qualified = sorted(
         (library, name)
         for library, _, name in (obj.partition("/") for obj in objects)
         if name and library not in IBM_SCHEMAS
     )
-    found = await asyncio.gather(
-        *(table_names(target, library, name) for library, name in qualified)
-    )
+    found: list[Any] = []
+    for at in range(0, len(qualified), CHECKS_AT_ONCE):
+        if time.monotonic() >= deadline:
+            return _named(found), True
+        found += await asyncio.gather(
+            *(
+                _limited(limit, _WAITED, table_names, target, library, name)
+                for library, name in qualified[at : at + CHECKS_AT_ONCE]
+            )
+        )
+    return _named(found), any(table is _WAITED for table in found)
+
+
+def _named(found: list[Any]) -> _Names:
     names = _Names()
     for table in found:
-        if table is None:
+        if table is None or table is _WAITED:
             continue
         system = f"{table.system_schema}/{table.system_name}"
         names.objects[f"{table.schema}/{table.name}"] = system
@@ -251,14 +340,56 @@ async def _system_schema(target: ConnectionTarget, schema: str) -> str | None:
     return name if _SYSTEM_NAME.fullmatch(name) else None
 
 
+# The most of a daemon's own text a note keeps: each note is in the response,
+# and the member's daemon writes the text (up to 8 KiB, which JSON can make six
+# times as long).
+_NOTE_TEXT = 512
+
+
+def _shown(text: str) -> str:
+    """``text`` as a note keeps it: control characters escaped, and cut to
+    _NOTE_TEXT characters."""
+    escaped = "".join(
+        ch if ch.isprintable() else repr(ch)[1:-1] for ch in text[:_NOTE_TEXT]
+    )
+    cut = len(text) > _NOTE_TEXT or len(escaped) > _NOTE_TEXT
+    return escaped[:_NOTE_TEXT] + ("..." if cut else "")
+
+
+def _failure(target: ConnectionTarget, exc: BaseException) -> str:
+    """Why a check could not run, as its note says it. A transport failure
+    says only that: the owner may point the connection's host name at any
+    address, and the reason (refused, no such host, ...) would map the API's
+    network. The server log has it. Too many host lookups at once says only
+    to try again: it would name the owner's host and lookups."""
+    if isinstance(exc, MapepireLookupBusy):
+        return f"could not open a job on connection {target.name}: {LOOKUP_BUSY}"
+    if isinstance(exc, MapepireConnectionError) and not isinstance(
+        exc, (MapepireAuthError, MapepireCertificateError)
+    ):
+        logger.warning(
+            "manifest check could not reach the IBM i of %s: %.300r",
+            target.name,
+            str(exc),
+        )
+        return (
+            f"could not reach the IBM i of connection {target.name} at its "
+            "stored address (the server log has the reason)"
+        )
+    return _shown(str(exc))
+
+
 class _Report:
     def __init__(self) -> None:
         self.checks: list[StaticCheck] = []
+        self._added: set[tuple[CheckLevel, str, str | None, str]] = set()
 
     def add(self, level: CheckLevel, slot: str, tool: str | None, message: str) -> None:
-        check = StaticCheck(tool=tool, slot=slot, level=level, message=message)
-        if check not in self.checks:
-            self.checks.append(check)
+        if (level, slot, tool, message) not in self._added:
+            self._added.add((level, slot, tool, message))
+            self.checks.append(
+                StaticCheck(tool=tool, slot=slot, level=level, message=message)
+            )
 
 
 def _compare(
@@ -667,30 +798,82 @@ async def static_checks(
     }
     free_form = {name for name, sql in statements.items() if sql == "?"}
     parsed = [name for name in statements if name not in free_form]
+    limit = asyncio.Semaphore(CHECKS_AT_ONCE)
+
+    async def parse(name: str) -> list[dict[str, Any]] | str:
+        """The statement's objects (their four columns), or the note saying why
+        they could not be read: a check is advice, so any failure becomes a
+        note, never a failed apply."""
+        target = targets[tools[name][0]]
+        try:
+            answer = await get_connections_service().query(
+                target, PARSE_STATEMENT, [statements[name]]
+            )
+        except MapepireResultTooLarge:
+            return (
+                "not checked: the statement names too many objects to check (its "
+                f"parse result is over {CHECK_RESULT_BYTES // 1024} KiB); the "
+                "apply is not affected"
+            )
+        except Exception as exc:
+            return f"could not parse the statement: {_failure(target, exc)}"
+        parsed_rows = [
+            {column: row.get(column) for column in _PARSED_COLUMNS} for row in answer
+        ]
+        if not all(
+            value is None
+            or (isinstance(value, str) and len(value) <= _PARSED_COLUMNS[column])
+            for row in parsed_rows
+            for column, value in row.items()
+        ):
+            return (
+                "not checked: the answer holds a value longer than its "
+                "PARSE_STATEMENT column allows, so it is not the IBM i's"
+            )
+        return parsed_rows
+
+    waited = (
+        f"not checked: timed out after {CHECK_WAIT_SECONDS:g} s waiting for the "
+        "diff's other checks"
+    )
+    # The declared requirements count first: the ones past MAX_CHECKED are
+    # neither looked up nor compared.
+    checked = [name for name in profiles if name in targets]
+    requires: dict[str, dict[str, list[Any]]] = {}
+    unchecked_requirements: Counter[str] = Counter()
+    left = MAX_CHECKED
+    for name in checked:
+        requires[name] = {}
+        for kind in _REQUIREMENT_KINDS:
+            entries = list(profiles[name]["requires"].get(kind) or [])
+            requires[name][kind] = entries[:left]
+            left -= len(requires[name][kind])
+            unchecked_requirements[name] += len(entries) - len(requires[name][kind])
+    named = MAX_CHECKED - left
+    free_checked = set(sorted(free_form)[: max(0, MAX_CHECKED - named)])
+    named += len(free_checked)
     results: list[Any] = []
-    if parsed:
-        service = get_connections_service()
-        # A check is advice: any failure becomes a note, never a failed apply.
-        results = await asyncio.gather(
-            *(
-                service.query(
-                    targets[tools[name][0]], PARSE_STATEMENT, [statements[name]]
-                )
-                for name in parsed
-            ),
-            return_exceptions=True,
-        )
+    started = time.monotonic()
+    for at in range(0, len(parsed), CHECKS_AT_ONCE):
+        batch = parsed[at : at + CHECKS_AT_ONCE]
+        if named >= MAX_CHECKED:
+            results += [_PAST_CAP] * len(batch)
+            continue
+        if time.monotonic() - started >= CHECK_WAIT_SECONDS:
+            results += [_WAITED] * len(batch)
+            continue
+        for answer in await asyncio.gather(*(parse(name) for name in batch)):
+            if named <= MAX_CHECKED:
+                named += max(1, len(answer)) if isinstance(answer, list) else 1
+            results.append(_PAST_CAP if named > MAX_CHECKED else answer)
     rows = {
         name: result
         for name, result in zip(parsed, results, strict=True)
-        if not isinstance(result, BaseException)
+        if isinstance(result, list)
     }
     # Every table each checked slot declares or uses, under both its names, and
     # the system name of each long schema its routines live in.
-    checked = [name for name in profiles if name in targets]
-    tables = {
-        name: set(_declared_objects(profiles[name]["requires"])) for name in checked
-    }
+    tables = {name: set(_declared_objects(requires[name])) for name in checked}
     long_schemas: set[tuple[str, str]] = set()
     for name, result in rows.items():
         slot_name = tools[name][0]
@@ -703,20 +886,30 @@ async def static_checks(
             and row["SCHEMA"] not in IBM_SCHEMAS
             and len(row["SCHEMA"]) > 10
         }
-    views = await asyncio.gather(
-        *(_names(targets[name], tables[name]) for name in checked)
+    deadline = time.monotonic() + CHECK_WAIT_SECONDS
+    looked_up = await asyncio.gather(
+        *(_names(targets[name], tables[name], limit, deadline) for name in checked)
     )
+    views = [view for view, _ in looked_up]
     ordered = sorted(long_schemas)
     systems = await asyncio.gather(
-        *(_system_schema(targets[slot], schema) for slot, schema in ordered)
+        *(
+            _limited(limit, None, _system_schema, targets[slot], schema)
+            for slot, schema in ordered
+        )
     )
     libraries: dict[str, dict[str, str | None]] = {name: {} for name in checked}
     for (slot_name, schema), system in zip(ordered, systems, strict=True):
         libraries[slot_name][schema] = system
     slots = {
-        name: _Slot.declared(profiles[name]["requires"], view)
+        name: _Slot.declared(requires[name], view)
         for name, view in zip(checked, views, strict=True)
     }
+    for name, (_, late) in zip(checked, looked_up, strict=True):
+        if late:
+            # Names compared as written: unused entries cannot be judged.
+            slots[name].complete = False
+            report.add("note", name, None, waited)
     declaring = {name for name in checked if declares(profiles[name]["requires"])}
     for name, result in rows.items():
         offered = slots[tools[name][0]].offered
@@ -730,10 +923,13 @@ async def static_checks(
             if suggestion is not None and suggestion not in offered:
                 offered.append(suggestion)
 
+    unchecked_tools: Counter[str] = Counter()
     for name in sorted(free_form):
         slot_name = tools[name][0]
         slots[slot_name].complete = False
-        if slot_name in declaring:
+        if name not in free_checked:
+            unchecked_tools[slot_name] += 1
+        elif slot_name in declaring:
             report.add(
                 "note",
                 slot_name,
@@ -744,11 +940,18 @@ async def static_checks(
     for name, result in zip(parsed, results, strict=True):
         slot_name = tools[name][0]
         slot = slots[slot_name]
-        if isinstance(result, BaseException):
+        if result is _PAST_CAP:
             slot.complete = False
-            report.add(
-                "note", slot_name, name, f"could not parse the statement: {result}"
-            )
+            unchecked_tools[slot_name] += 1
+            continue
+        if result is _WAITED:
+            # One note for the profile (the report keeps each note once).
+            slot.complete = False
+            report.add("note", slot_name, None, waited)
+            continue
+        if isinstance(result, str):
+            slot.complete = False
+            report.add("note", slot_name, name, result)
             continue
         for row in result:
             if row["SCHEMA"] is None and row["NAME_TYPE"] != "FUNCTION":
@@ -772,6 +975,25 @@ async def static_checks(
             targets[slot_name].user,
             libraries[slot_name],
         )
+    for slot_name in checked:
+        counts = [
+            f"{n:,} of its {what}"
+            for n, what in (
+                (unchecked_tools[slot_name], "tools"),
+                (unchecked_requirements[slot_name], "declared requirements"),
+            )
+            if n
+        ]
+        if counts:
+            # Only what was checked is judged unused.
+            slots[slot_name].complete = False
+            report.add(
+                "note",
+                slot_name,
+                None,
+                f"not checked: a diff checks at most {MAX_CHECKED:,} requirements, "
+                f"tools and objects, so {' and '.join(counts)} were not checked",
+            )
     for slot_name, slot in sorted(slots.items()):
         used = any(s == slot_name for s, _ in tools.values())
         if slot_name in declaring and slot.complete and used:

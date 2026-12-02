@@ -16,7 +16,39 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
+
+# IBM i limits (QSYS2.SQL_SIZING): 8,000 columns in a SELECT and 2,000
+# parameters in a procedure. A longer list comes from no real daemon, and
+# holding it as models costs the API far more than its size.
+MAX_COLUMNS = 8000
+MAX_OUTPUT_PARMS = 2000
+# Longest daemon text a reply keeps outside its rows (an error message, a job
+# name): Db2 for i messages run to a few hundred characters, a job name to 28.
+# Such text outlives the reply, in exceptions, error envelopes and a pool's
+# record of a failed open, where no budget counts it.
+MAX_REPLY_TEXT = 8 * 1024
+
+
+def reply_text(value: Any) -> Any:
+    """``value`` cut to :data:`MAX_REPLY_TEXT` characters, and marked, when
+    it is a longer string; anything else unchanged."""
+    if isinstance(value, str) and len(value) > MAX_REPLY_TEXT:
+        return value[:MAX_REPLY_TEXT] + " [truncated]"
+    return value
+
+
+def sql_state(value: Any) -> str | None:
+    """A five-character SQLSTATE, else ``None``."""
+    return value if isinstance(value, str) and len(value) == 5 else None
+
+
+def sql_rc(value: Any) -> int | None:
+    """A 32-bit SQLCODE, else ``None``."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value if -(2**31) <= value < 2**31 else None
+    return None
+
 
 # ---------------------------------------------------------------------------
 # Requests
@@ -105,9 +137,24 @@ class Response(BaseModel):
     sql_rc: int | None = None
     sql_state: str | None = None
 
+    @field_validator("error", mode="before")
+    @classmethod
+    def _short_error(cls, value: Any) -> Any:
+        return reply_text(value)
+
+    @field_validator("sql_state", mode="before")
+    @classmethod
+    def _five_characters(cls, value: Any) -> Any:
+        return None if value is None else sql_state(value)
+
 
 class ConnectResponse(Response):
     job: str | None = None
+
+    @field_validator("job", mode="before")
+    @classmethod
+    def _short_job(cls, value: Any) -> Any:
+        return reply_text(value)
 
 
 class ColumnMetaData(BaseModel):
@@ -126,7 +173,12 @@ class QueryMetaData(BaseModel):
 
     column_count: int | None = None
     job: str | None = None
-    columns: list[ColumnMetaData] = Field(default_factory=list)
+    columns: list[ColumnMetaData] = Field(default_factory=list, max_length=MAX_COLUMNS)
+
+    @field_validator("job", mode="before")
+    @classmethod
+    def _short_job(cls, value: Any) -> Any:
+        return reply_text(value)
 
     @field_validator("columns", mode="before")
     @classmethod
@@ -148,8 +200,20 @@ class QueryResult(Response):
     data: list[Any] = Field(default_factory=list)
     is_done: bool | None = None
     parameter_count: int | None = None
+    # The shared memory budget this result borrowed
+    # (``mapepire.connection.ResultHold``): kept as long as the result is.
+    # Never read from a reply.
+    _hold: Any = PrivateAttr(default=None)
     # OUT / INOUT values from a ``CALL`` (``index``, ``name``, ``type``, ``value``).
-    output_parms: list[dict[str, Any]] | None = None
+    output_parms: list[dict[str, Any]] | None = Field(
+        default=None, max_length=MAX_OUTPUT_PARMS
+    )
+
+    @property
+    def hold(self) -> Any:
+        """What keeps this result's share of the memory budget: whoever keeps
+        the rows past the result keeps this too (``Envelope.hold``)."""
+        return self._hold
 
     @field_validator("data", mode="before")
     @classmethod

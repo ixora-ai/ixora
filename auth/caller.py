@@ -262,7 +262,7 @@ class CallerMiddleware:
                     )
         except ApiError as refusal:
             logger.warning(
-                "auth_refused error_id=%s method=%s path=%s",
+                "auth_refused error_id=%s method=%s path=%r",
                 refusal.error_id,
                 method,
                 path,
@@ -322,7 +322,8 @@ class CallerMiddleware:
         if self._mode == "none" and _loopback_only(scope) is None:
             await self.app(scope, receive, send)
             return
-        logger.warning("auth_refused websocket path=%s", get_route_path(scope))
+        # %r: the path is percent-decoded, so a raw one could forge log lines.
+        logger.warning("auth_refused websocket path=%r", get_route_path(scope))
         await receive()  # websocket.connect
         await send({"type": "websocket.close", "code": 1008})
 

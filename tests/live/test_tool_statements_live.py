@@ -11,6 +11,7 @@ import pytest
 
 from agents.tools.ibmi.backends.mapepire import bind_named_parameters
 from mapepire import DaemonServer, MapepirePool
+from mapepire.connection import MAX_RESULT_BYTES
 from tests.yaml.conftest import TOOLS_DIR, load_yaml
 
 pytestmark = pytest.mark.requires_ibmi
@@ -31,9 +32,11 @@ async def test_statement_runs(live_server: DaemonServer, file: str, tool: str) -
     sql, binds = bind_named_parameters(
         spec["statement"], {}, spec.get("parameters") or []
     )
-    pool = MapepirePool(live_server, max_size=1, jdbc_options={"access": "read call"})
+    pool = MapepirePool(
+        live_server, max_size=1, jdbc_options={"access": "read call"}, lookup_as="test"
+    )
     try:
-        result = await pool.execute(sql, binds)
+        result = await pool.execute(sql, binds, max_result_bytes=MAX_RESULT_BYTES)
     finally:
         await pool.close()
     assert result.success

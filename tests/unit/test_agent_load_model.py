@@ -1,7 +1,7 @@
 """What agno's load of a stored agent or team gets from ``app._agent_load``:
 the agent's model is built before agno rehydrates it, neither carries a
-refused key (``runtime.agents.REFUSED_CONFIG_KEYS``), and every stored agent,
-team and workflow runs on the OS database."""
+refused key (``runtime.agents.REFUSED_CONFIG_KEYS``) or an inline learning
+config, and every stored agent, team and workflow runs on the OS database."""
 
 from __future__ import annotations
 
@@ -27,6 +27,23 @@ import app._agent_load  # noqa: F401 — installs the from_dict patches
 import runtime.models as models_mod
 from db.redacted import RedactingPostgresDb
 from db.session import DB_ID, get_postgres_db
+
+
+@pytest.fixture(autouse=True)
+def catalog(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The catalog a stored model is checked against, in memory. Left empty it
+    lets every model through, so tests of other parts of the load need not
+    list theirs; a test that fills it gets the real check."""
+    allowed: list[str] = []
+    check = models_mod.require_catalog
+
+    def _require(model: str) -> None:
+        if allowed:
+            check(model)
+
+    monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: list(allowed))
+    monkeypatch.setattr(models_mod, "require_catalog", _require)
+    return allowed
 
 
 @pytest.fixture
@@ -107,6 +124,76 @@ def test_another_agno_provider_is_left_to_agno(built: list[str]) -> None:
 
     assert type(agent.model).__name__ == "Ollama"
     assert built == []
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        {"id": "claude-pricey", "provider": "Anthropic"},
+        {"id": "llama3", "provider": "Ollama"},
+        "anthropic:claude-pricey",
+    ],
+)
+@pytest.mark.parametrize("cls", [Agent, Team])
+def test_a_stored_model_outside_the_catalog_does_not_load(
+    catalog: list[str], built: list[str], cls: type, model: Any
+) -> None:
+    """F34: a Studio agent or team never runs a model the catalog leaves out,
+    and never falls back to another model."""
+    from agno.exceptions import ComponentRehydrationError
+
+    catalog.append("anthropic:claude-allowed")
+
+    with pytest.raises(ComponentRehydrationError, match="not in this instance's"):
+        cls.from_dict({"id": "studio", "model": model})
+    assert built == []
+
+
+@pytest.mark.parametrize("cls", [Agent, Team])
+def test_a_failed_catalog_read_refuses_the_load(
+    monkeypatch: pytest.MonkeyPatch, catalog: list[str], built: list[str], cls: type
+) -> None:
+    """F34: when the catalog cannot be read, a stored agent or team does not
+    load on its stored model (fails closed)."""
+    catalog.append("anthropic:claude-x")
+
+    def _down() -> list[str]:
+        raise RuntimeError("database is down")
+
+    monkeypatch.setattr(models_mod, "catalog_model_ids", _down)
+    model = {"id": "claude-x", "provider": "Anthropic"}
+
+    with pytest.raises(RuntimeError, match="database is down"):
+        cls.from_dict({"id": "studio", "model": model})
+    assert built == []
+
+
+def test_a_stored_catalog_model_loads(catalog: list[str], built: list[str]) -> None:
+    catalog.append("anthropic:claude-allowed")
+    model = {"id": "claude-allowed", "provider": "Anthropic"}
+
+    agent = Agent.from_dict({"id": "studio", "model": model})
+    team = Team.from_dict({"id": "studio-team", "model": model})
+
+    assert agent.model.provider == "live"
+    assert built == ["anthropic:claude-allowed"]
+    assert team.model.id == "claude-allowed"
+
+
+def test_a_manifest_agent_is_not_held_to_its_stored_model(
+    monkeypatch: pytest.MonkeyPatch, catalog: list[str], built: list[str]
+) -> None:
+    """A manifest agent's stored model is not what it runs: D8 resolves it."""
+    catalog.append("anthropic:claude-allowed")
+    monkeypatch.setattr(
+        models_mod.ModelWiring,
+        "candidates",
+        lambda self, agent_id, hint: [("anthropic:claude-allowed", "default")],
+    )
+
+    agent = Agent.from_dict(_manifest_config())  # stores anthropic:claude-old
+
+    assert agent.model.id == "claude-allowed"
 
 
 # ---------------------------------------------------------------------------
@@ -272,3 +359,55 @@ def test_the_os_database_loads_without_a_warning(
 
         assert loaded.db is os_db
         assert "OS database" not in caplog.text
+
+
+@pytest.fixture
+def schema_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """An importable module that records its import in ``sys.modules``."""
+    import sys
+
+    name = "ixora_learning_schema_probe"
+    (tmp_path / f"{name}.py").write_text("class Schema:\n    pass\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, name, raising=False)
+    return name
+
+
+@pytest.mark.parametrize("kind", ["agent", "team"])
+def test_a_stored_inline_learning_config_imports_nothing(
+    schema_module: str, kind: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A row stored before the guard refused it: agno would import the
+    ``schema`` path each store names; the load drops the inline config."""
+    import sys
+
+    config: dict[str, Any] = {
+        "id": "order-holds",
+        "name": "Order Holds",
+        "learning": {"user_profile": {"schema": f"{schema_module}.Schema"}},
+    }
+    if kind == "team":
+        component: Any = Team.from_dict({**config, "members": []})
+    else:
+        component = Agent.from_dict(config)
+
+    assert schema_module not in sys.modules
+    assert not component.learning
+    assert "sets refused keys (learning)" in caplog.text
+
+
+@pytest.mark.parametrize("kind", ["agent", "team"])
+def test_a_stored_learning_reference_still_loads(kind: str) -> None:
+    registry = Registry(learning=[_named_machine()])
+    config = {"id": "order-holds", "name": "Order Holds", "learning": {"name": "probe"}}
+    if kind == "team":
+        component: Any = Team.from_dict({**config, "members": []}, registry=registry)
+    else:
+        component = Agent.from_dict(config, registry=registry)
+    assert component.learning is registry.learning[0]
+
+
+def _named_machine() -> Any:
+    from agno.learn.machine import LearningMachine
+
+    return LearningMachine(name="probe")

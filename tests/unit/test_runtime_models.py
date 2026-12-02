@@ -15,6 +15,7 @@ from config import settings
 from config.models import EndpointConfig
 from runtime.models import (
     CatalogEntry,
+    ModelNotInCatalog,
     ModelUnavailable,
     ModelWiring,
     catalog_entries,
@@ -156,6 +157,10 @@ def test_stored_model_of_other_configs(
         settings.models, "endpoints", {"mygw": EndpointConfig(base_url="http://x")}
     )
     monkeypatch.setattr(models_mod, "build_model", lambda m: m)
+    # Each model is in the catalog (F34 refuses one that is not).
+    monkeypatch.setattr(
+        models_mod, "catalog_model_ids", lambda: [built or "ollama:llama3"]
+    )
 
     assert stored_model({"model": model}) == built
 
@@ -170,9 +175,36 @@ def test_stored_model_of_other_configs(
     ],
 )
 def test_stored_model_leaves_configs_without_a_model_dict_alone(
-    config: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any]
 ) -> None:
+    # A provider:id string is checked against the catalog (F34), then left to
+    # agno; this one is in it.
+    monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: ["anthropic:claude-x"])
     assert stored_model(config) is None
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        {"id": "claude-pricey", "provider": "Anthropic"},
+        {"id": "llama3", "provider": "Ollama"},
+        {"id": "gpt", "provider": "OpenAI", "name": "CometAPI"},
+        {"id": "gpt-x", "name": "OpenAIChat"},
+        "Anthropic : claude-pricey",
+    ],
+)
+def test_stored_model_outside_the_catalog_is_refused(
+    monkeypatch: pytest.MonkeyPatch, model: Any
+) -> None:
+    """F34: a non-manifest config's model must be in the catalog; it is never
+    built, and nothing falls back to the default."""
+    built: list[str] = []
+    monkeypatch.setattr(models_mod, "build_model", built.append)
+    monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: ["openai:gpt-4o"])
+
+    with pytest.raises(ModelNotInCatalog, match="not in this instance's catalog"):
+        stored_model({"model": model})
+    assert built == []
 
 
 def test_model_ref() -> None:

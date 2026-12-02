@@ -405,3 +405,15 @@ def test_export_upgrades_an_older_audit_table_first(
     assert ("reveal", "ok", "boot: export as environment variable") in _audit(
         bound_engine
     )
+
+
+def test_an_updated_value_stops_being_masked(vault: Vault, owner: UUID) -> None:
+    """Each update registered one more value for good (F19)."""
+    from vault import redact
+
+    old, new = f"old-{uuid4().hex}", f"new-{uuid4().hex}"
+    vault.put(owner_id=owner, kind=KIND, name="c", value=SecretStr(old))
+    vault.put(owner_id=owner, kind=KIND, name="c", value=SecretStr(new))
+
+    assert redact.redact(old) == old
+    assert redact.redact(new) == redact.MASK

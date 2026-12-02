@@ -9,7 +9,8 @@ The two builder routes agno's native ``/components`` surface does not cover:
   the connections they held can be removed. Only its owner or an admin may
   (:func:`runtime.agents.require_owner`, 403 ``not_agent_owner``). The agent
   is read as agno's routes read it (its catalog rule: own, unowned, or
-  published), so another caller's draft is 404 ``agent_not_found``.
+  published), so another caller's draft is 404 ``agent_not_found``, and so
+  is a team or workflow id.
 - ``GET /toolsets`` / ``GET /toolsets/{name}`` — the curated IBM i toolset
   catalog manifests validate against; one toolset carries each tool's SQL
   ``statement``, so choosing a toolset over a custom tool rests on the SQL.
@@ -26,8 +27,9 @@ import asyncio
 import logging
 from typing import Any
 
-from agno.db.base import ComponentDependencyError
+from agno.db.base import ComponentDependencyError, ComponentType
 from agno.os.middleware.user_scope import get_scoped_user_id
+from agno.os.routers.components.components import _conflict_detail
 from fastapi import APIRouter, HTTPException, Path, Request
 
 from app.errors import ApiError
@@ -46,7 +48,11 @@ def _agent_not_found(component_id: str) -> ApiError:
 
 def _delete_agent_sync(component_id: str, scoped_user_id: str | None) -> None:
     db = get_postgres_db()
-    existing = db.get_component(component_id, user_id=scoped_user_id)
+    # Agents only: a team or workflow is archived under its own scope
+    # (agno's DELETE /components/{id}), not agents:delete.
+    existing = db.get_component(
+        component_id, component_type=ComponentType.AGENT, user_id=scoped_user_id
+    )
     if existing is None:
         raise _agent_not_found(component_id)
     try:
@@ -62,10 +68,16 @@ def _delete_agent_sync(component_id: str, scoped_user_id: str | None) -> None:
     # brings the agent back; its schedules stay disabled until resumed. The
     # legacy ``user_tools/<id>`` directory is left in place for the restore.
     try:
-        archived = db.delete_component(component_id)
+        # Scoped as agno's DELETE /components/{id}: only the caller's own live
+        # parents veto, and the ownership re-check runs in the transaction.
+        archived = db.delete_component(component_id, user_id=scoped_user_id)
     except ComponentDependencyError as exc:
-        # A live team still pins this agent; agno's own delete route answers 409.
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        # A live team still pins this agent; agno's own delete route answers
+        # 409, with the ids the caller may not see redacted.
+        raise HTTPException(
+            status_code=409,
+            detail=_conflict_detail(db, component_id, scoped_user_id, exc),
+        ) from exc
     if not archived:
         raise _agent_not_found(component_id)
     logger.info("Archived agent '%s'", component_id)

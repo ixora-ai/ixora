@@ -31,6 +31,8 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import MultipleResultsFound
 
 import auth.__main__ as auth_cli
+import auth.principals as principals_module
+import auth.service_accounts as sa_module
 import config
 from app.errors import ApiError
 from auth.bootstrap import bootstrap_auth
@@ -273,6 +275,91 @@ def test_sign_ins_are_audited(service: PrincipalService, bound_engine: Engine) -
     ]
 
 
+def test_owner_since_is_when_the_person_or_account_was_created(
+    service: PrincipalService, agno_db: PostgresDb, bound_engine: Engine
+) -> None:
+    """The creation time a schedule is checked against (F29): a person's row,
+    or the account's own first mint (not its owner's), in whole seconds."""
+    _active(service, "bob")
+    with bound_engine.connect() as conn:
+        created = conn.execute(
+            select(principals.c.created_at).where(principals.c.name == "bob")
+        ).scalar_one()
+    _mint(agno_db, "ci", "bob", ["agents:run"])
+
+    assert service.owner_since("bob") == int(created.timestamp())
+    minted = service.owner_since("sa:ci")
+    assert minted is not None and abs(minted - time.time()) < 60
+    assert service.owner_since("nobody") is None
+    assert service.owner_since("sa:nobody") is None
+
+
+async def test_a_rotated_accounts_schedule_still_fires(
+    service: PrincipalService,
+    agno_db: PostgresDb,
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rotating an account (revoke, then mint the same name) keeps its older
+    schedules firing, and re-enabling a person keeps theirs (F29)."""
+    from agno.db.schemas.service_accounts import ServiceAccount
+    from agno.scheduler.executor import ScheduleExecutor
+
+    import app._schedule_owner  # noqa: F401  (the patch)
+
+    _active(service, "bob")
+    first = int(time.time()) - 600
+    table = f"{agno_db.db_schema}.{agno_db.service_accounts_table_name}"
+    for i, minted in enumerate((first, first + 300)):  # mint, then rotate
+        if i:
+            with bound_engine.begin() as conn:
+                conn.execute(
+                    text(f"UPDATE {table} SET revoked_at = :t WHERE name = 'ci'"),
+                    {"t": minted},
+                )
+        agno_db.create_service_account(
+            ServiceAccount(
+                id=str(uuid4()),
+                name="ci",
+                token_hash=f"hash-{i}",
+                token_prefix="agno_pat_x",
+                scopes=["agents:run"],
+                user_id="bob",
+                created_by="bob",
+                created_at=minted,
+            ).to_dict()
+        )
+    bob_since = service.owner_since("bob")
+    service.disable("bob")
+    service.enable("bob")
+
+    assert service.owner_since("sa:ci") == first
+    assert service.owner_since("bob") == bob_since
+
+    monkeypatch.setattr(principals_module, "get_principal_service", lambda: service)
+    runner = ScheduleExecutor("http://127.0.0.1:1", "internal")
+    fired: list[str | None] = []
+
+    async def request(*args: Any) -> dict[str, Any]:
+        fired.append(args[2])
+        return {"status": "success"}
+
+    monkeypatch.setattr(runner, "_simple_request", request)
+    for owner, created in (("sa:ci", first + 60), ("bob", bob_since or 0)):
+        await runner._call_endpoint(
+            Schedule(
+                id=f"s-{owner}",
+                name="s",
+                cron_expr="* * * * *",
+                endpoint="/connections",
+                method="POST",
+                user_id=owner,
+                created_at=created,
+            )
+        )
+    assert fired == ["http://127.0.0.1:1/connections"] * 2
+
+
 def test_a_reset_replaces_the_password_and_every_sign_in_key(
     service: PrincipalService, agno_db: PostgresDb
 ) -> None:
@@ -507,6 +594,97 @@ def test_disable_cascades(
     assert service.reset("bob", hours=None, created_by=None).purpose == "reset"
 
 
+def test_re_enabling_restores_no_password(service: PrincipalService) -> None:
+    """The old password stays dead after enable, until a reset code sets a
+    new one: whoever knew it (a leaver, a thief) cannot sign in meanwhile."""
+    _active(service, "admin", "admin")
+    _active(service, "bob")
+    _active(service, "carol")
+    service.disable("bob")
+
+    assert service.enable("bob").status == "active"
+    service.enable("carol")  # never disabled: her password stays
+
+    assert _refusal(
+        lambda: service.login("bob", PASSWORD, client="cli", label="x")
+    ) == (
+        401,
+        "invalid_credentials",
+    )
+    service.login("carol", PASSWORD, client="cli", label="x")
+    reset = service.reset("bob", hours=None, created_by=None)
+    assert reset.purpose == "reset"
+    service.redeem(reset.code, "a new password!", client="cli", label="x")
+    service.login("bob", "a new password!", client="cli", label="x")
+
+
+def test_the_operator_invite_restores_no_password_to_a_disabled_user(
+    service: PrincipalService,
+) -> None:
+    _active(service, "admin", "admin")
+    _active(service, "bob")
+    _active(service, "carol")
+    service.disable("bob")
+
+    code = service.recover("bob", "member", hours=1).code
+    service.recover("carol", "member", hours=1)  # enabled: her password stays
+
+    assert _refusal(
+        lambda: service.login("bob", PASSWORD, client="cli", label="x")
+    ) == (
+        401,
+        "invalid_credentials",
+    )
+    service.login("carol", PASSWORD, client="cli", label="x")
+    service.redeem(code, "a new password!", client="cli", label="x")
+    service.login("bob", "a new password!", client="cli", label="x")
+
+
+@pytest.mark.parametrize("revocation", ["disable", "reset"])
+def test_a_sign_in_racing_a_revocation_gets_no_key(
+    service: PrincipalService,
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    revocation: str,
+) -> None:
+    """The password check ran before a disable (or a reset's redemption)
+    committed, and the key would be stored after it: it is refused, so no key
+    outlives the revocation (and none comes back on enable)."""
+    _active(service, "admin", "admin")
+    _active(service, "bob")
+    reset = service.reset("bob", hours=1, created_by=None).code
+    check = principals_module.verify_password
+
+    def revoked_meanwhile(password: str, stored: str | None) -> bool:
+        matches = check(password, stored)
+        monkeypatch.setattr(principals_module, "verify_password", check)
+        if revocation == "disable":
+            service.disable("bob")
+        else:
+            service.redeem(reset, "a new password!", client="cli", label="x")
+        return matches
+
+    monkeypatch.setattr(principals_module, "verify_password", revoked_meanwhile)
+
+    assert _refusal(
+        lambda: service.login("bob", PASSWORD, client="cli", label="x")
+    ) == (
+        401,
+        "invalid_credentials",
+    )
+    if revocation == "disable":
+        service.enable("bob")
+    bob = service.get("bob")
+    assert bob is not None
+    keys = _count(
+        bound_engine,
+        sign_in_keys,
+        sign_in_keys.c.principal_id == bob.id,
+        sign_in_keys.c.revoked_at.is_(None),
+    )
+    assert keys == (0 if revocation == "disable" else 1)  # the reset's own key
+
+
 def test_the_last_admin_cannot_be_disabled(service: PrincipalService) -> None:
     _active(service, "admin", "admin")
     service.invite("next", "admin", hours=1, created_by=None)  # not yet active
@@ -701,6 +879,241 @@ def _connection(engine: Engine, owner_id: UUID, name: str) -> UUID:
             )
         )
     return connection_id
+
+
+# --------------------------------------------------------------------------
+# Minting against a revocation: the caller middleware resolved the person
+# before the revocation committed, and the mint runs after it (it waited for
+# the roles lock, or ran alongside)
+# --------------------------------------------------------------------------
+
+
+def _mint_as(principal: Principal, name: str, **body: Any) -> Any:
+    """``POST /auth/service-accounts`` as ``principal``, resolved earlier."""
+    from auth.sa_router import MintRequest, mint
+
+    request = MintRequest(name=name, role="member", allow_privileged=True, **body)
+    return mint(request, principal=principal)
+
+
+def test_a_mint_that_authenticated_before_a_disable_is_refused(
+    service: PrincipalService, agno_db: PostgresDb
+) -> None:
+    _active(service, "admin", "admin")
+    bob = _signed_in(service, _active(service, "bob"))
+    service.disable("bob")
+
+    assert _refusal(lambda: _mint_as(bob, "ci")) == (401, "session_revoked")
+    service.enable("bob")
+    assert service.service_account_owner("ci") is None
+
+
+def test_a_mint_that_authenticated_before_a_removal_is_refused(
+    service: PrincipalService, agno_db: PostgresDb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also while the removal's role unassign, which runs after its commit,
+    has not landed: the account would be the next bob's."""
+    admin = _signed_in(service, _active(service, "admin", "admin"))
+    bob = _signed_in(service, _active(service, "bob"))
+    monkeypatch.setattr(role_store(), "unassign", lambda *args, **kwargs: None)
+    service.remove("bob", admin, dry_run=False)
+
+    assert _refusal(lambda: _mint_as(bob, "ci")) == (401, "session_revoked")
+    service.invite("bob", "member", hours=1, created_by=None)
+    assert service.service_account_owner("ci") is None
+
+
+def test_a_mint_that_authenticated_before_a_demotion_is_stale(
+    service: PrincipalService, agno_db: PostgresDb
+) -> None:
+    """The admin's checks (lifetime, reveal) would apply to a member."""
+    _active(service, "admin", "admin")
+    root = _signed_in(service, _active(service, "root", "admin"))
+    service.set_role("root", "member")
+
+    assert _refusal(lambda: _mint_as(root, "ci", never_expires=True)) == (
+        401,
+        "session_stale",
+    )
+
+
+@pytest.mark.parametrize("creation", ["invite", "operator", "bootstrap"])
+def test_a_new_user_inherits_no_account_left_under_the_name(
+    service: PrincipalService, agno_db: PostgresDb, creation: str
+) -> None:
+    """An account a removed user of that name left behind (a mint that raced
+    the removal) is revoked when the name is given to someone new."""
+    name = "admin" if creation == "bootstrap" else "bob"
+    _mint(agno_db, "ci", name, ["agents:run"])
+
+    if creation == "invite":
+        service.invite(name, "member", hours=1, created_by=None)
+    elif creation == "operator":
+        service.recover(name, "member", hours=1)
+    else:
+        service.ensure_bootstrap_admin(hash_token(generate_token()))
+
+    assert service.service_account_owner("ci") is None
+
+
+def _held(
+    monkeypatch: pytest.MonkeyPatch, step: str
+) -> tuple[threading.Event, threading.Event]:
+    """``auth.service_accounts.<step>`` held open in its transaction once it
+    has run: ``(reached, release)``."""
+    reached, release = threading.Event(), threading.Event()
+    run = getattr(sa_module, step)
+
+    def held(*args: Any, **kwargs: Any) -> Any:
+        result = run(*args, **kwargs)
+        reached.set()
+        assert release.wait(10)
+        return result
+
+    monkeypatch.setattr(sa_module, step, held)
+    return reached, release
+
+
+def _start(call: Callable[[], Any]) -> tuple[threading.Thread, list[object]]:
+    """``call`` in a thread; the list gets what it returned, or its refusal
+    ``(status, error_id)``, or the name of what else it raised."""
+    outcome: list[object] = []
+
+    def run() -> None:
+        try:
+            outcome.append(call())
+        except ApiError as exc:
+            outcome.append((exc.status_code, exc.error_id))
+        except Exception as exc:
+            outcome.append(type(exc).__name__)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread, outcome
+
+
+def _waits_for_the_roles_lock(engine: Engine, thread: threading.Thread) -> None:
+    """Until ``thread`` is done or a transaction of this database waits for
+    an advisory lock (the roles lock)."""
+    deadline = time.monotonic() + 10
+    while thread.is_alive():
+        with engine.connect() as conn:
+            waiting = conn.execute(
+                text(
+                    "SELECT count(*) FROM pg_locks l "
+                    "JOIN pg_database d ON d.oid = l.database "
+                    "WHERE l.locktype = 'advisory' AND NOT l.granted "
+                    "AND d.datname = current_database()"
+                )
+            ).scalar_one()
+        if waiting:
+            return
+        assert time.monotonic() < deadline, "neither done nor waiting"
+        time.sleep(0.01)
+
+
+def _waits_on_a_lock(engine: Engine, thread: threading.Thread) -> None:
+    """Until ``thread`` is done or a backend of this database waits on a
+    lock (a row lock shows as a wait on the holder's transaction id)."""
+    deadline = time.monotonic() + 15
+    while thread.is_alive():
+        with engine.connect() as conn:
+            waiting = conn.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            ).scalar_one()
+        if waiting:
+            return
+        assert time.monotonic() < deadline, "neither done nor waiting"
+        time.sleep(0.01)
+
+
+def test_a_reset_revokes_a_mint_in_flight(
+    service: PrincipalService,
+    agno_db: PostgresDb,
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The mint has stored its account, not yet committed, when the user
+    redeems a reset code: the redemption waits for it, then revokes it."""
+    _active(service, "admin", "admin")
+    bob = _signed_in(service, _active(service, "bob"))
+    code = service.reset("bob", hours=1, created_by=None).code
+    inserted, release = _held(monkeypatch, "insert_account")
+    minting, _ = _start(lambda: _mint_as(bob, "ci"))
+    assert inserted.wait(10)
+
+    redeeming, redeemed = _start(
+        lambda: service.redeem(code, "a new password!", client="cli", label="x")
+    )
+    _waits_for_the_roles_lock(bound_engine, redeeming)
+    release.set()
+    minting.join()
+    redeeming.join()
+
+    assert [n for n, _ in redeemed[0].revoked] == ["ci"]  # type: ignore[attr-defined]
+    assert service.service_account_owner("ci") is None
+
+
+def test_a_mint_waits_for_a_reset_in_flight(
+    service: PrincipalService,
+    agno_db: PostgresDb,
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The redemption has revoked bob's keys and accounts, not yet committed,
+    when a mint authenticated before it runs: the mint waits, then finds the
+    key revoked."""
+    _active(service, "admin", "admin")
+    bob = _signed_in(service, _active(service, "bob"))
+    code = service.reset("bob", hours=1, created_by=None).code
+    revoked, release = _held(monkeypatch, "revoke_owned")
+    redeeming, _ = _start(
+        lambda: service.redeem(code, "a new password!", client="cli", label="x")
+    )
+    assert revoked.wait(10)
+
+    minting, minted = _start(lambda: _mint_as(bob, "ci"))
+    _waits_for_the_roles_lock(bound_engine, minting)
+    release.set()
+    redeeming.join()
+    minting.join()
+
+    assert minted == [(401, "session_revoked")]
+    assert service.service_account_owner("ci") is None
+
+
+def test_reset_and_redeem_do_not_deadlock(
+    service: PrincipalService, bound_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reset holds bob's row when he redeems an older code. Without the
+    roles lock first, the reset locked the row and then the codes, and the
+    redemption the reverse, so Postgres aborted one of them."""
+    _active(service, "admin", "admin")
+    _active(service, "bob")
+    code = service.reset("bob", hours=1, created_by=None).code
+    reached, release = threading.Event(), threading.Event()
+    new_code = principals_module._new_code
+
+    def held(*args: Any, **kwargs: Any) -> Any:  # reset holds bob's row here
+        if not reached.is_set():
+            reached.set()
+            assert release.wait(15)
+        return new_code(*args, **kwargs)
+
+    monkeypatch.setattr(principals_module, "_new_code", held)
+    resetting, reset = _start(lambda: service.reset("bob", hours=1, created_by=None))
+    assert reached.wait(15)
+    redeeming, redeemed = _start(
+        lambda: service.redeem(code, "a new password!", client="cli", label="x")
+    )
+    _waits_on_a_lock(bound_engine, redeeming)
+    release.set()
+    resetting.join()
+    redeeming.join()
+    assert not any(isinstance(o, str) for o in (*reset, *redeemed))
 
 
 # --------------------------------------------------------------------------

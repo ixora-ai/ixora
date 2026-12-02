@@ -16,3 +16,7 @@ class VaultUnavailable(VaultError):
 
 class SecretNotFound(VaultError):
     """No secret with the requested id (or name)."""
+
+
+class SecretLimitReached(VaultError):
+    """The owner holds :data:`vault.service.OWNER_SECRETS` secrets already."""

@@ -9,15 +9,20 @@ read-only gates are the real ones.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import socket
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import UUID
 
+import httpx
 import pytest
+import uvicorn
 import yaml
+from agno.os.middleware.trailing_slash import TrailingSlashMiddleware
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
@@ -33,7 +38,7 @@ from connections.service import (
     ConnectionNotOwned,
     ConnectionTarget,
 )
-from mapepire import DaemonServer, QueryResult
+from mapepire import DaemonServer, MapepirePool, QueryResult
 from vault import VaultError, VaultUnavailable
 
 ADAM = Principal(id=UUID(int=1), name="adam", role="member", is_admin=False)
@@ -52,6 +57,7 @@ TARGET = ConnectionTarget(
     jdbc_options={"access": "read call"},
     access="read call",
     pool_key=f"conn:{CONN_ID}:v1:explore",
+    owner="adam",
 )
 REF = "adam@common1"
 URL = f"/connections/{REF}/explore"
@@ -243,6 +249,7 @@ def test_each_op_runs_its_query_as_the_connection(
     assert pool.pool_kwargs == {
         "jdbc_options": {"access": "read call"},
         "key": f"conn:{CONN_ID}:v1:explore",
+        "lookup_as": "adam",
         "max_size": 2,
         "min_idle": 0,
         "acquire_timeout": 10.0,
@@ -724,3 +731,235 @@ def test_every_request_logs_one_line_without_statement_or_values(
         assert sentinel not in caplog.text
         for logged in caplog.records:
             assert all(sentinel not in str(v) for v in vars(logged).values())
+
+
+# ---------------------------------------------------------------------------
+# A stored connection whose host cannot be reached
+# ---------------------------------------------------------------------------
+
+
+def _free_port() -> int:
+    """A port nothing listens on: connecting is refused."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def test_an_unreachable_host_says_no_more_than_that(
+    service: FakeService,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A member who controls a DNS name can store a connection to it, then
+    point the name at internal addresses: why each one failed (refused, no
+    such host, ...) would map the API's network. The server log has it."""
+    monkeypatch.setattr(
+        mp_mod,
+        "get_pool",
+        lambda server, *, key, **kwargs: MapepirePool(server, **kwargs),
+    )
+    app = FastAPI()
+    app.include_router(router_mod.connections_router)
+    app.add_middleware(_As, principal=ADAM)
+    caplog.set_level(logging.INFO, logger=mp_mod.__name__)
+    messages = []
+    with TestClient(app) as client:
+        for host, port in (("127.0.0.1", _free_port()), ("no-such-host.invalid", 8076)):
+            server = TARGET.server.model_copy(update={"host": host, "port": port})
+            service.target = replace(TARGET, server=server)
+            env = client.post(
+                URL, json={"op": "sql", "statement": "SELECT 1 FROM SYSIBM.SYSDUMMY1"}
+            ).json()
+            assert env["error"]["code"] == "RUNTIME_MAPEPIRE_UNREACHABLE"
+            messages.append(env["error"]["message"])
+
+    assert len(set(messages)) == 1, messages
+    assert "adam@common1" in messages[0]
+    assert "Errno" not in messages[0] and "nodename" not in messages[0]
+    assert "127.0.0.1" not in messages[0]
+    assert "Errno" in caplog.text
+
+
+def test_a_busy_lookup_says_try_again_and_nothing_more(
+    service: FakeService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F22: while the owner's lookup of another host holds their place and a
+    job opens on a host name, the job's lookup is refused as busy. The answer
+    says to try again; it names neither the host nor whose lookup ran (through
+    a binding, the caller is not the owner)."""
+    import threading
+
+    import hostlookup
+
+    answer = threading.Event()
+    real = socket.getaddrinfo
+
+    def resolver(host: Any, port: Any, *args: Any, **kwargs: Any) -> Any:
+        if host == "silent.attacker.example":
+            answer.wait(10)
+            raise socket.gaierror(socket.EAI_AGAIN, "silent")
+        return real(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolver)
+    monkeypatch.setattr(
+        mp_mod,
+        "get_pool",
+        lambda server, *, key, **kwargs: MapepirePool(server, **kwargs),
+    )
+    # The owner's place is held by a lookup older than the half second a
+    # lookup of another host waits for it.
+    holder = threading.Thread(
+        target=lambda: pytest.raises(
+            hostlookup.LookupRefused,
+            hostlookup.getaddrinfo,
+            "silent.attacker.example",
+            8076,
+            "adam",
+        ),
+        daemon=True,
+    )
+    holder.start()
+    time.sleep(0.6)
+    try:
+        app = FastAPI()
+        app.include_router(router_mod.connections_router)
+        app.add_middleware(_As, principal=ADAM)
+        server = TARGET.server.model_copy(update={"host": "ibmi2.example"})
+        service.target = replace(TARGET, server=server, owner="adam")
+        with TestClient(app) as client:
+            env = client.post(
+                URL, json={"op": "sql", "statement": "SELECT 1 FROM SYSIBM.SYSDUMMY1"}
+            ).json()
+    finally:
+        answer.set()
+        holder.join(5)
+
+    assert env["error"]["code"] == "RUNTIME_MAPEPIRE_UNREACHABLE"
+    assert env["error"]["message"] == (
+        "Could not open a job on connection adam@common1: the server is busy "
+        "looking up other addresses; try again in a moment."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Explore requests one person may have open at once
+# ---------------------------------------------------------------------------
+
+
+def _held_app(base_middleware: bool = True) -> FastAPI:
+    """The route as the app serves it: the response hold outermost and, by
+    default, agno's trailing-slash middleware between it and the route. That
+    one is a BaseHTTPMiddleware, as agno's auth is (it already sends the last
+    body message apart), and it rewrites the path."""
+    app = FastAPI()
+    app.include_router(router_mod.connections_router)
+    app.add_middleware(_As, principal=ADAM)
+    if base_middleware:
+        app.add_middleware(TrailingSlashMiddleware)
+    app.add_middleware(explore_mod.ExploreResponseHold)
+    return app
+
+
+async def _status(client: httpx.AsyncClient, url: str) -> int:
+    body = {"op": "sql", "statement": "SELECT 1 FROM SYSIBM.SYSDUMMY1"}
+    return (await client.post(url, json=body)).status_code
+
+
+async def _until(client: httpx.AsyncClient, url: str, status: int) -> None:
+    deadline = time.monotonic() + 5
+    while (got := await _status(client, url)) != status:
+        assert time.monotonic() < deadline, f"still {got}, never {status}"
+        await asyncio.sleep(0.05)
+
+
+@pytest.mark.parametrize(
+    ("base_middleware", "url"),
+    [(True, URL), (True, URL + "/"), (False, URL)],
+    ids=["agno-middleware", "trailing-slash", "bare"],
+)
+async def test_unread_responses_hold_a_persons_explore_places(
+    service: FakeService,
+    monkeypatch: pytest.MonkeyPatch,
+    base_middleware: bool,
+    url: str,
+) -> None:
+    """uvicorn has no write timeout: a response nobody reads stays in the
+    server (about 32 MiB at most for explore) until the client hangs up. A
+    person's open requests are capped, and each keeps its place until its
+    response has been read or its client is gone."""
+    wide = FakePool(rows=[{"A": "x" * 400_000}] * 50)  # a 20 MB response
+    monkeypatch.setattr(mp_mod, "get_pool", lambda server, **kwargs: wide)
+    server = uvicorn.Server(
+        uvicorn.Config(
+            _held_app(base_middleware),
+            host="127.0.0.1",
+            port=0,
+            lifespan="off",
+            log_config=None,
+        )
+    )
+    serving = asyncio.create_task(server.serve())
+    unread: list[asyncio.StreamWriter] = []
+    try:
+        while not server.started:
+            await asyncio.sleep(0.01)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        payload = b'{"op": "sql", "statement": "SELECT 1 FROM SYSIBM.SYSDUMMY1"}'
+        request = (
+            f"POST {url} HTTP/1.1\r\nHost: api\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(payload)}\r\n\r\n"
+        ).encode() + payload
+        for _ in range(explore_mod.EXPLORE_REQUESTS_PER_PERSON):
+            _, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(request)  # and never read the response
+            unread.append(writer)
+
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as reader:
+            await _until(reader, url, 429)
+            unread.pop().transport.abort()  # one client hangs up
+            await _until(reader, url, 200)
+    finally:
+        for writer in unread:
+            writer.transport.abort()
+        server.should_exit = True
+        await serving
+
+
+def test_every_way_out_gives_the_place_back(
+    service: FakeService, pool: FakePool
+) -> None:
+    """Answered, refused before the connection, refused by the service, or
+    failed: none of them keeps a place."""
+    outcomes = [
+        (None, {"op": "sql", "statement": "SELECT 1 FROM SYSIBM.SYSDUMMY1"}, 200),
+        (None, {"op": "describe", "object_name": "NOSCHEMA"}, 200),
+        (ConnectionNotFound("gone"), {"op": "schemas"}, 404),
+        (RuntimeError("boom"), {"op": "schemas"}, 500),
+    ]
+    with TestClient(_held_app(), raise_server_exceptions=False) as client:
+        for _ in range(explore_mod.EXPLORE_REQUESTS_PER_PERSON + 1):
+            for error, body, status in outcomes:
+                service.error = error
+                assert client.post(URL, json=body).status_code == status
+
+    assert not explore_mod._open
+
+
+def test_a_person_over_the_limit_is_refused_before_the_connection(
+    client: TestClient,
+    service: FakeService,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setitem(
+        explore_mod._open, ADAM.id, explore_mod.EXPLORE_REQUESTS_PER_PERSON
+    )
+    caplog.set_level(logging.INFO)
+
+    response = client.post(URL, json={"op": "schemas"})
+
+    assert response.status_code == 429
+    assert response.json()["error_id"] == "rate_limited"
+    assert service.calls == []
+    [record] = _explore_records(caplog)
+    assert vars(record)["outcome"] == "rate_limited"

@@ -25,6 +25,12 @@ from typing import Any
 from app.manifest.schema import Change, ChangeClass
 
 _SIMPLE_CONTENT = ("name", "model", "knowledge", "learning")
+# The lines one diff compares with difflib, both sides of every field together
+# (description, instructions, each tool's statement). difflib's time grows with
+# the square of a field's lines in the worst order: 5,000 lines a side took
+# 1.6 s, and this budget's worst is 0.32 s. Past it, a field says so instead.
+_DIFF_LINES = 5_000
+TOO_LARGE = "changed (too large to show line by line)"
 
 
 def _change(kind: ChangeClass, summary: str) -> Change:
@@ -35,11 +41,14 @@ def _show(value: Any) -> str:
     return "(none)" if value is None else str(value)
 
 
-def _lines(old: str | None, new: str | None) -> str:
-    """``~N lines``: lines added plus lines removed."""
-    diff = difflib.unified_diff(
-        (old or "").splitlines(), (new or "").splitlines(), lineterm="", n=0
-    )
+def _lines(old: str | None, new: str | None, budget: list[int]) -> str:
+    """``~N lines``: lines added plus lines removed, while ``budget`` (the
+    lines this diff may still compare) lasts."""
+    before, after = (old or "").splitlines(), (new or "").splitlines()
+    if len(before) + len(after) > budget[0]:
+        return TOO_LARGE
+    budget[0] -= len(before) + len(after)
+    diff = difflib.unified_diff(before, after, lineterm="", n=0)
     n = sum(
         1 for line in diff if line[:1] in "+-" and not line.startswith(("+++", "---"))
     )
@@ -76,7 +85,9 @@ def _scope(item: Mapping[str, Any]) -> str:
     return f" ({scope}: {item.get('owner')})" if scope == "personal" else f" ({scope})"
 
 
-def _content(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
+def _content(
+    old: Mapping[str, Any], new: Mapping[str, Any], budget: list[int]
+) -> list[Change]:
     out: list[Change] = []
     for key in _SIMPLE_CONTENT:
         if old.get(key) != new.get(key):
@@ -88,7 +99,9 @@ def _content(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
     for key in ("description", "instructions"):
         if old.get(key) != new.get(key):
             out.append(
-                _change("content", f"{key} {_lines(old.get(key), new.get(key))}")
+                _change(
+                    "content", f"{key} {_lines(old.get(key), new.get(key), budget)}"
+                )
             )
     old_skills = {s["name"]: s for s in old.get("skills", [])}
     new_skills = {s["name"]: s for s in new.get("skills", [])}
@@ -125,7 +138,9 @@ def _content(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
     return out
 
 
-def _tools(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
+def _tools(
+    old: Mapping[str, Any], new: Mapping[str, Any], budget: list[int]
+) -> list[Change]:
     out: list[Change] = []
     before, after = old.get("tools") or {}, new.get("tools") or {}
     if before.get("profile") != after.get("profile"):
@@ -187,7 +202,7 @@ def _tools(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
                 )
             )
         if o.get("statement") != n.get("statement"):
-            lines = _lines(o.get("statement"), n.get("statement"))
+            lines = _lines(o.get("statement"), n.get("statement"), budget)
             out.append(_change("content", f"{name} statement {lines}"))
         o_rest, n_rest = _without_read_only(o), _without_read_only(n)
         other = sorted(
@@ -229,7 +244,10 @@ def _authority(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
 
 def classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
     """Every difference from ``old`` to ``new``: content, then surface, then authority."""
-    changes = _content(old, new) + _tools(old, new) + _authority(old, new)
+    budget = [_DIFF_LINES]
+    changes = (
+        _content(old, new, budget) + _tools(old, new, budget) + _authority(old, new)
+    )
     order: dict[ChangeClass, int] = {"content": 0, "surface": 1, "authority": 2}
     return sorted(changes, key=lambda c: order[c.class_])
 

@@ -30,6 +30,9 @@ import base64
 import builtins
 import logging
 import re
+import threading
+import time
+from collections import Counter
 from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -48,17 +51,24 @@ from sqlalchemy.exc import IntegrityError
 
 from auth.context import current_principal
 from auth.principals import Principal
+from auth.rate_limit import RateLimiter
 from connections.signon import SignOn, sign_on
 from db.engine import get_engine, violates_constraint
 from db.tables import connections, principals
+from mapepire import pool as mapepire_pool
 from mapepire import (
     DaemonServer,
+    MapepireAuthError,
     MapepireCertificateError,
     MapepireError,
+    MapepireLookupBusy,
+    MapepireQueryError,
     certificate_fingerprint,
     close_pool,
+    LOOKUP_BUSY,
     fetch_certificate,
     get_pool,
+    resolve,
 )
 from vault import Vault, get_vault, redact
 
@@ -67,12 +77,35 @@ ACCESS_LEVELS: tuple[str, ...] = get_args(Access)
 DEFAULT_ACCESS: Access = "read call"
 DEFAULT_PORT = 8076
 PASSWORD_KIND = "connection.password"
+# What one :meth:`ConnectionsService.query` result may take once parsed
+# (mapepire's estimate). Its callers, the manifest and authority checks, copy
+# the rows and keep them, so they get a cap below mapepire's free allowance,
+# and no share of the result memory. A PARSE_STATEMENT answer naming 45
+# objects estimates at about 128 KiB.
+CHECK_RESULT_BYTES = 128 * 1024
 
 logger = logging.getLogger(__name__)
 
 _NAME = re.compile(r"[A-Za-z0-9_$#@][A-Za-z0-9_$#@.-]{0,63}")
 _USER = re.compile(r"[A-Z$#@][A-Z0-9$#@_]{0,9}")
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+# Sign-on holds (ConnectionsService._sign_on). The IBM i counts every
+# rejected sign-on as a profile toward its QMAXSIGN (3 as shipped; QMAXSGNACN
+# then disables the profile), whichever client sent it, and only a valid
+# sign-on resets the count. Add, check and update sign on as any profile a
+# caller names. So once SIGN_ON_REJECTIONS_IN_A_ROW sign-ons as one profile on
+# one system were rejected in a row (those in flight count as rejected), they
+# hold it, whoever asks, until a sign-on as it succeeds through ixora (theirs,
+# or a pool opening a job) or SIGN_ON_HOLD seconds pass. The IBM i's count
+# does not expire, so a profile nobody signs on as can still be disabled after
+# about a day. A principal runs one sign-on at a time, and is refused once
+# SIGN_ON_REJECTIONS of theirs were rejected within SIGN_ON_REJECTION_WINDOW
+# seconds. In memory: a restart clears them.
+SIGN_ON_REJECTIONS_IN_A_ROW = 2
+SIGN_ON_HOLD = 24 * 60 * 60
+SIGN_ON_REJECTIONS = 5
+SIGN_ON_REJECTION_WINDOW = 15 * 60
+
 # JT400 properties that carry a credential, besides every "...password" one
 # ("password", "key ring password"), spaces, '_' and '-' removed. Options are
 # stored and shown in plain text; the credentials are the connection's own
@@ -109,7 +142,13 @@ class ConnectionInUse(ConnectionsError):
 class SignOnFailed(ConnectionsError):
     """The sign-on did not complete: the daemon could not be reached, the IBM i
     refused the credentials, or the profile could not be read (HTTP 400
-    ``signon_failed``). The message is the daemon's, never the password."""
+    ``signon_failed``). The message says which of the three, never why: the
+    daemon's own text goes to the server log (:meth:`ConnectionsService._sign_on`)."""
+
+
+class SignOnThrottled(ConnectionsError):
+    """A sign-on refused before it is sent: the IBM i counts each rejected one
+    toward the profile's limit, then disables it (HTTP 429 ``rate_limited``)."""
 
 
 class ConnectionNotOwned(ConnectionsError):
@@ -191,6 +230,8 @@ class ConnectionTarget:
     jdbc_options: dict[str, str]  # always includes "access"
     access: Access
     pool_key: str  # f"conn:{id}:v{credential_version}", ":explore" appended to explore
+    # The owner's name: the pool's host lookups count against them.
+    owner: str
 
 
 # ---------------------------------------------------------------------------
@@ -323,6 +364,24 @@ def _run(fn: Callable[..., Coroutine[Any, Any, T]], *args: Any) -> T:
         return asyncio.run(fn(*args))
 
 
+async def _presented(server: DaemonServer, person: str) -> tuple[str, str]:
+    """The fingerprint of the certificate ``server``'s daemon presents now, and
+    the address that presented it. The host is looked up once, for ``person``,
+    so the sign-on can go to that same address."""
+    addresses = await resolve(server.host, server.port, person)
+    der, address = await fetch_certificate(
+        server.host, server.port, addresses=addresses
+    )
+    return certificate_fingerprint(der), address
+
+
+def _unreachable(where: str) -> str:
+    return (
+        f"Could not sign on at {where}: the host is unreachable, does not "
+        "speak TLS on that port, or is not a Mapepire daemon"
+    )
+
+
 def _pool_key(connection_id: UUID, version: int) -> str:
     return f"conn:{connection_id}:v{version}"
 
@@ -364,6 +423,7 @@ def _target(
         jdbc_options=options,
         access=cast(Access, options["access"]),
         pool_key=pool_key,
+        owner=row.owner,
     )
 
 
@@ -442,6 +502,16 @@ class ConnectionsService:
         self._vault = vault
         # connection id → the target built for its current credential version
         self._targets: dict[UUID, ConnectionTarget] = {}
+        # Sign-on holds (SIGN_ON_HOLD). A profile on a system is keyed by
+        # (pinned fingerprint, user): a host has many names (case, address,
+        # alias) but one certificate, checked before the pair is counted.
+        self._signing = threading.Lock()
+        # pair -> (rejections in a row, when the last one was recorded)
+        self._in_a_row: dict[tuple[str, str], tuple[int, float]] = {}
+        # pair -> its sign-ons in flight, the pin checked
+        self._pending: Counter[tuple[str, str]] = Counter()
+        self._signing_for: set[UUID] = set()
+        self._rejections = RateLimiter(SIGN_ON_REJECTIONS, SIGN_ON_REJECTION_WINDOW)
 
     def _db(self) -> Engine:
         return self._engine or get_engine()
@@ -491,14 +561,175 @@ class ConnectionsService:
         )
         return password
 
-    @staticmethod
-    def _sign_on(server: DaemonServer, options: dict[str, str]) -> SignOn:
+    def _admit(self, actor: Principal) -> None:
+        """Hold ``actor``'s one sign-on at a time, or refuse it."""
+        with self._signing:
+            if actor.id in self._signing_for:
+                raise SignOnThrottled(
+                    "Another sign-on of yours is in progress. Try again when it ends"
+                )
+            if self._rejections.full(str(actor.id)):
+                raise SignOnThrottled(
+                    f"The IBM i rejected {SIGN_ON_REJECTIONS} of your sign-ons in "
+                    f"the last {SIGN_ON_REJECTION_WINDOW // 60} minutes. Try "
+                    "again later"
+                )
+            self._signing_for.add(actor.id)
+
+    def _rejections_in_a_row(self, pair: tuple[str, str], now: float) -> int:
+        count, at = self._in_a_row.get(pair, (0, now))
+        return count if at + SIGN_ON_HOLD > now else 0
+
+    def _hold(self, pair: tuple[str, str]) -> float:
+        """Count a sign-on as ``pair`` (pin, user) in flight and return when it
+        began, or refuse it: even if every sign-on in flight is rejected, the
+        pair stays within :data:`SIGN_ON_REJECTIONS_IN_A_ROW`.
+
+        One message for every cause, so that it tells no one when someone
+        else's sign-on was rejected, or that one is in progress.
+        """
+        user = pair[1]
+        with self._signing:
+            now = time.monotonic()
+            if (
+                self._rejections_in_a_row(pair, now) + self._pending[pair]
+                >= SIGN_ON_REJECTIONS_IN_A_ROW
+            ):
+                raise SignOnThrottled(
+                    f"Sign-ons as {user} to this IBM i are on hold: the IBM i "
+                    "disables a profile after a few rejected sign-ons in a row "
+                    "(QMAXSIGN). If the password is right, confirm it by signing "
+                    "on another way (for example 5250 or ACS), then try again "
+                    f"later. The hold ends when a sign-on as {user} succeeds "
+                    f"through ixora, or within {SIGN_ON_HOLD // 3600} hours"
+                )
+            self._pending[pair] += 1
+            return now
+
+    def _settle(
+        self,
+        actor: Principal,
+        pair: tuple[str, str],
+        began: float,
+        signed_on: bool | None,
+    ) -> None:
+        """End a sign-on :meth:`_hold` counted: ``False``, the IBM i rejected
+        it; ``True``, it accepted it; ``None``, neither is known."""
+        with self._signing:
+            self._pending[pair] -= 1
+            if not self._pending[pair]:
+                del self._pending[pair]
+            if signed_on:
+                self._clear(pair, began)
+            elif signed_on is False:
+                now = time.monotonic()
+                count = self._rejections_in_a_row(pair, now)
+                # Bounded: a record lasts SIGN_ON_HOLD, and a principal adds
+                # at most SIGN_ON_REJECTIONS per SIGN_ON_REJECTION_WINDOW.
+                self._in_a_row = {
+                    k: v for k, v in self._in_a_row.items() if v[1] + SIGN_ON_HOLD > now
+                }
+                self._in_a_row[pair] = (count + 1, now)
+                self._rejections.check(str(actor.id))
+
+    def _clear(self, pair: tuple[str, str], began: float) -> None:
+        """A sign-on as ``pair`` that began at ``began`` succeeded, which resets
+        the IBM i's count: forget the rejections recorded by then. One recorded
+        later may have reached the IBM i after it, so it stays."""
+        recorded = self._in_a_row.get(pair)
+        if recorded is not None and recorded[1] <= began:
+            del self._in_a_row[pair]
+
+    def signed_on(self, server: DaemonServer, began: float) -> None:
+        """A pool's job signed on to ``server`` (``mapepire.pool.on_sign_on``),
+        in a sign-on that began at ``began``: lift its pair's hold. Runs on the
+        event loop, so it only takes the lock that guards a few dict updates."""
+        if server.fingerprint:
+            with self._signing:
+                self._clear((server.fingerprint, server.user), began)
+
+    def _sign_on(
+        self, actor: Principal, server: DaemonServer, options: dict[str, str]
+    ) -> SignOn:
+        """Sign on for ``actor``, held as :data:`SIGN_ON_HOLD` says.
+
+        The daemon must present the pinned certificate before the sign-on
+        counts toward the profile's hold: a host that does not present it holds
+        no one else's sign-on. The host is looked up once, for ``actor``, and
+        the sign-on goes to the address that presented the certificate.
+
+        Any principal names any host and port here, so a failure says no more
+        than :meth:`probe_certificate` would about the network: the
+        certificate presented when it is not the pinned one (the probe shows
+        it too), a rejection once the pin matched, and otherwise one message.
+        The daemon's own text goes to the server log.
+        """
+        where = f"{server.host}:{server.port}"
+        pin = server.fingerprint or ""
+        self._admit(actor)
         try:
-            return _run(sign_on, server, options)
-        except MapepireCertificateError as exc:
-            raise CertificateMismatch(exc.expected, exc.actual) from None
-        except MapepireError as exc:
-            raise SignOnFailed(f"Sign-on failed: {exc}") from None
+            try:
+                presented, address = _run(_presented, server, actor.name)
+            except MapepireError as exc:
+                logger.info(
+                    "sign-on to %s as %s for %s failed: no certificate: %.300r",
+                    where,
+                    server.user,
+                    actor.name,
+                    str(exc),
+                )
+                if isinstance(exc, MapepireLookupBusy):
+                    raise SignOnFailed(
+                        f"Could not sign on at {where}: {LOOKUP_BUSY}"
+                    ) from None
+                raise SignOnFailed(_unreachable(where)) from None
+            if presented != pin:
+                logger.info(
+                    "sign-on to %s as %s for %s refused: it presents %s, not %s",
+                    where,
+                    server.user,
+                    actor.name,
+                    presented,
+                    pin,
+                )
+                raise CertificateMismatch(pin, presented)
+            pair = (pin, server.user)
+            began = self._hold(pair)
+            signed_on: bool | None = None
+            try:
+                info = _run(sign_on, server, options, address)
+                signed_on = True
+                return info
+            except MapepireError as exc:
+                rejected = isinstance(exc, MapepireAuthError)
+                logger.log(
+                    logging.WARNING if rejected else logging.INFO,
+                    "sign-on to %s as %s for %s failed: %.300r",
+                    where,
+                    server.user,
+                    actor.name,
+                    str(exc),
+                )
+                if isinstance(exc, MapepireCertificateError) and exc.actual:
+                    raise CertificateMismatch(exc.expected, exc.actual) from None
+                if rejected:
+                    signed_on = False
+                    raise SignOnFailed(
+                        f"{where} rejected the sign-on as {server.user}: a wrong or "
+                        "expired password, or an unknown or disabled user profile"
+                    ) from None
+                if isinstance(exc, MapepireQueryError):
+                    signed_on = True  # the IBM i took the sign-on, not its query
+                    raise SignOnFailed(
+                        f"Signed on to {where} as {server.user}, but the sign-on "
+                        "query failed (the server log has the reason)"
+                    ) from None
+                raise SignOnFailed(_unreachable(where)) from None
+            finally:
+                self._settle(actor, pair, began, signed_on)
+        finally:
+            with self._signing:
+                self._signing_for.discard(actor.id)
 
     def retire(self, connection_id: UUID, version: int) -> None:
         """Forget the target of ``version`` and close its pools (agent runs and
@@ -510,19 +741,26 @@ class ConnectionsService:
     # -- public API ----------------------------------------------------------
 
     async def probe_certificate(
-        self, host: str, port: int = DEFAULT_PORT
+        self, host: str, port: int = DEFAULT_PORT, *, person: str
     ) -> CertificateInfo:
         """The certificate the Mapepire daemon at ``host:port`` presents, unverified.
 
         Any principal may probe any host, so a failure says only that no
-        certificate could be read, never why (refused, timed out, not TLS):
-        the answer is not a map of the network the API sits in.
+        certificate could be read, never why (refused, timed out, not TLS, a
+        lookup refused): the answer is not a map of the network the API sits
+        in. ``person`` is who probes; the host is looked up for them.
         """
         host, port = normalize_host(host), normalize_port(port)
         try:
-            der = await fetch_certificate(host, port)
+            addresses = await resolve(host, port, person)
+            der, _ = await fetch_certificate(host, port, addresses=addresses)
         except MapepireError as exc:
             logger.info("certificate probe of %s:%s failed: %s", host, port, exc)
+            if isinstance(exc, MapepireLookupBusy):
+                raise SignOnFailed(
+                    f"Could not read a TLS certificate from {host}:{port}: "
+                    f"{LOOKUP_BUSY}"
+                ) from None
             raise SignOnFailed(
                 f"Could not read a TLS certificate from {host}:{port}: the host "
                 "is unreachable or does not speak TLS on that port"
@@ -556,7 +794,7 @@ class ConnectionsService:
         server = DaemonServer(
             host=host, port=port, user=user, password=password, fingerprint=pin
         )
-        info = self._sign_on(server, jdbc_options)
+        info = self._sign_on(owner, server, jdbc_options)
         name = name or validate_name(f"{user.lower()}@{info.system_name.lower()}")
 
         connection_id = uuid4()
@@ -684,7 +922,7 @@ class ConnectionsService:
         row = self._find(owner, ref)
         password = self._reveal(row, purpose="connection.check", actor=owner)
         info = self._sign_on(
-            _server(row, password, row.tls_fingerprint), dict(row.options)
+            owner, _server(row, password, row.tls_fingerprint), dict(row.options)
         )
         with self._db().begin() as tx:
             tx.execute(
@@ -736,7 +974,9 @@ class ConnectionsService:
         # Also when a new password is given: a row edited outside ixora fails
         # here, before the new password is sent to where the row now points.
         current = self._reveal(row, purpose="connection.update", actor=owner)
-        info = self._sign_on(_server(row, password or current, pin), jdbc_options)
+        info = self._sign_on(
+            owner, _server(row, password or current, pin), jdbc_options
+        )
 
         with self._db().begin() as tx:
             # A new pin is sealed into the password's associated data too.
@@ -856,13 +1096,21 @@ class ConnectionsService:
     ) -> builtins.list[dict[str, Any]]:
         """Run one statement on the connection's pool; rows as dicts."""
         pool = get_pool(
-            target.server, jdbc_options=target.jdbc_options, key=target.pool_key
+            target.server,
+            jdbc_options=target.jdbc_options,
+            key=target.pool_key,
+            lookup_as=target.owner,
         )
-        result = await pool.execute(sql, list(params) or None)
+        result = await pool.execute(
+            sql, list(params) or None, max_result_bytes=CHECK_RESULT_BYTES
+        )
         return [dict(row) for row in result.data]
 
 
 @cache
 def get_connections_service() -> ConnectionsService:
-    """The process service (it caches connection targets)."""
-    return ConnectionsService()
+    """The process service (it caches connection targets, and lifts its
+    sign-on holds when a pool signs on)."""
+    service = ConnectionsService()
+    mapepire_pool.on_sign_on = service.signed_on
+    return service

@@ -12,6 +12,7 @@ filters (the MCP client faked).
 
 from __future__ import annotations
 
+import asyncio
 import os
 import socket
 from types import SimpleNamespace
@@ -25,13 +26,16 @@ from pydantic import SecretStr
 from sqlalchemy import select, text, update
 from sqlalchemy.engine import Engine
 
+from app._pin_toolkit_connect import PIN
 from auth.principals import LOCAL_PRINCIPAL, Principal, PrincipalService
 from auth.roles import role_slug, role_store
 from config import settings
 from db.tables import principals, toolkits, vault_audit, vault_secrets
-from toolkits import ssrf
+from toolkits import service as toolkits_service
 from toolkits.service import (
     HEADER_KIND,
+    MAX_HEADER_VALUE,
+    MAX_HEADERS,
     AdminRequired,
     HeadersRequired,
     InvalidToolkit,
@@ -49,6 +53,7 @@ from toolkits.ssrf import UrlRefused
 from vault.errors import VaultError
 from vault.keyring import KEY_BYTES, Keyring
 from vault.service import Vault
+from tests.fixtures.dns import DEADLINE, silent_dns
 from tests.integration.conftest import add_principal
 
 TOKEN = f"canary-{uuid4().hex}"
@@ -69,7 +74,7 @@ def dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
             return real(host, port, *args, **kwargs)
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (table[host], port))]
 
-    monkeypatch.setattr(ssrf.socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
     return table
 
 
@@ -434,6 +439,33 @@ def test_private_urls_follow_the_scope_and_the_owners_role(
         )
 
 
+async def test_a_member_scoped_token_of_an_admin_gets_no_private_reach(
+    service, people, mcp_server
+) -> None:
+    """An admin's service account with the member role acts as the admin
+    without ``agent_os:admin``: add refuses it a private URL, and so do
+    update and test of the admin's personal toolkit (F32)."""
+    admin = people["admin"]
+    token = Principal(admin.id, admin.name, "member", False, via="sa:bot")
+    internal = "https://internal.acmedev.example.com/mcp"
+    _add(service, token, headers={})
+    with pytest.raises(UrlRefused, match="private address"):
+        service.update(token, "github", changes={"url": internal})
+    with pytest.raises(UrlRefused, match="https is required"):
+        service.update(
+            token, "github", changes={"url": "http://mcp.acmedev.example.com/mcp"}
+        )
+
+    # The admin's own credential may; the token still cannot test it.
+    service.update(admin, "github", changes={"url": internal})
+    with pytest.raises(UrlRefused, match="private address"):
+        await service.test(token, "github")
+    assert mcp_server == []
+    assert (await service.test(admin, "github")).tools
+    # The admin's own test may reach the private address: not held (F35).
+    assert [client.pinned_for for client in mcp_server] == [None]
+
+
 def test_private_addresses_follow_the_owners_current_role(
     service, people, bound_engine
 ) -> None:
@@ -483,6 +515,7 @@ class FakeClient:
     def __init__(self, params: dict[str, Any]) -> None:
         self.url = params["url"]
         self.headers = dict(params.get("headers") or {})
+        self.pinned_for = params.get(PIN)
         self.closed = False
 
     async def __aenter__(self) -> FakeClient:
@@ -540,6 +573,23 @@ async def test_test_lists_the_tools_through_the_stored_filters(
     assert client.url == URL
     assert client.headers == {"Authorization": f"Bearer {TOKEN}"}
     assert client.closed
+    # held to the address its connect checks, as alice's lookups (F35)
+    assert client.pinned_for == "alice"
+
+
+async def test_test_of_a_toolkit_whose_dns_turned_silent_is_refused_at_the_deadline(
+    service, people, monkeypatch
+) -> None:
+    # The check runs on asyncio's default executor, which run guards and other
+    # lookups share: a silent DNS must not hold its thread.
+    _add(service, people["alice"])
+    with silent_dns(monkeypatch, "mcp.acmedev.example.com"):
+        with pytest.raises(UrlRefused) as refused:
+            await asyncio.wait_for(service.test(people["alice"], "github"), 2)
+
+    assert str(refused.value) == (
+        f"mcp.acmedev.example.com did not resolve within {DEADLINE:g} seconds"
+    )
 
 
 async def test_test_needs_a_toolkit_the_caller_may_use(
@@ -613,3 +663,71 @@ async def test_a_server_that_fails_is_unreachable(service, people, monkeypatch) 
     _add(service, people["alice"])
     with pytest.raises(ToolkitUnreachable, match="mcp.acmedev.example.com"):
         await service.test(people["alice"], "github")
+
+
+def test_an_instance_toolkits_header_masks_stored_data_and_a_personal_ones_logs_only(
+    service, people
+) -> None:
+    """Only admins add instance toolkits, so their header values are instance
+    values: a long one masks stored data too. A member's never does (F7)."""
+    from vault import redact
+
+    shared, mine = f"tok{uuid4().hex}", f"tok{uuid4().hex}"
+    _add(
+        service,
+        people["admin"],
+        name="shared",
+        scope="instance",
+        headers={"X-Key": SecretStr(shared)},
+    )
+    _add(service, people["alice"], name="mine", headers={"X-Key": SecretStr(mine)})
+
+    service.reveal_headers(_stored(service, "shared"), actor=people["bob"])
+    service.reveal_headers(_stored(service, "mine"), actor=people["alice"])
+
+    assert shared in redact.stored_values()
+    assert mine not in redact.stored_values()
+    assert redact.redact(mine) == redact.MASK
+
+
+def test_header_count_and_value_length_are_capped(service, people) -> None:
+    """Each header value is a masked value in every log line (F19)."""
+    many = {f"X-H{i}": SecretStr(f"v{i}-value") for i in range(MAX_HEADERS + 1)}
+    with pytest.raises(InvalidToolkit, match="headers"):
+        _add(service, people["alice"], headers=many)
+    with pytest.raises(InvalidToolkit, match="headers"):
+        _add(
+            service,
+            people["alice"],
+            headers={"X-Key": SecretStr("v" * (MAX_HEADER_VALUE + 1))},
+        )
+
+    full = dict(list(many.items())[:MAX_HEADERS])
+    _add(service, people["alice"], headers=full)
+    with pytest.raises(InvalidToolkit, match="headers"):
+        service.update(
+            people["alice"],
+            "github",
+            changes={},
+            headers={"X-More": SecretStr("more-value")},
+        )
+
+
+def test_a_person_keeps_a_bounded_number_of_personal_toolkits(
+    service, people, monkeypatch
+) -> None:
+    monkeypatch.setattr(toolkits_service, "MAX_PERSONAL_TOOLKITS", 2)
+    _add(service, people["alice"], name="one")
+    _add(service, people["alice"], name="two")
+
+    with pytest.raises(InvalidToolkit, match="personal toolkits"):
+        _add(service, people["alice"], name="three")
+    _add(service, people["bob"], name="one")  # each person has their own
+    _add(service, people["admin"], name="shared", scope="instance")
+
+
+def test_a_header_value_with_a_control_character_is_refused(service, people) -> None:
+    """HTTP forbids them, and each one's JSON form is six times longer."""
+    with pytest.raises(InvalidToolkit, match="control character"):
+        _add(service, people["alice"], headers={"X-Key": SecretStr("ab\x01cd")})
+    _add(service, people["alice"], headers={"X-Key": SecretStr("ab\tcd")})

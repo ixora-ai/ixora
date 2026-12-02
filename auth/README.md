@@ -300,8 +300,9 @@ so ixora keeps the stored scopes in sync.
   It prints a one-time code on stdout. `--role` is required and takes any
   existing role (`error: no role 'x'. Roles: admin, member, …` otherwise);
   `--expires-in-hours` (1 to 720) defaults to 72. For an existing user it sets
-  the role, re-enables them, and issues a new invite code (never signed in) or
-  reset code. Redeem the code with `ixora login --invite <code>` or
+  the role, re-enables them (a disabled user's password is cleared), and
+  issues a new invite code (never signed in) or reset code. Redeem the code
+  with `ixora login --invite <code>` or
   `ixora instances add … --invite <code>`.
 
   A new `admin` principal created for the bootstrap key gets the `admin` role.
@@ -314,7 +315,7 @@ command.
 
 | Route | Who | Result |
 |---|---|---|
-| `POST /auth/login` `{name, password}` or `{code, password?}`, plus `client` (`cli` or `browser`) and `label` | public | `200 {access_token, token_type, expires_in, sign_in_key, sign_in_key_id, sign_in_key_expires_at, user}`. An invite or reset code without a password answers `400 password_required` and stays usable. A reset revokes every sign-in key and service account. |
+| `POST /auth/login` `{name, password}` or `{code, password?}`, plus `client` (`cli` or `browser`) and `label` | public | `200 {access_token, token_type, expires_in, sign_in_key, sign_in_key_id, sign_in_key_expires_at, user}`. An invite or reset code without a password answers `400 password_required` and stays usable. A reset revokes every sign-in key and service account. A `name` that is not a valid user name answers `422 invalid_request` before any password check. |
 | `POST /auth/token` with `Bearer ixp_…` | public | `200 {access_token, token_type, expires_in, user}` with the user's current role. A user with no role gets `403 no_role`. |
 | `POST /auth/logout` with `Bearer ixp_…` | public | `204`; revokes that key. Idempotent. |
 | `GET /auth/me` | any caller | `{user_id, name, kind, role, scopes, service_account, sign_in_key, default_connection}`. `kind` is `user`, `service_account` or `scheduler`. `role` is the person's (an account's owner's); `service_account.role` is the account's own, `null` for one minted before roles. |
@@ -324,7 +325,7 @@ command.
 | `POST /auth/users` `{name, role?, expires_in_hours?}` | `users:write`, people | `201 {name, role, status, code, expires_at}`. `role` is any existing role (`404 role_not_found`); without it, the default role (`400 role_required` when none is set). |
 | `PATCH /auth/users/{name}` `{role}` | `users:write`, people | `200 {user, resynced_service_accounts}`. Any existing role. Resyncs the user's service accounts to it (also when the role is unchanged) and revokes none. |
 | `POST /auth/users/{name}:disable` | `users:write`, people | `200 {user, revoked_sign_in_keys, revoked_service_accounts, bindings, connections, schedule_owners}`. Idempotent. |
-| `POST /auth/users/{name}:enable` | `users:write`, people | `200 {user}`; no credential comes back. |
+| `POST /auth/users/{name}:enable` | `users:write`, people | `200 {user}`; a disabled user's password is cleared and no credential comes back; an enabled user is unchanged. |
 | `POST /auth/users/{name}:reset` `{expires_in_hours?}` | `users:write`, people | `201 {name, purpose, code, expires_at}`: an invite code before activation (72 h), a reset code after (24 h). |
 | `DELETE /auth/users/{name}` `?dry_run=true` | `users:delete`, people | `200 {name, role, status, dry_run, connections, service_accounts, toolkits, agents, bindings, reassigned_toolkits, disabled_schedules, rows}`. Removes the user and all their data for good ([Removing a user](#removing-a-user)). A dry run reports the same and changes nothing. |
 | `GET /auth/roles` | any caller | `200 [Role]`: `admin`, `member`, then the others by name. An admin sees every role; anyone else the roles they may give their service accounts and their own. Role: `{name, description, builtin, locked, default, privileged, scopes, users, service_accounts, grantable}`; `users` and `service_accounts` (holder counts) are `null` for a non-admin. |
@@ -334,7 +335,7 @@ command.
 | `DELETE /auth/roles/{name}` | `agent_os:admin`, people | `204`. |
 | `POST /auth/roles/{name}:reset` | `agent_os:admin`, people | `200 {role, resynced_service_accounts}`: `admin` or `member` back to its shipped template. |
 | `GET /auth/service-accounts?include_revoked=false` | `service_accounts:read` | `200 [View]`, by owner then name: an admin's every account, anyone else's their own, a service account's none. View: agno's account fields (`id, name, principal, user_id, token_prefix, scopes, created_at, expires_at, last_used_at, revoked_at, created_by`) plus `role` (`null`: minted before roles) and `clamped` (the owner's role narrows the account below its role). |
-| `POST /auth/service-accounts` `{name, role, allow_privileged?, expires_in_days?, never_expires?}` | `service_accounts:write`, people | `201` View plus `token`, shown once. `expires_in_days` 1 to 3650, default 90; not with `never_expires: true`. |
+| `POST /auth/service-accounts` `{name, role, allow_privileged?, expires_in_days?, never_expires?}` | `service_accounts:write`, people | `201` View plus `token`, shown once. `expires_in_days` 1 to 3650, default 90; not with `never_expires: true`. A caller disabled, removed or given another role since the request began, or signed out before the mint checks, gets `401 session_revoked` or `session_stale`. |
 | `PATCH /auth/service-accounts/{name}` `{role, allow_privileged?}` | `service_accounts:write`, people | `200` View. The caller's active account, or anyone's for an admin. |
 
 "people" means the handler also refuses a service account or a scheduled run
@@ -348,7 +349,18 @@ The public routes are rate limited per client IP (`AUTH_RATE_LIMIT`, default
 10 password sign-ins in 15 minutes from one client IP is refused from that IP
 for the rest of the window; other addresses can still sign in as it, so
 nobody can lock `admin` out. At most 4 password checks (PBKDF2) run at once;
-one that waits more than 2 seconds for a slot gets `429 rate_limited`.
+redeeming an invite or reset code (which hashes the new password) takes one
+too. A sign-in that finds none free waits for one without holding a worker thread,
+and gets `429 rate_limited` after 15 seconds, or at once when 512 sign-ins
+already wait. A freed slot goes first to the client IP that runs the fewest
+checks, so fewer addresses than slots cannot keep the slots from others
+(while `AUTH_RATE_LIMIT` allows at most 170 requests per window, as the
+default does; above that, 3 addresses can fill the queue).
+Many addresses still can: the password checks per second are fixed, so a
+flood from about 4 / (check time x per-address rate) addresses (about 22 at
+0.11 s a check and the default rate, about 6 at 0.4 s) denies most password
+sign-ins while it lasts. It stalls no other route, and sign-in keys and
+tokens keep working.
 Behind a proxy, set `FORWARDED_ALLOW_IPS` so the server sees client addresses.
 
 ## Refusals
@@ -436,7 +448,9 @@ After the commit the route evicts the removed service accounts' tokens from
 agno's verifier cache, closes the Mapepire pools of the removed connections,
 and clears the stored-skills cache. Refused: yourself, the last active admin,
 and `admin` while `IXORA_ADMIN_TOKEN_SHA256` is set. A run already in flight
-for the user can still write its session after the removal.
+for the user can still write its session after the removal. A schedule that a
+request in flight writes after the removal is older than the next user (or
+service account) given the name, so it never fires (see Scheduled runs).
 
 ## What agno and ixora see
 
@@ -463,7 +477,10 @@ roles. The owner must still hold the route's scopes, a person through their
 role and an account through its stored scopes (`403 schedule_owner_denied`):
 agno skips its own owner re-check while it trusts token scopes. The principal is then
 that person with `via="__scheduler__"` and no admin reach; an unowned schedule
-runs as `__scheduler__`. Under `IXORA_AUTH=none` the loopback also runs as
+runs as `__scheduler__`. A schedule created before its owner (person or
+service account) was never fires: the attempt fails before agno calls the
+endpoint (`app/_schedule_owner.py`), because the owner is only a name and a
+removed user's name can be given again. Under `IXORA_AUTH=none` the loopback also runs as
 `__scheduler__`: a scheduled run uses bindings only, never a default
 connection. A request carrying the internal token is exempt there from the
 loopback `Host` check: agno sends a Company Task's run to itself through an
@@ -520,11 +537,17 @@ caller middleware checks a schedule owner against them. `DELETE
   | Create a Product; create a Project or Task in any Product | always |
   | Update, archive or restore a Product; write its wiki; add, archive or restore its Sources; create a Routine in it | they own the Product |
   | Archive a Product or Project | they own it and every live Project and Task in it (archiving takes those down too) |
+  | Restore a Product or Project | they own it and every Project and Task its archive took down (restoring brings those back too); otherwise `409 not_owner`, and an admin restores it |
   | Apply company setup (`POST /company/setup`, `ixora company apply`) | no Product exists yet, or they own the `company-setup` Product |
   | Update, pause, resume, cancel, trigger, archive or restore a Routine | they own the Routine |
   | Update, archive, restore or transition (approve, complete, cancel) a Project | they own the Project |
-  | Update, archive, restore or transition (accept, review, cancel) a Task; start or cancel its run | they own the Task |
+  | Update, archive, restore or transition (accept, review, cancel) a Task; start or cancel its run; write a file in its folder (`tasks/<task-id>/`) | they own the Task |
   | Write the company wiki; `DELETE /company/routines/{id}` | never (admin) |
+  | Add or restore a Source read from the API server's disk (any markdown Source, or a git Source that is not an `https://` URL), also through `POST /company/setup` | never (admin) |
+
+  An admin's local Source is readable in full by every caller with
+  `sources:read`, which every member holds: the Company tools read the
+  whole folder or file behind it. Add only paths every member may read.
 
   - The actor is the request's principal; for a queued run, the person who
     submitted it; inside a Routine or Task run, the person the run acts for,
@@ -533,6 +556,11 @@ caller middleware checks a schedule owner against them. `DELETE
     credential they call with. A revoked account's records are left to
     admins.
   - A Routine's run writes its own Product's wiki whoever owns the Product.
+    A Task's run writes its own folder whoever it acts for.
+  - A member's Sources are the ones agno fetches over the network: a website,
+    or a git `https://` URL (sandbox checkout only). agno reads every other
+    Source from the API server's own disk, and Ixora Assistant's
+    `read_product_source` would read any file the API can.
   - A Project or Task an agent proposes is owned by the run's person (the
     chatting caller, or the Routine's owner), never by the agent, so that
     person approves or accepts it.

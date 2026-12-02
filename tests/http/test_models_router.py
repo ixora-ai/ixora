@@ -20,6 +20,7 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 import app.models_router as router_mod
+import runtime.models as models_mod
 from app.models_router import install_models_routes
 from auth.principals import Principal
 from runtime.models import (
@@ -50,6 +51,19 @@ def _team(team_id: str, model: Any, members: list[Any]) -> SimpleNamespace:
 
 def _os(teams: list[Any] | None = None) -> SimpleNamespace:
     return SimpleNamespace(agents=[], teams=teams or [], registry=None)
+
+
+#: The catalog ``PATCH /teams/{id}/model`` checks against.
+TEAM_CATALOG = [
+    "anthropic:claude-haiku-4-5",
+    "anthropic:claude-sonnet-4-6",
+    "anthropic:claude-opus-4-6",
+]
+
+
+@pytest.fixture(autouse=True)
+def _team_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: list(TEAM_CATALOG))
 
 
 def _as_admin(app: FastAPI) -> None:
@@ -416,6 +430,26 @@ def test_set_team_model_unresolvable_model_400() -> None:
     assert team.model.id == "claude-sonnet-4-6"
 
 
+def test_set_team_model_outside_the_catalog_is_refused() -> None:
+    """F33: the team route takes only catalog models, as every other way of
+    choosing a model does."""
+    leader_model = _model("claude-sonnet-4-6")
+    member = _agent("member-a", _model("claude-sonnet-4-6"))
+    team = _team("t1", leader_model, [member])
+    client = _client(_os(teams=[team]))
+
+    for payload in (
+        {"model": "anthropic:claude-not-in-catalog"},
+        {"model": "anthropic:claude-not-in-catalog", "member_id": "member-a"},
+    ):
+        resp = client.patch("/teams/t1/model", json=payload)
+
+        assert resp.status_code == 400
+        assert resp.json()["error_id"] == "model_not_in_catalog"
+    assert team.model is leader_model
+    assert member.model.id == "claude-sonnet-4-6"
+
+
 def test_the_agent_patch_route_is_gone() -> None:
     """An agent's override is persistent wiring now (``PUT``, runtime router)."""
     client = _client(_os())
@@ -513,6 +547,11 @@ def test_set_team_model_to_named_endpoint_model(
         settings.models,
         "endpoints",
         {"vllm": EndpointConfig(base_url="http://vllm:8000/v1")},
+    )
+    monkeypatch.setattr(
+        models_mod,
+        "catalog_model_ids",
+        lambda: [*TEAM_CATALOG, "vllm:meta-llama/Llama-3.1-8B-Instruct"],
     )
     team = _team("t1", _model("claude-sonnet-4-6"), [])
     client = _client(_os(teams=[team]))

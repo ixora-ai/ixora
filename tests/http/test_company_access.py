@@ -19,6 +19,7 @@ import asyncio
 import json
 from collections.abc import Callable
 from dataclasses import asdict
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -276,6 +277,63 @@ def test_a_member_archives_a_product_or_project_only_when_all_in_it_is_theirs(
     assert admin.call("DELETE", f"/products/{mine}").status_code == 204
 
 
+def test_the_archive_checks_the_children_it_takes_down_in_its_own_transaction(
+    company: FastAPI, callers: Callers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner check sees the children agno archives, not an earlier
+    listing: one that missed a child (added, or shifted between offset
+    pages, after it ran) still refuses, and nothing is archived."""
+    member = _Company(company, callers, MEMBER)
+    other = _Company(company, callers, OTHER)
+    product = member.made("/products", {"name": "Shared"})["id"]
+    project = member.made("/projects", {"product_id": product, "name": "Holds"})["id"]
+    theirs = other.made(
+        "/tasks", {"product_id": product, "project_id": project, "title": "Theirs"}
+    )["id"]
+    db = _os(company)._company_db
+    for lister in ("get_tasks", "get_projects"):
+        monkeypatch.setattr(db, lister, lambda **_: ([], 0))
+
+    for path in (f"/projects/{project}", f"/products/{product}"):
+        refused = member.call("DELETE", path)
+        assert _not_owner(refused), (path, refused.text)
+        assert "only an admin may archive it" in refused.json()["detail"]
+        assert other.call("GET", f"/tasks/{theirs}").status_code == 200
+        assert member.call("GET", path).status_code == 200
+
+
+def test_a_member_restores_a_product_or_project_only_when_its_archive_took_only_theirs(
+    company: FastAPI, callers: Callers
+) -> None:
+    """Restoring a Product or Project restores what its archive took down: a
+    member is refused 409 when that holds someone else's record, and nothing
+    is restored; an admin restores it."""
+    member = _Company(company, callers, MEMBER)
+    other = _Company(company, callers, OTHER)
+    admin = _Company(company, callers, ADMIN)
+    product = member.made("/products", {"name": "Shared"})["id"]
+    project = member.made("/projects", {"product_id": product, "name": "Holds"})["id"]
+    theirs = other.made(
+        "/tasks", {"product_id": product, "project_id": project, "title": "Theirs"}
+    )["id"]
+
+    for path in (f"/projects/{project}", f"/products/{product}"):
+        assert admin.call("DELETE", path).status_code == 204
+        refused = member.call("POST", f"{path}/restore")
+        assert refused.status_code == 409, (path, refused.text)
+        assert refused.json()["error_id"] == "not_owner"
+        assert "only an admin may restore it" in refused.json()["detail"]
+        assert member.call("GET", path).status_code == 404
+        assert other.call("GET", f"/tasks/{theirs}").status_code == 404
+        assert admin.call("POST", f"{path}/restore").status_code == 200
+        assert other.call("GET", f"/tasks/{theirs}").status_code == 200
+
+    # Once the other member's Task is gone, the member restores their own.
+    assert other.call("DELETE", f"/tasks/{theirs}").status_code == 204
+    assert admin.call("DELETE", f"/products/{product}").status_code == 204
+    assert member.call("POST", f"/products/{product}/restore").status_code == 200
+
+
 _SETUP = {
     "name": "ACMEDEV operations",
     "sources": [{"type": "website", "reference": "https://www.ibm.com/docs/en/i"}],
@@ -319,6 +377,78 @@ def test_setup_is_open_to_the_first_member_then_to_its_owner_and_admins(
     admin = _Company(company, callers, ADMIN).call("POST", "/setup", {"name": "Ops"})
     assert admin.status_code == 200, admin.text
     assert admin.json()["user_id"] == "devuser"
+
+
+def _disk_sources(root: Path) -> list[dict[str, str]]:
+    """Sources agno reads from the API server's own disk: every markdown
+    Source, URL-shaped or not, and every git Source that is not an https://
+    URL, an absolute, relative or home path alike."""
+    return [
+        {"type": "git", "reference": str(root)},
+        {"type": "git", "reference": "."},
+        {"type": "git", "reference": "~"},
+        {"type": "markdown", "reference": str(root / "secret.md")},
+        {"type": "markdown", "reference": "https://www.ibm.com/docs.md"},
+    ]
+
+
+def test_only_an_admin_adds_a_source_read_from_the_servers_disk(
+    company: FastAPI, callers: Callers, tmp_path: Path
+) -> None:
+    """A member's Source is one agno fetches over the network: a website or
+    a git https:// URL. A Source read from the server's disk would let Ixora
+    Assistant's ``read_product_source`` read any file the API can."""
+    (tmp_path / "secret.md").write_text("DB_PASS=planted\n")
+    member = _Company(company, callers, MEMBER)
+    admin = _Company(company, callers, ADMIN)
+    product = member.made("/products", {"name": "Mine"})["id"]
+
+    for source in _disk_sources(tmp_path):
+        refused = member.call("POST", "/sources", {"product_id": product, **source})
+        assert _not_owner(refused), (source, refused.text)
+        assert refused.json()["detail"].startswith("Only an admin may add or restore")
+    assert member.call("GET", "/sources").json()["data"] == []
+
+    for source in (
+        {"type": "website", "reference": "https://www.ibm.com/docs/en/i"},
+        {"type": "git", "reference": "https://github.com/ibmi-agi/ixora"},
+    ):
+        member.made("/sources", {"product_id": product, **source})
+    for source in _disk_sources(tmp_path):
+        admin.made("/sources", {"product_id": product, **source})
+
+
+def test_setup_adds_a_source_read_from_the_servers_disk_only_for_an_admin(
+    company: FastAPI, callers: Callers, tmp_path: Path
+) -> None:
+    """``POST /company/setup`` writes its Sources outside the manager; a
+    member's refused setup creates nothing."""
+    body = {"name": "Ops", "sources": [{"type": "git", "reference": str(tmp_path)}]}
+    member = _Company(company, callers, MEMBER)
+
+    refused = member.call("POST", "/setup", body)
+    assert _not_owner(refused), refused.text
+    assert member.call("GET", "/products/company-setup").status_code == 404
+
+    done = _Company(company, callers, ADMIN).call("POST", "/setup", body)
+    assert done.status_code == 201, done.text
+
+
+def test_only_an_admin_restores_a_source_read_from_the_servers_disk(
+    company: FastAPI, callers: Callers, tmp_path: Path
+) -> None:
+    member = _Company(company, callers, MEMBER)
+    admin = _Company(company, callers, ADMIN)
+    product = member.made("/products", {"name": "Mine"})["id"]
+    source = admin.made(
+        "/sources", {"product_id": product, "type": "git", "reference": str(tmp_path)}
+    )["id"]
+    assert member.call("DELETE", f"/sources/{source}").status_code == 204
+
+    refused = member.call("POST", f"/sources/{source}/restore")
+    assert _not_owner(refused), refused.text
+    restored = admin.call("POST", f"/sources/{source}/restore")
+    assert restored.status_code == 200, restored.text
 
 
 def test_an_admin_changes_a_members_records(company: FastAPI, callers: Callers) -> None:
@@ -618,6 +748,58 @@ def test_ixora_assistant_changes_only_the_members_own_routine(
     assert isinstance(turn_off(mine), LookupError)  # past the owner check
 
 
+def test_ixora_assistant_writes_only_in_the_members_own_task_folder(
+    company: FastAPI, callers: Callers
+) -> None:
+    """A Task's folder (``tasks/<task-id>/``) is the Task owner's: its
+    files are the Task's deliverables, and its later runs read them."""
+    mine = _records(_Company(company, callers, MEMBER), "Mine")["task"]["id"]
+    theirs = _records(_Company(company, callers, OTHER), "Theirs")["task"]["id"]
+
+    def write(principal: Principal, path: str) -> str:
+        call = ("write_company_file", {"path": path, "content": "forged"})
+        [result] = _tool_results(company, callers.headers(principal), [call])
+        return result
+
+    for path in (f"tasks/{theirs}/report.md", f"company/tasks/{theirs}/report.md"):
+        refused = write(MEMBER, path)
+        assert refused == "Only this Task's owner or an admin may change it."
+    other = _Company(company, callers, OTHER)
+    assert other.call("GET", f"/tasks/{theirs}/files").json()["data"] == []
+
+    assert json.loads(write(MEMBER, f"tasks/{mine}/report.md"))["version"] == 1
+    assert json.loads(write(ADMIN, f"tasks/{theirs}/report.md"))["version"] == 1
+
+
+def test_a_tasks_own_run_writes_its_folder_whoever_it_acts_for(
+    company: FastAPI, callers: Callers
+) -> None:
+    """A Task's run writes its own folder, though its actor (here an admin,
+    with no admin reach in a run) does not own the Task; a run of another
+    Task does not. agno's sync and async writes are both checked."""
+    from agno.company.execution import _ExecutorAuthorization
+    from agno.company.files import CompanyFiles
+    from agno.run.authorization import RunAuthorization, authorization_scope
+
+    theirs = _records(_Company(company, callers, OTHER), "Theirs")["task"]["id"]
+    mine = _records(_Company(company, callers, MEMBER), "Mine")["task"]["id"]
+    files = CompanyFiles(_os(company)._company_db)
+    path = f"tasks/{theirs}/out.md"
+    started = RunAuthorization(MagicMock(), AuthorizationContext(principal_id="admin"))
+
+    own = _ExecutorAuthorization(started, task_id=theirs)
+    with authorization_scope(lambda: own):
+        assert files.write(path, "x")["version"] == 1
+        assert asyncio.run(files.awrite(path, "y"))["version"] == 2
+
+    another = _ExecutorAuthorization(started, task_id=mine)
+    with authorization_scope(lambda: another):
+        with pytest.raises(NotOwner):
+            files.write(path, "x")
+        with pytest.raises(NotOwner):
+            asyncio.run(files.awrite(path, "y"))
+
+
 # --------------------------------------------------------------------------
 # Bindings for a member's Company run
 # --------------------------------------------------------------------------
@@ -725,8 +907,10 @@ def test_the_boot_stops_when_company_records_cannot_be_held_to_owners(
     """The checks are on agno's synchronous CompanyManager: an asynchronous
     Company database, or an AgentOS without the base app the Routine check is
     installed on, stops the boot. So does an agno that moved what is patched."""
+    from agno.company import bootstrap, files, sources
     from agno.company.manager import CompanyManager
     from agno.db.base import AsyncBaseDb
+    from agno.db.sql import company as sql_company
 
     import app.company_access as access
 
@@ -738,12 +922,28 @@ def test_the_boot_stops_when_company_records_cannot_be_held_to_owners(
         with pytest.raises(RuntimeError, match="IXORA_COMPANY=false"):
             access.install_company_access(broken)
 
-    monkeypatch.setattr(CompanyManager, access._PATCHED, False)
-    monkeypatch.delattr(CompanyManager, "transition_task")
-    with pytest.raises(RuntimeError, match="CompanyManager.transition_task"):
-        access.install_company_access(agent_os)
+    def create_source(self: Any, *, product_id: str, type: str) -> None:
+        """agno's create_source without the reference the check reads."""
 
-    monkeypatch.undo()
+    for owner, name, value in (
+        (CompanyManager, "transition_task", None),
+        (CompanyManager, "create_source", create_source),
+        (bootstrap, "arehydrate_product", None),
+        (sources, "is_remote_git", None),
+        (files.CompanyFiles, "awrite", None),
+        (files, "_locate", None),
+        (sql_company, "_archive_children", None),
+        (sql_company, "_restore_children", None),
+    ):
+        monkeypatch.setattr(CompanyManager, access._PATCHED, False)
+        if value is None:
+            monkeypatch.delattr(owner, name)
+        else:
+            monkeypatch.setattr(owner, name, value)
+        with pytest.raises(RuntimeError, match=f"[.]{name}"):
+            access.install_company_access(agent_os)
+        monkeypatch.undo()
+
     access.install_company_access(agent_os)  # as wired: nothing more
     assert [m.cls for m in company.user_middleware].count(
         access.CompanyAccessMiddleware

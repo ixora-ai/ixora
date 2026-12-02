@@ -19,6 +19,9 @@ first is executing the call.
   continue whose client left stores it so.
 - A run under the ``bypass`` approval mode completes without pausing; a
   continue sent for it runs nothing and leaves no claim held.
+- A person holding ``CLAIMS_PER_PERSON`` claims is refused with 429
+  ``run_continue_limit``, through their service account too; another
+  person is not.
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ from uuid import uuid4
 
 import pytest
 from agno.agent import Agent
+from agno.os import AgentOS
 from agno.tools import tool
 from anyio.from_thread import BlockingPortal, start_blocking_portal
 from fastapi import FastAPI
@@ -47,6 +51,7 @@ import app.run_claims as run_claims
 import runtime.guard
 import runtime.models as models_mod
 from auth.principals import Principal
+from auth.roles import TEMPLATES
 from tests.http.conftest import INTERNAL_TOKEN, Callers
 from tests.http.test_assistant_approvals import (
     DELETE,
@@ -106,6 +111,12 @@ def child(gate: _Gate, ran: list[str]) -> Agent:
 
 @pytest.fixture
 def app(
+    build: Callable[..., FastAPI], child: Agent, monkeypatch: pytest.MonkeyPatch
+) -> FastAPI:
+    return _app(build, child, monkeypatch)
+
+
+def _app(
     build: Callable[..., FastAPI], child: Agent, monkeypatch: pytest.MonkeyPatch
 ) -> FastAPI:
     monkeypatch.setattr(models_mod, "_followers", [])
@@ -709,3 +720,54 @@ def test_an_mcp_continue_whose_client_left_keeps_its_claim(
     assert not entered
     assert ran == [DELETE]
     _mcp_refused(second, "run_continue_in_progress")
+
+
+def test_a_person_at_their_claim_cap_is_refused_and_another_is_not(
+    build: Callable[..., FastAPI],
+    child: Agent,
+    callers: Callers,
+    gate: _Gate,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Service accounts are minted in the stand-in verifier: give AgentOS it.
+    monkeypatch.setattr(
+        AgentOS, "_get_service_account_verifier", lambda self: callers.verifier
+    )
+    app = _app(build, child, monkeypatch)
+    gate.open()
+    member, other = callers.headers(MEMBER), callers.headers(OTHER)
+    bot = Principal(
+        MEMBER.id,
+        MEMBER.name,
+        "member",
+        False,
+        via="sa:bot",
+        credential_id=str(uuid4()),
+    )
+    bot_headers = callers.headers(bot, [*TEMPLATES["member"].scopes])
+    mine, theirs = _paused_agent_run(app, member), _paused_agent_run(app, other)
+    by_bot = _paused_agent_run(app, bot_headers)
+
+    async def hold() -> list[run_claims.RunClaim]:
+        held = [
+            run_claims.RunClaim(f"held-{i}", MEMBER.name)
+            for i in range(run_claims.CLAIMS_PER_PERSON)
+        ]
+        for claim in held:
+            await claim.acquire()
+        return held
+
+    held = asyncio.run(hold())
+    try:
+        for refused in (
+            _confirm_agent(app, member, mine)(),
+            _confirm_agent(app, bot_headers, by_bot)(),
+        ):
+            assert refused.status_code == 429, refused.text
+            assert refused.json()["error_id"] == "run_continue_limit"
+            assert refused.headers["retry-after"] == "1"
+        assert _confirm_agent(app, other, theirs)().status_code == 200
+    finally:
+        for claim in held:
+            asyncio.run(claim.release())
+    assert _confirm_agent(app, member, mine)().status_code == 200

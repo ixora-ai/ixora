@@ -32,7 +32,6 @@ from app.manifest import Bundle, compile_bundle
 from auth.principals import Principal
 from config import settings
 from db.tables import principals, toolkits, vault_audit
-from toolkits import ssrf
 from toolkits.runtime import IxoraMCPTools
 from toolkits.service import HEADER_KIND, SLACK_ID, ToolkitInUse, ToolkitsService
 from vault.keyring import KEY_BYTES, Keyring
@@ -49,7 +48,7 @@ def dns(monkeypatch: pytest.MonkeyPatch) -> None:
             return real(host, port, *args, **kwargs)
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
 
-    monkeypatch.setattr(ssrf.socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
 
 
 @pytest.fixture
@@ -361,3 +360,35 @@ def test_slack_attaches_while_slack_token_is_set(
         "Agent 'notifier': toolkit 'slack' is not configured (SLACK_TOKEN is not "
         "set); skipped"
     ) in caplog.text
+
+
+@pytest.mark.parametrize("marker", [None, "github", 7, {"id": "x"}])
+def test_a_marker_that_is_not_a_list_breaks_no_toolkit_lookup(
+    service, people, agno_db, store, marker
+) -> None:
+    """A stored config whose ``dependencies.toolkits`` is JSON null, a string,
+    a number or an object must not make ``used_by`` fail for every toolkit (F28)."""
+    service.add(people["alice"], name="github", url="https://mcp.acmedev.example.com/")
+    config = _config("broken", ["github"], people["alice"])
+    config["dependencies"] = {**config["dependencies"], "toolkits": marker}
+    store("broken", config)
+    github_id = service.get(people["alice"], "github").id
+    assert service.used_by(github_id) == []
+    assert service.used_by(SLACK_ID) == []
+    service.remove(people["alice"], "github")
+
+
+def test_an_unmanaged_marker_does_not_block_removal(
+    service, people, agno_db, store
+) -> None:
+    """A member's own component that copies a toolkit id into an unstamped
+    ``dependencies.toolkits`` never attaches it, so it does not hold the
+    owner's removal back (F36)."""
+    service.add(people["alice"], name="github", url="https://mcp.acmedev.example.com/")
+    github_id = service.get(people["alice"], "github").id
+    store(
+        "squat",
+        {"name": "Squat", "dependencies": {"toolkits": [{"id": str(github_id)}]}},
+    )
+    assert service.used_by(github_id) == []
+    service.remove(people["alice"], "github")

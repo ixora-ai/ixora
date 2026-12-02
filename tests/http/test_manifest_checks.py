@@ -25,6 +25,7 @@ from app.manifest.checks import (
     static_checks,
     to_markers,
 )
+from mapepire import MapepireConnectionError, MapepireLookupBusy
 from runtime.authority import SYSTEM_TABLE_NAMES
 from tests.fixtures.manifests import ORDER_HOLDS_DIR, load_bundle, stub_platform
 
@@ -380,6 +381,52 @@ async def test_parse_failure_is_a_note(connections) -> None:
             "could not parse the statement: SQL0104 Token BROKEN was not valid",
         )
     ]
+
+
+async def test_an_unreachable_host_is_a_note_that_does_not_say_why(
+    connections, monkeypatch, caplog
+) -> None:
+    """The check runs on a stored connection, whose host name a member may
+    point at any address: why the daemon could not be reached (refused, no
+    such host, ...) goes to the server log, not to the note."""
+    error = "WebSocket connect to 10.9.8.7:8076 failed: [Errno 61] Connect call failed"
+
+    async def unreachable(target: Any, sql: str, params: Any = ()) -> list[dict]:
+        raise MapepireConnectionError(error)
+
+    monkeypatch.setattr(connections, "query", unreachable)
+    caplog.set_level("INFO", logger=checks_mod.__name__)
+    tools = {"headers": "SELECT * FROM ORDLIB.ORDER_HEADERS"}
+    result = await static_checks(definition(_agent(tools)), DEFAULT, [])
+
+    [note] = [c.message for c in result.checks if c.tool == "headers"]
+    assert note.startswith("could not parse the statement: could not reach the IBM i")
+    assert "10.9.8.7" not in note and "Errno" not in note
+    assert error in caplog.text
+
+
+async def test_a_busy_lookup_is_a_note_that_says_try_again(
+    connections, monkeypatch
+) -> None:
+    """Too many host lookups at once (F22): the note says to try again and
+    names neither the host nor whose lookup ran."""
+
+    async def busy(target: Any, sql: str, params: Any = ()) -> list[dict]:
+        raise MapepireLookupBusy(
+            "ibmi2.example was not looked up: another address lookup for the "
+            "same person is running; try again"
+        )
+
+    monkeypatch.setattr(connections, "query", busy)
+    tools = {"headers": "SELECT * FROM ORDLIB.ORDER_HEADERS"}
+    result = await static_checks(definition(_agent(tools)), DEFAULT, [])
+
+    [note] = [c.message for c in result.checks if c.tool == "headers"]
+    assert note == (
+        "could not parse the statement: could not open a job on connection "
+        f"{DEFAULT['default'].name}: the server is busy looking up other "
+        "addresses; try again in a moment"
+    )
 
 
 async def test_unbound_slots_are_skipped_with_one_note(connections) -> None:

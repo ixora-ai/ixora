@@ -59,20 +59,40 @@ Naming and defaults:
 
 - The default name is `<user>@<system>` in lower case, using the system name the IBM i reports, for example `devuser@acmedev`. A name the owner already uses is 409 `connection_name_taken`.
 - The first connection an owner adds while they have no default becomes their default.
-- `access=all` in `--option` prints a CLI warning: that connection's SQL runs without the read-only statement gate, limited only by the profile's authority.
+- `access=all` in `--option` prints a CLI warning: that connection's SQL runs without the read-only statement gate, limited only by the profile's authority. `run_tool` keeps the gate: it runs only one SELECT, WITH or VALUES statement on every connection.
 
 Sign-on failures:
 
-- A certificate that does not match the pin is 400 `certificate_mismatch`, with `expected` and `actual` in the body.
-- Any other Mapepire error (unreachable daemon, rejected credentials, a statement the release cannot run) is 400 `signon_failed` with the daemon's message, never the password.
+- A certificate that does not match the pin is 400 `certificate_mismatch`, with `expected` and `actual` in the body. `actual` is what the probe returns for that host and port.
+- Every other failure is 400 `signon_failed` with one of three fixed messages: the credentials were rejected (wrong or expired password, unknown or disabled profile; which one is not said), the sign-on query failed, or the host could not be signed on at (unreachable, not TLS on that port, not a Mapepire daemon, or a sign-on that took longer than 30 seconds). The daemon's own text goes to the server log only.
 
-Probe failures return 400 `signon_failed` with one generic message: the host is unreachable or does not speak TLS on that port. The probe does not say why, because any principal holding `connections:write` may probe any host, and the answer must not map the API's network.
+Probe failures return 400 `signon_failed` with one generic message: the host is unreachable or does not speak TLS on that port. The probe does not say why, because any principal holding `connections:write` may probe any host, and the answer must not map the API's network. Add, check and update take any host too, so their failures say no more than the probe does.
+
+Sign-on limits. The IBM i counts every rejected sign-on as a profile toward its `QMAXSIGN` (3 as shipped; `QMAXSGNACN` then disables the profile), from every client, and only a valid sign-on resets the count. Add, check and update sign on as any profile a caller names. So the server answers 429 `rate_limited`, without signing on:
+
+- once 2 sign-ons in a row as that profile on that system were rejected, whoever asks. Sign-ons in progress count as rejected. The hold ends when a sign-on as that profile succeeds through Ixora (add, check, update, or a pool opening a job for an agent or for explore), or 24 hours after the last rejection.
+- while another of the caller's sign-ons is in progress.
+- once the IBM i rejected 5 of the caller's sign-ons within 15 minutes.
+
+The system is the certificate the daemon presents, whatever host name is given. The server reads it before it counts a sign-on, so a host that does not present the pin holds no one else's sign-on. Every hold gives the same message, which says nothing about other people's sign-ons.
+
+A pool's rejected sign-ons (a stored password the IBM i no longer takes) do not count, so the owner can still store the new password with `update`.
+
+A mistyped password costs one rejection on the IBM i and holds nothing. Two in a row hold add, check and update as that profile on that system for everyone, for up to 24 hours. Agents keep running on stored connections.
+
+What remains:
+
+- The IBM i's count does not expire. A profile that nobody signs on as can still be disabled after about a day on the defaults: two rejections, the 24-hour hold, then a third.
+- Sign-ons from outside Ixora (5250, ACS) and a pool's rejected sign-ons count on the IBM i too.
+- A rejection is recognised by an HTTP 401 or 403, or by JT400's English text "rejected the connection". mapepire-server sends no SQLSTATE for a rejected sign-on, so on a daemon whose Toolbox messages are translated, rejections are not counted and nothing is held.
+- With one rejection on record, a member who runs a TCP relay to the real daemon can pass the certificate check and then stall the sign-on. That holds the pair for everyone until the sign-on times out, and the member can repeat it. A DNS name that answers the daemon's address for the certificate read and another for the sign-on does not: both use one lookup.
+- The holds are in memory, so a restart of the API clears every hold.
 
 ## Checking
 
 `ixora connections check <name>` calls `POST /connections/{ref}/check`. The server decrypts the stored password, signs on again through the stored pin and options, and refreshes `system_name`, `release`, `special_authorities`, `group_profile` and `last_checked_at`. It keeps `updated_at` and does not bump `credential_version`. The CLI exits 1 when the check fails.
 
-A password changed on the IBM i outside ixora is not detected until a sign-on fails: pooled jobs that are already open keep working, and new jobs fail. After that rejected sign-on, tool calls on the connection fail at once for 5 minutes (see [Pools and transport](#pools-and-transport)) unless the password is updated. Store the new password with `ixora connections update <name> --password-stdin`, or run `update` with no flags in a terminal to be prompted.
+A password changed on the IBM i outside ixora is not detected until a sign-on fails: pooled jobs that are already open keep working, and new jobs fail. After that rejected sign-on, tool calls on the connection fail at once for 5 minutes (see [Pools and transport](#pools-and-transport)) unless the password is updated. Store the new password with `ixora connections update <name> --password-stdin`, or run `update` with no flags in a terminal to be prompted. After two `check`s in a row that the IBM i rejected, `update` is held too (see [Sign-on limits](#adding-a-connection-trust-on-first-use)), until 24 hours have passed or the API restarts; rejections in agents' tool calls do not hold it.
 
 ## Updating and changing certificate trust
 
@@ -96,7 +116,7 @@ ixora connections update devuser@acmedev --trust-new-certificate --yes
 
 The CLI probes the connection's current host and port, shows the certificate, and sends the confirmed fingerprint in the PATCH. `--trust` and `--yes` apply only with `--trust-new-certificate`. When `check` or `update` reports `certificate_mismatch`, the CLI prints this command.
 
-Setting `access=all` prints the same CLI warning as on add. On agent tool calls, `access=all` skips the lexical statement gate. Exploration still caps it at `read call`.
+Setting `access=all` prints the same CLI warning as on add. On agent tool calls, `access=all` skips the lexical statement gate for the tools that ask for confirmation (`validate_and_run_sql`, `run_write_tool`); `run_tool` still runs only queries. Exploration still caps it at `read call`.
 
 ## Removing
 
@@ -155,7 +175,7 @@ The slots an agent declares:
 - Binding also deletes rows for slots the agent no longer declares.
 - Each row records `connection_id`, `surface`, `allow_override`, `bound_by` and `bound_at`. The binding names the connection by id, so renaming the connection keeps it.
 
-The binding records the stored agent's definition surface: a SHA-256 over its tool names, its `ibmi_*` dependencies other than `ibmi_profiles`, and its toolkits. When the surface changes, the binding no longer covers the agent and the slot reads as unbound until the connection's owner binds it again. An apply or rollback by the connection's owner extends the binding to the new surface. Code components record no surface.
+The binding records the stored agent's definition surface: a SHA-256 over its tool names, its `ibmi_*` dependencies other than `ibmi_profiles`, and its toolkits. When the declared profiles leave tools without a slot (several profiles, no default profile), the surface also records that, because dropping the declarations would move those tools onto the `default` slot's binding. When the surface changes, the binding no longer covers the agent and the slot reads as unbound until the connection's owner binds it again. An apply or rollback by the connection's owner extends the binding to the new surface. Code components record no surface.
 
 `allow_override` lets a person with a default connection run the slot on that default instead. Binding again without it turns override off for the slots in that request. It is refused with 400 `override_personal_toolkit` while the agent's current config uses a personal toolkit, because a caller's IBM i data would reach a host only the toolkit's owner approved.
 
@@ -219,7 +239,9 @@ Jobs are pooled in the API process:
 - Past `MAPEPIRE_MAX_POOLS`, the least-recently-used pool with no job in use is evicted; a busy pool never is.
 - Jobs are handed out LIFO. A job idle longer than 60 seconds is pinged before reuse and replaced if the ping fails. With no job idle, a call starts opening one and takes whichever is free first: that job or one another call releases.
 - A job is discarded after any error other than a server-reported SQL error (timeout, transport failure, cancellation), because it may still be running the statement. It is closed in the background.
+- A job that read a reply larger than 1 MiB is closed instead of kept idle: the WebSocket library keeps that reply's buffer while the socket is open. The next call opens a new job.
 - Every sign-on the IBM i rejects counts toward the profile's `QMAXSIGN`. Until a pool's first sign-on succeeds, it signs on one job at a time, and calls queued behind a failed sign-on share its error. After a rejected sign-on the pool does not sign on again for 5 minutes and answers `RUNTIME_MAPEPIRE_AUTH_FAILED` at once; a password change opens a new pool immediately.
+- The client recognises a rejected sign-on only by the daemon's text "rejected the connection": mapepire-server sends no SQLSTATE for it. A daemon whose Toolbox messages are translated is not recognised, so its rejections neither start the back-off nor count as rejected sign-ons in the sign-on limits. An HTTP 403 when the WebSocket opens means a malformed `Authorization` header (for example a password that contains `:`, or an empty one), not a wrong password.
 - One background sweeper closes jobs idle past the timeout while keeping `min_idle`. The app lifespan starts it and closes every pool on shutdown.
 - The API runs one uvicorn worker because the pools live in process memory.
 
@@ -228,6 +250,11 @@ Transport:
 - Always `wss://host:port/db/`, with IPv6 literals bracketed.
 - With a pin set, CA and hostname verification are off. The certificate's SHA-256 is compared with the pin after the TLS handshake and before the WebSocket upgrade, which carries the Basic-auth credentials. A mismatch sends no password.
 - Connections are direct. `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` are ignored, for jobs and for the probe. The API must reach the Mapepire port (default `8076`) on each IBM i.
+- A host name is looked up on a thread of its own, with the bound toolkit URLs have ([toolkits.md](../toolkits.md)): one lookup running per person and 4 in all, shared with toolkit and model provider URLs. The person is the connection's owner for its jobs, and the caller for probe, add, check and update. A lookup of another of the person's hosts waits up to half a second for theirs. When the lookups are still taken, the job does not open (`RUNTIME_MAPEPIRE_UNREACHABLE`: "the server is busy looking up other addresses; try again in a moment"), and probe, add, check and update say the same. A name that does not resolve within 3 seconds reads as an unreachable host: a host name whose lookup takes 3 to 10 seconds used to connect and is now refused, so store its IP address instead. An IP address is not looked up. Each address the name has is tried in turn: the next after any failure before the TLS handshake completes, never after a certificate or TLS failure, so the credentials go only to an address that passed the pin or the CA check. The name stays the TLS server name (SNI, and the CA's hostname check). Add, check and update look the host up once and sign on at the address that presented the certificate. Four people whose names never resolve hold all four lookups for as long as their resolvers retry, and every name-based job open, toolkit and provider URL check is then refused at once; connections stored by IP address are not affected.
+- Replies are not compressed (the client does not offer permessage-deflate). A reply larger than 16 MiB closes the job.
+- Before it parses a reply, the client estimates the memory the reply will take. One result may take 64 MiB. Each call holds 1 MiB on its own; past that, it draws on its person's share of 128 MiB (a service account counts as its owner), and all shares together are capped at 512 MiB. A run that nobody started (a schedule's, a Company Task's or a Routine's) draws on the share of the person who owns the schedule, Task or Routine. Runs that no active person owns use one share together. One person's results alone never get another person's query refused. Four people who each fill their share do fill the 512 MiB, and a fifth person's large result is then refused until some of that memory is free. A result keeps its share until the last object holding its rows is freed: for an agent, once every tool call of the model's turn has returned. Checks that copy rows out of a result (manifest and authority checks) get 128 KiB each, so they never draw on the shared memory, and a manifest diff runs at most 8 of them at a time; one that waits more than 30 s for its turn is not run. A person's diffs, applies and binds run their checks two at a time; each checks at most 2,000 declared requirements, tools and objects, and 2,000 authority requirements; and requests over 4 MiB are refused by the API's body limit (N6) ([agent-builder.md](../agent-builder.md)). A reply that does not fit is refused without being parsed, with `RUNTIME_RESULT_TOO_LARGE`, and the job is kept. Over 64 MiB, the message says to ask for fewer columns or rows; when the share or the 512 MiB is in use, it says to run the query again later (`details.retry_later`). Nothing waits for memory to free up.
+- A reply with more than 8,000 columns or 2,000 output parameters (the IBM i limits) closes the job.
+- The daemon sends one reply per request. A frame that no request is waiting for, or that does not parse, closes the job. When no request is in flight and no late reply is owed, the frame is not parsed. The exception is the one late reply to a request that timed out or was cancelled, which is dropped.
 
 ## Exploration
 
@@ -240,6 +267,7 @@ Transport:
 - `run_cl` and `run_write_tool` are refused. A manifest tool that is disabled or is a write tool (`security.readOnly: false`) is refused before the connection is touched.
 - `describe` needs `SCHEMA.OBJECT`.
 - Explore pool: max 2 jobs, min idle 0, 10-second acquire timeout.
+- A person (their service accounts included) has at most 4 explore requests open at once. Another is refused with 429 `rate_limited` before the connection is touched. A request stays open until its response has been read or its client has hung up: a response nobody reads would otherwise stay in the server, up to about 32 MiB each.
 - `sql` and `tool` return 100 rows by default, capped at `IBMI_MAX_ROWS`.
 - The password is revealed with vault purpose `explore` on every request that reaches the connection. It is never cached.
 - Every request, refusals included, writes one `ibmi.explore` log line (principal, ref, connection id, op, tool, ok, outcome, rows, elapsed ms), without statement text or parameter values.

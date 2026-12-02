@@ -38,10 +38,11 @@ import asyncio
 import logging
 import time
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
+from . import connection as connection_mod
 from .connection import (
     DaemonServer,
     MapepireConnection,
@@ -55,6 +56,12 @@ from .connection import (
 from .protocol import QueryResult
 
 logger = logging.getLogger(__name__)
+
+# Called as ``on_sign_on(server, began)`` on the event loop each time a job
+# signs on, ``began`` being ``time.monotonic()`` when its sign-on started: a
+# valid sign-on resets the profile's count of rejected ones on the IBM i
+# (connections.service sets it, to lift its sign-on holds). Must not block.
+on_sign_on: Callable[[DaemonServer, float], None] | None = None
 
 
 class MapepirePool:
@@ -71,6 +78,7 @@ class MapepirePool:
         min_idle: int = 0,
         application: str = "ixora",
         auth_backoff: float = 300.0,
+        lookup_as: str,
     ) -> None:
         if max_size < 1:
             raise ValueError("max_size must be >= 1")
@@ -86,6 +94,10 @@ class MapepirePool:
         self._min_idle = min_idle
         self._application = application
         self._auth_backoff = auth_backoff
+        # Who chose the host: its jobs' lookups count against that person
+        # (mapepire.connection.resolve), so one person's DNS that never
+        # answers takes no other person's lookups.
+        self._lookup_as = lookup_as
         self._idle: deque[MapepireConnection] = deque()
         self._all: set[MapepireConnection] = set()
         # Closes of discarded jobs, still sending ``exit``; joined by close().
@@ -276,7 +288,7 @@ class MapepirePool:
             self._opening -= 1
             if isinstance(exc, MapepireConnectionError):
                 self._open_failures += 1
-                self._open_error = exc
+                self._open_error = _again(exc, self._server)
             elif isinstance(exc, Exception):
                 logger.warning("mapepire: job open failed: %s", exc)
             self._wake_all()
@@ -319,7 +331,7 @@ class MapepirePool:
                         return await self._sign_on()
                     except MapepireConnectionError as exc:
                         self._probe_failures += 1
-                        self._probe_error = exc
+                        self._probe_error = _again(exc, self._server)
                         raise
         # Signed on before: the rest open in parallel, outside the lock.
         return await self._sign_on()
@@ -339,7 +351,9 @@ class MapepirePool:
             jdbc_options=self._jdbc_options,
             application=self._application,
             request_timeout=self._request_timeout,
+            lookup_as=self._lookup_as,
         )
+        began = time.monotonic()
         try:
             await conn.connect()
         except MapepireAuthError:
@@ -348,6 +362,8 @@ class MapepirePool:
             raise
         self._rejected_at = None
         self._signed_on = True
+        if on_sign_on is not None:
+            on_sign_on(self._server, began)
         if self._closed:
             # The pool closed while the job signed on; nothing else closes it.
             await conn.close()
@@ -364,7 +380,9 @@ class MapepirePool:
 
     async def release(self, conn: MapepireConnection, *, discard: bool = False) -> None:
         try:
-            if discard or conn.closed or self._closed:
+            # A job that read a large frame keeps websockets' buffer of it
+            # while open: closed rather than kept idle.
+            if discard or conn.closed or self._closed or conn.read_large_frame:
                 self._discard(conn)
             else:
                 self._offer(conn)
@@ -415,15 +433,29 @@ class MapepirePool:
         max_rows: int = 10_000,
         page_size: int = 1000,
         timeout: float | None = None,
+        max_result_bytes: int | None = None,
     ) -> QueryResult:
         """Run one statement to completion (paged) on a pooled job.
 
         ``timeout`` is the per-page deadline for this call; ``None`` uses the
-        pool's ``request_timeout``.
+        pool's ``request_timeout``. ``max_result_bytes`` bounds the memory the
+        result may take once parsed; ``None`` is the free allowance
+        (:data:`~mapepire.connection.RESULT_ALLOWANCE_BYTES`), which borrows
+        nothing from the shared budget, because a caller that copies the rows
+        and drops the result would outlive what it borrowed. A caller that
+        keeps the result, and so its hold, may pass up to
+        :data:`~mapepire.connection.MAX_RESULT_BYTES`.
         """
+        if max_result_bytes is None:
+            max_result_bytes = connection_mod.RESULT_ALLOWANCE_BYTES
         async with self.connection() as conn:
             return await conn.query_all(
-                sql, parameters, page_size=page_size, max_rows=max_rows, timeout=timeout
+                sql,
+                parameters,
+                page_size=page_size,
+                max_rows=max_rows,
+                timeout=timeout,
+                max_result_bytes=max_result_bytes,
             )
 
     # ------------------------------------------------------------------
@@ -546,8 +578,13 @@ class MapepirePool:
         )
 
 
-def _again(exc: MapepireConnectionError, server: DaemonServer) -> MapepireError:
-    """A fresh copy of a shared sign-on failure, for one more caller."""
+def _again(
+    exc: MapepireConnectionError, server: DaemonServer
+) -> MapepireConnectionError:
+    """A fresh copy of a sign-on failure: for the pool's record, which lives
+    as long as the pool, and for each caller that shares it. A copy has no
+    traceback or chained error, which would keep the daemon's whole reply
+    alive (only its capped text is in the message)."""
     if isinstance(exc, MapepireCertificateError):
         return MapepireCertificateError(
             server.host, server.port, exc.expected, exc.actual

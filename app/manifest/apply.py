@@ -80,7 +80,14 @@ from runtime.agents import (
     ixora_metadata,
     require_owner,
 )
-from runtime.authority import Finding, allobj_note, check_slots
+from runtime.authority import (
+    Finding,
+    allobj_note,
+    check_slots,
+    checks_running,
+    take_check_place,
+    too_many_requirements,
+)
 from runtime.bindings import bind_command, get_bindings_service
 from vault.errors import VaultError
 
@@ -145,7 +152,7 @@ class _Outcome:
     applied_by: str | None
 
 
-def _load_current(db: Any, agent_id: str) -> _Current:
+def _load_current(db: Any, agent_id: str, scoped_user_id: str | None) -> _Current:
     if code_components(agent_id):
         # AgentOS serves the code-defined agent; a stored one would never run.
         raise ApplyConflict(
@@ -154,8 +161,20 @@ def _load_current(db: Any, agent_id: str) -> _Current:
             None,
             error_id="agent_id_taken",
         )
-    component = db.get_component(agent_id, include_deleted=True)
+    # agno's catalog rule: a scoped caller sees its own rows (archived ones
+    # included), unowned rows, and live published rows.
+    component = db.get_component(agent_id, user_id=scoped_user_id, include_deleted=True)
     if component is None:
+        if scoped_user_id is not None and db.get_component(
+            agent_id, include_deleted=True
+        ):
+            # Another member's draft or archived row. Vague, as agno's own
+            # create is: neither its existence nor its state is told.
+            raise ApplyConflict(
+                f"'{agent_id}' is not available; choose another id.",
+                None,
+                error_id="agent_id_taken",
+            )
         return _Current(exists=False)
     if component.get("deleted_at") is not None:
         raise ApplyConflict(
@@ -236,7 +255,7 @@ def _decide(
     creator: str | None,
 ) -> _Outcome:
     db = get_postgres_db()
-    current = _load_current(db, compiled.agent_id)
+    current = _load_current(db, compiled.agent_id, scoped_user_id)
     if write and current.exists:
         require_owner(compiled.agent_id, current.owner, scoped_user_id)
     expected = bundle.expected_version
@@ -414,12 +433,17 @@ async def run(
     write: bool,
     scoped_user_id: str | None = None,
     creator: str | None = None,
+    state: dict[str, Any] | None = None,
 ) -> ApplyResult:
     """Apply (``write=True``) or diff a bundle as ``principal``.
 
     ``scoped_user_id`` is agno's ``get_scoped_user_id`` for the request
     (``None`` for an admin); ``creator`` is who owns an agent this apply
     creates, as agno computes it (the scoped id, else ``request.state.user_id``).
+    The checks run in one of ``principal``'s check places
+    (:func:`runtime.authority.take_check_place`), kept until the response has
+    been read when ``state`` is the request's scope state, else until this
+    returns; with none free, the diff or apply goes ahead unchecked.
 
     Raises :class:`~app.manifest.schema.ManifestError` for an invalid bundle,
     :class:`ApplyConflict` when the agent cannot take this apply, and
@@ -444,28 +468,43 @@ async def run(
     checks = list(wiring.notes)
     findings: list[Finding] = []
     result = CheckResult([], [], {})
-    if resolve:
-        result = await static_checks(
-            compiled.definition,
-            wiring.targets,
-            [slot for slot in wiring.unbound if slot not in wiring.defaulted],
-        )
-        checks += result.checks
-        profiles = compiled.definition["profiles"]
-        findings = await check_slots(
-            wiring.targets,
-            {
+    # Checks query only through a slot's connection: without one, there is no
+    # place to take.
+    release = take_check_place(principal) if resolve and wiring.targets else None
+    try:
+        if resolve and wiring.targets and release is None:
+            first = next(slot for slot in compiled.slots if slot in wiring.targets)
+            checks.append(
+                _note(first, checks_running("run the diff again for its checks"))
+            )
+        elif resolve:
+            result = await static_checks(
+                compiled.definition,
+                wiring.targets,
+                [slot for slot in wiring.unbound if slot not in wiring.defaulted],
+            )
+            checks += result.checks
+            profiles = compiled.definition["profiles"]
+            requires = {
                 slot: profiles[slot]["requires"]
                 for slot in compiled.slots
                 if slot in outcome.authority_slots
-            },
-        )
-        checks += [
-            _note(slot, note)
-            for slot in compiled.slots
-            if any(f.slot == slot for f in findings)
-            and (note := allobj_note(slot, wiring.connections[slot])) is not None
-        ]
+            }
+            findings = await check_slots(wiring.targets, requires)
+            if (note := too_many_requirements(wiring.targets, requires)) is not None:
+                checks.append(_note(next(iter(requires)), note))
+            checks += [
+                _note(slot, note)
+                for slot in compiled.slots
+                if any(f.slot == slot for f in findings)
+                and (note := allobj_note(slot, wiring.connections[slot])) is not None
+            ]
+    finally:
+        if release is not None:
+            # Here, not at the top: connections.explore imports app.manifest.
+            from connections.explore import give_back_after_response
+
+            give_back_after_response(state, release)
     return ApplyResult(
         agent_id=compiled.agent_id,
         action=outcome.action,

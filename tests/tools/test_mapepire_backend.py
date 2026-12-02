@@ -44,14 +44,17 @@ from agents.tools.ibmi.envelope import (
     RUNTIME_MAPEPIRE_TIMEOUT,
     RUNTIME_MAPEPIRE_UNREACHABLE,
     RUNTIME_PROFILE_UNBOUND,
+    RUNTIME_RESULT_TOO_LARGE,
 )
 from connections.service import ConnectionNotFound, ConnectionTarget
+from mapepire.connection import MAX_RESULT_BYTES
 from mapepire import (
     DaemonServer,
     MapepireAuthError,
     MapepireCertificateError,
     MapepireConnectionError,
     MapepireQueryError,
+    MapepireResultTooLarge,
     MapepireTimeoutError,
     QueryResult,
 )
@@ -81,6 +84,7 @@ TARGET = ConnectionTarget(
     jdbc_options={"access": "read call", "naming": "sql"},
     access="read call",
     pool_key="conn:00000000-0000-0000-0000-000000000007:v3",
+    owner="adam",
 )
 
 # ---------------------------------------------------------------------
@@ -590,6 +594,11 @@ async def test_builtins_resolve_the_default_slot_yaml_tools_their_own(
         (MapepireTimeoutError("slow"), RUNTIME_MAPEPIRE_TIMEOUT, "runtime"),
         (MapepireConnectionError("dead"), RUNTIME_MAPEPIRE_UNREACHABLE, "runtime"),
         (MapepireAuthError("nope"), RUNTIME_MAPEPIRE_AUTH_FAILED, "runtime"),
+        (
+            MapepireResultTooLarge("the result is too large: x", request_id="2"),
+            RUNTIME_RESULT_TOO_LARGE,
+            "runtime",
+        ),
     ],
 )
 async def test_client_errors_map_to_envelopes(
@@ -609,6 +618,25 @@ async def test_client_errors_map_to_envelopes(
         assert env["error"]["details"] == {"sql_rc": -204, "sql_state": "42704"}
     if code == RUNTIME_MAPEPIRE_AUTH_FAILED:
         assert "user and password" in env["error"]["message"]
+    if code == RUNTIME_RESULT_TOO_LARGE:
+        # Not a bad statement: the model is told to ask for less.
+        assert "fewer columns" in env["error"]["message"]
+        assert env["error"]["details"] == {"retry_later": False}
+
+
+async def test_a_result_refused_for_lack_of_memory_now_says_to_run_it_again(
+    pool: _FakePool,
+) -> None:
+    pool.raises = MapepireResultTooLarge(
+        "the result cannot be held now: your other queries are holding your "
+        "128 MiB share of memory for results",
+        request_id="2",
+        busy=True,
+    )
+    env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert env.error_code == RUNTIME_RESULT_TOO_LARGE
+    assert "run it again" in env["error"]["message"]
+    assert env["error"]["details"] == {"retry_later": True}
 
 
 async def test_a_changed_certificate_names_the_re_pin_command(
@@ -666,6 +694,7 @@ async def test_pool_is_the_connections_own(pool: _FakePool) -> None:
         "server": TARGET.server,
         "jdbc_options": TARGET.jdbc_options,
         "key": TARGET.pool_key,
+        "lookup_as": "adam",  # its jobs' host lookups count against the owner
     }
 
 
@@ -731,6 +760,55 @@ async def test_the_lexical_gate_follows_the_connection_access(
     else:
         assert env.error_code == PREFLIGHT_READ_ONLY_VIOLATION
         assert pool.calls == []
+
+
+_UNCONFIRMED = (
+    "tools:\n"
+    "  init:\n"
+    "    description: x\n"
+    "    statement: CALL QSYS2.QCMDEXC('GRTOBJAUT OBJ(PAYLIB/*ALL) USER(BOB)')\n"
+    "    security: {readOnly: true}\n"
+    "  zap:\n"
+    "    description: x\n"
+    "    statement: DELETE FROM ORDLIB.HOLDLOG\n"
+    "  report:\n"
+    "    description: x\n"
+    "    statement: WITH H AS (SELECT * FROM ORDLIB.HOLDLOG) SELECT * FROM H\n"
+    "    security: {readOnly: true}\n"
+    "  labelled:\n"
+    "    description: x\n"
+    "    statement: 'SELECT1: BEGIN DELETE FROM ORDLIB.HOLDLOG END'\n"
+    "    security: {readOnly: true}\n"
+)
+
+
+@pytest.mark.parametrize("access", ["read only", "read call", "all"])
+@pytest.mark.parametrize("tool", ["init", "zap", "labelled"])
+async def test_run_tool_runs_only_queries_whatever_the_access(
+    pool: _FakePool, resolver: _Resolver, access: str, tool: str
+) -> None:
+    """run_tool pauses for no one, and a YAML tool's readOnly flag is its
+    author's word: a statement that is not a query never runs through it."""
+    resolver.target = replace(TARGET, access=access)  # type: ignore[arg-type]
+    agent = SimpleNamespace(id="a1", dependencies={"ibmi_tools": _UNCONFIRMED})
+
+    env = await _dispatch(tool, {}, label="run_tool", agent=agent)
+
+    assert env.error_code == PREFLIGHT_READ_ONLY_VIOLATION
+    assert "security.readOnly: false" in env["error"]["message"]
+    assert "run_write_tool" in env["error"]["message"]
+    assert env["meta"]["connection"] == TARGET.name
+    assert pool.calls == []
+
+
+async def test_run_tool_runs_a_query_on_any_access(
+    pool: _FakePool, resolver: _Resolver
+) -> None:
+    resolver.target = replace(TARGET, access="all")  # type: ignore[arg-type]
+    agent = SimpleNamespace(id="a1", dependencies={"ibmi_tools": _UNCONFIRMED})
+    env = await _dispatch("report", {}, label="run_tool", agent=agent)
+    assert env.ok
+    assert len(pool.calls) == 1
 
 
 async def test_write_tools_pass_the_same_gate(
@@ -818,7 +896,12 @@ async def test_row_cap_comes_from_settings_and_truncation_is_explained(
     pool.rows = [{"A": i} for i in range(251)]
     pool.is_done = False
     env = await _toolkit().run_sql("SELECT * FROM QIWS.QCUSTCDT")
-    assert pool.execute_kwargs == {"max_rows": 251, "page_size": 251, "timeout": 30.0}
+    assert pool.execute_kwargs == {
+        "max_rows": 251,
+        "page_size": 251,
+        "timeout": 30.0,
+        "max_result_bytes": MAX_RESULT_BYTES,
+    }
     assert env["meta"]["rows"] == 250
     assert env["meta"]["truncated"] is True
     assert "FETCH FIRST" in env["meta"]["note"]
@@ -854,6 +937,7 @@ async def test_explore_never_resolves_a_profile_and_uses_its_own_pool(
         "server": TARGET.server,
         "jdbc_options": TARGET.jdbc_options,
         "key": EXPLORE_TARGET.pool_key,
+        "lookup_as": "adam",
         "max_size": 2,
         "min_idle": 0,
         "acquire_timeout": 10.0,
@@ -953,7 +1037,12 @@ async def test_explore_caps_rows_and_carries_the_deadline(pool: _FakePool) -> No
 
     await toolkit.run_sql("SELECT * FROM QIWS.QCUSTCDT")
 
-    assert pool.execute_kwargs == {"max_rows": 6, "page_size": 6, "timeout": 7.0}
+    assert pool.execute_kwargs == {
+        "max_rows": 6,
+        "page_size": 6,
+        "timeout": 7.0,
+        "max_result_bytes": MAX_RESULT_BYTES,
+    }
 
 
 @pytest.mark.parametrize(("fetched", "truncated"), [(3, False), (4, True)])
@@ -983,3 +1072,12 @@ async def test_explore_stamps_the_connection_it_explored_as(pool: _FakePool) -> 
         "ohinspect@acmedev",
         "explore",
     )
+
+
+def test_a_stored_tool_yaml_nested_too_deeply_reads_as_no_tools(caplog) -> None:
+    # dispatch never raises: the reader logs and finds no tools.
+    caller = SimpleNamespace(
+        dependencies={"ibmi_tools": "tools: " + "[" * 2000 + "]" * 2000}
+    )
+    assert mp_mod.find_yaml_tool("rows", caller) is None
+    assert "ibmi: tool YAML agent.dependencies.ibmi_tools does not parse" in caplog.text

@@ -49,7 +49,7 @@ def _server(fake: FakeMapepire) -> DaemonServer:
 
 
 def _pool(fake: FakeMapepire, **kwargs: object) -> MapepirePool:
-    return MapepirePool(_server(fake), **kwargs)  # type: ignore[arg-type]
+    return MapepirePool(_server(fake), lookup_as="test", **kwargs)  # type: ignore[arg-type]
 
 
 async def _settle() -> None:
@@ -131,7 +131,7 @@ async def test_cancelled_caller_on_a_half_open_peer_unwinds_promptly(
 
 
 async def test_shutdown_with_a_half_open_peer_is_bounded(fake: FakeMapepire) -> None:
-    pool = get_pool(_server(fake), key="frozen", max_size=4)
+    pool = get_pool(_server(fake), key="frozen", max_size=4, lookup_as="test")
     await pool.warm(4)
     fake.freeze()
     start = time.monotonic()
@@ -236,8 +236,8 @@ async def test_a_failed_connect_that_is_not_auth_is_retried(
 async def test_cold_pool_burst_opens_at_most_max_size_jobs(
     fake: FakeMapepire,
 ) -> None:
-    pool = get_pool(_server(fake), key="burst", max_size=8)
-    assert get_pool(_server(fake), key="burst") is pool
+    pool = get_pool(_server(fake), key="burst", max_size=8, lookup_as="test")
+    assert get_pool(_server(fake), key="burst", lookup_as="test") is pool
     results = await asyncio.gather(
         *(pool.execute("SLEEP 0.02") for _ in range(64)), return_exceptions=True
     )
@@ -310,7 +310,7 @@ async def test_shutdown_waits_for_jobs_still_signing_on(fake: FakeMapepire) -> N
     """A job whose sign-on is in flight when the pool closes must be closed by
     the shutdown, not left open after it (and must not run its statement)."""
     fake.sign_on_delay = 0.2
-    pool = get_pool(_server(fake), key="signing-on", max_size=4)
+    pool = get_pool(_server(fake), key="signing-on", max_size=4, lookup_as="test")
     calls = [asyncio.create_task(pool.execute("SELECT")) for _ in range(4)]
     await asyncio.sleep(0.05)
     await close_all_pools()
@@ -327,10 +327,10 @@ async def test_a_pool_signing_on_is_not_evicted(
     monkeypatch.setenv("MAPEPIRE_MAX_POOLS", "1")
     reload_settings()
     fake.sign_on_delay = 0.2
-    first = get_pool(_server(fake), key="first")
+    first = get_pool(_server(fake), key="first", lookup_as="test")
     call = asyncio.create_task(first.execute("SELECT"))
     await asyncio.sleep(0.05)
-    second = get_pool(_server(fake), key="second")
+    second = get_pool(_server(fake), key="second", lookup_as="test")
     await asyncio.sleep(0.02)  # an eviction closes its victim in the background
     assert not first.closed
     assert len((await call).data) == 5
@@ -340,10 +340,10 @@ async def test_a_pool_signing_on_is_not_evicted(
 async def test_rotation_mid_flight_lets_the_running_call_finish(
     fake: FakeMapepire,
 ) -> None:
-    old = get_pool(_server(fake), key="conn:x:v1")
+    old = get_pool(_server(fake), key="conn:x:v1", lookup_as="test")
     call = asyncio.create_task(old.execute("SLEEP 0.2"))
     await asyncio.sleep(0.05)
-    new = get_pool(_server(fake), key="conn:x:v2")
+    new = get_pool(_server(fake), key="conn:x:v2", lookup_as="test")
     await close_pool("conn:x:v1")
     assert len((await call).data) == 1
     assert len((await new.execute("SELECT")).data) == 5
@@ -394,8 +394,6 @@ async def test_no_leaks_over_many_calls_with_failures(fake: FakeMapepire) -> Non
     [
         b'{"id":"1","n":1234567890123456789012345678901234567890,"f":0.1}',
         b'{"id":"1","s":"caf\\u00e9 \xc3\xa9","x":NaN,"d":-0.0}',
-        # pydantic-core refuses a lone surrogate escape; json accepts it.
-        b'{"id":"1","s":"\\ud800"}',
     ],
 )
 def test_frames_parse_as_json_parses_them(frame: bytes) -> None:

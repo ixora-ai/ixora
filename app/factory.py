@@ -253,8 +253,11 @@ configure_logging()
 
 def register_env_secrets() -> None:
     """Mask the secrets the environment holds: every provider key variable
-    (built-in, custom and ``IXORA_ENDPOINTS``), the database password and the
-    integration keys. The vault registers its own values as it uses them."""
+    (built-in, custom and ``IXORA_ENDPOINTS``) and the integration keys, which
+    are the instance's own (a long one masks stored data too), and the database
+    password, in the logs only: no run carries it, so masking it in stored data
+    would only let a member test guesses. The vault registers its own values as
+    it uses them."""
     from providers import kinds
 
     names = {
@@ -263,13 +266,14 @@ def register_env_secrets() -> None:
         *(e.api_key_var for e in settings.models.endpoints.values() if e.api_key_var),
     }
     values = [os.environ.get(name, "") for name in names]
-    values.append(settings.database.password)
     for secret in (settings.tools.slack_token, settings.tools.parallel_api_key):
         if secret is not None:
             values.append(secret.get_secret_value())
     for value in values:
         if value.strip():
-            redact.register(value.strip())
+            redact.register(value.strip(), instance=True)
+    if settings.database.password.strip():
+        redact.register(settings.database.password.strip())
 
 
 def ixora_base_app() -> FastAPI:

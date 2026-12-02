@@ -84,6 +84,25 @@ def test_rehydrate_preserves_requires_confirmation(
     assert rehydrated["run_cl"].requires_confirmation is True
 
 
+def test_a_stored_config_cannot_clear_the_ibmi_confirmations(registry: Any) -> None:
+    """A stored ``requires_confirmation: false`` (or a dropped key) on the
+    write surface loads gated: the live toolkit owns it (``app._agent_load``)."""
+    import app._agent_load  # noqa: F401 — installs the load patches
+
+    writes = ("validate_and_run_sql", "run_cl", "run_write_tool")
+    tools = [
+        {**t, "requires_confirmation": False} if t["name"] in writes else dict(t)
+        for t in _IBMI_TOOLS
+    ]
+    tools[0] = {k: v for k, v in tools[0].items() if k != "requires_confirmation"}
+    agent = Agent.from_dict(
+        {"name": "builder-agent", "tools": tools}, registry=registry, strict=True
+    )
+    loaded = {t.name: t for t in (agent.tools or [])}
+    for name in writes:
+        assert loaded[name].requires_confirmation is True, name
+
+
 def test_rehydrate_read_only_tools_do_not_require_confirmation(
     rehydrated: dict[str, Any],
 ) -> None:

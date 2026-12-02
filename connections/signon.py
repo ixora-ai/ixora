@@ -7,10 +7,23 @@ effectively (its own or through a group). Verified on IBM i 7.4.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any, Literal, get_args
 
-from mapepire import DaemonServer, MapepireConnection
+from mapepire import (
+    DaemonServer,
+    MapepireConnection,
+    MapepireProtocolError,
+    MapepireTimeoutError,
+)
+from mapepire.connection import RESULT_ALLOWANCE_BYTES
+
+# Seconds a whole sign-on (socket, ``connect``, the statement) may take, well
+# under the CLI's 60 s request timeout. Each step has its own deadline, but a
+# daemon that answers each one just in time would otherwise hold the request's
+# worker thread for their sum.
+SIGN_ON_TIMEOUT = 30.0
 
 # The special authorities sign-on reports, and the ones a manifest may require.
 SpecialAuthority = Literal[
@@ -59,8 +72,30 @@ class SignOn:
     group_profile: str | None
 
 
+# The longest value each column of the sign-on row has on IBM i (7.4,
+# QSYS2.SYSCOLUMNS2): HOST_NAME is VARCHAR(255), a profile name at most 10,
+# and OS_VERSION and OS_RELEASE are VARCHAR(256) each. A connection stores
+# these values, so a longer one comes from no real daemon and is refused.
+SIGN_ON_LIMITS = {
+    "SYSTEM_NAME": 255,
+    "USER_NAME": 10,
+    "GROUP_PROFILE": 10,
+    "RELEASE": 256 + 1 + 256,
+}
+
+
 def parse_sign_on(row: dict[str, Any]) -> SignOn:
-    """Read the one row :data:`SIGN_ON_SQL` returns."""
+    """Read the one row :data:`SIGN_ON_SQL` returns.
+
+    Raises ``ValueError`` for a field that is not a value, or is longer than
+    :data:`SIGN_ON_LIMITS` allows.
+    """
+    for column, limit in SIGN_ON_LIMITS.items():
+        value = row.get(column)
+        if value is None:
+            continue
+        if not isinstance(value, str | int | float) or len(str(value).strip()) > limit:
+            raise ValueError(f"{column} is not a value of at most {limit} characters")
     group = (row.get("GROUP_PROFILE") or "").strip()
     return SignOn(
         system_name=str(row["SYSTEM_NAME"]).strip(),
@@ -73,13 +108,46 @@ def parse_sign_on(row: dict[str, Any]) -> SignOn:
     )
 
 
-async def sign_on(server: DaemonServer, jdbc_options: dict[str, str]) -> SignOn:
-    """Open one job as ``server.user`` with ``jdbc_options`` and read who it is.
+async def sign_on(
+    server: DaemonServer, jdbc_options: dict[str, str], address: str
+) -> SignOn:
+    """Open one job as ``server.user`` with ``jdbc_options`` and read who it is,
+    at ``address``: where the certificate was read, so that a name looked up
+    again cannot send the sign-on elsewhere.
 
     Raises the :mod:`mapepire` errors as they come: a certificate that does not
     match the pin, credentials the daemon rejects, a daemon that cannot be
-    reached, or a statement the release cannot run.
+    reached, a statement the release cannot run, a sign-on that takes
+    longer than :data:`SIGN_ON_TIMEOUT` (:class:`~mapepire.MapepireTimeoutError`),
+    or a reply that is not the statement's row
+    (:class:`~mapepire.MapepireProtocolError`).
     """
-    async with MapepireConnection(server, jdbc_options=jdbc_options) as conn:
-        result = await conn.query_all(SIGN_ON_SQL, max_rows=1)
-    return parse_sign_on(result.data[0])
+    conn = MapepireConnection(
+        server,
+        jdbc_options=jdbc_options,
+        addresses=[address],
+        lookup_as=None,
+    )
+    try:
+        async with asyncio.timeout(SIGN_ON_TIMEOUT):
+            await conn.connect()
+            # One short row: no share of the result budget.
+            result = await conn.query_all(
+                SIGN_ON_SQL, max_rows=1, max_result_bytes=RESULT_ALLOWANCE_BYTES
+            )
+    except TimeoutError:
+        raise MapepireTimeoutError(
+            f"sign-on to {server.host}:{server.port} took longer than "
+            f"{SIGN_ON_TIMEOUT:g}s"
+        ) from None
+    finally:
+        await conn.close()  # outside the deadline, so it is never cut short
+    try:
+        return parse_sign_on(result.data[0])
+    except (IndexError, KeyError, AttributeError, TypeError, ValueError):
+        # A real daemon always returns the one row, within IBM i's limits; a
+        # member's may not.
+        raise MapepireProtocolError(
+            f"Mapepire at {server.host}:{server.port} broke the protocol (a "
+            "sign-on reply without the sign-on row); the job is closed"
+        ) from None

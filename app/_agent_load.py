@@ -11,7 +11,9 @@ wraps ``agno.team._storage.from_dict`` the same way for ``Team.from_dict``
 Before the original runs:
 
 - **Refused keys.** A copy of the config without the keys of
-  :data:`runtime.agents.REFUSED_CONFIG_KEYS` (``filesystem`` among them) goes
+  :data:`runtime.agents.REFUSED_CONFIG_KEYS` (``filesystem`` among them), and
+  without an inline ``learning`` config, whose stores agno would import by the
+  ``schema`` path they name (:func:`runtime.agents.learning_refused`), goes
   to agno, with a warning naming the component, for agents and teams alike.
   The write routes refuse those keys (``app.manifest.guard``,
   ``app.manifest.compile``); this covers a row stored before the refusal, or
@@ -21,10 +23,13 @@ Before the original runs:
   it is. A manifest agent runs the model D8 resolves — override, else its
   manifest's preference when the catalog holds it, else the instance
   default — not the one frozen into its config at apply time; the first of
-  those that builds wins. Another stored config whose model names a model
-  provider, an ``IXORA_ENDPOINTS`` name, or a name agno does not know is built
-  through ixora's resolver, so it gets its URL and key without agno's
-  registry; other agno providers stay with agno.
+  those that builds wins. Another stored config's model must be in the
+  catalog: one outside it raises agno's ``ComponentRehydrationError`` (422
+  with the catalog message), for agents and teams alike, and the component
+  drops out of listings. One that names a model provider, an
+  ``IXORA_ENDPOINTS`` name, or a name agno does not know is built through
+  ixora's resolver, so it gets its URL and key without agno's registry; other
+  agno providers stay with agno.
 
 After the original builds the agent:
 
@@ -85,6 +90,22 @@ own ``db_url``, ``db_file`` or table names as a fresh engine, unmasked by
 ``db.redacted``. A ``db`` that differs from the OS database logs a warning; the
 definition guard refuses one on write.
 
+**Tool gating.** agno's ``Function.to_dict`` stores ``requires_confirmation``,
+``external_execution`` and ``approval_type``, and registry rehydration keeps
+the stored values over the live registry ``Function``: only its
+``RUNTIME_ONLY_FIELDS`` come from the live one. A stored config could then
+turn off the confirmation an IBM i write tool asks for, in every user's runs
+of that agent. :data:`GATING_FIELDS` are added to the ``RUNTIME_ONLY_FIELDS``
+that ``agno.registry.registry`` reads at call time, so every stored tool, an
+agent's or a team leader's, gates its calls as the live tool does. Only the
+approval mode (``app._approval_mode``) clears a confirmation, on one run's
+copies of the tools. :func:`_check_gating` stops the boot when a stored
+toolkit tool, bound as a component load binds it, no longer takes the live
+tool's gating, when agno stores a field with each tool that is neither in
+:data:`GATING_FIELDS` nor in :data:`DESCRIBING_FIELDS`, or when an agno symbol
+the patch reads is gone. Remove once agno restores gating from the live
+``Function`` itself.
+
 **Per-run model.** A third patch wraps the ``resolve_agent`` the agents
 router calls. It returns a copy of the agent built for the request (a
 ``deep_copy`` of a code-defined agent, or a fresh load of a stored one). When
@@ -96,10 +117,20 @@ memory manager, which ``deep_copy`` shares with the shared agent.
 from __future__ import annotations
 
 import functools
+import inspect
 import logging
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+# The ``Function`` fields that decide whether a tool call pauses for a person
+# or runs outside the agent. A stored tool always takes them from the live
+# registry ``Function`` (:func:`_install_gating`).
+GATING_FIELDS = ("requires_confirmation", "external_execution", "approval_type")
+# The other fields agno's ``Function.to_dict`` stores (``SERIALIZED_FIELDS`` in
+# ``agno/tools/function.py``): they describe the tool to the model and gate
+# nothing, so a stored config keeps them.
+DESCRIBING_FIELDS = ("name", "description", "parameters", "strict")
 
 
 def _attach_skills(agent: Any, data: dict[str, Any]) -> None:
@@ -162,10 +193,13 @@ def _attach_company(agent: Any, data: dict[str, Any]) -> None:
 
 
 def _without_refused(kind: str, data: dict[str, Any]) -> dict[str, Any]:
-    """A copy of ``data`` without the keys no stored component carries."""
-    from runtime.agents import REFUSED_CONFIG_KEYS
+    """A copy of ``data`` without the keys no stored component carries, and
+    without an inline ``learning`` config."""
+    from runtime.agents import REFUSED_CONFIG_KEYS, learning_refused
 
     refused = [key for key in REFUSED_CONFIG_KEYS if key in data]
+    if learning_refused(data):
+        refused.append("learning")
     if refused:
         logger.warning(
             "Stored %s %r sets refused keys (%s); it loads without them.",
@@ -191,11 +225,30 @@ def _os_db(db_data: dict[str, Any], registry: Any = None) -> Any:
     return get_postgres_db()
 
 
+def _not_in_catalog(exc: Exception) -> Exception:
+    """A :class:`runtime.models.ModelNotInCatalog` as the error agno lets
+    through to the caller (422 with the message), not "not found"."""
+    from agno.exceptions import ComponentRehydrationError
+
+    return ComponentRehydrationError(str(exc))
+
+
 def _with_live_model(data: dict[str, Any]) -> dict[str, Any]:
     """``data`` with its model replaced by the live model it runs with, or
-    ``data`` itself when agno keeps the stored model or the build fails."""
-    from runtime.models import stored_model
+    ``data`` itself when agno keeps the stored model or the build fails. A
+    model outside the catalog is refused, never kept or replaced; the catalog
+    is checked outside the fallback, so a failed catalog read (a database
+    error) refuses the load too, as for a stored team."""
+    from runtime.models import (
+        ModelNotInCatalog,
+        require_stored_catalog_model,
+        stored_model,
+    )
 
+    try:
+        require_stored_catalog_model(data or {})
+    except ModelNotInCatalog as exc:
+        raise _not_in_catalog(exc) from exc
     try:
         model = stored_model(data or {})
     except Exception:  # noqa: BLE001 — keep the stored model rather than fail
@@ -258,7 +311,12 @@ def _install_team() -> None:
     @functools.wraps(original)
     def _patched(cls: Any, data: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
         from runtime.agents import STORED_TEAM_KEY
+        from runtime.models import ModelNotInCatalog, require_stored_catalog_model
 
+        try:
+            require_stored_catalog_model(data or {})
+        except ModelNotInCatalog as exc:
+            raise _not_in_catalog(exc) from exc
         team = original(cls, _without_refused("team", data), *args, **kwargs)
         dependencies = team.dependencies if isinstance(team.dependencies, dict) else {}
         team.dependencies = {**dependencies, STORED_TEAM_KEY: True}
@@ -275,6 +333,93 @@ def _install_db() -> None:
 
     for module in (agent_storage, team_storage, workflow_module):
         module.resolve_db_from_config = _os_db  # type: ignore[attr-defined]
+
+
+def _gating_moved(what: str) -> RuntimeError:
+    return RuntimeError(
+        "Stored tools could not be held to the live tool's confirmation and "
+        f"approval settings ({what}; app._agent_load), so a stored agent could "
+        "turn off its tools' confirmation."
+    )
+
+
+def _agno_attr(owner: Any, name: str) -> Any:
+    """``owner.name``, read now; stops the boot when agno no longer has it."""
+    value = getattr(owner, name, None)
+    if value is None:
+        raise _gating_moved(
+            f"agno no longer has {getattr(owner, '__name__', owner)}.{name}"
+        )
+    return value
+
+
+def _check_gating() -> None:
+    """Stop the boot unless every field agno stores with a tool is either
+    :data:`GATING_FIELDS` or :data:`DESCRIBING_FIELDS`, and a stored toolkit
+    tool, bound as a component load binds it (a toolkit-qualified dict through
+    ``rehydrate_functions(strict=True)``), takes the live tool's gating,
+    whatever the stored dict says."""
+    import agno.tools.function as function_module
+    from agno.registry import Registry
+    from agno.tools.function import Function
+    from agno.tools.toolkit import Toolkit
+
+    serialized = _agno_attr(function_module, "SERIALIZED_FIELDS")
+    unknown = set(serialized) - set(GATING_FIELDS) - set(DESCRIBING_FIELDS)
+    if unknown:
+        raise _gating_moved(
+            f"agno now stores {', '.join(sorted(unknown))} with each tool: add "
+            "it to GATING_FIELDS if it decides whether a call pauses or runs "
+            "outside the agent, else to DESCRIBING_FIELDS"
+        )
+    rehydrate = _agno_attr(Registry, "rehydrate_functions")
+    if "strict" not in inspect.signature(rehydrate).parameters:
+        raise _gating_moved("Registry.rehydrate_functions no longer takes strict")
+
+    def probe() -> None:
+        """A tool that pauses."""
+
+    toolkit = Toolkit(
+        name="probe",
+        tools=[
+            Function(
+                name="probe",
+                entrypoint=probe,
+                requires_confirmation=True,
+                external_execution=True,
+                approval_type="required",
+            )
+        ],
+    )
+    live = toolkit.get_functions()["probe"]
+    stored = {
+        **{k: v for k, v in live.to_dict().items() if k not in GATING_FIELDS},
+        "requires_confirmation": False,
+        "toolkit": toolkit.name,
+    }
+    loaded = Registry(tools=[toolkit]).rehydrate_functions([stored], strict=True)
+    if not (
+        len(loaded) == 1
+        and isinstance(loaded[0], Function)
+        and loaded[0].entrypoint is live.entrypoint
+    ):
+        raise _gating_moved("a stored toolkit tool no longer binds to the live tool")
+    if any(getattr(loaded[0], name) != getattr(live, name) for name in GATING_FIELDS):
+        raise _gating_moved(
+            "agno's registry no longer rehydrates a stored tool with the live "
+            "tool's gating"
+        )
+
+
+def _install_gating() -> None:
+    import agno.registry.registry as registry_module
+
+    fields = _agno_attr(registry_module, "RUNTIME_ONLY_FIELDS")
+    registry_module.RUNTIME_ONLY_FIELDS = (  # type: ignore[assignment]
+        *fields,
+        *(name for name in GATING_FIELDS if name not in fields),
+    )
+    _check_gating()
 
 
 def _install_run_model() -> None:
@@ -303,4 +448,5 @@ def _install_run_model() -> None:
 _install()
 _install_team()
 _install_db()
+_install_gating()
 _install_run_model()

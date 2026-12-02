@@ -20,7 +20,7 @@ Paths are relative to the AgentOS mount. The scope column is the scope the route
 | `POST /auth/users` | `users:write` | Invite `{name, role?, expires_in_hours?}`: any existing role, or the default role; returns the `ixc_` code. |
 | `PATCH /auth/users/{name}` | `users:write` | Set `{role}`: any existing role. Resyncs the user's service accounts to it and revokes nothing; returns `{user, resynced_service_accounts}`. |
 | `POST /auth/users/{name}:disable` | `users:write` | Sign out everywhere, void unused codes, revoke service accounts. Idempotent. |
-| `POST /auth/users/{name}:enable` | `users:write` | Clear `disabled_at`. Returns no credential. |
+| `POST /auth/users/{name}:enable` | `users:write` | Clear `disabled_at` and, for a disabled user, the password; an enabled user is unchanged. Returns no credential. |
 | `POST /auth/users/{name}:reset` | `users:write` | Issue an invite code (not yet activated) or a reset code. |
 | `DELETE /auth/users/{name}[?dry_run=true]` | `users:delete` | Remove the user and all their data in one transaction. A dry run rolls back. |
 
@@ -83,7 +83,7 @@ agno checks more than a route's own scope on three routes. Give an account a rol
 
 ### Connections (`connections/router.py`)
 
-`{ref}` is a connection name among the caller's own, an id, or `<owner>/<name>`. Other owners' connections are reachable only by admins.
+`{ref}` is a connection name among the caller's own, an id, or `<owner>/<name>`. Other owners' connections are reachable only by admins. The bindings and runtime views show them to anyone else as `{owner, name}` only (see Bindings below).
 
 | Route | Scope | Notes |
 |---|---|---|
@@ -103,7 +103,7 @@ agno checks more than a route's own scope on three routes. Give an account a rol
 
 | Route | Scope | Notes |
 |---|---|---|
-| `GET /agents/{agent_id}/bindings` | `agents:read` | Not in ixora's map; agno's default `GET /agents/*` covers it (its `*` also matches `/`). Each slot, its connection, `allow_override`, and the caller's effective connection. |
+| `GET /agents/{agent_id}/bindings` | `agents:read` | Not in ixora's map; agno's default `GET /agents/*` covers it (its `*` also matches `/`). Each slot, its connection, `allow_override`, and the caller's effective connection. A connection is shown in full to an admin and to its owner holding `connections:read` (a service account counts as its owner); anyone else gets `{owner, name}`. The runtime views and the `PUT` response follow the same rule. |
 | `PUT /agents/{agent_id}/bindings` | `connections:write` | Body `{bindings: {slot: ref}, allow_override}`. Agent owner or admin only; each connection must be the caller's own. Returns authority findings. |
 | `GET /agents/{agent_id}/runtime` | `agents:read` | Same agno mapping as `GET …/bindings`. Slots, `unbound`, `bind_command`, `runnable`, `schedulable`, `can_bind`, model and the caller's own schedules. |
 | `GET /agents/{agent_id}/inspect` | `agents:read` | Same agno mapping as `GET …/bindings`. Every agno setting the agent runs with, agno's default and the value's source. `422 agent_not_loadable` when agno cannot rebuild a stored agent. |
@@ -117,7 +117,7 @@ The run guard's refusals on runs and schedules (`409 profile_unbound`, `409 bind
 | Route | Scope | Notes |
 |---|---|---|
 | `GET /secrets` | `vault:read` | Instance secrets (`instance.env`) only: names and timestamps, never values. |
-| `PUT /secrets/{name}` | `vault:write` | Body `{value}`; `204`. `422 invalid_secret_name` for a refused name. |
+| `PUT /secrets/{name}` | `vault:write` | Body `{value}`; `204`. `422 invalid_secret_name` for a refused name, `422 invalid_secret_value` for a value with a NUL character. |
 | `DELETE /secrets/{name}` | `vault:delete` | `204`; `404 secret_not_found`. |
 | `GET /vault/status` | `vault:read` | `active_key_id`, `key_ids`, `rows_by_key_id`, `secrets`. |
 | `POST /vault/rotate` | `vault:write` | Re-encrypt every secret sealed with another key under the active key, all or nothing. `409 rotation_failed`. |
@@ -194,7 +194,7 @@ Run these inside the API container, which has the database settings and `IXORA_V
 
 | Command | Effect |
 |---|---|
-| `python -m auth invite <name> --role <role> [--expires-in-hours 1-720]` | `<role>` is any existing role (`admin`, `member`, or one an admin created). Creates the user as invited, or re-enables an existing one with that role, and prints a one-time code on stdout (messages on stderr). Default lifetime 72 h. Issues an invite code before activation, a reset code after. Used for the first admin without the CLI and for lockout recovery. Exits non-zero on error. |
+| `python -m auth invite <name> --role <role> [--expires-in-hours 1-720]` | `<role>` is any existing role (`admin`, `member`, or one an admin created). Creates the user as invited, or re-enables an existing one with that role (a disabled user's password is cleared), and prints a one-time code on stdout (messages on stderr). Default lifetime 72 h. Issues an invite code before activation, a reset code after. Used for the first admin without the CLI and for lockout recovery. Exits non-zero on error. |
 | `python -m vault generate-key` | Prints one new key line (32 random bytes, unpadded base64url). |
 | `python -m vault status` | Prints the active key id, all key ids, and the secret count per key id. |
 | `python -m vault rotate` | Re-encrypts every secret sealed with another key under the active key, all or nothing. |
@@ -293,6 +293,7 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 | `connection_in_use` | 409 | Agents are bound to the connection; the body lists them. |
 | `signon_failed` | 400 | Sign-on failed or the daemon is unreachable. |
 | `certificate_mismatch` | 400 | The daemon's certificate does not match the pin; carries `expected` and `actual`. |
+| `rate_limited` | 429 | A sign-on (add, check, update) on hold: two in a row as that profile on that system were rejected, or the caller's own sign-ons are limited; see [connections.md](connections.md#adding-a-connection-trust-on-first-use). Also explore, when the caller has 4 explore requests open ([connections.md](connections.md#exploration)). |
 | `credential_unreadable` | 409 | The stored password does not decrypt (row edited outside ixora, or its key is no longer in the keyring). |
 | `vault_unavailable` | 503 | The vault key file is missing or unusable. |
 | `admin_required` | 403 | `GET /connections?all=true` without the admin role. |
@@ -312,6 +313,7 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 | `bindings_required` | 409 | Run guard: a scheduled run or schedule targets an agent with a slot that has no binding in force. |
 | `run_continue_in_progress` | 409 | Another continue of the same agent or team run is executing. On MCP `continue_run`: a tool error with this text. See [architecture.md → Continuing a paused run](../architecture.md#continuing-a-paused-run). |
 | `run_running` | 409 | A continue answers requirements of a run whose stored status is `PENDING` or `RUNNING`. When nothing is executing (the process of a background continue stopped), a continue with no answers finishes the run without running its pending calls. |
+| `run_continue_limit` | 429 | The caller (with their service accounts) already has 8 continues in flight in this API process (`CLAIMS_PER_PERSON`); carries `Retry-After`. Nothing of the continue ran. On MCP `continue_run`: a tool error with this text. |
 | `run_continue_busy` | 503 | The API process holds as many continue claims as it can; carries `Retry-After`. Nothing of the continue ran. On MCP `continue_run`: a tool error with this text. |
 | `model_not_in_catalog` | 400 | `PUT /agents/{id}/model` or a run's `model` form field names a model not in the instance catalog. |
 | `model_unavailable` | 400 | The named model cannot be built. |
@@ -324,7 +326,8 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 
 | `error_id` | Status | Meaning |
 |---|---|---|
-| `invalid_secret_name` | 422 | The name fails `^[A-Z][A-Z0-9_]{1,63}$` or is reserved. |
+| `invalid_secret_name` | 422 | The name fails `^[A-Z][A-Z0-9_]{1,63}$`, is reserved, or does not end in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD`. |
+| `invalid_secret_value` | 422 | The value contains a NUL character, which an environment variable cannot hold. |
 | `secret_not_found` | 404 | No instance secret with that name. |
 | `rotation_failed` | 409 | A secret failed to decrypt; nothing was re-encrypted. |
 | `vault_unavailable` | 503 | The vault key file is missing or unusable. |

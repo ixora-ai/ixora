@@ -220,6 +220,39 @@ def test_a_stale_binding_falls_back_to_the_authors_default(
     assert (resolved.target.connection_id, resolved.via) == (mine, "default")
 
 
+def test_dropping_the_profiles_never_moves_tools_onto_the_default_binding(
+    wired: tuple[UUID, _Connections, _Engine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F17: an admin bound the ``default`` slot while it ran ``order_status``
+    alone; with the declarations dropped, the built-in tools would fall to
+    that slot. The binding is stale for the new definition."""
+    from runtime.agents import definition_surface
+
+    _, connections, _ = wired
+    connections.defaults["adam"] = uuid4()
+    declared = {
+        "ibmi_profiles": [{"name": "default"}, {"name": "other"}],
+        "ibmi_tool_profiles": {"order_status": "default"},
+    }
+    tools = [{"name": "validate_and_run_sql", "toolkit": "ibmi"}]
+    admins = uuid4()
+    bound = definition_surface({"tools": tools, "dependencies": declared})
+    bindings = _Bindings({("order-holds", "default"): Binding(admins, bound)})
+    monkeypatch.setattr(resolve_mod, "get_bindings_service", lambda: bindings)
+    dropped = {"ibmi_tool_profiles": declared["ibmi_tool_profiles"]}
+    loaded = Agent(
+        id="order-holds",
+        dependencies={
+            **dropped,
+            SURFACE_KEY: definition_surface({"tools": tools, "dependencies": dropped}),
+        },
+    )
+
+    with pytest.raises(UnboundProfile, match="bound to another definition"):
+        resolve_target(loaded, None, user_id="adam")
+    assert connections.calls == []
+
+
 def test_someone_elses_agent_never_runs_on_your_default(
     wired: tuple[UUID, _Connections, _Engine],
 ) -> None:

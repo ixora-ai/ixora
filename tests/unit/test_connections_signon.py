@@ -67,17 +67,24 @@ class _FakeConnection:
     opened: list[tuple[DaemonServer, dict[str, str] | None]] = []
 
     def __init__(
-        self, server: DaemonServer, *, jdbc_options: dict[str, str] | None = None
+        self,
+        server: DaemonServer,
+        *,
+        jdbc_options: dict[str, str] | None = None,
+        addresses: list[str] | None = None,
+        lookup_as: str | None,
     ) -> None:
         self.opened.append((server, jdbc_options))
 
-    async def __aenter__(self) -> _FakeConnection:
+    async def connect(self) -> _FakeConnection:
         return self
 
-    async def __aexit__(self, *_: Any) -> None:
+    async def close(self) -> None:
         return None
 
-    async def query_all(self, sql: str, *, max_rows: int) -> QueryResult:
+    async def query_all(
+        self, sql: str, *, max_rows: int, max_result_bytes: int
+    ) -> QueryResult:
         assert sql == SIGN_ON_SQL
         return QueryResult(id="1", success=True, data=[ROW], is_done=True)
 
@@ -93,7 +100,7 @@ async def test_sign_on_opens_one_job_with_the_connection_options(
         fingerprint="sha256:" + "a" * 64,
     )
 
-    info = await signon.sign_on(server, {"access": "read only"})
+    info = await signon.sign_on(server, {"access": "read only"}, "192.0.2.10")
 
     assert info.system_name == "ACMEDEV"
     assert _FakeConnection.opened == [(server, {"access": "read only"})]

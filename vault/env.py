@@ -14,15 +14,25 @@ the credentials among them (``SecretStr`` settings such as ``SLACK_TOKEN`` and
 ``IXORA_``, ``DB_``, ``DATABASE_`` (ixora and its database), ``AGNO_`` (agno's
 own switches, such as its debug log and telemetry), ``LD_`` and ``PYTHON``
 (how processes load code). So are the names agno reads as authentication keys
-(``JWT_VERIFICATION_KEY``, ``JWT_JWKS_FILE``, ``OS_SECURITY_KEY``): a planted
-key would let its holder sign in as anyone.
+(``JWT_VERIFICATION_KEY``, ``JWT_JWKS_FILE``, ``OS_SECURITY_KEY``,
+``AGENTOS_MCP_SIGNING_KEY``, ``MCP_CONNECT_SECRET``): a planted key would let
+its holder sign in as anyone.
 
 Model provider settings (the keys and URLs the model SDKs read, and each
 custom provider's key variable, see :func:`providers.kinds.provider_settings`)
 are refused too: a provider is added
 with ``ixora models providers add`` and applies without a restart, and a
 provider variable in the environment is always the operator's. So are the
-variables that change where the API sends requests (proxies, CA bundles).
+variables that change where the API sends requests (proxies, CA bundles, and
+``OLLAMA_API_KEY``: with a key and no host, agno's Ollama models call
+ollama.com instead of the operator's ``OLLAMA_HOST``).
+
+Every other name must be named like a credential (``_CREDENTIAL_SUFFIXES``).
+The libraries the API loads read many variables on their own, and a name that
+is not on a refusal list could still redirect the database (libpq's
+``PGHOSTADDR``), log TLS secrets (``SSLKEYLOGFILE``) or move a model SDK's
+requests; none of the variables they read that way ends like a credential.
+A key's presence switches where requests go only for ``OLLAMA_API_KEY``.
 """
 
 from __future__ import annotations
@@ -50,8 +60,19 @@ INSTANCE_ENV = "instance.env"
 _NAME = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
 _RESERVED_PREFIXES = ("IXORA_", "DB_", "DATABASE_", "AGNO_", "LD_", "PYTHON")
 _RESERVED_NAMES = frozenset(
-    {"JWT_VERIFICATION_KEY", "JWT_JWKS_FILE", "OS_SECURITY_KEY"}
+    {
+        "JWT_VERIFICATION_KEY",
+        "JWT_JWKS_FILE",
+        "OS_SECURITY_KEY",
+        "AGENTOS_MCP_SIGNING_KEY",
+        "MCP_CONNECT_SECRET",
+    }
 )
+_CREDENTIAL_SUFFIXES = ("_KEY", "_TOKEN", "_SECRET", "_PASSWORD")
+# Named like a credential, but its presence moves requests: agno's Ollama
+# models (models/ollama/chat.py, responses.py) call https://ollama.com when a
+# key is set and no host is passed, and ixora passes none.
+_REDIRECTING_KEYS = frozenset({"OLLAMA_API_KEY"})
 
 
 def _credential(annotation: Any) -> bool:
@@ -90,10 +111,16 @@ def validate_env_name(name: str) -> None:
             f"{name} is a model provider setting and cannot be an instance "
             f"secret. Add the provider with: ixora models providers add {provider}"
         )
-    if name in NETWORK_VARIABLES:
+    if name in NETWORK_VARIABLES or name in _REDIRECTING_KEYS:
         raise ValueError(
             f"{name} changes where the API sends requests and cannot be an "
             "instance secret. Set it in the instance environment."
+        )
+    if not name.endswith(_CREDENTIAL_SUFFIXES):
+        raise ValueError(
+            f"{name} is not named like a credential and cannot be an instance "
+            "secret: the name must end in _KEY, _TOKEN, _SECRET or _PASSWORD. "
+            "Set other variables in the instance environment."
         )
 
 
@@ -129,7 +156,11 @@ def inject_instance_secrets() -> list[str]:
             # unreadable value must not.
             logger.error("Instance secret %s not exported: %s", ref.name, exc)
             continue
-        os.environ[ref.name] = value.get_secret_value()
+        try:
+            os.environ[ref.name] = value.get_secret_value()
+        except ValueError as exc:  # a NUL byte, which the environment cannot hold
+            logger.error("Instance secret %s not exported: %s", ref.name, exc)
+            continue
         exported.append(ref.name)
     if exported:
         # Settings may already be cached (reading the database URL built them):

@@ -1,6 +1,7 @@
 """``app.run_claims``: claims take connections from a capped pool of their
 own, never the request pool, and a claim over the cap is refused at once
-(503 ``run_continue_busy`` on the continue routes); a claim the same task
+(503 ``run_continue_busy`` on the continue routes); one person's claims are
+capped below the pool (429 ``run_continue_limit``); a claim the same task
 already holds is the held one.
 
 The Postgres path runs on a SQLite file presented as the claims pool, with
@@ -13,6 +14,7 @@ import asyncio
 from contextvars import Context
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -24,7 +26,13 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 
 import app.run_claims as run_claims
-from app.run_claims import ClaimsBusy, ContinueClaimMiddleware, RunClaim, RunClaimed
+from app.run_claims import (
+    ClaimsBusy,
+    ContinueClaimMiddleware,
+    RunClaim,
+    RunClaimed,
+    TooManyClaims,
+)
 
 CAP = 2
 
@@ -92,8 +100,8 @@ def test_claims_over_the_cap_are_refused_and_leave_the_request_pool_alone(
     asyncio.run(scenario())
 
 
-async def _claimed(run_id: str) -> RunClaim:
-    claim = RunClaim(run_id)
+async def _claimed(run_id: str, user_id: str | None = None) -> RunClaim:
+    claim = RunClaim(run_id, user_id)
     await claim.acquire()
     return claim
 
@@ -153,3 +161,82 @@ def test_a_claim_the_task_holds_is_the_held_one(
         await (await _claimed("child")).release()
 
     asyncio.run(scenario())
+
+
+def test_one_person_holds_at_most_their_cap_of_claims(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A person at the cap is refused before a pool connection is taken;
+    another person still claims, and a released claim frees a slot."""
+    monkeypatch.setattr(
+        run_claims, "get_postgres_db", lambda: SimpleNamespace(db_engine=None)
+    )
+    cap = run_claims.CLAIMS_PER_PERSON
+    assert 2 <= cap < run_claims.CLAIM_CONNECTIONS / 2
+
+    async def scenario() -> None:
+        held = [RunClaim(f"run-{i}", "mallory") for i in range(cap)]
+        for claim in held:
+            await claim.acquire()
+        with pytest.raises(TooManyClaims):
+            await RunClaim("one-more", "mallory").acquire()
+        await (await _claimed("theirs", "alice")).release()
+        await held[0].release()
+        await (await _claimed("one-more", "mallory")).release()
+        for claim in held[1:]:
+            await claim.release()
+        assert not run_claims._HELD_BY_PERSON
+
+    asyncio.run(scenario())
+
+
+def test_a_continue_over_the_persons_cap_gets_429(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        run_claims, "get_postgres_db", lambda: SimpleNamespace(db_engine=None)
+    )
+    monkeypatch.setattr(
+        run_claims, "_readable_run", lambda run_id, request: {"status": "PAUSED"}
+    )
+
+    async def continued(request: Request) -> PlainTextResponse:
+        return PlainTextResponse("continued")
+
+    class AsMallory:
+        def __init__(self, app: ContinueClaimMiddleware) -> None:
+            self.app = app
+
+        async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+            scope.setdefault("state", {})["user_id"] = "mallory"
+            await self.app(scope, receive, send)
+
+    app = AsMallory(
+        ContinueClaimMiddleware(
+            Starlette(
+                routes=[
+                    Route(
+                        "/agents/a/runs/{run_id}/continue", continued, methods=["POST"]
+                    )
+                ]
+            )
+        )
+    )
+
+    async def hold() -> list[RunClaim]:
+        return [
+            await _claimed(f"run-{i}", "mallory")
+            for i in range(run_claims.CLAIMS_PER_PERSON)
+        ]
+
+    held = asyncio.run(hold())
+    try:
+        response = TestClient(app).post("/agents/a/runs/r/continue")
+    finally:
+        for claim in held:
+            asyncio.run(claim.release())
+
+    assert response.status_code == 429, response.text
+    assert response.json()["error_id"] == "run_continue_limit"
+    assert response.headers["retry-after"] == "1"
+    assert TestClient(app).post("/agents/a/runs/r/continue").text == "continued"

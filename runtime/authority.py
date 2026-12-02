@@ -28,10 +28,13 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
+from uuid import UUID
 
+from auth.principals import Principal
 from connections.service import Connection, ConnectionTarget, get_connections_service
 
 logger = logging.getLogger(__name__)
@@ -123,7 +126,11 @@ async def table_names(
         )
     )
     system = (names.system_schema, names.system_name)
-    return names if all(_SYSTEM_NAME.fullmatch(part) for part in system) else None
+    if not all(_SYSTEM_NAME.fullmatch(part) for part in system):
+        return None
+    # QSYS2.SYSTABLES' TABLE_SCHEMA and TABLE_NAME are VARCHAR(128): a longer
+    # name is not the IBM i's, and a manifest diff keeps every one it finds.
+    return names if len(names.schema) <= 128 and len(names.name) <= 128 else None
 
 
 def allobj_note(slot: str, connection: Connection) -> str | None:
@@ -140,18 +147,90 @@ def allobj_note(slot: str, connection: Connection) -> str | None:
     )
 
 
+# A person (a principal id, which their service accounts share) runs the
+# checks of at most CHECK_RUNS_PER_PERSON diffs, applies or binds at once: the
+# findings and references one run keeps are bounded (MAX_CHECKED), and its
+# response carries them, so a run keeps its place until that response has been read
+# (connections.explore.ExploreResponseHold). Over the limit the diff, apply or
+# bind goes ahead unchecked: checks are warnings only.
+CHECK_RUNS_PER_PERSON = 2
+_checking: Counter[UUID] = Counter()  # runs checking, by principal id; event loop only
+# What one check run (a diff, apply or bind) checks at most: requirements here,
+# in slot and list order (each a query or two, and a finding of about 340
+# bytes), and in app.manifest.checks the declared requirements, tools and the
+# objects their statements name together (each a lookup, a comparison, a query
+# or a Reference). Past it, the rest are not checked, with a note.
+# All 176 curated tool statements together name 313 objects, and a manifest
+# declares tens of requirements.
+MAX_CHECKED = 2000
+_KINDS = ("objects", "special_authorities", "function_usage", "sql_privileges")
+
+
+def take_check_place(principal: Principal) -> Callable[[], None] | None:
+    """One of ``principal``'s places for a check run, and its release; ``None``
+    when they are all taken."""
+    if _checking[principal.id] >= CHECK_RUNS_PER_PERSON:
+        return None
+    _checking[principal.id] += 1
+    released = False
+
+    def release() -> None:
+        nonlocal released
+        if not released:
+            released = True
+            _checking[principal.id] -= 1
+            if not _checking[principal.id]:
+                del _checking[principal.id]
+
+    return release
+
+
+def checks_running(again: str) -> str:
+    """The note for a run that found no place: ``again`` says how to get them."""
+    return (
+        f"not checked: {CHECK_RUNS_PER_PERSON} other diffs, applies or binds of "
+        f"yours are running their checks; {again}"
+    )
+
+
+def too_many_requirements(
+    targets: Mapping[str, ConnectionTarget],
+    requires: Mapping[str, Mapping[str, Any]],
+) -> str | None:
+    """The note when :func:`check_slots` leaves requirements unchecked."""
+    declared = sum(
+        len(needs.get(kind) or [])
+        for slot, needs in requires.items()
+        if slot in targets
+        for kind in _KINDS
+    )
+    if declared <= MAX_CHECKED:
+        return None
+    return (
+        f"not checked: the profiles declare more than {MAX_CHECKED:,} "
+        f"requirements; the first {MAX_CHECKED:,} were checked"
+    )
+
+
 async def check_slots(
     targets: Mapping[str, ConnectionTarget],
     requires: Mapping[str, Mapping[str, Any]],
 ) -> list[Finding]:
     """:func:`check_requires` for each slot in ``requires`` that has a target:
     after a bind, the stored slots' requirements; on apply and diff, the
-    incoming manifest's."""
+    incoming manifest's. At most :data:`MAX_CHECKED` of them, in slot and list
+    order (:func:`too_many_requirements`)."""
     findings: list[Finding] = []
+    left = MAX_CHECKED
     for slot, needs in requires.items():
         target = targets.get(slot)
-        if target is not None and any(needs.values()):
-            findings += await check_requires(target, slot, needs)
+        if target is None or not any(needs.values()):
+            continue
+        first: dict[str, list[Any]] = {}
+        for kind in _KINDS:
+            first[kind] = list(needs.get(kind) or [])[: max(left, 0)]
+            left -= len(first[kind])
+        findings += await check_requires(target, slot, first)
     return findings
 
 

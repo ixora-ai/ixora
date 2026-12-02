@@ -28,11 +28,18 @@ These rules are fixed. Everything else in this skill is a default you can
 adapt.
 
 - **Connections are read-only unless their owner opened them for writes.**
-  The default access is `read call`: `SELECT`, `WITH`, `VALUES` and `CALL`
-  run, and anything else fails with `PREFLIGHT_READ_ONLY_VIOLATION` or, from
-  the driver, SQLSTATE `42505`. Report the refusal and say that a connection
-  owner can allow writes with `ixora connections update <name> --option
-  access=all`. Do not rewrite the statement to get past the check.
+  The default access is `read call`: in `validate_and_run_sql` and
+  `run_write_tool`, `SELECT`, `WITH`, `VALUES` and `CALL` run, and anything
+  else fails with `PREFLIGHT_READ_ONLY_VIOLATION` or, from the driver,
+  SQLSTATE `42505`. Report the refusal and say that a connection owner can
+  allow writes with `ixora connections update <name> --option access=all`.
+  Do not rewrite the statement to get past the check.
+- **`run_tool` runs only one `SELECT`, `WITH` or `VALUES` statement**, on
+  every connection. When it refuses a tool with
+  `PREFLIGHT_READ_ONLY_VIOLATION`, report that the agent's author must
+  declare that tool `security.readOnly: false`; it then runs through
+  `run_write_tool`, which asks the user to confirm. A connection's access
+  does not change this.
 - **CL is outside that floor.** `run_cl` runs the command through
   `QSYS2.QCMDEXC` inside a `SELECT`, so a non-inquiry command runs with
   whatever authority the profile holds. On an agent built for changes,

@@ -10,6 +10,7 @@ shapes are the subject. Each request authenticates as in token mode
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -267,6 +268,56 @@ def test_push_refusals(as_, store):
 
     builtin = push(admin, scope="builtin")
     assert (builtin.status_code, builtin.json()["error_id"]) == (422, "invalid_request")
+
+
+def test_push_refuses_a_skill_md_of_blank_lines_at_once(as_, store):
+    # The frontmatter regex retried from every blank line and scanned to the
+    # end from each: 32,000 took about 4 s, the 1 MiB bundle cap about an hour,
+    # all on the single API worker.
+    started = time.monotonic()
+    resp = push(as_(ALICE), "---" + "\n" * 32_000)
+    elapsed = time.monotonic() - started
+
+    assert (resp.status_code, resp.json()["error_id"]) == (400, "skill_invalid")
+    assert resp.json()["detail"] == "SKILL.md must start with YAML frontmatter (---)"
+    assert elapsed < 0.5
+    assert store.rows == []
+
+
+def test_push_refuses_yaml_aliases_in_the_frontmatter(as_, store):
+    # safe_load returns an alias as a shared reference, and storing the
+    # frontmatter (JSONB) or returning it writes each one out in full: nine
+    # levels of nine fit in about 400 bytes and make about 390 million values.
+    levels = "".join(
+        f"  l{n}: &l{n} [{', '.join([f'*l{n - 1}'] * 4)}]\n" for n in range(1, 4)
+    )
+    md = (
+        "---\nname: bomb\ndescription: A skill.\nmetadata:\n"
+        "  l0: &l0 [x, x, x, x]\n" + levels + "---\n# Body\n"
+    )
+    resp = push(as_(ALICE), md)
+
+    assert (resp.status_code, resp.json()["error_id"]) == (400, "skill_invalid")
+    assert resp.json()["detail"].startswith(
+        "SKILL.md frontmatter is not valid YAML: anchors and aliases "
+        "(&name, *name) are not allowed"
+    )
+    assert store.rows == []
+
+
+def test_push_refuses_frontmatter_nested_too_deeply(as_, store):
+    # 2,000 nested lists exceed Python's recursion limit while YAML composes.
+    md = (
+        "---\nname: deep\ndescription: A skill.\nmetadata:\n  a: "
+        + "[" * 2000
+        + "]" * 2000
+        + "\n---\n# Body\n"
+    )
+    resp = push(as_(ALICE), md)
+
+    assert (resp.status_code, resp.json()["error_id"]) == (400, "skill_invalid")
+    assert resp.json()["detail"].startswith("SKILL.md frontmatter is not valid YAML")
+    assert store.rows == []
 
 
 def test_push_refuses_a_secret_naming_file_and_line(as_, store):

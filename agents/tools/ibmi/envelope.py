@@ -71,6 +71,9 @@ RUNTIME_CL_COMMAND_FAILED = "RUNTIME_CL_COMMAND_FAILED"
 RUNTIME_MAPEPIRE_UNREACHABLE = "RUNTIME_MAPEPIRE_UNREACHABLE"
 RUNTIME_MAPEPIRE_TIMEOUT = "RUNTIME_MAPEPIRE_TIMEOUT"
 RUNTIME_MAPEPIRE_AUTH_FAILED = "RUNTIME_MAPEPIRE_AUTH_FAILED"
+# The result would take too much memory once parsed (one result's cap, or the
+# process's budget for large results): the query must ask for less.
+RUNTIME_RESULT_TOO_LARGE = "RUNTIME_RESULT_TOO_LARGE"
 # The agent's profile slot for the call has no connection bound to it.
 RUNTIME_PROFILE_UNBOUND = "RUNTIME_PROFILE_UNBOUND"
 # The bound connection cannot be used: it is gone, or its stored password
@@ -89,7 +92,14 @@ class Envelope(dict):
     accessors are tolerant ``.get`` reads — safe on a partial envelope.
     """
 
-    __slots__ = ()
+    # The shared memory budget the rows of a query result borrowed
+    # (mapepire's ResultHold): it comes back when this envelope, which keeps
+    # the rows, is freed. None for every other envelope.
+    __slots__ = ("hold",)
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.hold: Any = None
 
     def __str__(self) -> str:
         return json.dumps(self, ensure_ascii=False, default=str)

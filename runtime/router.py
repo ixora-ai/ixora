@@ -20,7 +20,10 @@ changed with ``config:write`` (``auth/scopes.py``), as the default model
 Each profile row shows its binding (``connection``), whether that binding
 allows override (``allow_override``), and what the slot runs on for the caller
 (``effective``: the binding, or the caller's default connection by override
-or when the agent is theirs or code-defined). The runtime view adds
+or when the agent is theirs or code-defined). Both show a connection in full
+only to an admin or to its owner holding ``connections:read``, as ``GET
+/connections/{ref}`` does; anyone else sees its owner and name
+(:class:`ConnectionRef`). The runtime view adds
 ``runnable`` (for the caller), ``schedulable`` (every slot bound: scheduled
 runs use bindings only), ``can_bind`` (the caller is the agent's owner or an
 admin), ``override_ignored`` (a personal toolkit keeps every caller on the
@@ -43,20 +46,21 @@ Refusals: ``agent_not_found`` / ``connection_not_found`` (404),
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Literal
 
 from agno.exceptions import ComponentRehydrationError
 from agno.os.middleware.user_scope import get_scoped_user_id
 from agno.team import Team
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from app.errors import ApiError, ApiRoute
+from app.manifest.schema import MAX_PROFILES, Name, within_limits
 from auth.dependencies import current_principal
 from auth.principals import Principal
-from auth.scopes import readable
+from auth.scopes import holds, readable
 from connections.service import Connection, ConnectionNotFound
 from db.session import get_postgres_db
 from runtime.agents import (
@@ -76,7 +80,14 @@ from runtime.approvals import (
     DefaultSource,
     EffectiveMode,
 )
-from runtime.authority import Finding, allobj_note, check_slots
+from runtime.authority import (
+    Finding,
+    allobj_note,
+    check_slots,
+    checks_running,
+    take_check_place,
+    too_many_requirements,
+)
 from runtime.bindings import (
     AgentNotFound,
     CallerWiring,
@@ -117,8 +128,16 @@ runtime_router = APIRouter(
 _SCHEDULE_PAGE = 100
 
 
+class ConnectionRef(BaseModel):
+    """A connection the caller may not read (``GET /connections/{ref}``): whose
+    it is and its name, as ``409 profile_bound`` names it."""
+
+    owner: str
+    name: str
+
+
 class EffectiveConnection(BaseModel):
-    connection: Connection
+    connection: Connection | ConnectionRef
     via: Via
 
 
@@ -126,8 +145,12 @@ class BindingRow(BaseModel):
     slot: str
     description: str | None
     requires: dict[str, Any]
-    connection: Connection | None = Field(
-        description="The connection bound to the slot, if a binding is in force."
+    connection: Connection | ConnectionRef | None = Field(
+        description=(
+            "The connection bound to the slot, if a binding is in force: in "
+            "full for its owner (with connections:read) and admins, else its "
+            "owner and name."
+        )
     )
     allow_override: bool = Field(
         description=(
@@ -147,8 +170,9 @@ class BindingRow(BaseModel):
 class BindRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    bindings: dict[str, str] = Field(
+    bindings: dict[Name, Name] = Field(
         min_length=1,
+        max_length=MAX_PROFILES,
         description=(
             'Slot → connection name or id. The key "" names the only slot of a '
             "single-slot agent."
@@ -162,6 +186,11 @@ class BindRequest(BaseModel):
         ),
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def _within_limits(cls, data: Any) -> Any:
+        return within_limits(cls, data)
+
 
 class BindResponse(BaseModel):
     bindings: list[BindingRow]
@@ -169,7 +198,8 @@ class BindResponse(BaseModel):
     notes: list[str] = Field(
         description=(
             "Notes on the findings: a slot checked as a profile with *ALLOBJ, "
-            "whose findings say nothing about least privilege."
+            "whose findings say nothing about least privilege, or why some or "
+            "all requirements were not checked."
         )
     )
     bind_command: str | None = Field(
@@ -320,19 +350,39 @@ def _for_caller(agent_id: str, principal: Principal) -> CallerWiring:
     return view
 
 
-def _rows(view: CallerWiring) -> list[BindingRow]:
+Shown = Callable[[Connection], Connection | ConnectionRef]
+
+
+def _connection_view(request: Request, principal: Principal) -> Shown:
+    """How a binding row shows the caller a connection: in full when
+    ``GET /connections/{ref}`` would (an admin, or its owner holding
+    ``connections:read``), else only its owner and name."""
+    scopes = getattr(request.state, "scopes", None) or []
+    reader = principal.name if holds(scopes, "connections:read") else None
+
+    def shown(connection: Connection) -> Connection | ConnectionRef:
+        if principal.is_admin or connection.owner == reader:
+            return connection
+        return ConnectionRef(owner=connection.owner, name=connection.name)
+
+    return shown
+
+
+def _rows(view: CallerWiring, shown: Shown) -> list[BindingRow]:
     return [
         BindingRow(
             slot=slot.name,
             description=slot.description,
             requires=slot.requires,
-            connection=view.bound.get(slot.name),
+            connection=(
+                None if (bound := view.bound.get(slot.name)) is None else shown(bound)
+            ),
             allow_override=slot.name in view.override,
             effective=(
                 None
                 if (effective := view.effective.get(slot.name)) is None
                 else EffectiveConnection(
-                    connection=effective.connection, via=effective.via
+                    connection=shown(effective.connection), via=effective.via
                 )
             ),
         )
@@ -412,7 +462,7 @@ def get_bindings(
     """Each profile slot of the agent, the connection bound to it, and what it
     runs on for the caller."""
     _definition(agent_id, get_scoped_user_id(request))
-    return _rows(_for_caller(agent_id, principal))
+    return _rows(_for_caller(agent_id, principal), _connection_view(request, principal))
 
 
 @runtime_router.put("/agents/{agent_id}/bindings", response_model=BindResponse)
@@ -425,7 +475,10 @@ async def put_bindings(
     """Bind slots to connections the caller owns; report their authority.
 
     A binding is wiring every caller runs on, so, like the default model, only
-    the agent's owner or an admin sets it: code agents are admin-only."""
+    the agent's owner or an admin sets it: code agents are admin-only. The
+    authority checks run in one of the caller's check places
+    (:func:`runtime.authority.take_check_place`), kept until the response has
+    been read; with none free, the bind is made unchecked."""
     scoped_user_id = get_scoped_user_id(request)
     definition = await run_in_threadpool(_definition, agent_id, scoped_user_id)
     _require_owner(agent_id, definition, scoped_user_id)
@@ -456,12 +509,27 @@ async def put_bindings(
     except OverrideRefused as exc:
         raise ApiError(400, "override_personal_toolkit", str(exc)) from None
     targets, _ = await run_in_threadpool(service.targets, agent_id, result.assigned)
-    findings = await check_slots(
-        targets,
-        {slot.name: slot.requires for slot in result.slots if slot.name in targets},
-    )
+    requires = {
+        slot.name: slot.requires for slot in result.slots if slot.name in targets
+    }
+    findings: list[Finding] = []
+    notes: list[str] = []
+    release = take_check_place(principal) if targets else None
+    try:
+        if targets and release is None:
+            notes.append(checks_running("bind again for its findings"))
+        elif targets:
+            findings = await check_slots(targets, requires)
+            if (note := too_many_requirements(targets, requires)) is not None:
+                notes.append(note)
+    finally:
+        if release is not None:
+            # Here, not at the top: connections.explore imports app.manifest.
+            from connections.explore import give_back_after_response
+
+            give_back_after_response(request.scope.get("state"), release)
     view = await run_in_threadpool(_for_caller, agent_id, principal)
-    notes = [
+    notes += [
         note
         for slot in result.assigned
         if any(f.slot == slot for f in findings)
@@ -469,7 +537,7 @@ async def put_bindings(
         and (note := allobj_note(slot, connection)) is not None
     ]
     return BindResponse(
-        bindings=_rows(view),
+        bindings=_rows(view, _connection_view(request, principal)),
         findings=findings,
         notes=notes,
         bind_command=_bind_command(agent_id, view),
@@ -570,6 +638,7 @@ def _runtime_views(
     definitions: Mapping[str, Definition],
     principal: Principal,
     scoped_user_id: str | None,
+    shown: Shown,
 ) -> list[RuntimeView]:
     """The runtime view of each agent for the caller, in ``definitions``
     order: its bindings, models and schedules read once for all of them."""
@@ -590,6 +659,7 @@ def _runtime_views(
             approvals[mode_ids[agent_id]],
             schedules.get(agent_id, []),
             scoped_user_id,
+            shown,
         )
         for agent_id, definition in definitions.items()
     ]
@@ -603,6 +673,7 @@ def _runtime_view(
     approval: EffectiveMode,
     schedules: list[ScheduleInfo],
     scoped_user_id: str | None,
+    shown: Shown,
 ) -> RuntimeView:
     if isinstance(definition, StoredAgent):
         stored, name = definition, definition.name
@@ -631,7 +702,7 @@ def _runtime_view(
         source_ref=origin.get("ref"),
         source_commit=origin.get("commit"),
         dirty=origin.get("dirty"),
-        profiles=_rows(view),
+        profiles=_rows(view, shown),
         unbound=view.unbound,
         bind_command=_bind_command(agent_id, view),
         runnable=view.runnable,
@@ -665,7 +736,9 @@ def list_runtime(
     ids = readable(getattr(request.state, "scopes", None) or [], "agents")
     if "*" not in ids:
         definitions = {k: v for k, v in definitions.items() if k in ids}
-    return _runtime_views(definitions, principal, scoped_user_id)
+    return _runtime_views(
+        definitions, principal, scoped_user_id, _connection_view(request, principal)
+    )
 
 
 @runtime_router.get("/agents/{agent_id}/runtime", response_model=RuntimeView)
@@ -676,7 +749,9 @@ def get_runtime(
     caller), resolved model, and schedules (J5)."""
     scoped_user_id = get_scoped_user_id(request)
     definitions = {agent_id: _definition(agent_id, scoped_user_id)}
-    [view] = _runtime_views(definitions, principal, scoped_user_id)
+    [view] = _runtime_views(
+        definitions, principal, scoped_user_id, _connection_view(request, principal)
+    )
     return view
 
 

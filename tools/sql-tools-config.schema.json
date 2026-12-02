@@ -116,7 +116,7 @@
                     },
                     "sensitive": {
                       "type": "boolean",
-                      "description": "The value is a secret (a password, a key): masked in stored sessions, traces and logs once the tool runs"
+                      "description": "The value is a secret (a password, a key, at most 1,024 characters): masked in the logs and in its run's stored rows once the tool runs, and in its spans on a best-effort basis"
                     }
                   },
                   "required": ["name", "type"],

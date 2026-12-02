@@ -11,8 +11,11 @@ default connection, their own.
 
 from __future__ import annotations
 
+import asyncio
 import os
+import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import UUID, uuid4
@@ -39,6 +42,7 @@ from connections.service import (
     ConnectionsService,
     OwnerDisabled,
     SignOnFailed,
+    SignOnThrottled,
 )
 from connections.signon import SignOn
 from db.tables import (
@@ -70,8 +74,16 @@ class FakeIBMi:
     calls: list[tuple[DaemonServer, dict[str, str]]] = field(default_factory=list)
     special: list[str] = field(default_factory=lambda: ["*JOBCTL"])
     error: Exception | None = None
+    # The fingerprint the daemon presents; None: the one pinned.
+    certificate: str | None = None
 
-    async def sign_on(self, server: DaemonServer, options: dict[str, str]) -> SignOn:
+    async def presented(self, server: DaemonServer, person: str) -> tuple[str, str]:
+        return self.certificate or server.fingerprint or "", "192.0.2.10"
+
+    async def sign_on(
+        self, server: DaemonServer, options: dict[str, str], address: str | None
+    ) -> SignOn:
+        assert address == "192.0.2.10"  # where the certificate was read
         self.calls.append((server, dict(options)))
         if self.error is not None:
             raise self.error
@@ -99,6 +111,7 @@ class FakeBindings:
 def ibmi(monkeypatch: pytest.MonkeyPatch) -> FakeIBMi:
     fake = FakeIBMi()
     monkeypatch.setattr(service_mod, "sign_on", fake.sign_on)
+    monkeypatch.setattr(service_mod, "_presented", fake.presented)
     return fake
 
 
@@ -471,6 +484,270 @@ def test_only_the_owner_updates_a_connection(
     assert len(ibmi.calls) == 1  # the add's sign-on only
     assert _audit(bound_engine) == []  # no password was revealed
     assert service.get(people["adam"], adams.name).credential_version == 1
+
+
+# ---------------------------------------------------------------------------
+# sign-on holds: every rejected sign-on counts toward QMAXSIGN
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Clock:
+    """Stands in for the service's ``time`` module."""
+
+    now: float = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    fake = Clock()
+    monkeypatch.setattr(service_mod, "time", fake)
+    return fake
+
+
+REJECTED = MapepireAuthError("rejected the credentials for OHINSPECT")
+
+
+def _rejected(add: Callable[..., service_mod.Connection], **kwargs: Any) -> None:
+    with pytest.raises(SignOnFailed, match="rejected the sign-on"):
+        add(**kwargs)
+
+
+def test_two_rejections_in_a_row_hold_the_profile_for_a_day(
+    add: Callable[..., service_mod.Connection], ibmi: FakeIBMi, clock: Clock
+) -> None:
+    """After two rejections in a row, nobody signs on as that profile on that
+    system (the pinned certificate, whatever the host is called) until a day
+    has passed; other profiles and systems are not held."""
+    ibmi.error = REJECTED
+    _rejected(add)
+    _rejected(add, owner="bob")
+    ibmi.error = None
+
+    with pytest.raises(SignOnThrottled):
+        add()
+    with pytest.raises(SignOnThrottled):
+        add(owner="bob", host="10.1.2.3")
+    assert len(ibmi.calls) == 2
+
+    add(user="ohother")
+    add(owner="bob", fingerprint=NEW_PIN)
+    clock.now += service_mod.SIGN_ON_HOLD - 1
+    with pytest.raises(SignOnThrottled):
+        add()
+    clock.now += 1
+    assert add().user == "OHINSPECT"
+    assert len(ibmi.calls) == 5
+
+
+def test_one_rejection_holds_nothing_and_a_sign_on_clears_it(
+    add: Callable[..., service_mod.Connection], ibmi: FakeIBMi, clock: Clock
+) -> None:
+    """A mistyped password costs one rejection and nothing else; a valid
+    sign-on resets the IBM i's count, and so the hold's."""
+    ibmi.error = REJECTED
+    _rejected(add)
+    ibmi.error = None
+    add()
+    ibmi.error = REJECTED
+    _rejected(add, owner="bob")
+    _rejected(add, owner="bob")
+    with pytest.raises(SignOnThrottled):
+        add(owner="bob")
+    assert len(ibmi.calls) == 4
+
+
+def test_the_spelling_of_the_pin_or_the_user_is_one_profile(
+    add: Callable[..., service_mod.Connection], ibmi: FakeIBMi, clock: Clock
+) -> None:
+    ibmi.error = REJECTED
+    _rejected(add)
+    _rejected(add)
+    digits = PIN.removeprefix("sha256:")
+    colons = ":".join(digits[i : i + 2] for i in range(0, 64, 2))
+    for fingerprint in (PIN.upper(), digits, colons, f"SHA256:{digits}"):
+        with pytest.raises(SignOnThrottled):
+            add(owner="bob", fingerprint=fingerprint)
+    with pytest.raises(SignOnThrottled):
+        add(owner="bob", user=" OhInspect ")
+    assert len(ibmi.calls) == 2
+
+
+def test_the_pin_is_checked_before_a_sign_on_is_counted(
+    add: Callable[..., service_mod.Connection], ibmi: FakeIBMi, clock: Clock
+) -> None:
+    """A host that does not present the pin gets no sign-on, and is not
+    counted against the profile it names."""
+    ibmi.error = REJECTED
+    _rejected(add)
+    ibmi.certificate = NEW_PIN
+    with pytest.raises(CertificateMismatch) as info:
+        add(owner="bob", host="elsewhere.example.com")
+    assert (info.value.expected, info.value.actual) == (PIN, NEW_PIN)
+    ibmi.certificate = None
+    _rejected(add)
+    assert len(ibmi.calls) == 2
+
+
+def test_check_and_update_are_held_too(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    ibmi: FakeIBMi,
+    people: dict[str, Principal],
+    clock: Clock,
+) -> None:
+    conn = add()
+    ibmi.error = REJECTED
+    for _ in range(2):
+        with pytest.raises(SignOnFailed):
+            service.check(people["adam"], conn.name)
+    ibmi.error = None
+
+    with pytest.raises(SignOnThrottled):
+        service.check(people["adam"], conn.name)
+    with pytest.raises(SignOnThrottled):
+        service.update(people["adam"], conn.name, password=SecretStr("n3w"))
+    with pytest.raises(SignOnThrottled):
+        service.check(people["root"], f"adam/{conn.name}")
+    assert len(ibmi.calls) == 3  # the add and the two rejected checks
+
+
+def test_a_day_of_guessing_lands_two_rejections(
+    service: ConnectionsService,
+    people: dict[str, Principal],
+    ibmi: FakeIBMi,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """QMAXSIGN as shipped (3): the IBM i counts rejected sign-ons in a row
+    from every client, and only a valid sign-on resets the count. A member
+    guessing every five minutes for a day lands two; the third lands when the
+    hold ends, so a profile nobody signs on as is disabled after about a day."""
+    invalid = 0
+
+    async def qmaxsign(
+        server: DaemonServer, options: dict[str, str], address: str | None
+    ) -> SignOn:
+        nonlocal invalid
+        ibmi.calls.append((server, dict(options)))
+        invalid += 1
+        raise MapepireAuthError("rejected the credentials")
+
+    monkeypatch.setattr(service_mod, "sign_on", qmaxsign)
+
+    def guess() -> None:
+        with pytest.raises((SignOnFailed, SignOnThrottled)):
+            service.add(
+                people["bob"],
+                host="acmedev.example.com",
+                user="ohinspect",
+                password=SecretStr("guess"),
+                fingerprint=PIN,
+            )
+
+    start = clock.now
+    while clock.now < start + service_mod.SIGN_ON_HOLD:
+        guess()
+        clock.now += 301
+    assert invalid == 2
+
+    clock.now = start + 301 + service_mod.SIGN_ON_HOLD  # the hold of the second ends
+    guess()
+    assert invalid == 3
+
+
+def test_a_pool_sign_on_clears_the_rejections_recorded_before_it_began(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    ibmi: FakeIBMi,
+    clock: Clock,
+) -> None:
+    """A pool's job signing on resets the IBM i's count. One that began
+    before a rejection was recorded may have reached the IBM i first, so it
+    leaves that rejection counted."""
+    pool_server = DaemonServer(
+        host="10.1.2.3",
+        user="OHINSPECT",
+        password=SecretStr(PASSWORD),
+        fingerprint=PIN,
+    )
+    ibmi.error = REJECTED
+    _rejected(add)
+    began = clock.now
+    clock.now += 1
+    _rejected(add)
+
+    service.signed_on(pool_server, began)
+    with pytest.raises(SignOnThrottled):
+        add()
+    service.signed_on(pool_server, clock.now)
+    _rejected(add)
+    assert len(ibmi.calls) == 3
+
+
+def test_one_sign_on_at_a_time_per_person_and_two_per_profile(
+    service: ConnectionsService,
+    people: dict[str, Principal],
+    ibmi: FakeIBMi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sign-ons in flight count as rejections to come: even if every one is
+    rejected, the profile gets no more than two in a row."""
+    started, finish = threading.Barrier(3), threading.Event()
+
+    async def slow_rejection(
+        server: DaemonServer, options: dict[str, str], address: str | None
+    ) -> Any:
+        ibmi.calls.append((server, dict(options)))
+        await asyncio.to_thread(started.wait, 10)
+        await asyncio.to_thread(finish.wait, 10)
+        raise REJECTED
+
+    monkeypatch.setattr(service_mod, "sign_on", slow_rejection)
+
+    def _add(who: str, user: str = "ohinspect") -> service_mod.Connection:
+        return service.add(
+            people[who],
+            host="acmedev.example.com",
+            user=user,
+            password=SecretStr(PASSWORD),
+            fingerprint=PIN,
+        )
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(_add, "adam")
+        second = pool.submit(_add, "bob")
+        started.wait(10)
+        with pytest.raises(SignOnThrottled):
+            _add("root")  # the same profile on the same system
+        with pytest.raises(SignOnThrottled, match="yours"):
+            _add("adam", user="ohother")  # the same person
+        finish.set()
+        for answer in (first, second):
+            with pytest.raises(SignOnFailed):
+                answer.result(10)
+
+    assert len(ibmi.calls) == 2
+
+
+def test_a_person_whose_sign_ons_keep_being_rejected_is_held_off(
+    add: Callable[..., service_mod.Connection], ibmi: FakeIBMi
+) -> None:
+    """One profile at a time is not the limit: spreading wrong passwords over
+    many profiles is."""
+    ibmi.error = REJECTED
+    for n in range(service_mod.SIGN_ON_REJECTIONS):
+        with pytest.raises(SignOnFailed):
+            add(user=f"user{n}")
+
+    with pytest.raises(SignOnThrottled):
+        add(user="another")
+    assert len(ibmi.calls) == service_mod.SIGN_ON_REJECTIONS
+    with pytest.raises(SignOnFailed):
+        add(owner="bob", user="another")  # bob is not held off
 
 
 # ---------------------------------------------------------------------------

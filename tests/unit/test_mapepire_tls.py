@@ -30,6 +30,8 @@ from mapepire import (
     fetch_certificate,
 )
 from tests.fakes.mapepire_daemon import SelfSigned, make_self_signed
+import hostlookup
+from tests.fixtures.dns import DEADLINE, silent_dns
 
 WRONG_PIN = "sha256:" + "0" * 64
 
@@ -103,9 +105,11 @@ def _server(daemon: Daemon, pin: str | None, **kwargs: Any) -> DaemonServer:
 async def test_fetch_certificate_returns_what_the_daemon_presents(
     tls_daemon: Daemon, self_signed: SelfSigned
 ) -> None:
-    der = await fetch_certificate("127.0.0.1", tls_daemon.port)
+    der, address = await fetch_certificate(
+        "127.0.0.1", tls_daemon.port, addresses=["127.0.0.1"]
+    )
 
-    assert der == self_signed.der
+    assert (der, address) == (self_signed.der, "127.0.0.1")
     assert certificate_fingerprint(der) == self_signed.pin
     assert tls_daemon.upgrades == []  # a probe sends nothing past the handshake
 
@@ -113,7 +117,9 @@ async def test_fetch_certificate_returns_what_the_daemon_presents(
 async def test_matching_pin_connects(
     tls_daemon: Daemon, self_signed: SelfSigned
 ) -> None:
-    async with MapepireConnection(_server(tls_daemon, self_signed.pin)) as conn:
+    async with MapepireConnection(
+        _server(tls_daemon, self_signed.pin), lookup_as="test"
+    ) as conn:
         assert (await conn.query_all("VALUES 1")).data == [{"N": 1}]
 
     assert len(tls_daemon.upgrades) == 1
@@ -124,7 +130,7 @@ async def test_matching_pin_connects(
 async def test_wrong_pin_stops_before_the_credentials_are_sent(
     tls_daemon: Daemon, self_signed: SelfSigned
 ) -> None:
-    conn = MapepireConnection(_server(tls_daemon, WRONG_PIN))
+    conn = MapepireConnection(_server(tls_daemon, WRONG_PIN), lookup_as="test")
 
     with pytest.raises(MapepireCertificateError) as info:
         await conn.connect()
@@ -141,7 +147,7 @@ async def test_pin_on_a_plain_socket_is_refused(plain_daemon: Daemon) -> None:
     server = _server(plain_daemon, WRONG_PIN, tls=False)
 
     with pytest.raises(MapepireCertificateError) as info:
-        await MapepireConnection(server).connect()
+        await MapepireConnection(server, lookup_as="test").connect()
 
     assert info.value.actual is None
     assert "no certificate" in str(info.value)
@@ -151,11 +157,13 @@ async def test_pin_on_a_plain_socket_is_refused(plain_daemon: Daemon) -> None:
 async def test_pool_opens_jobs_through_the_pin(
     tls_daemon: Daemon, self_signed: SelfSigned
 ) -> None:
-    good = MapepirePool(_server(tls_daemon, self_signed.pin), max_size=1)
+    good = MapepirePool(
+        _server(tls_daemon, self_signed.pin), max_size=1, lookup_as="test"
+    )
     assert (await good.execute("VALUES 1")).data == [{"N": 1}]
     await good.close()
 
-    bad = MapepirePool(_server(tls_daemon, WRONG_PIN), max_size=1)
+    bad = MapepirePool(_server(tls_daemon, WRONG_PIN), max_size=1, lookup_as="test")
     with pytest.raises(MapepireCertificateError):
         await bad.execute("VALUES 1")
     assert bad.size == 0
@@ -190,13 +198,13 @@ async def test_the_proxy_environment_is_ignored(
     for name in ("NO_PROXY", "no_proxy"):
         monkeypatch.delenv(name, raising=False)
     try:
-        await fetch_certificate("127.0.0.1", tls_daemon.port)
+        await fetch_certificate("127.0.0.1", tls_daemon.port, addresses=["127.0.0.1"])
         server = (
             _server(tls_daemon, self_signed.pin)
             if pinned
             else _server(tls_daemon, None, ignore_unauthorized=True)
         )
-        async with MapepireConnection(server) as conn:
+        async with MapepireConnection(server, lookup_as="test") as conn:
             assert (await conn.query_all("VALUES 1")).data == [{"N": 1}]
     finally:
         proxy.close()
@@ -206,7 +214,7 @@ async def test_the_proxy_environment_is_ignored(
 async def test_without_a_pin_or_a_ca_nothing_is_sent(tls_daemon: Daemon) -> None:
     """Fail closed: no trust decision, no connection, no credentials."""
     with pytest.raises(MapepireConnectionError, match="no pinned certificate") as info:
-        await MapepireConnection(_server(tls_daemon, None)).connect()
+        await MapepireConnection(_server(tls_daemon, None), lookup_as="test").connect()
     assert not isinstance(info.value, MapepireCertificateError)
     assert tls_daemon.upgrades == []
 
@@ -215,7 +223,7 @@ async def test_without_a_pin_a_ca_is_the_trust_decision(
     tls_daemon: Daemon, self_signed: SelfSigned
 ) -> None:
     server = _server(tls_daemon, None, ca=self_signed.certfile.read_text())
-    async with MapepireConnection(server) as conn:
+    async with MapepireConnection(server, lookup_as="test") as conn:
         assert (await conn.query_all("VALUES 1")).data == [{"N": 1}]
 
 
@@ -306,14 +314,14 @@ async def test_fetch_certificate_from_a_closed_port_is_a_connection_error() -> N
         port = sock.getsockname()[1]
 
     with pytest.raises(MapepireConnectionError, match=f"127.0.0.1:{port}"):
-        await fetch_certificate("127.0.0.1", port, timeout=2.0)
+        await fetch_certificate("127.0.0.1", port, addresses=["127.0.0.1"], timeout=2.0)
 
 
 async def test_fetch_certificate_from_a_plain_socket_is_a_connection_error(
     plain_daemon: Daemon,
 ) -> None:
     with pytest.raises(MapepireConnectionError):
-        await fetch_certificate("127.0.0.1", plain_daemon.port)
+        await fetch_certificate("127.0.0.1", plain_daemon.port, addresses=["127.0.0.1"])
 
 
 async def test_a_peer_that_trickles_bytes_cannot_hold_the_probe_open() -> None:
@@ -338,8 +346,161 @@ async def test_a_peer_that_trickles_bytes_cannot_hold_the_probe_open() -> None:
     started = time.monotonic()
     try:
         with pytest.raises(MapepireConnectionError, match="timed out"):
-            await fetch_certificate("127.0.0.1", port, timeout=0.5)
+            await fetch_certificate(
+                "127.0.0.1", port, addresses=["127.0.0.1"], timeout=0.5
+            )
     finally:
         stop.set()
         server.close()
     assert time.monotonic() - started < 2.0
+
+
+# ---------------------------------------------------------------------
+# F22  a host given by name
+# ---------------------------------------------------------------------
+
+
+def _names(monkeypatch: pytest.MonkeyPatch, table: dict[str, list[str]]) -> list[str]:
+    """Resolve the names in ``table`` (after 20 ms, like a real resolver);
+    the names looked up, in order."""
+    real = socket.getaddrinfo
+    asked: list[str] = []
+
+    def getaddrinfo(host: Any, port: Any, *args: Any, **kwargs: Any) -> Any:
+        if host not in table:
+            return real(host, port, *args, **kwargs)
+        asked.append(host)
+        time.sleep(0.02)
+        return [
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", (a, port, 0, 0))
+            if ":" in a
+            else (socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port))
+            for a in table[host]
+        ]
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    return asked
+
+
+def _named(daemon: Daemon, host: str, pin: str | None, **kwargs: Any) -> DaemonServer:
+    return _server(daemon, pin, **kwargs).model_copy(update={"host": host})
+
+
+async def test_a_pinned_host_name_connects_to_its_address(
+    tls_daemon: Daemon, self_signed: SelfSigned, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _names(monkeypatch, {"ibmi.example": ["127.0.0.1"]})
+    server = _named(tls_daemon, "ibmi.example", self_signed.pin)
+    async with MapepireConnection(server, lookup_as="adam") as conn:
+        assert (await conn.query_all("VALUES 1")).data == [{"N": 1}]
+    assert asked == ["ibmi.example"]
+
+
+async def test_a_ca_checks_the_name_not_the_address(
+    tls_daemon: Daemon, self_signed: SelfSigned, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The name stays the TLS server name: the certificate names
+    mapepire.test, so another name for the same address is refused before
+    any credential is sent."""
+    _names(monkeypatch, {"mapepire.test": ["127.0.0.1"], "other.test": ["127.0.0.1"]})
+    ca = self_signed.certfile.read_text()
+    async with MapepireConnection(
+        _named(tls_daemon, "mapepire.test", None, ca=ca), lookup_as="test"
+    ):
+        pass
+    with pytest.raises(MapepireConnectionError, match="CERTIFICATE_VERIFY_FAILED"):
+        await MapepireConnection(
+            _named(tls_daemon, "other.test", None, ca=ca), lookup_as="test"
+        ).connect()
+    assert tls_daemon.upgrades == ["Basic YWxpY2U6czNjcmV0"]
+
+
+async def test_each_address_is_tried_in_turn(
+    tls_daemon: Daemon, self_signed: SelfSigned, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing listens on ::1 at the daemon's port: the next address is used."""
+    _names(monkeypatch, {"ibmi.example": ["::1", "127.0.0.1"]})
+    server = _named(tls_daemon, "ibmi.example", self_signed.pin)
+    async with MapepireConnection(server, lookup_as="test") as conn:
+        assert (await conn.query_all("VALUES 1")).data == [{"N": 1}]
+
+
+def test_an_empty_address_list_is_refused() -> None:
+    """Connecting to no address would look the host up for no one: an empty
+    list is refused at once, with or without lookup_as."""
+    server = DaemonServer(
+        host="ibmi.example", user="alice", password="s3cret", fingerprint=WRONG_PIN
+    )
+    for lookup_as in (None, "adam"):
+        with pytest.raises(ValueError, match="addresses is empty"):
+            MapepireConnection(server, addresses=[], lookup_as=lookup_as)
+
+
+async def test_jobs_that_open_at_once_share_their_lookup(
+    tls_daemon: Daemon, self_signed: SelfSigned, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pool's jobs open at once on its owner's name: they share the lookup,
+    and none is refused as the owner's second lookup."""
+    asked = _names(monkeypatch, {"ibmi.example": ["127.0.0.1"]})
+    server = _named(tls_daemon, "ibmi.example", self_signed.pin)
+    jobs = await asyncio.gather(
+        *(MapepireConnection(server, lookup_as="adam").connect() for _ in range(4))
+    )
+    for job in jobs:
+        await job.close()
+    assert len(tls_daemon.upgrades) == 4
+    assert len(asked) < 4  # shared
+
+
+async def test_two_cold_pools_of_one_owner_open_at_once(
+    tls_daemon: Daemon, self_signed: SelfSigned, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One owner's connections to two systems, both cold, in one model turn:
+    the second host's lookup waits for the first's instead of being refused
+    as the owner's second lookup."""
+    _names(monkeypatch, {"a.example": ["127.0.0.1"], "b.example": ["127.0.0.1"]})
+    pools = [
+        MapepirePool(_named(tls_daemon, host, self_signed.pin), lookup_as="bob")
+        for host in ("a.example", "b.example")
+    ]
+    try:
+        results = await asyncio.gather(*(p.execute("VALUES 1") for p in pools))
+    finally:
+        for pool in pools:
+            await pool.close()
+    assert [r.data for r in results] == [[{"N": 1}]] * 2
+
+
+async def test_one_owners_silent_dns_takes_no_other_owners_lookup(
+    tls_daemon: Daemon, self_signed: SelfSigned, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pool's lookups count against its connection's owner: while Mallory's
+    name never answers, her next pool is refused at once, and Adam's runs."""
+    _names(monkeypatch, {"ibmi.example": ["127.0.0.1"]})
+    with silent_dns(monkeypatch, "s0.attacker.example", "s1.attacker.example"):
+
+        async def mallory(host: str) -> None:
+            pool = MapepirePool(
+                _named(tls_daemon, host, self_signed.pin), lookup_as="mallory"
+            )
+            try:
+                await pool.execute("VALUES 1")
+            finally:
+                await pool.close()
+
+        with pytest.raises(
+            MapepireConnectionError, match=f"within {DEADLINE:g} seconds"
+        ):
+            await mallory("s0.attacker.example")
+        started = time.monotonic()
+        with pytest.raises(MapepireConnectionError, match="same person is running"):
+            await mallory("s1.attacker.example")
+        # It waited for her young lookup, half a second at most.
+        assert time.monotonic() - started < hostlookup._JOIN_SECONDS + 0.1
+        adam = MapepirePool(
+            _named(tls_daemon, "ibmi.example", self_signed.pin), lookup_as="adam"
+        )
+        try:
+            assert (await adam.execute("VALUES 1")).data == [{"N": 1}]
+        finally:
+            await adam.close()

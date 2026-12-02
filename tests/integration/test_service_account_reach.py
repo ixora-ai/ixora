@@ -166,6 +166,8 @@ def served(
     monkeypatch.setattr(factory, "create_registry", lambda: Registry(models=[echo]))
     # A stored config keeps the model it names, which the registry holds.
     monkeypatch.setattr(models_mod, "stored_model", lambda config: None)
+    # The echo model is in the catalog, which stored configs must name (F34).
+    monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: ["echo:echo"])
     monkeypatch.setattr(
         factory,
         "load_deployment",

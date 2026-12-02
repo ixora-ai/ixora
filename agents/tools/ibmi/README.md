@@ -39,7 +39,7 @@ All methods register as Agno functions. `validate_and_run_sql`, `run_cl`, and `r
 | `discover_services(service_name_filter="")` | `execute_sql` of a `QSYS2.SERVICES_INFO` query |
 | `list_tools(tool_path=None, toolsets=None)` | Local: reads `toolsets.json` and the agent's `ibmi_extra_inventory`, or one YAML file inside the workspace (`tool_path`) |
 | `describe_tool(tool_name)` | Local: reads the tool's parameter schema from `toolsets.json` |
-| `run_tool(tool_name, parameters="")` | The YAML tool's `statement`, parameters validated against its `parameters` spec and bound as `?` markers. Refuses tools declared `security.readOnly: false`. |
+| `run_tool(tool_name, parameters="")` | The YAML tool's `statement`, parameters validated against its `parameters` spec and bound as `?` markers. Refuses tools declared `security.readOnly: false`, and any statement but one SELECT, WITH or VALUES, whatever the connection's access. |
 | `run_write_tool(tool_name, parameters="")` | The same, for `security.readOnly: false` tools only. Confirmation-gated. |
 | `list_toolsets()` | Local. Lists the toolsets in scope, or every toolset for an unscoped toolkit. |
 
@@ -133,8 +133,9 @@ Error-code prefixes let the model branch without matching message text:
 - `RUNTIME_*`: the call failed before or outside Db2.
   - `RUNTIME_PROFILE_UNBOUND`: no connection fills the agent's slot. The message names the `ixora agents bind` command.
   - `RUNTIME_CONNECTION_UNAVAILABLE`: the bound connection is gone, or its stored password cannot be decrypted.
-  - `RUNTIME_MAPEPIRE_UNREACHABLE`: the host cannot be reached, or its TLS certificate no longer matches the pinned one. For a renewed certificate the message names `ixora connections update <name> --trust-new-certificate`.
+  - `RUNTIME_MAPEPIRE_UNREACHABLE`: the host cannot be reached, or its TLS certificate no longer matches the pinned one. An unreachable host's message names `ixora connections check <name>` but not why it failed (refused, no such host, ...): the owner may point the host name at any address, so the reason goes to the server log only. For a renewed certificate the message names `ixora connections update <name> --trust-new-certificate`.
   - `RUNTIME_MAPEPIRE_TIMEOUT`, `RUNTIME_MAPEPIRE_AUTH_FAILED`, `RUNTIME_TOOL_NOT_FOUND`, `RUNTIME_CL_COMMAND_FAILED` (`QCMDEXC` returned -1; the CPF message is in the job log).
+  - `RUNTIME_RESULT_TOO_LARGE`: the result would take too much memory. The statement is fine. With `details.retry_later` false, ask for fewer columns or rows; with it true, other results are holding the memory for now (your other queries, or other runs), so run it again later.
 - `SQL_ERROR`: Db2 rejected the statement. `error.details` carries `sql_state` and `sql_rc`.
 
 ## Security invariants
@@ -145,10 +146,10 @@ These are enforced in code, not by convention:
 2. **Read-only CL by default.** `run_cl` allows only `DSP`, `RTV`, `PRT`, and `CHK` verbs and rejects control characters. The gate is set when the agent is built (`IBMiToolkit(cl_read_only=False)` lifts it; the built-in `ibmi-agent`, sysadmin and security agents do, the shared toolkit that manifest agents use does not), never by the model. `QCMDEXC` is a stored-procedure `CALL`, which `access=read call` permits, so this verb check is the real guard on CL.
 3. **Read-only SQL floor per connection.** Every IBM i job opens with its connection's JDBC `access` option: `read only`, `read call` (the default: `SELECT` plus `CALL`), or `all`.
    - The driver refuses writes under `read only` and `read call` (JT400 answers SQLSTATE `42505`, SQLCODE `-99999`).
-   - Unless access is `all`, `require_read_only_sql` also rejects, before any round trip: a first token other than `SELECT`, `WITH`, or `VALUES` (plus `CALL` under `read call`); a second `;`-separated statement; a data-change table reference (`FINAL`, `NEW`, or `OLD TABLE (...)`); and statements over 10,000 characters.
+   - `require_read_only_sql` also rejects, before any round trip (unless access is `all`; `run_tool` always): a first token other than `SELECT`, `WITH`, or `VALUES` (plus `CALL` under `read call`); a second `;`-separated statement; a data-change table reference (`FINAL`, `NEW`, or `OLD TABLE (...)`); and statements over 10,000 characters.
    - The data-change check covers a gap in the driver: JT400 treats `SELECT ... FROM FINAL TABLE (INSERT ...)` as a query and runs the insert under `access=read call`. `tests/live` pins this.
-   - `run_tool` and `run_write_tool` apply the same gate to the bound YAML statement, so an agent's inline YAML cannot slip a write past its connection.
-   - With `access=all`, the job accepts writes and the lexical gate is off. HITL confirmation on `validate_and_run_sql`, `run_cl`, and `run_write_tool` is then the only brake. Agno collects the confirmation before the method runs, so a rejected write is reported after the user approved it.
+   - `run_write_tool` applies the same gate to the bound YAML statement, so an agent's inline YAML cannot slip a write past its connection. `run_tool` asks no one, so it applies the gate with no `CALL` whatever the access: only one SELECT, WITH or VALUES statement runs without confirmation.
+   - With `access=all`, the job accepts writes and the lexical gate is off for `validate_and_run_sql` and `run_write_tool`. HITL confirmation on `validate_and_run_sql`, `run_cl`, and `run_write_tool` is then the only brake. Agno collects the confirmation before the method runs, so a rejected write is reported after the user approved it.
 4. **Small agent surface.** The raw builtins (`execute_sql` and the others) are never visible to the agent, so HITL applies at exactly the method the model calls. A YAML tool declared `security.readOnly: false` runs only through `run_write_tool`; `run_tool` refuses it and names `run_write_tool`.
 5. **Scope comes from the stored definition.** Neither the model nor the run's caller can widen it.
 6. **No SQL in logs.** Each dispatch logs one `ibmi.invoke` line with the tool name, builtin name, parameter count, elapsed time, and error code, never the SQL or parameter values. `app/factory.py` prints it, with its fields, to stderr.
@@ -163,7 +164,7 @@ method(args, agent=…, team=…)
   → MapepireBackend.dispatch(server_tool, params, agent=caller)
        build_builtin_call(), or find_yaml_tool() + validate_tool_parameters() + bind_named_parameters()
        resolve_target(caller, yaml tool name or None, user_id)   (in a worker thread)
-       lexical read-only gate, unless the connection's access is "all"
+       lexical read-only gate: run_tool always (no CALL); the others unless the connection's access is "all"
        pool[target.pool_key].execute(sql, binds, max_rows=cap+1, timeout=request_timeout)
   → Envelope with meta.ran_as / connection / via   (source "mapepire"; "runtime" on transport, sign-on, or timeout failure)
   → ibmi.invoke log line

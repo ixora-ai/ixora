@@ -25,8 +25,8 @@ from pydantic import SecretStr
 import toolkits.router as router_mod
 from auth.principals import Principal
 from config import settings
+from tests.fixtures.dns import DEADLINE, run_within, silent_dns
 from tests.http.conftest import Callers
-from toolkits import ssrf
 from toolkits.service import (
     SLACK_TOOLKIT,
     WEB_TOOLKIT,
@@ -136,7 +136,7 @@ def real(monkeypatch: pytest.MonkeyPatch) -> ToolkitsService:
     service = ToolkitsService()
     monkeypatch.setattr(router_mod, "get_toolkits_service", lambda: service)
     monkeypatch.setattr(
-        ssrf.socket,
+        socket,
         "getaddrinfo",
         lambda host, port, *a, **k: [
             (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", port))
@@ -548,6 +548,26 @@ def test_members_cannot_reach_private_urls(client_as, real, url, detail) -> None
     response = client_as(ALICE).post("/toolkits", json=_add(url=url))
     assert response.status_code == 400
     assert response.json() == {"detail": detail, "error_id": "toolkit_url_refused"}
+
+
+def test_a_member_add_with_silent_dns_is_answered_at_the_deadline(
+    client_as, real, monkeypatch
+) -> None:
+    # The sync handler holds a thread of the pool that also resolves every
+    # caller; a lookup that never answers must not keep it.
+    with silent_dns(monkeypatch, "slow.attacker.example"):
+        response = run_within(
+            2,
+            lambda: client_as(ALICE).post(
+                "/toolkits", json=_add(url="https://slow.attacker.example/mcp")
+            ),
+        )
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "detail": f"slow.attacker.example did not resolve within {DEADLINE:g} seconds",
+        "error_id": "toolkit_url_refused",
+    }
 
 
 # --------------------------------------------------------------------------

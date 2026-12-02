@@ -136,7 +136,7 @@ How to write a mission: [writing-agent-instructions.md](writing-agent-instructio
 - Schema: `list_schemas`, `list_tables`, `list_columns`, `list_related`, `describe`
 - Catalog: `list_toolsets`, `list_tools`, `describe_tool`, `run_tool`, `run_write_tool`
 
-`validate_and_run_sql`, `run_cl`, and `run_write_tool` pause the run for the user's confirmation, unless the agent's approval mode is `bypass` ([Approval mode](#approval-mode)). `run_tool` refuses a YAML tool marked `security.readOnly: false`; that tool runs only through `run_write_tool`. The package [README](../agents/tools/ibmi/README.md) documents each function and the security invariants.
+`validate_and_run_sql`, `run_cl`, and `run_write_tool` pause the run for the user's confirmation, unless the agent's approval mode is `bypass` ([Approval mode](#approval-mode)). `run_tool` refuses a YAML tool marked `security.readOnly: false`; that tool runs only through `run_write_tool`. `run_tool` runs only one SELECT, WITH or VALUES statement, whatever the connection's access: a tool that calls a procedure or changes data must be declared `security.readOnly: false`. The package [README](../agents/tools/ibmi/README.md) documents each function and the security invariants.
 
 Tool calls run in-process over Mapepire, as the connection that fills the agent's `default` profile slot:
 

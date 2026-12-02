@@ -1,7 +1,7 @@
 """Values the vault handled are masked out of every log record.
 
-Each test registers fresh random values: the record factory and the masked set
-are process-wide, so fixed strings would leak masks into other tests.
+Each test starts from an empty registry (``empty_redaction_registry``) and
+registers fresh random values: the record factory is process-wide.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import time
 from collections.abc import Iterator
 from uuid import uuid4
 
@@ -16,6 +17,8 @@ import pytest
 
 from vault import redact
 
+
+pytestmark = pytest.mark.usefixtures("empty_redaction_registry")
 
 Log = tuple[logging.Logger, io.StringIO]
 
@@ -113,6 +116,10 @@ def test_a_malformed_log_call_does_not_raise_from_the_factory(log: Log) -> None:
             "CALL QSYS2.QCMDEXC('CHGUSRPRF JOE PASSWORD('********')')",
         ),
         (
+            "CALL QSYS2.QCMDEXC('CHGUSRPRF JOE PASSWORD(''pa(ss'')')",
+            "CALL QSYS2.QCMDEXC('CHGUSRPRF JOE PASSWORD('********')')",
+        ),
+        (
             "CALL QSYS2.QCMDEXC('CHGUSRPRF JOE s3cr3t')",
             "CALL QSYS2.QCMDEXC('CHGUSRPRF JOE ********')",
         ),
@@ -190,6 +197,71 @@ def test_forget_drops_only_what_the_owner_alone_registered() -> None:
     assert redact.redact(shared) == redact.MASK
 
 
+# Each takes seconds (or, for the literals, doubles per added pair) when a
+# pattern backtracks, and milliseconds when it is linear.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "PWD(" * 10_000,  # every keyword scanned to the end of the text
+        "PWD(" + " " * 2_000,  # every split of the blanks retried
+        "PWD(x" + " " * 40_000,  # the blanks after a value rescanned
+        "PWD('" + "PWD(''" * 8_000,  # keywords left open behind literals
+        "ENCRYPT(" + "'a'" * 26,  # every split of the literals retried
+        # Closed by a ')': the value's blanks are read once, never retried.
+        "PWD(a" + " " * 40_000 + "b)",
+        "PWD('x'" + " " * 40_000 + "y)",
+    ],
+    ids=[
+        "unclosed-keywords",
+        "blanks",
+        "value-then-blanks",
+        "literal-run",
+        "adjacent-literals",
+        "blanks-in-a-closed-value",
+        "blanks-after-a-literal",
+    ],
+)
+def test_masking_time_is_linear_on_hostile_text(text: str) -> None:
+    start = time.perf_counter()
+    redact.redact(text)
+    assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize(
+    ("text", "visible"),
+    [
+        # CL inside a SQL literal (how an agent runs CL): quotes are doubled.
+        (
+            "CALL QSYS2.QCMDEXC('CHGUSRPRF JOE PASSWORD(''Password(2024'')')",
+            "Password(",
+        ),
+        ("CALL QSYS2.QCMDEXC('CHGUSRPRF JOE PASSWORD(''MyPwd(1)'')')", "MyPwd("),
+        (
+            "CALL QSYS2.QCMDEXC('CHGPWD CURPWD(''oldPwd(9'') NEWPWD(''newPwd(9'')')",
+            "oldPwd(",
+        ),
+        # A SQL encryption password: the whole first literal stays visible.
+        (
+            "SELECT ENCRYPT_AES('Password(2024', 'Password(2024') FROM T",
+            "'Password(2024'",
+        ),
+        # Unquoted (CL would reject it, but it is the user's password text).
+        ("CHGUSRPRF USRPRF(JOE) PASSWORD(MyPwd(1)) STATUS(*ENABLED)", "MyPwd("),
+    ],
+)
+def test_a_password_containing_pwd_paren_stays_masked(text: str, visible: str) -> None:
+    assert visible not in redact.mask_passwords(text)
+
+
+def test_a_hostile_log_line_is_masked_in_linear_time(log: Log) -> None:
+    """The uvicorn access log writes an unauthenticated request's query string."""
+    logger, _ = log
+    redact.install()
+    start = time.perf_counter()
+    logger.info('"GET /health?q=%s HTTP/1.1" 200', "PWD(" * 10_000)
+    assert time.perf_counter() - start < 1.0
+
+
 def test_password_syntax_is_masked_in_log_lines(log: Log) -> None:
     logger, stream = log
     redact.install()
@@ -198,3 +270,140 @@ def test_password_syntax_is_masked_in_log_lines(log: Log) -> None:
 
     assert "Hunter22" not in stream.getvalue()
     assert "PASSWORD(********)" in stream.getvalue()
+
+
+def test_open_runs_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Runs that never end cannot grow the set of run values."""
+    monkeypatch.setattr(redact, "OPEN_RUNS", 64)
+    for i in range(redact.OPEN_RUNS + 1):
+        redact.register_sensitive(_secret(), principal=f"p{i}", run_id="run")
+
+    assert len(redact._runs) == redact.OPEN_RUNS
+    assert ("p0", "run") not in redact._runs
+
+
+def test_an_owners_runs_are_bounded_and_service_accounts_count_for_their_person() -> (
+    None
+):
+    redact.register_sensitive(_secret(), principal="victim", run_id="v1")
+    for i in range(redact.OWNER_RUNS + 1):
+        account = "sa:one" if i % 2 else "sa:two"
+        redact.register_sensitive(
+            _secret(), principal=account, run_id=f"m{i}", owner="mallory"
+        )
+
+    mallorys = [e for e in redact._runs.values() if e.owner == "mallory"]
+    assert len(mallorys) == redact.OWNER_RUNS
+    assert ("victim", "v1") in redact._runs
+
+
+def test_an_owners_values_are_bounded_by_size() -> None:
+    wide = "\x01" * redact.SENSITIVE_MAX_LENGTH  # JSON-escaped six times longer
+    for run in range(6):
+        for i in range(redact.RUN_VALUES):
+            redact.register_sensitive(
+                f"{i:04}{wide}"[: redact.SENSITIVE_MAX_LENGTH],
+                principal="mallory",
+                run_id=f"r{run}",
+            )
+
+    held = sum(e.size for e in redact._runs.values() if e.owner == "mallory")
+    assert 0 < held <= redact.OWNER_BYTES
+
+
+def test_run_values_expire(monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = _secret()
+    redact.register_sensitive(secret, principal="alice", run_id="r1")
+    later = time.monotonic() + redact.RUN_MAX_AGE + 1
+    monkeypatch.setattr(redact.time, "monotonic", lambda: later)
+
+    assert secret not in redact.stored_values(run_ids={"r1"}, user="alice")
+
+
+def test_a_value_longer_than_any_password_is_not_registered() -> None:
+    value = "k" * (redact.SENSITIVE_MAX_LENGTH + 1)
+    redact.register_sensitive(value, principal="alice", run_id="r1")
+
+    assert redact.redact(value) == value
+    assert not redact._runs
+
+
+# ---------------------------------------------------------------------------
+# Bounds (F19)
+# ---------------------------------------------------------------------------
+
+
+def test_registering_a_known_value_again_changes_nothing() -> None:
+    """Every reveal registers its value again: that must not rebuild the set."""
+    secret, owner = _secret(), uuid4()
+    redact.register(secret, owner=owner)
+    values = redact._values
+
+    redact.register(secret, owner=owner)
+
+    assert redact._values is values
+
+
+def test_a_principals_sensitive_values_in_the_logs_are_bounded() -> None:
+    principal = f"p-{uuid4().hex}"
+    first, *rest = [_secret() for _ in range(redact.SENSITIVE_PER_PRINCIPAL + 1)]
+    for value in (first, *rest):
+        redact.register_sensitive(value, principal=principal, run_id=None)
+
+    assert redact.redact(first) == first
+    assert all(redact.redact(value) == redact.MASK for value in rest)
+
+
+def test_evicting_a_sensitive_value_never_unmasks_a_vault_value() -> None:
+    principal, shared = f"p-{uuid4().hex}", _secret()
+    redact.register(shared, owner=uuid4())  # a vault secret
+    redact.register_sensitive(shared, principal=principal, run_id=None)
+    for _ in range(redact.SENSITIVE_PER_PRINCIPAL):
+        redact.register_sensitive(_secret(), principal=principal, run_id=None)
+
+    assert redact.redact(shared) == redact.MASK
+
+
+def test_a_persons_service_accounts_share_one_bound_in_the_logs() -> None:
+    first, *rest = [_secret() for _ in range(redact.SENSITIVE_PER_PRINCIPAL + 1)]
+    for i, value in enumerate((first, *rest)):
+        account = "sa:one" if i % 2 else "sa:two"
+        redact.register_sensitive(
+            value, principal=account, run_id=None, owner="mallory"
+        )
+
+    assert redact.redact(first) == first
+    assert all(redact.redact(value) == redact.MASK for value in rest)
+
+
+def test_all_sensitive_values_in_the_logs_are_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A backstop for owners no request names: many owners, few values each."""
+    monkeypatch.setattr(redact, "SENSITIVE_TOTAL", 8)
+    first, *rest = [_secret() for _ in range(redact.SENSITIVE_TOTAL + 1)]
+    for i, value in enumerate((first, *rest)):
+        redact.register_sensitive(value, principal=f"sa:bot{i}", run_id=None)
+
+    assert redact.redact(first) == first
+    assert all(redact.redact(value) == redact.MASK for value in rest)
+    assert len(redact._sensitive_order) == redact.SENSITIVE_TOTAL
+
+
+def test_a_value_with_no_letter_or_digit_is_not_registered() -> None:
+    """A header of four blanks would mask every indented traceback line."""
+    redact.register("    ", owner=uuid4())
+    redact.register_sensitive("----", principal="alice", run_id="r1")
+    line = 'Traceback (most recent call last):\n  File "x.py", line 1\n    boom() ----'
+
+    assert redact.redact(line) == line
+    assert not redact._sensitive
+
+
+def test_a_punctuation_only_sensitive_value_still_masks_its_run() -> None:
+    """IBM i accepts a password of special characters only (QPWDLVL 2 or 3, or
+    $ @ # _ at level 0 or 1): it masks nothing now, not even its own run."""
+    secret, run_id = "#$@_#$@_", str(uuid4())
+    redact.register_sensitive(secret, principal="alice", run_id=run_id, owner="alice")
+
+    assert secret in redact.stored_values([run_id], user="alice")

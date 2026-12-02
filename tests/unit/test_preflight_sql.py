@@ -122,6 +122,30 @@ def test_the_refusal_names_what_the_connection_allows() -> None:
     assert err.details == {"first_token": "UPDATE"}
 
 
+@pytest.mark.parametrize(
+    ("statement", "first"),
+    [
+        ("SELECT1: BEGIN DELETE FROM T END", "SELECT1"),
+        ("select1: begin delete from t end", "SELECT1"),
+        ("WITH$L: BEGIN DELETE FROM T END", "WITH$L"),
+        ("VALUES#2: BEGIN DELETE FROM T END", "VALUES#2"),
+        ("(SELECT@X: BEGIN DELETE FROM T END)", "SELECT@X"),
+        ("SELECTÉ: BEGIN DELETE FROM T END", "SELECTÉ"),
+        ("CALL1: BEGIN DELETE FROM T END", "CALL1"),
+    ],
+)
+@pytest.mark.parametrize("allow_call", [False, True])
+def test_the_first_keyword_is_a_whole_word(
+    statement: str, first: str, allow_call: bool
+) -> None:
+    """A label (or any word) that only starts with an allowed keyword is not
+    that keyword: Db2 reads ``SELECT1:`` as a label, not as SELECT."""
+    err = require_read_only_sql(statement, allow_call=allow_call)
+    assert err is not None
+    assert err.code == PREFLIGHT_READ_ONLY_VIOLATION
+    assert err.details == {"first_token": first}
+
+
 # A comment marker inside a literal or a delimited identifier, and a quote mark
 # inside a comment, used to hide what followed them from the gate.
 _HIDDEN_WRITES = [

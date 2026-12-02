@@ -299,6 +299,53 @@ def _usable_key(now: datetime) -> ColumnElement[bool]:
     )
 
 
+def _session(conn: Connection, name: str, sid: str) -> tuple[UUID, str | None] | None:
+    """:meth:`PrincipalService.session`, read on ``conn``."""
+    try:
+        key_id = UUID(sid)
+    except (TypeError, ValueError):
+        return None
+    row = conn.execute(
+        _with_role(select(principals.c.id, _role()))
+        .join(sign_in_keys, sign_in_keys.c.principal_id == principals.c.id)
+        .where(
+            principals.c.name == name,
+            sign_in_keys.c.id == key_id,
+            _usable_key(_now()),
+        )
+    ).one_or_none()
+    return None if row is None else (row.id, role_name(row.role_slug))
+
+
+def check_session(conn: Connection, principal: Principal) -> None:
+    """Refuse a person whose sign-in changed after the caller middleware
+    resolved them: their sign-in key (``credential_id``) must still be theirs
+    and usable (``401 session_revoked``: disabled, removed or signed out
+    since), and their role still ``principal.role`` (``401 session_stale``).
+    Read on ``conn`` after the roles lock, which every disable, removal,
+    code redemption and role change takes first, the answer holds against
+    them until ``conn`` commits. A sign-out takes no lock: one that commits
+    after this read does not stop the caller's write."""
+    found = _session(conn, principal.name, str(principal.credential_id))
+    if found is None or found[0] != principal.id:
+        raise ApiError(
+            401,
+            "session_revoked",
+            "Your sign-in was revoked or has expired. Sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if found[1] is None:
+        raise no_role(principal.name)
+    if found[1] != principal.role:
+        raise ApiError(
+            401,
+            "session_stale",
+            "Your role changed since this access token was issued. Exchange "
+            "your sign-in key for a new one.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
 def _owned_connections(tx: Connection, principal_id: UUID) -> Sequence[Row[Any]]:
     """The connections ``principal_id`` owns, by name."""
     return tx.execute(
@@ -439,6 +486,17 @@ def _other_active_admins(tx: Connection, principal_id: UUID) -> int:
     return len(rows)
 
 
+def _enable(tx: Connection, name: str) -> None:
+    """Enable ``name`` when disabled, clearing their password too: no
+    credential comes back (a disable revoked the rest), so an old password
+    works again only once a code sets it."""
+    tx.execute(
+        update(principals)
+        .where(principals.c.name == name, principals.c.disabled_at.is_not(None))
+        .values(disabled_at=None, password_hash=None)
+    )
+
+
 def _refuse_last_admin(tx: Connection, row: Row[Any], name: str) -> None:
     """``row`` comes from :meth:`PrincipalService._row`."""
     if (
@@ -480,26 +538,26 @@ class PrincipalService:
         """The id and current role of ``name`` (``None`` when they hold none)
         when sign-in key ``sid`` is theirs and still usable (the JWT's
         session); ``None`` otherwise."""
-        try:
-            key_id = UUID(sid)
-        except (TypeError, ValueError):
-            return None
         with self._engine.connect() as conn:
-            row = conn.execute(
-                _with_role(select(principals.c.id, _role()))
-                .join(sign_in_keys, sign_in_keys.c.principal_id == principals.c.id)
-                .where(
-                    principals.c.name == name,
-                    sign_in_keys.c.id == key_id,
-                    _usable_key(_now()),
-                )
-            ).one_or_none()
-        return None if row is None else (row.id, role_name(row.role_slug))
+            return _session(conn, name, sid)
 
     def service_account_owner(self, name: str) -> sa.Owner | None:
         """Service account ``name`` (unrevoked) and its owner."""
         with self._engine.connect() as conn:
             return sa.owner(conn, name)
+
+    def owner_since(self, owner: str) -> int | None:
+        """When schedule owner ``owner`` (a person's name, or ``sa:<account>``)
+        was created, in whole epoch seconds; ``None`` when there is none."""
+        with self._engine.connect() as conn:
+            if owner.startswith(sa.SERVICE_ACCOUNT_PRINCIPAL_PREFIX):
+                return sa.created_at(
+                    conn, owner.removeprefix(sa.SERVICE_ACCOUNT_PRINCIPAL_PREFIX)
+                )
+            created = conn.execute(
+                select(principals.c.created_at).where(principals.c.name == owner)
+            ).scalar_one_or_none()
+        return None if created is None else int(created.timestamp())
 
     def record_event(self, action: str, *, credential_id: str) -> None:
         """An auth audit row, by the request's principal, for a change agno's
@@ -531,7 +589,8 @@ class PrincipalService:
 
         A wrong password, an unknown or disabled user, and a user with no
         password yet are one refusal (``invalid_credentials``), and take the
-        same time. A user who holds no role gets ``403 no_role`` after the
+        same time; so is a disable, reset or removal that commits during the
+        check. A user who holds no role gets ``403 no_role`` after the
         password check, and no key.
         """
         with self._engine.connect() as conn:
@@ -547,26 +606,46 @@ class PrincipalService:
             ).one_or_none()
         stored = None if row is None or row.disabled_at else row.password_hash
         if not verify_password(password, stored) or row is None:
-            with self._engine.begin() as tx:
-                record(tx, "sign_in.failed", target=name)
-            raise ApiError(401, "invalid_credentials", "Invalid user name or password")
+            raise self._sign_in_failed(name)
         role = role_name(row.role_slug)
         if role is None:
             raise no_role(name)
         with self._engine.begin() as tx:
-            key, key_id, expires_at = _new_key(
-                tx, row.id, client, label, lifetime=KEY_LIFETIMES[client]
-            )
-            record(
-                tx,
-                "sign_in",
-                actor=name,
-                target=name,
-                credential_id=key_id,
-                detail={"client": client},
-            )
+            # Locked until the key is stored, the row must still be enabled and
+            # hold the password just checked: a disable, reset or removal that
+            # committed during the check refuses the sign-in, and one still
+            # running waits, then revokes the key.
+            unchanged = tx.execute(
+                select(principals.c.id)
+                .where(
+                    principals.c.id == row.id,
+                    principals.c.disabled_at.is_(None),
+                    principals.c.password_hash == stored,
+                )
+                .with_for_update(read=True)
+            ).first()
+            if unchanged is not None:
+                key, key_id, expires_at = _new_key(
+                    tx, row.id, client, label, lifetime=KEY_LIFETIMES[client]
+                )
+                record(
+                    tx,
+                    "sign_in",
+                    actor=name,
+                    target=name,
+                    credential_id=key_id,
+                    detail={"client": client},
+                )
+        if unchanged is None:
+            raise self._sign_in_failed(name)
         logger.info("Signed in %s (%s key %s)", name, client, key[:_DISPLAY_LEN])
         return SignedIn(name, role, key, key_id, expires_at)
+
+    def _sign_in_failed(self, name: str) -> ApiError:
+        """The refusal of a password sign-in, recorded."""
+        with self._engine.begin() as tx:
+            record(tx, "sign_in.failed", target=name)
+        return ApiError(401, "invalid_credentials", "Invalid user name or password")
 
     def redeem(
         self, code: str, password: str | None, *, client: Client, label: str
@@ -626,6 +705,10 @@ class PrincipalService:
             password_hash = hash_password(password)
 
         with self._engine.begin() as tx:
+            # First, as a disable, removal or mint takes it: a reset's
+            # revocation and a mint (which re-checks the sign-in under it)
+            # cannot interleave, and the row locks below follow it.
+            lock_roles(tx)
             used = tx.execute(
                 update(one_time_codes)
                 .where(
@@ -889,6 +972,8 @@ class PrincipalService:
                     f"{name}`, or re-enable a disabled user with `ixora users enable "
                     f"{name}`.",
                 )
+            # Accounts are owned by name: any left under it are not theirs.
+            sa.revoke_owned(tx, name)
             code, expires_at = _new_code(
                 tx, principal_id, "invite", timedelta(hours=hours), created_by
             )
@@ -999,14 +1084,10 @@ class PrincipalService:
         return result
 
     def enable(self, name: str) -> User:
-        """Clear ``disabled_at``; no credential comes back."""
+        """Clear ``disabled_at`` and the password; no credential comes back."""
         with self._engine.begin() as tx:
             self._row(tx, name)
-            tx.execute(
-                update(principals)
-                .where(principals.c.name == name)
-                .values(disabled_at=None)
-            )
+            _enable(tx, name)
             record(tx, "user.enable", target=name)
             return self._user(tx, name)
 
@@ -1016,6 +1097,7 @@ class PrincipalService:
         """A new code for ``name``: an invite code while they were never
         activated (72 h by default), else a reset code (24 h)."""
         with self._engine.begin() as tx:
+            lock_roles(tx)  # before the row locks, as a redemption takes them
             row = self._row(tx, name)
             if _status(row) == "disabled":
                 raise ApiError(
@@ -1051,10 +1133,11 @@ class PrincipalService:
 
     def recover(self, name: str, role: str, *, hours: int) -> IssuedCode:
         """``python -m auth invite``: create ``name`` (invited) or, when it
-        exists, set its role (resyncing their service accounts), enable it,
-        and issue a fresh code. ``role`` must exist (``ValueError``
-        otherwise). This runs in another process than the API: agno's
-        verifier there picks up re-scoped accounts within 30 seconds."""
+        exists, set its role (resyncing their service accounts), enable it
+        (:func:`_enable`), and issue a fresh code. ``role`` must exist
+        (``ValueError`` otherwise). This runs in another process than the
+        API: agno's verifier there picks up re-scoped accounts within 30
+        seconds."""
         validate_principal_name(name)
         store = role_store()
         with self._engine.begin() as tx:
@@ -1062,16 +1145,19 @@ class PrincipalService:
             if not role_exists(role):
                 roles = [r for slug in store.list_roles() if (r := role_name(slug))]
                 raise ValueError(f"no role {role!r}. Roles: {', '.join(roles)}")
-            tx.execute(
+            created = tx.execute(
                 insert(principals)
                 .values(id=uuid4(), name=name)
                 .on_conflict_do_nothing(index_elements=[principals.c.name])
-            )
+                .returning(principals.c.id)
+            ).scalar_one_or_none()
+            if created is not None:  # accounts left under the name: not theirs
+                sa.revoke_owned(tx, name)
+            _enable(tx, name)
             row = tx.execute(
-                update(principals)
-                .where(principals.c.name == name)
-                .values(disabled_at=None)
-                .returning(principals.c.id, principals.c.activated_at)
+                select(principals.c.id, principals.c.activated_at).where(
+                    principals.c.name == name
+                )
             ).one()
             purpose: Purpose = "invite" if row.activated_at is None else "reset"
             code, expires_at = _new_code(
@@ -1222,6 +1308,8 @@ class PrincipalService:
                     ).scalar_one_or_none()
                     is not None
                 )
+                if created:  # accounts left under the name: not theirs
+                    sa.revoke_owned(tx, BOOTSTRAP_ADMIN)
                 admin = tx.execute(
                     _with_role(
                         select(principals.c.id, _role(), principals.c.disabled_at)

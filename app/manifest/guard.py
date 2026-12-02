@@ -23,10 +23,14 @@ who applied each version, which decides whose default connection may run it
 
 The same routes refuse with 400 ``config_refused`` a body that sets a key no
 stored agent or team carries (:data:`runtime.agents.REFUSED_CONFIG_KEYS`,
-``filesystem`` among them), or a ``db`` other than the OS database
-(:func:`runtime.agents.db_divergence`), in the body or its config. A row
-stored before the refusal loads without them, on the OS database
-(``app._agent_load``).
+``filesystem`` among them), an inline ``learning`` config
+(:func:`runtime.agents.learning_refused`), or a ``db`` other than the OS
+database (:func:`runtime.agents.db_divergence`), in the body or its config. A
+row stored before the refusal loads without them, on the OS database
+(``app._agent_load``). They refuse with 400 ``model_not_in_catalog`` a
+``model`` outside the instance catalog
+(:func:`runtime.models.require_stored_catalog_model`); a row stored before
+that refusal does not load.
 
 Paths match with any mount prefix, so the guard also works when the app is
 mounted under a path prefix.
@@ -49,8 +53,10 @@ from runtime.agents import (
     code_components,
     db_divergence,
     is_manifest_managed,
+    learning_refused,
 )
 from runtime.bindings import get_bindings_service
+from runtime.models import ModelNotInCatalog, require_stored_catalog_model
 
 logger = logging.getLogger(__name__)
 
@@ -77,8 +83,8 @@ def forget_bindings(agent_id: str) -> None:
 
 def _refusal(body: bytes) -> ApiError | None:
     """Why a component or config write is refused: it sets ``metadata.ixora``,
-    a key of :data:`REFUSED_CONFIG_KEYS`, or a ``db`` other than the OS
-    database, in the body or its ``config``."""
+    a key of :data:`REFUSED_CONFIG_KEYS`, an inline ``learning`` config, or a
+    ``db`` other than the OS database, in the body or its ``config``."""
     request = json_object(body)
     if request is None:
         return None  # agno answers a malformed body itself
@@ -101,6 +107,13 @@ def _refusal(body: bytes) -> ApiError | None:
             f"Stored agents and teams cannot set {', '.join(refused)}; "
             f"remove {'it' if len(refused) == 1 else 'them'} from the request.",
         )
+    if any(learning_refused(part) for part in parts):
+        return ApiError(
+            400,
+            "config_refused",
+            "learning must be true, false, or a learning machine of the instance "
+            '({"name": "<machine>"}); remove the inline learning config.',
+        )
     differing = sorted(
         {
             key
@@ -117,6 +130,23 @@ def _refusal(body: bytes) -> ApiError | None:
             f"db cannot set {', '.join(differing)}. "
             f'Send {{"id": "{DB_ID}"}} or leave db out.',
         )
+    return None
+
+
+def _model_refusal(body: bytes) -> ApiError | None:
+    """Why a component or config write is refused for its model: the body or
+    its ``config`` names a model outside the catalog. Reads the catalog only
+    when a model is named."""
+    request = json_object(body)
+    if request is None:
+        return None
+    parts = [p for p in (request, request.get("config")) if isinstance(p, dict)]
+    try:
+        for part in parts:
+            if part.get("model") is not None:
+                require_stored_catalog_model(part)
+    except ModelNotInCatalog as exc:
+        return ApiError(400, "model_not_in_catalog", str(exc))
     return None
 
 
@@ -163,7 +193,7 @@ class DefinitionGuardMiddleware:
     async def _write(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Pass a component or config write on, unless it is refused."""
         body, receive = await buffered(receive)
-        error = _refusal(body)
+        error = _refusal(body) or await asyncio.to_thread(_model_refusal, body)
         if error is not None:
             await error.response()(scope, receive, send)
             return

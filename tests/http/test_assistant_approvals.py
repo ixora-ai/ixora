@@ -17,7 +17,8 @@ through the team's continue route.
   server, once, with the person's note, whatever the note says; the model
   reads a JSON object that says the call was rejected and did not run, with
   the note as a field. A rejection that names another caller's run rejects
-  nothing, and Ixora Assistant's run still continues.
+  nothing, and Ixora Assistant's run still continues. A rejection by a
+  caller who no longer holds the child's run permission rejects nothing.
 - The same holds for a streamed run of Ixora Assistant, a queued background
   run (in agno's worker), a team child paused on its member's call, and a
   child paused on two calls.
@@ -32,6 +33,7 @@ from uuid import uuid4
 
 import pytest
 from agno.agent import Agent
+from agno.os.authz import Authorization
 from agno.os import QueueConfig
 from agno.run.base import RunStatus
 from agno.team import Team
@@ -43,6 +45,7 @@ import app.assistant_approvals as approvals
 import runtime.models as models_mod
 from app.assistant_approvals import _NOT_HERE, rejected_call_note
 from auth.principals import Principal
+from auth.roles import TEMPLATES, role_slug
 from tests.http.conftest import INTERNAL_TOKEN, Callers
 from tests.http.test_company import COMPANY, _os, _Scripted
 
@@ -642,6 +645,41 @@ def test_a_rejection_naming_another_callers_run_rejects_nothing(
     shown = _assert_rejected(intruder, "ok")
     assert shown["error"] == _NOT_HERE
     assert "does not show whether they ran" in shown["outcome"]
+    assert continued == [] and ran == []
+    assert _child_run(app, child).status == RunStatus.paused
+
+
+def test_a_rejection_after_the_childs_run_permission_is_removed_rejects_nothing(
+    app: FastAPI,
+    callers: Callers,
+    roles: Authorization,
+    ran: list[str],
+    continued: list[str],
+) -> None:
+    """agno checks a component's run permission only inside a manager's tool
+    call, and a rejection rejects the child before any tool runs. The member
+    loses agents:run after the child paused: the rejection, like the REST
+    continue route, does not continue the child."""
+    member = callers.headers(MEMBER)
+    model = _script(
+        app,
+        assistant=[RUN_CHILD, _approve_last("run_agent")],
+        child=[[("run_sql", {"statement": DELETE})]],
+    )
+    paused = _run(app, member)
+    child = model.last("run_agent")
+    template = TEMPLATES["member"]
+    roles.set_role_scopes(
+        role_slug(template.name),
+        [s for s in template.scopes if s != "agents:run"],
+        name=template.name,
+    )
+
+    done = _decide(app, member, paused, confirmed=False, note="ok")
+
+    assert done["status"] == "COMPLETED"
+    shown = _assert_rejected(model, "ok")
+    assert shown["error"] == "Permission required: agents:ibmi-agent:run"
     assert continued == [] and ran == []
     assert _child_run(app, child).status == RunStatus.paused
 

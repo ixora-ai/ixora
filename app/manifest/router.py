@@ -74,6 +74,7 @@ async def _run(
             scoped_user_id=scoped_user_id,
             # Who owns what the apply creates, as agno's create route stamps it.
             creator=scoped_user_id or getattr(request.state, "user_id", None),
+            state=request.scope.get("state"),
         )
     except NotAgentOwner as exc:
         raise ApiError(403, "not_agent_owner", str(exc)) from exc

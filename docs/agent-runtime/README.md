@@ -53,7 +53,7 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
    - No caller for a scheduled run: bindings only.
 5. A binding whose connection's owner is disabled refuses the call: `RUNTIME_PROFILE_UNBOUND`, naming `connection_owner_disabled` and the rebind command. A binding that no longer covers the calling object takes its override with it: the slot is unbound, and override never falls back to the caller's default.
 6. The connections service returns a cached target: pinned TLS server, JDBC options, pool key `conn:<id>:v<credential_version>`. A cache miss decrypts the password and writes an audit row naming the principal, what acted for them (`via`: `sa:<name>` or `__scheduler__`), the agent and the run.
-7. The statement gate follows the connection's `access`: `read only` allows SELECT, WITH and VALUES; `read call` adds CALL; `all` has no lexical gate.
+7. The statement gate follows the connection's `access`: `read only` allows SELECT, WITH and VALUES; `read call` adds CALL; `all` has no lexical gate. `run_tool`, which asks no one, is the exception: it runs only SELECT, WITH and VALUES on every access.
 8. The result envelope records `ran_as: USER@SYSTEM`, the connection name, and `via` (`binding`, or `default` for the caller's default, override included).
 
 Tools declared `security.readOnly: false` run only through `run_write_tool`, which pauses the run for approval. List paused runs with `ixora agents pending`; approve with `ixora agents continue <run> --confirm`.
@@ -64,6 +64,7 @@ Tools declared `security.readOnly: false` run only through `run_write_tool`, whi
 
 - It uses the connection's profile, JDBC options and library list, with `access` capped at `read call`.
 - It has its own pool, `conn:<id>:v<n>:explore`: two jobs, and a 10-second wait for a free one.
+- A person has at most 4 explore requests open at once, each until its response has been read; another gets 429 `rate_limited`.
 - Caller SQL runs only as one SELECT, WITH or VALUES statement, with no CALL, no data-change table reference, and none of the denied routines: QCMDEXC, the HTTP functions, SEND_EMAIL, GENERATE_SPREADSHEET, GENERATE_PDF, IFS_RENAME, IFS_UNLINK, RECEIVE_DATA_QUEUE, REMOVE_USER_INDEX_ENTRY, MQSEND, MQRECEIVE*, REPLY_INQUIRY_MESSAGES, CHANGE_USER_PROFILE, the validation list entry functions, and NEXT VALUE FOR. The list is a guardrail, not complete.
 - Each request that reaches the connection reveals the password with purpose `explore` (one audit row). Every request, refusals included, writes one `ibmi.explore` log line without statement text.
 - Results are envelopes with `meta.via: explore`.
@@ -208,7 +209,7 @@ Routes, scopes and error ids behind these commands: [docs/auth/reference.md](../
 - Authority checks and static checks warn and are best effort. `unknown` means the check could not run, not that the authority is missing.
 - The IBM service authority map covers 40 services (`app/manifest/ibm_services.py`). Other IBM routines get a note that points at their documentation. Findings checked through a profile with `*ALLOBJ` carry a note.
 - Learning memory uses one shared namespace.
-- The toolkit URL check cannot stop DNS rebinding between the check and the connection ([toolkits.md](../toolkits.md#url-rule)).
+- A toolkit held to public addresses connects only to an address it checked, so DNS rebinding reaches no private address, except through an egress proxy (`HTTPS_PROXY`), which looks the host up itself ([toolkits.md](../toolkits.md#url-rule)).
 - `explore schemas` and `explore tables` list at most 100 rows (flagged `truncated`). `validate` only parses, with the connection's naming. `describe` needs `read call` or `all`. The deny-list does not cover every routine with side effects.
 
 Open items and verification status: [DECISIONS.md](DECISIONS.md#deferred).

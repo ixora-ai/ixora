@@ -67,7 +67,7 @@ def test_delete_existing_204(client, monkeypatch, bindings):
     assert resp.status_code == 204
     # Archive (agno 3.0 semantics), never hard delete: the archived row is what
     # lets agno refuse to re-enable the schedules the cascade disabled (#254).
-    db.delete_component.assert_called_once_with("foo")
+    db.delete_component.assert_called_once_with("foo", user_id=None)
     # Its wiring goes, so the connections it held can be removed.
     bindings.forget_agent.assert_called_once_with("foo")
 
@@ -90,6 +90,19 @@ def test_delete_absent_404(client, monkeypatch):
     resp = client.delete("/agents/ghost")
     assert resp.status_code == 404
     assert "not found" in resp.json()["detail"]
+
+
+def test_delete_looks_up_agents_only(client, monkeypatch, bindings):
+    """F42: a team or workflow id is 404 here; agents:delete archives agents
+    only. The type filter is agno's, so the lookup must carry it."""
+    from agno.db.base import ComponentType
+
+    db = mock_db(monkeypatch, existing=None)
+    resp = client.delete("/agents/ops-team")
+    assert resp.status_code == 404
+    assert "not found" in resp.json()["detail"]
+    assert db.get_component.call_args.kwargs["component_type"] is ComponentType.AGENT
+    db.delete_component.assert_not_called()
 
 
 def test_delete_keeps_legacy_tool_scope_dir(client, monkeypatch, tools_dir):
@@ -131,7 +144,34 @@ def test_a_member_archives_their_own_agent(as_caller, monkeypatch, bindings):
     db = mock_db(monkeypatch, existing={"component_id": "foo", "user_id": "bob"})
 
     assert as_caller("bob").delete("/agents/foo").status_code == 204
-    db.delete_component.assert_called_once_with("foo")
+    # F41: scoped as agno's own delete route, so only bob's parents veto.
+    db.delete_component.assert_called_once_with("foo", user_id="bob")
+
+
+def test_a_members_409_redacts_ids_they_may_not_see(as_caller, monkeypatch, bindings):
+    """F41: the 409 names only the parents the caller may see, as agno's
+    DELETE /components/{id} does (its _conflict_detail)."""
+    from agno.db.base import ComponentDependencyError
+
+    db = mock_db(monkeypatch)
+    visible = {"foo": {"component_id": "foo", "user_id": "bob"}, "bob-team": {}}
+    db.get_component.side_effect = lambda cid, **kw: visible.get(cid)
+    db.get_dependents.return_value = [
+        {"parent_component_id": "bob-team"},
+        {"parent_component_id": "eve-secret-team"},
+    ]
+    db.get_links.return_value = []
+    db.delete_component.side_effect = ComponentDependencyError(
+        "Cannot delete foo: referenced by bob-team, eve-secret-team"
+    )
+
+    resp = as_caller("bob").delete("/agents/foo")
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == (
+        "Cannot delete foo: referenced by bob-team, another component"
+    )
+    bindings.forget_agent.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -158,7 +198,7 @@ def test_an_admin_archives_anyones_agent(as_caller, monkeypatch, bindings):
     db = mock_db(monkeypatch, existing={"component_id": "foo", "user_id": "eve"})
 
     assert as_caller("admin", admin=True).delete("/agents/foo").status_code == 204
-    db.delete_component.assert_called_once_with("foo")
+    db.delete_component.assert_called_once_with("foo", user_id=None)
 
 
 @pytest.mark.parametrize(
@@ -178,7 +218,7 @@ def test_another_callers_draft_is_not_found(
     404, as an unknown id is, not a 403 that says it exists."""
     db = mock_db(monkeypatch)
 
-    def get_component(component_id, user_id=None):
+    def get_component(component_id, component_type=None, user_id=None):
         # agno's catalog rule for a draft: its owner, or an unscoped caller.
         draft = {"component_id": component_id, "user_id": "devuser"}
         return draft if user_id in (None, "devuser") else None

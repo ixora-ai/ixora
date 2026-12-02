@@ -9,18 +9,26 @@ changes any record; anyone else only their own:
   archiving or restoring its Sources, creating a Routine in it: the Product's
   owner (``product.user_id``). Archiving a Product or Project archives the
   live Projects and Tasks in it, so a non-admin archives one only when each
-  of those is theirs too;
+  of those is theirs too; restoring one restores what its archive took down,
+  so a non-admin restores one only when each of those is theirs (``409
+  not_owner`` otherwise);
 - updating, pausing, resuming, cancelling, triggering, archiving or restoring
   a Routine: the Routine's owner (its schedule's ``user_id``);
 - updating, archiving, restoring or transitioning a Project: its owner;
-- updating, archiving, restoring or transitioning a Task, and starting or
-  cancelling its run: the Task's owner (``task.user_id``);
-- writing the company wiki (no Product): admins only.
+- updating, archiving, restoring or transitioning a Task, starting or
+  cancelling its run, and writing a file in its folder
+  (``tasks/<task-id>/``): the Task's owner (``task.user_id``);
+- writing the company wiki (no Product): admins only;
+- adding or restoring a Source agno reads from the API server's own disk
+  (every markdown Source, and every git Source that is not an ``https://``
+  URL), in any Product or through ``POST /company/setup``: admins only. agno
+  fetches a website and a git ``https://`` URL over the network.
 
 A Routine's run may write its own Product's wiki whoever owns the Product
 (Mini Agent's status page): creating the Routine there was the owner's or an
-admin's consent. A record whose owner is ``None`` is an admin's. Reads are
-not checked.
+admin's consent. A Task's run may write its own folder whoever it acts for:
+starting it was the owner's or an admin's. A record whose owner is ``None``
+is an admin's. Reads are not checked.
 
 **The actor** (:func:`company_actor`), in order:
 
@@ -46,13 +54,23 @@ not checked.
 
 - ``agno.company.manager.CompanyManager``'s write methods (:data:`_CHECKED`),
   which the REST routes, agno's Company tools, Ixora Assistant's decision tools
-  and file tools, and the automation tick all call;
+  and file tools (for ``wiki/`` and ``products/``), and the automation tick
+  all call;
+- ``agno.company.files.CompanyFiles.write`` and ``awrite``: a file written
+  in a Task's folder, which no manager method writes (``write_company_file``
+  of Ixora Assistant and of Task runs);
 - ``agno.os.routers.company.runs._TaskStarter.submit``: every Task run start
   (REST, Ixora Assistant's ``start_company_task``, the tick's dispatch);
 - ``agno.os.routers.company.runs._run_route`` entering a run's cancel route
   in a Task's session: ``POST /company/runs/{run_id}/cancel``;
 - ``CompanyTaskTools._patch_routine``: Ixora Assistant turning a Routine's
   auto-accept on or off;
+- ``agno.db.sql.company._archive_children`` and ``_restore_children``: the
+  Projects and Tasks a Product's or Project's archive takes down or restore
+  brings back, in its own transaction;
+- ``agno.company.bootstrap.arehydrate_product``: the Sources of
+  ``POST /company/setup``, which it writes outside the manager (the boot's
+  own declarations have no actor, and pass);
 - :class:`CompanyAccessMiddleware`: the ``/company/routines`` REST writes,
   which change the schedule outside the manager, and ``POST /company/setup``
   (``ixora company apply``), which writes the ``company-setup`` Product's
@@ -61,7 +79,10 @@ not checked.
   tools refuse a Company Routine already.
 
 A refusal is :class:`NotOwner`: ``403 not_owner`` over REST, and a
-``PermissionError`` agno's tools return to the model as the tool's error. The
+``PermissionError`` agno's tools return to the model as the tool's error. A
+restore refused for what it brings back is ``409 not_owner`` (only the REST
+routes restore a Product or Project, and agno answers a ``PermissionError``
+there as a bare 403). The
 boot stops when Company's database is not a synchronous one (the sync
 ``CompanyManager`` is the one checked) or a patched agno symbol moved.
 """
@@ -79,6 +100,7 @@ from typing import Any
 from agno.db.base import AsyncBaseDb, BaseDb
 from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID
 from agno.db.schemas.service_accounts import SERVICE_ACCOUNT_PRINCIPAL_PREFIX
+from sqlalchemy import select
 from starlette.middleware import Middleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -227,42 +249,106 @@ def _record(db: Any, kind: str, record_id: str) -> dict[str, Any] | None:
     return found
 
 
-# An archive that takes the live children down with it: the argument naming
-# the parent, as each child lister filters by it.
-_ARCHIVES: dict[str, str] = {"delete": "product_id", "delete_project": "project_id"}
-_PAGE = 100
+def _require_remote_source(source_type: Any, reference: Any) -> None:
+    """Raise :class:`NotOwner` unless the actor may set a Source of
+    ``source_type`` reading ``reference``: one agno reads from the API
+    server's own disk is an admin's (see the module docs)."""
+    from agno.company.sources import is_remote_git
 
-
-def _children(db: Any, method: str, record_id: str) -> Any:
-    """The live Projects and Tasks archiving ``record_id`` takes down."""
-    key = _ARCHIVES[method]
-    listers = [("Task", db.get_tasks)]
-    if method == "delete":
-        listers.insert(0, ("Project", db.get_projects))
-    for kind, lister in listers:
-        page = 1
-        while True:
-            rows, total = lister(limit=_PAGE, page=page, **{key: record_id})
-            for row in rows:
-                yield kind, row
-            if page * _PAGE >= total or not rows:
-                break
-            page += 1
-
-
-def _require_own_children(db: Any, method: str, record_id: str, kind: str) -> None:
-    actor = company_actor()
-    if actor is None or actor.admin:
+    if source_type == "website" or (
+        isinstance(reference, str)
+        and is_remote_git({"type": source_type, "reference": reference})
+    ):
         return
-    for child_kind, child in _children(db, method, record_id):
-        try:
-            require_owner(child_kind, child.get("user_id"))
-        except NotOwner:
-            raise NotOwner(
-                kind,
-                f"This {kind} holds a {child_kind} someone else owns; only an "
-                "admin may archive it.",
-            ) from None
+    actor = company_actor()
+    if actor is not None and not actor.admin:
+        raise NotOwner(
+            "Source",
+            "Only an admin may add or restore a Source read from the server's "
+            "disk: a markdown Source, or a git Source that is not an https:// URL.",
+        )
+
+
+# The writes that set what a Source reads: the call's own type and reference,
+# or, on a restore, the stored Source's.
+_SETS_SOURCE = ("create_source", "add_source", "restore_source")
+
+
+def _check_source(db: Any, method: str, arguments: dict[str, Any]) -> None:
+    source = (
+        _record(db, "Source", arguments["source_id"])
+        if method == "restore_source"
+        else arguments
+    )
+    if source is not None:  # a Source not found: agno answers
+        _require_remote_source(source.get("type"), source.get("reference"))
+
+
+def _checked_archive_children(function: Callable[..., Any]) -> Callable[..., Any]:
+    """agno's archive of a Product's or Project's live children, in the
+    archive's own transaction under the Product lock that every child create,
+    move and restore also takes: a non-admin archives the parent only when
+    every child is theirs; the refusal rolls the archive back."""
+
+    @functools.wraps(function)
+    def archive_children(
+        sess: Any, table: Any, condition: Any, parent: dict[str, str], now: int
+    ) -> Any:
+        actor = company_actor()
+        if actor is not None and not actor.admin:
+            kind = parent["type"].capitalize()
+            child_kind = "Task" if "project_id" in table.c else "Project"
+            rows = sess.execute(
+                select(table).where(condition, table.c.deleted_at.is_(None))
+            ).mappings()
+            for row in rows:
+                try:
+                    require_owner(child_kind, row["user_id"])
+                except NotOwner:
+                    raise NotOwner(
+                        kind,
+                        f"This {kind} holds a {child_kind} someone else owns; only "
+                        "an admin may archive it.",
+                    ) from None
+        return function(sess, table, condition, parent, now)
+
+    return archive_children
+
+
+def _checked_restore_children(function: Callable[..., Any]) -> Callable[..., Any]:
+    """agno's restore of a Product's or Project's children, in the restore's
+    own transaction: a non-admin restores the parent only when every child its
+    archive took down is theirs; the refusal, ``409 not_owner``, rolls the
+    restore back."""
+
+    @functools.wraps(function)
+    def restore_children(
+        sess: Any, table: Any, condition: Any, parent: dict[str, str], now: int
+    ) -> Any:
+        actor = company_actor()
+        if actor is not None and not actor.admin:
+            kind = parent["type"].capitalize()
+            child_kind = "Task" if "project_id" in table.c else "Project"
+            rows = sess.execute(
+                select(table).where(condition, table.c.deleted_at.is_not(None))
+            ).mappings()
+            for row in rows:
+                # The rows agno restores: the last event is this parent's archive.
+                last = (row["transitions"] or [{}])[-1]
+                if last.get("action") != "archive" or last.get("archived_by") != parent:
+                    continue
+                try:
+                    require_owner(child_kind, row["user_id"])
+                except NotOwner:
+                    raise ApiError(
+                        409,
+                        "not_owner",
+                        f"This {kind}'s archive took a {child_kind} someone else "
+                        "owns; only an admin may restore it.",
+                    ) from None
+        return function(sess, table, condition, parent, now)
+
+    return restore_children
 
 
 def _routine_writes_its_wiki(product_id: str) -> bool:
@@ -291,8 +377,6 @@ def _check_manager_call(db: Any, method: str, record_id: str | None) -> None:
     record = _record(db, kind, record_id)
     if record is not None:
         require_owner(kind, record.get("user_id"))
-        if method in _ARCHIVES:
-            _require_own_children(db, method, record_id, kind)
 
 
 def _checked(method: str, function: Callable[..., Any]) -> Callable[..., Any]:
@@ -303,9 +387,23 @@ def _checked(method: str, function: Callable[..., Any]) -> Callable[..., Any]:
     def checked(self: Any, *args: Any, **kwargs: Any) -> Any:
         bound = signature.bind(self, *args, **kwargs).arguments
         _check_manager_call(self.db, method, bound.get(argument))
+        if method in _SETS_SOURCE:
+            _check_source(self.db, method, bound)
         return function(self, *args, **kwargs)
 
     return checked
+
+
+def _checked_rehydrate(function: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(function)
+    async def rehydrate(db: Any, product: Any, *rest: Any, **kwargs: Any) -> Any:
+        for source in product.sources:
+            await asyncio.to_thread(
+                _require_remote_source, source.type, source.reference
+            )
+        return await function(db, product, *rest, **kwargs)
+
+    return rehydrate
 
 
 # ---------------------------------------------------------------------------
@@ -432,6 +530,51 @@ class CompanyAccessMiddleware:
 
 
 # ---------------------------------------------------------------------------
+# Task folders
+# ---------------------------------------------------------------------------
+
+
+def _check_task_write(db: Any, path: str) -> None:
+    """The owner check of a file written at ``path`` when it is in a Task's
+    folder (``tasks/<task-id>/``): that Task's own run passes. Any other path,
+    or a Task not found, passes, and agno answers."""
+    from agno.company.execution import _ExecutorAuthorization
+    from agno.company.files import _locate
+    from agno.run.authorization import current_authorization
+
+    location = _locate(path)
+    if location.area != "tasks" or location.record_id is None or db is None:
+        return
+    authority = current_authorization()
+    if (
+        isinstance(authority, _ExecutorAuthorization)
+        and authority.task_id == location.record_id
+    ):
+        return
+    task = _record(db, "Task", location.record_id)
+    if task is not None:
+        require_owner("Task", task.get("user_id"))
+
+
+def _checked_write(function: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(function)
+    def write(self: Any, path: str, *rest: Any, **kwargs: Any) -> Any:
+        _check_task_write(self.db, path)
+        return function(self, path, *rest, **kwargs)
+
+    return write
+
+
+def _checked_awrite(function: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(function)
+    async def awrite(self: Any, path: str, *rest: Any, **kwargs: Any) -> Any:
+        await asyncio.to_thread(_check_task_write, self.db, path)
+        return await function(self, path, *rest, **kwargs)
+
+    return awrite
+
+
+# ---------------------------------------------------------------------------
 # Install
 # ---------------------------------------------------------------------------
 
@@ -445,22 +588,46 @@ def _moved(what: str) -> RuntimeError:
 
 def _patch_agno() -> None:
     """Wrap agno's Company write paths, once per process."""
+    from agno.company import bootstrap, files, sources
     from agno.company.manager import CompanyManager
+    from agno.db.sql import company as sql_company
     from agno.os.manager.company_tasks import CompanyTaskTools
     from agno.os.routers.company import runs
 
     if getattr(CompanyManager, _PATCHED, False):
         return
+
+    def lacks(owner: Any, name: str, *arguments: str) -> bool:
+        parameters = inspect.signature(getattr(owner, name, lambda: None)).parameters
+        return any(argument not in parameters for argument in arguments)
+
     missing = [
         f"CompanyManager.{name}"
         for name in _CHECKED
-        if _CHECKED[name][1]
-        not in inspect.signature(getattr(CompanyManager, name, lambda: None)).parameters
+        if lacks(CompanyManager, name, _CHECKED[name][1])
+        or (
+            name in ("create_source", "add_source")
+            and lacks(CompanyManager, name, "type", "reference")
+        )
     ]
+    missing.extend(
+        f"CompanyFiles.{name}"
+        for name in ("write", "awrite")
+        if lacks(files.CompanyFiles, name, "path")
+    )
+    missing.extend(
+        f"agno.db.sql.company.{name}"
+        for name in ("_archive_children", "_restore_children")
+        if lacks(sql_company, name, "sess", "table", "condition", "parent")
+    )
+    for module, name in ((sources, "is_remote_git"), (files, "_locate")):
+        if not callable(getattr(module, name, None)):
+            missing.append(f"{module.__name__}.{name}")
     for owner, name in (
         (runs._TaskStarter, "submit"),
         (runs, "_run_route"),
         (CompanyTaskTools, "_patch_routine"),
+        (bootstrap, "arehydrate_product"),
     ):
         if not inspect.iscoroutinefunction(getattr(owner, name, None)):
             missing.append(f"{getattr(owner, '__name__', owner)}.{name}")
@@ -473,6 +640,15 @@ def _patch_agno() -> None:
     CompanyTaskTools._patch_routine = _checked_patch_routine(  # type: ignore[method-assign]
         CompanyTaskTools._patch_routine
     )
+    bootstrap.arehydrate_product = _checked_rehydrate(bootstrap.arehydrate_product)
+    sql_company._archive_children = _checked_archive_children(
+        sql_company._archive_children
+    )
+    sql_company._restore_children = _checked_restore_children(
+        sql_company._restore_children
+    )
+    files.CompanyFiles.write = _checked_write(files.CompanyFiles.write)  # type: ignore[method-assign]
+    files.CompanyFiles.awrite = _checked_awrite(files.CompanyFiles.awrite)  # type: ignore[method-assign]
     setattr(CompanyManager, _PATCHED, True)
 
 

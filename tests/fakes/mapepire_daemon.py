@@ -143,7 +143,8 @@ class SelfSigned:
 
 
 def make_self_signed(folder: Path) -> SelfSigned:
-    """A self-signed EC certificate for 127.0.0.1, written to ``folder``."""
+    """A self-signed EC certificate for 127.0.0.1 and ``mapepire.test``,
+    written to ``folder``."""
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -162,7 +163,10 @@ def make_self_signed(folder: Path) -> SelfSigned:
         .not_valid_after(now + dt.timedelta(days=1))
         .add_extension(
             x509.SubjectAlternativeName(
-                [x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+                [
+                    x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
+                    x509.DNSName("mapepire.test"),
+                ]
             ),
             critical=False,
         )

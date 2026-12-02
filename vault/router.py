@@ -9,7 +9,8 @@ timestamps, never values. They are exported as environment variables at the
 next restart (:mod:`vault.env`).
 
 Refusals: ``vault_unavailable`` (503), ``invalid_secret_name`` (422),
-``secret_not_found`` (404), ``rotation_failed`` (409).
+``invalid_secret_value`` (422), ``secret_not_found`` (404),
+``rotation_failed`` (409).
 """
 
 from __future__ import annotations
@@ -88,6 +89,13 @@ def put_secret(
         validate_env_name(name)
     except ValueError as exc:
         raise ApiError(422, "invalid_secret_name", str(exc)) from None
+    if "\x00" in body.value.get_secret_value():
+        # The boot exports the value with os.environ, which refuses a NUL byte.
+        raise ApiError(
+            422,
+            "invalid_secret_value",
+            "The value must not contain a NUL character (\\u0000).",
+        )
     vault.put(
         owner_id=None,
         kind=INSTANCE_ENV,

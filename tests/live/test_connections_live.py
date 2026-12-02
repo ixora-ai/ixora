@@ -23,6 +23,7 @@ from mapepire import (
     certificate_fingerprint,
     close_pool,
     fetch_certificate,
+    resolve,
 )
 
 pytestmark = pytest.mark.requires_ibmi
@@ -34,16 +35,21 @@ def _pinned(server: DaemonServer, pin: str) -> DaemonServer:
 
 @pytest.fixture(scope="module")
 def pin(live_server: DaemonServer) -> str:
-    return certificate_fingerprint(
-        asyncio.run(fetch_certificate(live_server.host, live_server.port))
-    )
+    async def read() -> bytes:
+        addresses = await resolve(live_server.host, live_server.port, "")
+        der, _ = await fetch_certificate(
+            live_server.host, live_server.port, addresses=addresses
+        )
+        return der
+
+    return certificate_fingerprint(asyncio.run(read()))
 
 
 async def test_probe_reads_the_daemon_certificate(
     live_server: DaemonServer, pin: str
 ) -> None:
     info = await ConnectionsService().probe_certificate(
-        live_server.host, live_server.port
+        live_server.host, live_server.port, person="live"
     )
 
     assert info.fingerprint == pin
@@ -55,7 +61,8 @@ async def test_probe_reads_the_daemon_certificate(
 async def test_sign_on_through_the_pin_reads_the_profile(
     live_server: DaemonServer, pin: str, access: str
 ) -> None:
-    info = await sign_on(_pinned(live_server, pin), {"access": access})
+    address = (await resolve(live_server.host, live_server.port, "live"))[0]
+    info = await sign_on(_pinned(live_server, pin), {"access": access}, address)
 
     assert info.user == live_server.user.upper()
     assert info.system_name
@@ -69,7 +76,8 @@ async def test_a_wrong_pin_is_refused_before_signing_on(
     wrong = "sha256:" + "0" * 64
 
     with pytest.raises(MapepireCertificateError) as info:
-        await sign_on(_pinned(live_server, wrong), {"access": "read only"})
+        address = (await resolve(live_server.host, live_server.port, "live"))[0]
+        await sign_on(_pinned(live_server, wrong), {"access": "read only"}, address)
 
     assert (info.value.expected, info.value.actual) == (wrong, pin)
 
@@ -86,6 +94,7 @@ async def test_query_runs_on_the_pinned_pool(
         jdbc_options={"access": "read only"},
         access="read only",
         pool_key="conn:live-test:v1",
+        owner="test",
     )
     try:
         rows = await ConnectionsService().query(

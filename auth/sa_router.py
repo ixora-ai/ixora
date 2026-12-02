@@ -21,8 +21,13 @@ own mint (``POST /service-accounts``) is refused; agno's list and revoke stay.
   the owner's role lacks.
 
 Each write runs in one transaction under the roles lock (:mod:`auth.roles`)
-and reads the owner's role there. The assignment also goes to agno's change
-trail (``service_account.assigned``). ``allow_privileged`` is a check at mint
+and reads the owner's role there. A mint also reads the caller's sign-in
+there (:func:`auth.principals.check_session`): one disabled, removed or
+given another role since the request authenticated, or signed out before
+that read, gets ``401 session_revoked`` or ``session_stale``, so no account
+outlives a revocation (disable, removal, reset) that commits while the mint
+waits for the lock. The assignment also goes to agno's change trail
+(``service_account.assigned``). ``allow_privileged`` is a check at mint
 and role set, not a property of the account: a later edit of its role reaches
 it either way.
 """
@@ -54,7 +59,7 @@ from app.errors import ApiError, ApiRoute
 from auth import service_accounts as sa
 from auth.audit import audit_sink, record
 from auth.dependencies import current_principal, require_person
-from auth.principals import Principal
+from auth.principals import Principal, check_session
 from auth.roles import (
     assigned_role,
     lock_roles,
@@ -229,6 +234,7 @@ def mint(
     token, token_hash, token_prefix = generate_token()
     with get_engine().begin() as tx:
         lock_roles(tx)
+        check_session(tx, principal)
         if sa.held_by_other(tx, name, principal.name):
             raise ApiError(
                 409,

@@ -5,77 +5,155 @@ summary, and every trace span (the OpenInference ``input.value``,
 ``output.value`` and ``tool.parameters`` attributes) verbatim. Every one of
 those writes goes through this database object, whatever the run path (agents,
 teams, workflows, the job queue, MCP, A2A) and whatever a stored component's
-``db`` names (``app._agent_load``), so the masking lives here: the write
-methods run :func:`vault.redact.redact_value` over what they store.
+``db`` names (``app._agent_load``), so the masking lives here.
 
-- **Runs** are masked once they end. A pending, running or paused run is stored
-  as is: the job queue reads its input back to run it, and a paused run's tool
-  call runs from its stored arguments once the user confirms it. Its final save
-  masks it.
-- **Sessions** (state, summary, metadata) and **trace spans** are masked on
-  every write, and so is the index row of an offloaded **tool result** (its
-  preview). The offloaded payload itself, like every agno filesystem write,
-  goes through the database engine directly and is never masked: Ixora
-  refuses ``offload_tool_results`` and ``filesystem`` on stored agents and
-  teams (:data:`runtime.agents.REFUSED_CONFIG_KEYS`).
-- **Learnings** (entity memory, user memory and profile, decision logs, and
-  ``POST /learnings``) are shared across users, so they are masked with
-  :func:`skills.secret_scan.redact` (credential shapes and password syntax)
-  instead: masking the vault's values there would tell a member which of their
-  guesses is another user's secret.
+**What a row is masked with.** Never a principal's values: a member reads their
+own rows back (and can take over a session that has no owner, or read a Task
+run), so a guess that came back masked would confirm another user's IBM i
+password, Basic value or toolkit header. Every write is masked with:
+
+- the credential shapes and password syntax of :func:`skills.secret_scan.redact`;
+- the instance's own values of :data:`vault.redact.INSTANCE_MIN_LENGTH` or more
+  (environment and vault provider keys, instance secrets, instance toolkit
+  headers), which cannot be guessed;
+- the ``sensitive: true`` tool values of the run being stored, which its
+  caller saw while it ran. A run row and its tool-result rows are masked by
+  their ``user_id`` and ``run_id`` (a team or workflow row also by the runs it
+  embeds or that handed it their values), whatever ends the run, while the
+  process still holds them (:mod:`vault.redact`'s bounds: per person, in
+  total, 7 days, not across a restart); a run with no user gets none. A span
+  is masked by its ``trace_id``, best effort: ``docs/architecture.md`` lists
+  the spans that can still hold a value (the model span that first carries a
+  call's argument is stored before the tool runs). A session row embeds no
+  run (agno writes runs to their own table), so it gets none.
+
+Logs still mask every value the process knows (:mod:`vault.redact`).
+
+**When.** Runs are masked once they end. A pending, running or paused run is
+stored as is: the job queue reads its input back to run it, and a paused run's
+tool call runs from its stored arguments once the user confirms it. Its final
+save masks it; a terminal write that carries only a status (the job queue's
+cancel of a paused run) masks the run it stored. Sessions (state, summary, metadata) and trace spans are masked
+on every write, and so is the index row of an offloaded **tool result** (its
+preview). The offloaded payload itself, like every agno filesystem write, goes
+through the database engine directly and is never masked: Ixora refuses
+``offload_tool_results`` and ``filesystem`` on stored agents and teams
+(:data:`runtime.agents.REFUSED_CONFIG_KEYS`). **Learnings** are masked with
+:func:`skills.secret_scan.redact` alone.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from typing import Any
 
 from agno.db.postgres import PostgresDb
+from sqlalchemy import select, update
 
-from vault.redact import redact, redact_value
+from vault import redact
 
 # Runs whose stored copy agno reads back to carry on (see the module docstring).
 _LIVE_STATUSES = frozenset({"PENDING", "RUNNING", "PAUSED"})
+# Where a team or workflow run embeds the runs it ran.
+_EMBEDDED_RUNS = ("member_responses", "step_executor_runs")
 
 
 def _live(status: Any) -> bool:
     return str(getattr(status, "value", status)).upper() in _LIVE_STATUSES
 
 
-def _run(run: Any) -> Any:
+def run_user(user_id: str | None) -> str | None:
+    """Whose run a sensitive value belongs to: the run's ``user_id``. A run with
+    none (an eval, an unowned schedule) masks its values in the logs only,
+    except under ``IXORA_AUTH=none``, where every run is the local admin's."""
+    if user_id is not None:
+        return user_id
+    # Imported here: ``auth`` imports ``db``.
+    from auth.principals import LOCAL_PRINCIPAL
+    from config import settings
+
+    return LOCAL_PRINCIPAL.name if settings.auth.mode == "none" else None
+
+
+def _masker(
+    run_ids: Iterable[str] = (),
+    trace_id: str | None = None,
+    user: str | None = None,
+) -> Callable[[str], str]:
+    # Imported here: ``skills`` imports its store, which imports ``db``.
+    from skills.secret_scan import redact as scan_redact
+
+    values = redact.stored_values(run_ids, trace_id, user)
+    return lambda text: scan_redact(redact.mask(text, values))
+
+
+def _run_ids(run: dict[str, Any]) -> set[str]:
+    """The run's id and those of the runs it embeds."""
+    ids = {run["run_id"]} if run.get("run_id") else set()
+    for key in _EMBEDDED_RUNS:
+        for child in run.get(key) or []:
+            if isinstance(child, dict):
+                ids |= _run_ids(child)
+    return ids
+
+
+def _finished(
+    run: dict[str, Any], user: str | None, run_id: str | None = None
+) -> dict[str, Any]:
+    """``run`` masked with its own sensitive values: those of ``user``'s run
+    (the row's ``user_id``)."""
+    user = run_user(user)
+    ids = _run_ids(run) | ({run_id} if run_id else set())
+    if run.get("parent_run_id") and user is not None:
+        # A member or step run: its team or workflow carries its reply.
+        redact.adopt(user, run["parent_run_id"], ids)
+    return redact.redact_value(run, _masker(ids, user=user))
+
+
+def _run(run: Any, user: str | None) -> Any:
     data = run if isinstance(run, dict) else run.to_dict()
-    return data if _live(data.get("status")) else redact_value(data)
+    return data if _live(data.get("status")) else _finished(data, user)
 
 
 def _session(session: Any) -> Any:
+    text = _masker()
     masked: dict[str, Any] = {
-        "session_data": redact_value(session.session_data),
-        "metadata": redact_value(session.metadata),
+        "session_data": redact.redact_value(session.session_data, text),
+        "metadata": redact.redact_value(session.metadata, text),
     }
     # A WorkflowSession has no summary.
     summary = getattr(session, "summary", None)
     if summary is not None:
         masked["summary"] = replace(
             summary,
-            summary=redact(summary.summary),
-            topics=redact_value(summary.topics),
+            summary=text(summary.summary),
+            topics=redact.redact_value(summary.topics, text),
         )
     return replace(session, **masked)
 
 
 def _span(span: Any) -> Any:
+    text = _masker(trace_id=span.trace_id)
     return replace(
         span,
-        attributes=redact_value(span.attributes),
-        status_message=redact_value(span.status_message),
+        attributes=redact.redact_value(span.attributes, text),
+        status_message=redact.redact_value(span.status_message, text),
     )
+
+
+def _end_traces(spans: Iterable[Any]) -> None:
+    """A root span is stored last: its run and the runs inside it are saved."""
+    for span in spans:
+        if span.parent_span_id is None:
+            redact.end_trace(span.trace_id)
 
 
 def _learning(content: Any) -> Any:
     # Imported here: ``skills`` imports its store, which imports ``db``.
     from skills.secret_scan import redact as scan_redact
 
-    return redact_value(content, scan_redact)
+    return redact.redact_value(content, scan_redact)
 
 
 class RedactingPostgresDb(PostgresDb):
@@ -90,14 +168,41 @@ class RedactingPostgresDb(PostgresDb):
     def insert_session_if_absent(self, session: Any) -> Any:
         return super().insert_session_if_absent(_session(session))
 
-    def upsert_run(self, run: Any, *args: Any, **kwargs: Any) -> None:
-        super().upsert_run(_run(run), *args, **kwargs)
+    def upsert_run(
+        self,
+        run: Any,
+        session_id: str,
+        user_id: str | None = None,
+        *args: Any,
+        **kwargs: Any,
+    ) -> None:
+        data = _run(run, user_id)
+        self._refuse_another_owner(data["run_id"], user_id)
+        super().upsert_run(data, session_id, user_id, *args, **kwargs)
+
+    def _refuse_another_owner(self, run_id: str, user_id: str | None) -> None:
+        """agno stores a run on its ``run_id`` alone, replacing the row's
+        ``user_id`` and content: refuse a save onto another user's row."""
+        table = self._get_table(table_type="runs")
+        if table is None:
+            return
+        with self.Session() as sess:
+            stored = sess.execute(
+                select(table.c.user_id).where(table.c.run_id == run_id)
+            ).first()
+        if stored is not None and stored.user_id != user_id:
+            raise PermissionError(f"Run {run_id} belongs to another user: not saved")
 
     def append_run_to_session_if_absent(
-        self, session_id: str, run_dict: dict[str, Any], *args: Any, **kwargs: Any
+        self,
+        session_id: str,
+        run_dict: dict[str, Any],
+        user_id: str | None = None,
+        *args: Any,
+        **kwargs: Any,
     ) -> Any:
         return super().append_run_to_session_if_absent(
-            session_id, _run(run_dict), *args, **kwargs
+            session_id, _run(run_dict, user_id), user_id, *args, **kwargs
         )
 
     def update_run_in_session(
@@ -105,23 +210,68 @@ class RedactingPostgresDb(PostgresDb):
         session_id: str,
         run_id: str,
         fields: dict[str, Any],
-        *args: Any,
+        expected_attempt: int | None = None,
+        user_id: str | None = None,
+        content_if_absent: str | None = None,
+        session_data: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> Any:
         if not _live(fields.get("status")):
-            fields = redact_value(fields)
-        return super().update_run_in_session(
-            session_id, run_id, fields, *args, **kwargs
+            fields = _finished(fields, user_id, run_id)
+        if content_if_absent is not None:
+            content_if_absent = _masker({run_id}, user=run_user(user_id))(
+                content_if_absent
+            )
+        outcome = super().update_run_in_session(
+            session_id,
+            run_id,
+            fields,
+            expected_attempt=expected_attempt,
+            user_id=user_id,
+            content_if_absent=content_if_absent,
+            session_data=redact.redact_value(session_data, _masker()),
+            **kwargs,
         )
+        if fields.get("status") is not None and not _live(fields["status"]):
+            self._mask_stored_run(run_id)
+        return outcome
+
+    def _mask_stored_run(self, run_id: str) -> None:
+        """A terminal patch can carry only its status (the job queue's cancel
+        of a paused run, a cancel or error transition): mask what the run
+        stored while it was live, with its own values."""
+        table = self._get_table(table_type="runs")
+        if table is None:
+            return
+        with self.Session() as sess, sess.begin():
+            stored = sess.execute(
+                select(table.c.run_data, table.c.user_id)
+                .where(table.c.run_id == run_id)
+                .with_for_update()
+            ).first()
+            if stored is None or stored.run_data is None:
+                return
+            if _live(stored.run_data.get("status")):
+                return
+            masked = _finished(dict(stored.run_data), stored.user_id)
+            if masked != stored.run_data:
+                sess.execute(
+                    update(table)
+                    .where(table.c.run_id == run_id)
+                    .values(run_data=masked)
+                )
 
     def upsert_tool_result(self, row: dict[str, Any]) -> None:
-        super().upsert_tool_result(redact_value(row))
+        text = _masker({row["run_id"]}, user=run_user(row.get("user_id")))
+        super().upsert_tool_result(redact.redact_value(row, text))
 
     def create_span(self, span: Any) -> None:
         super().create_span(_span(span))
+        _end_traces([span])
 
     def create_spans(self, spans: Any) -> None:
         super().create_spans([_span(s) for s in spans])
+        _end_traces(spans)
 
     def upsert_learning(
         self,

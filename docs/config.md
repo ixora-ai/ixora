@@ -39,6 +39,8 @@ A manifest agent (applied with `ixora agents apply`), resolved each time it load
 
 One run can use another catalog model: `ixora agents run <id> '…' --model <provider:id>`. The agent's default does not change.
 
+`PATCH /teams/{id}/model` switches a code-defined team's leader (or, with `member_id`, one member) to another model until the API restarts. The model must be in the catalog; any other model is refused with `400 model_not_in_catalog`.
+
 The catalog is what agents may run:
 
 - the environment entries: the configured default models, then `IXORA_MODELS` (`source: "environment"`; the API cannot change them);
@@ -60,7 +62,7 @@ The default model is the model agents run on when nothing above sets one. It is 
 Steps 2 to 4 are the environment default (`source: "environment"`).
 
 - **No restart.** The API process that takes the write applies it at once. Every other process on the database reads the stored value every 5 seconds and applies a change. Agents on the default use it on their next request; a run in flight finishes on the model it started with.
-- **What follows it.** Code-defined agents, team members and team leaders with no override and no pin; manifest agents on the default; the learning stores unless `IXORA_LEARNING_MODEL` is set; the `query_web` sub-agent unless `IXORA_CONTEXT_PROVIDER_MODEL` is set; the built-in Ixora Assistant (the team `superagent`), Platform Builder and Mini Agent ([Company OS](deployment.md#company-os-and-ixora-assistant)). `ixora agents set-model` does not apply to the built-in agents. An agent Platform Builder creates is a stored agent and keeps the model stored at creation.
+- **What follows it.** Code-defined agents, team members and team leaders with no override and no pin; manifest agents on the default; the learning stores unless `IXORA_LEARNING_MODEL` is set; the `query_web` sub-agent unless `IXORA_CONTEXT_PROVIDER_MODEL` is set; the built-in Ixora Assistant (the team `superagent`), Platform Builder and Mini Agent ([Company OS](deployment.md#company-os-and-ixora-assistant)). `ixora agents set-model` does not apply to the built-in agents. An agent Platform Builder creates is a stored agent and keeps the model stored at creation; that model must stay in the catalog ([agent-builder.md](agent-builder.md#ownership-versions-and-wiring)).
 - **No default configured.** The environment default always resolves to a model, and building a model contacts no provider, so an instance boots with no provider key. The first run on that model, Ixora Assistant's included, then fails at the provider.
 - **Show and clear.** `ixora models default` shows it (`GET /models/default` returns `model` and `source`), and each `GET /models` entry carries `default` (exactly one is `true`). `ixora models default --clear` (`DELETE /models/default`) returns to the environment default.
 - **Removing it from the catalog** is refused with `409 model_in_use`. Change or clear the default first.
@@ -132,7 +134,7 @@ Rules:
 
 - **The environment wins.** An environment provider's models read its variables, as the provider SDKs do. A stored provider of the same name is unused and listed with `active: false`.
 - **The API cannot change an environment provider.** Adding, updating or checking one is refused with `provider_from_environment`. Change the variables and restart the instance.
-- **Provider settings cannot be instance secrets.** `ixora secrets set` refuses the variables above, each custom provider's key variable, `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID`, and the proxy and CA variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`).
+- **Provider settings cannot be instance secrets.** `ixora secrets set` refuses the variables above, each custom provider's key variable, `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID`, and the proxy and CA variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`). It also refuses `OLLAMA_API_KEY` (with a key, agno's `ollama:` models call ollama.com instead of `OLLAMA_HOST`) and every name that does not end in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD`, such as `OLLAMA_HOST`.
 - **Reserved names.** `custom`, `openai-compatible`, and every other name agno resolves to its own model class (`ollama`, `vllm`, `lmstudio`, `litellm`, `azure`, `ibm`, and others) cannot be provider names. Models on those prefixes use agno's class and its variables (for example `OLLAMA_HOST`). To reach such a server through the API, add an OpenAI-compatible provider under another name at its `/v1` URL.
 - **Embeddings need `openai`.** Knowledge search and learned knowledge embed with the `openai` provider, stored or from the environment. The boot logs a warning when there is none.
 - **URLs.** An OpenAI-compatible provider's URL is http or https, with no user info, query or fragment, and its host must not resolve to a link-local address (169.254.0.0/16, fe80::/10, or `fd00:ec2::254`). Loopback and private addresses are allowed.
@@ -162,7 +164,7 @@ Read by `config/tools.py`.
 
 | Variable | Default | Description |
 |---|---|---|
-| `IBMI_MAX_ROWS` | `1000` | Row cap for ad-hoc SQL and YAML tools. Longer results are truncated and flagged in `meta.truncated`. Catalog listings page at 100; DDL generation has its own cap |
+| `IBMI_MAX_ROWS` | `1000` | Row cap for ad-hoc SQL and YAML tools. Longer results are truncated and flagged in `meta.truncated`; a result too large to hold in memory is refused (`RUNTIME_RESULT_TOO_LARGE`). Catalog listings page at 100; DDL generation has its own cap |
 | `MAPEPIRE_POOL_MAX_SIZE` | `8` | Jobs per pool (one pool per connection and credential version). Fixed when the pool is created. Checkout is last-in first-out, so sequential calls reuse one job |
 | `MAPEPIRE_POOL_MIN_IDLE` | `1` | Idle jobs the sweeper keeps open per pool, so the next call skips the job open (about 1 s). `0` lets a pool drain to zero |
 | `MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS` | `300` | The sweeper closes a job idle longer than this, down to `MAPEPIRE_POOL_MIN_IDLE`. Jobs reopen on demand |
@@ -213,7 +215,7 @@ Model and procedures: [docs/auth/](auth/README.md). Module reference: [auth/READ
 |---|---|---|
 | `IXORA_AUTH` | `token` | `token`: every request needs an access JWT or a service-account token, except the public paths. `none`: local development only, and the boot refuses it without `RUNTIME_ENV=dev`; every request from this machine (a `localhost` `Host` and, if any, a `localhost` `Origin`) runs as the built-in admin `local`, and any other is `403 loopback_only`. See [auth/README.md](../auth/README.md#modes) |
 | `IXORA_ADMIN_TOKEN_SHA256` | unset | SHA-256 (64 hex characters) of the admin's bootstrap sign-in key, registered at boot for principal `admin`. Set it yourself to the SHA-256 of a sign-in key you generate (an example is [railway.md → Deploy](railway.md#deploy), step 5). Without it, invite the first admin with `python -m auth invite <name> --role admin` in the container |
-| `AUTH_RATE_LIMIT` | `100/60` | `<requests>/<seconds>` per client IP on `/auth/login`, `/auth/token` and `/auth/logout`. Kept in memory and reset on restart: abuse prevention, not a security guarantee. Separately, 10 failed passwords for a name from one client IP lock that name out from that IP for 15 minutes, and at most 4 password checks run at once |
+| `AUTH_RATE_LIMIT` | `100/60` | `<requests>/<seconds>` per client IP on `/auth/login`, `/auth/token` and `/auth/logout`. Kept in memory and reset on restart: abuse prevention, not a security guarantee. Separately, 10 failed passwords for a name from one client IP lock that name out from that IP for 15 minutes, and at most 4 password checks run at once. Fewer client IPs than that cannot keep the checks from others only while this limit allows at most 170 requests per window (the default does): above that, 3 addresses can fill the queue of 512 waiting sign-ins |
 | `IXORA_AUDIT_RETENTION_DAYS` | `30` | Days (1 to 3650) the decision trail (`ai.agno_authz_decisions`) keeps a row. The API prunes older rows at startup and then daily. The change trail of role and assignment changes is never pruned. See [auth/README.md](../auth/README.md#audit-trail) |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Read by uvicorn: proxy addresses it trusts for client IPs. Set it behind a proxy or route so the rate limit sees real clients |
 

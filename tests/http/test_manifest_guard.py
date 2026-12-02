@@ -1,7 +1,7 @@
 """The definition guard: manifest agents are read-only through agno's
 component routes, only manifest apply writes ``metadata.ixora``, a stored
-config sets no refused key and names no database but the OS database, and
-deleting an agent forgets its bindings."""
+config sets no refused key or inline learning config and names no database
+but the OS database, and deleting an agent forgets its bindings."""
 
 from __future__ import annotations
 
@@ -316,3 +316,76 @@ def test_the_os_database_reaches_agno(client, method, path, body) -> None:
         resp = client.request(method, path, json=body(db))
         assert resp.status_code in (200, 201)
         assert resp.json() == body(db)
+
+
+_INLINE_LEARNING = {"user_profile": {"schema": "os.system"}}
+_LEARNING_WRITES = [
+    ("POST", "/components", lambda v: {"name": "x", "config": {"learning": v}}),
+    ("POST", "/full/components", lambda v: {"name": "x", "config": {"learning": v}}),
+    ("POST", "/components/plain/configs", lambda v: {"config": {"learning": v}}),
+    ("PATCH", "/components/plain/configs/2", lambda v: {"config": {"learning": v}}),
+    ("PATCH", "/components/plain", lambda v: {"learning": v}),
+]
+
+
+@pytest.mark.parametrize(("method", "path", "body"), _LEARNING_WRITES)
+@pytest.mark.parametrize(
+    "learning",
+    [_INLINE_LEARNING, {}, {"name": "ixora", "user_profile": True}, "ixora", 1],
+    ids=["inline-schema", "empty", "named-inline", "string", "int"],
+)
+def test_an_inline_learning_config_never_reaches_agno(
+    client, method, path, body, learning
+) -> None:
+    """agno rebuilds an inline learning config and imports each store's
+    ``schema`` by the path it names."""
+    resp = client.request(method, path, json=body(learning))
+    assert resp.status_code == 400
+    assert resp.json() == {
+        "detail": "learning must be true, false, or a learning machine of the "
+        'instance ({"name": "<machine>"}); remove the inline learning config.',
+        "error_id": "config_refused",
+    }
+
+
+@pytest.mark.parametrize(("method", "path", "body"), _LEARNING_WRITES)
+@pytest.mark.parametrize("learning", [True, False, None, {"name": "ixora"}])
+def test_a_learning_reference_reaches_agno(
+    client, method, path, body, learning
+) -> None:
+    resp = client.request(method, path, json=body(learning))
+    assert resp.status_code in (200, 201)
+    assert resp.json() == body(learning)
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/components"),
+        ("POST", "/components/plain/configs"),
+        ("PATCH", "/full/components/plain/configs/2"),
+    ],
+)
+def test_a_model_outside_the_catalog_never_reaches_agno(
+    client, monkeypatch, method, path
+) -> None:
+    """F34: a stored agent or team runs only a catalog model, as the run form
+    and ``PUT /agents/{id}/model`` require."""
+    import runtime.models as models_mod
+
+    monkeypatch.setattr(
+        models_mod, "catalog_model_ids", lambda: ["anthropic:claude-allowed"]
+    )
+    for model in (
+        {"provider": "Anthropic", "id": "claude-pricey"},
+        {"provider": "Ollama", "id": "llama3"},
+        "anthropic:claude-pricey",
+    ):
+        resp = client.request(method, path, json={"config": {"model": model}})
+        assert resp.status_code == 400
+        assert resp.json()["error_id"] == "model_not_in_catalog"
+
+    body = {"config": {"model": {"provider": "Anthropic", "id": "claude-allowed"}}}
+    resp = client.request(method, path, json=body)
+    assert resp.status_code in (200, 201)
+    assert resp.json() == body
