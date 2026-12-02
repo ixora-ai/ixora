@@ -15,6 +15,8 @@ Patches applied:
     - _describe_no_connect: A listing describes an agent's tools without
       connecting its MCP toolkits (agno's describe path connected them and
       never closed them)
+    - _pin_toolkit_connect: A toolkit held to public addresses connects only
+      to an address it resolved and checked (no DNS rebinding past the check)
     - _approval_mode: An agent whose approval mode is ``bypass``, or the
       leader of a team Ixora knows under an instance default of ``bypass``,
       runs its confirmation-required tools without pausing
@@ -31,6 +33,7 @@ import app._approval_mode  # noqa: F401
 import app._anthropic_strict_tools  # noqa: F401
 import app._describe_no_connect  # noqa: F401
 import app._schedule_owner  # noqa: F401
+import app._pin_toolkit_connect  # noqa: F401
 
 # A sync of the ixora schema (db.tables) prints each change to stdout at INFO,
 # whatever LOG_LEVEL says: it runs only when the schema changed, and first from

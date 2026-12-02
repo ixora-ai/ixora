@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
+import httpcore2
 import pytest
 from agno.agent import _init
 from agno.tools.slack import SlackTools
@@ -55,6 +56,9 @@ from tests.unit.test_mapepire_tls import (  # noqa: F401  (fixtures)
 )
 
 URL = "https://mcp.acmedev.example.com/mcp"
+# agno's connection builder as ixora patches it (app._pin_toolkit_connect),
+# before the autouse ``fake_mcp`` replaces it.
+_REAL_BUILD = agno_mcp._build_fastmcp_client
 _TOOLS = [
     Tool(name=name, description=f"{name} tool", input_schema={"type": "object"})
     for name in ("search_issues", "create_issue", "delete_repo")
@@ -413,3 +417,67 @@ async def test_an_owners_toolkit_is_kept_while_a_job_opens_on_their_connection(
         await job.close()
         kept += bool(agent._mcp_tools_initialized_on_run)
     assert kept == 10
+
+
+@pytest.fixture
+def dials(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """agno's real connection builder; every TCP connect is recorded and fails."""
+    monkeypatch.setattr(agno_mcp, "_build_fastmcp_client", _REAL_BUILD)
+    dialled: list[str] = []
+
+    async def connect_tcp(self: Any, host: str, port: int, *a: Any, **k: Any) -> Any:
+        dialled.append(host)
+        raise httpcore2.ConnectError("no network in tests")
+
+    monkeypatch.setattr(
+        httpcore2._backends.auto.AutoBackend, "connect_tcp", connect_tcp
+    )
+    return dialled
+
+
+async def _connect_and_open_a_run_session(tools: IxoraMCPTools) -> None:
+    for step in (
+        tools.connect,
+        lambda: tools.get_session_for_run(run_context=SimpleNamespace(run_id="r1")),
+    ):
+        try:
+            await step()
+        except Exception:  # noqa: BLE001 — every connect fails in these tests
+            pass
+
+
+@pytest.mark.parametrize("transport", ["streamable-http", "sse"])
+async def test_a_member_toolkit_dials_the_checked_address_not_the_host(
+    dns, dials, transport
+) -> None:
+    await _connect_and_open_a_run_session(
+        _tools(_stored(transport=transport), Reveals())
+    )
+    # The handshake and the run's session, each to the public address (F35).
+    assert dials == ["93.184.216.34", "93.184.216.34"]
+
+
+@pytest.mark.parametrize("transport", ["streamable-http", "sse"])
+async def test_dns_rebinding_after_the_check_reaches_no_private_address(
+    monkeypatch, dials, transport
+) -> None:
+    answers = iter(["93.184.216.34"])  # the check sees a public address ...
+
+    def rebinding(host: str, port: Any, *a: Any, **k: Any) -> Any:
+        address = next(answers, "10.0.0.5")  # ... every later lookup a private one
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", rebinding)
+    monkeypatch.setattr(hostlookup, "_JOIN_SECONDS", 0.0)  # no shared answers
+    await _connect_and_open_a_run_session(
+        _tools(_stored(transport=transport), Reveals())
+    )
+    assert dials == []  # neither the handshake nor the run's session (F35)
+
+
+async def test_a_toolkit_with_private_reach_dials_the_host(dns, dials) -> None:
+    dns["mcp.acmedev.example.com"] = "10.0.0.5"
+    await _connect_and_open_a_run_session(
+        _tools(_stored(owner_is_admin=True), Reveals())
+    )
+    assert dials and set(dials) == {"mcp.acmedev.example.com"}

@@ -26,6 +26,7 @@ from pydantic import SecretStr
 from sqlalchemy import select, text, update
 from sqlalchemy.engine import Engine
 
+from app._pin_toolkit_connect import PIN
 from auth.principals import LOCAL_PRINCIPAL, Principal, PrincipalService
 from auth.roles import role_slug, role_store
 from config import settings
@@ -461,6 +462,8 @@ async def test_a_member_scoped_token_of_an_admin_gets_no_private_reach(
         await service.test(token, "github")
     assert mcp_server == []
     assert (await service.test(admin, "github")).tools
+    # The admin's own test may reach the private address: not held (F35).
+    assert [client.pinned_for for client in mcp_server] == [None]
 
 
 def test_private_addresses_follow_the_owners_current_role(
@@ -512,6 +515,7 @@ class FakeClient:
     def __init__(self, params: dict[str, Any]) -> None:
         self.url = params["url"]
         self.headers = dict(params.get("headers") or {})
+        self.pinned_for = params.get(PIN)
         self.closed = False
 
     async def __aenter__(self) -> FakeClient:
@@ -569,6 +573,8 @@ async def test_test_lists_the_tools_through_the_stored_filters(
     assert client.url == URL
     assert client.headers == {"Authorization": f"Bearer {TOKEN}"}
     assert client.closed
+    # held to the address its connect checks, as alice's lookups (F35)
+    assert client.pinned_for == "alice"
 
 
 async def test_test_of_a_toolkit_whose_dns_turned_silent_is_refused_at_the_deadline(

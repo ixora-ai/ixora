@@ -1011,7 +1011,9 @@ class ToolkitsService:
             allow_private=_may_reach_private(stored, principal),
         )
         headers = await asyncio.to_thread(self.reveal_headers, stored, actor=principal)
-        offered = await _list_tools(_unfiltered(stored, headers), host)
+        offered = await _list_tools(
+            _unfiltered(stored, headers, _may_reach_private(stored, principal)), host
+        )
         include, exclude = toolkit.include_tools, toolkit.exclude_tools
         prefix = toolkit.tool_name_prefix
         return TestResult(
@@ -1048,7 +1050,9 @@ def _may_reach_private(stored: StoredToolkit, principal: Principal) -> bool:
     )
 
 
-def _unfiltered(stored: StoredToolkit, headers: dict[str, str]) -> IxoraMCPTools:
+def _unfiltered(
+    stored: StoredToolkit, headers: dict[str, str], allow_private: bool
+) -> IxoraMCPTools:
     from toolkits.runtime import IxoraMCPTools
 
     return IxoraMCPTools(
@@ -1058,6 +1062,7 @@ def _unfiltered(stored: StoredToolkit, headers: dict[str, str]) -> IxoraMCPTools
         confirm=[],
         tool_name_prefix=None,
         headers=(lambda _run_id: headers) if headers else None,
+        allow_private=allow_private,
     )
 
 

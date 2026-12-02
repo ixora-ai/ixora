@@ -16,7 +16,10 @@ attach, and ``slack`` while ``SLACK_TOKEN`` is set.
 
 Before connecting, :class:`IxoraMCPTools` checks the URL again
 (:func:`toolkits.ssrf.check_url`, private addresses only for an instance
-toolkit or an enabled admin's own) and reveals the header values once. A
+toolkit or an enabled admin's own) and reveals the header values once. Every
+connection of a toolkit without private reach (the handshake and agno's
+per-run sessions) then dials only an address it resolved and found public
+(``app._pin_toolkit_connect``). A
 refusal raises from ``connect``; agno logs it and the run goes on without the
 toolkit. The values are cached on the instance for its one run: every session
 it opens (the handshake and agno's per-run sessions) sends them to the same
@@ -46,6 +49,7 @@ from uuid import UUID
 
 from agno.tools.mcp import MCPTools
 
+from app._pin_toolkit_connect import PIN
 from toolkits.service import (
     PERSONAL,
     SLACK_ID,
@@ -77,9 +81,12 @@ class IxoraMCPTools(MCPTools):
         confirm: list[str],
         tool_name_prefix: str | None,
         headers: HeaderSource | None,
+        allow_private: bool | None = None,
     ) -> None:
         toolkit = stored.toolkit
-        self._allow_private = stored.allow_private
+        self._allow_private = (
+            stored.allow_private if allow_private is None else allow_private
+        )
         self._owner = toolkit.owner or ""  # whose lookups the URL counts against
         self._headers = headers
         self._header_values: dict[str, str] | None = None
@@ -103,6 +110,14 @@ class IxoraMCPTools(MCPTools):
             assert self._headers is not None
             self._header_values = self._headers(getattr(run_context, "run_id", None))
         return self._header_values
+
+    def _connection_params(self, extra_headers: dict | None = None) -> dict:
+        """agno's parameters for each connection it opens, marked to be held
+        to checked public addresses unless the toolkit may reach private ones."""
+        params = super()._connection_params(extra_headers)
+        if not self._allow_private:
+            params[PIN] = self._owner
+        return params
 
     async def connect(self, force: bool = False) -> None:  # type: ignore[override]
         if describing.get():

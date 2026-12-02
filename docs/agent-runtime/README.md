@@ -209,7 +209,7 @@ Routes, scopes and error ids behind these commands: [docs/auth/reference.md](../
 - Authority checks and static checks warn and are best effort. `unknown` means the check could not run, not that the authority is missing.
 - The IBM service authority map covers 40 services (`app/manifest/ibm_services.py`). Other IBM routines get a note that points at their documentation. Findings checked through a profile with `*ALLOBJ` carry a note.
 - Learning memory uses one shared namespace.
-- The toolkit URL check cannot stop DNS rebinding between the check and the connection ([toolkits.md](../toolkits.md#url-rule)).
+- A toolkit held to public addresses connects only to an address it checked, so DNS rebinding reaches no private address, except through an egress proxy (`HTTPS_PROXY`), which looks the host up itself ([toolkits.md](../toolkits.md#url-rule)).
 - `explore schemas` and `explore tables` list at most 100 rows (flagged `truncated`). `validate` only parses, with the connection's naming. `describe` needs `read call` or `all`. The deny-list does not cover every routine with side effects.
 
 Open items and verification status: [DECISIONS.md](DECISIONS.md#deferred).

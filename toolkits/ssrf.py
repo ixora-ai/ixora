@@ -9,9 +9,11 @@ be one of this stack's own services. An IPv6 address that carries an IPv4
 address (IPv4-mapped, IPv4-compatible, NAT64, 6to4, Teredo) is public only when
 that IPv4 address is. An admin's toolkit may use any http(s) URL.
 
-The check runs on add, update, test, and again when a run connects. DNS can
-still change between the check and the connect (rebinding): see
-``docs/toolkits.md``. A host that does not resolve within 3 seconds is
+The check runs on add, update, test, and again when a run connects. A
+toolkit held to public addresses then connects only to an address its connect
+resolved and checked (``app._pin_toolkit_connect``), so DNS that answers
+differently between the check and the connect (rebinding) cannot move it to a
+private one. A host that does not resolve within 3 seconds is
 refused, and so is any host while 4 lookups are already running, or while
 one for the same person is (:mod:`hostlookup`).
 
@@ -171,7 +173,16 @@ def check_url(
         raise UrlRefused("https is required")
     if host.rstrip(".") in _stack_hosts():
         raise UrlRefused(f"{host} is a service of this stack")
-    infos = _resolve(host, port or 443, person)
-    if not all(_public(str(info[4][0])) for info in infos):
-        raise UrlRefused(f"{host} resolves to a private address")
+    public_addresses(host, port or 443, person)
     return host
+
+
+def public_addresses(host: str, port: int, person: str) -> list[str]:
+    """The addresses ``host`` resolves to, when every one is public; else
+    raises :class:`UrlRefused`. A connection held to public addresses dials
+    one of these, never the host name, so DNS cannot answer differently
+    between the check and the connect (``app._pin_toolkit_connect``)."""
+    addresses = [str(info[4][0]) for info in _resolve(host, port, person)]
+    if not all(_public(address) for address in addresses):
+        raise UrlRefused(f"{host} resolves to a private address")
+    return list(dict.fromkeys(addresses))
