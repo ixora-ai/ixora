@@ -152,7 +152,7 @@ class _Outcome:
     applied_by: str | None
 
 
-def _load_current(db: Any, agent_id: str) -> _Current:
+def _load_current(db: Any, agent_id: str, scoped_user_id: str | None) -> _Current:
     if code_components(agent_id):
         # AgentOS serves the code-defined agent; a stored one would never run.
         raise ApplyConflict(
@@ -161,8 +161,20 @@ def _load_current(db: Any, agent_id: str) -> _Current:
             None,
             error_id="agent_id_taken",
         )
-    component = db.get_component(agent_id, include_deleted=True)
+    # agno's catalog rule: a scoped caller sees its own rows (archived ones
+    # included), unowned rows, and live published rows.
+    component = db.get_component(agent_id, user_id=scoped_user_id, include_deleted=True)
     if component is None:
+        if scoped_user_id is not None and db.get_component(
+            agent_id, include_deleted=True
+        ):
+            # Another member's draft or archived row. Vague, as agno's own
+            # create is: neither its existence nor its state is told.
+            raise ApplyConflict(
+                f"'{agent_id}' is not available; choose another id.",
+                None,
+                error_id="agent_id_taken",
+            )
         return _Current(exists=False)
     if component.get("deleted_at") is not None:
         raise ApplyConflict(
@@ -243,7 +255,7 @@ def _decide(
     creator: str | None,
 ) -> _Outcome:
     db = get_postgres_db()
-    current = _load_current(db, compiled.agent_id)
+    current = _load_current(db, compiled.agent_id, scoped_user_id)
     if write and current.exists:
         require_owner(compiled.agent_id, current.owner, scoped_user_id)
     expected = bundle.expected_version

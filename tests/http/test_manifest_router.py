@@ -893,6 +893,31 @@ def test_ids_of_other_components_are_refused(client, db) -> None:
     assert resp.json()["current_version"] is None
 
 
+@pytest.mark.parametrize("deleted_at", [None, 1700000000])
+def test_another_members_hidden_id_is_refused_without_telling_why(
+    client, db, deleted_at
+) -> None:
+    """F38: a draft or archived row agno's catalog rule hides from adam gets
+    the same vague answer, whether it is live or archived."""
+    hidden = {
+        "component_type": "team",
+        "current_version": None,
+        "deleted_at": deleted_at,
+        "metadata": {},
+        "user_id": "eve",
+    }
+
+    def get_component(agent_id, user_id=None, include_deleted=False):
+        return hidden if user_id is None else None
+
+    db.get_component.side_effect = get_component
+    resp = client.post("/manifests:diff", json=load_bundle(ORDER_HOLDS_FILE))
+    assert resp.status_code == 409
+    assert resp.json()["error_id"] == "agent_id_taken"
+    assert resp.json()["detail"] == "'order-holds' is not available; choose another id."
+    assert resp.json()["current_version"] is None
+
+
 def test_the_id_of_a_code_defined_agent_is_refused(client, db, monkeypatch) -> None:
     monkeypatch.setattr(apply_mod, "code_components", lambda agent_id: [object()])
     resp = client.post("/manifests:diff", json=load_bundle(ORDER_HOLDS_FILE))

@@ -182,7 +182,8 @@ Refusals:
 | 403 | `not_agent_owner` | The agent exists and you are neither its owner nor an admin, even when nothing changed |
 | 409 | `version_conflict` | `expected_version` is not current; the body carries `current_version` |
 | 409 | `agent_id_taken` | The id belongs to a code-defined agent or a stored agent no manifest defines |
-| 409 | `agent_archived` | The id belongs to an archived agent |
+| 409 | `agent_archived` | The id belongs to an archived agent you can see: yours, one with no owner, or (for an admin) anyone's |
+| 409 | `agent_id_taken` (`'<id>' is not available`) | The id belongs to another member's draft or archived component, which you cannot see |
 
 ## Ownership, versions, and wiring
 
