@@ -101,16 +101,23 @@ FINDING = Finding(
     "missing",
     "GRTOBJAUT OBJ(ORDLIB/ORDHDR) OBJTYPE(*FILE) USER(OHINSPECT) AUT(*USE)",
 )
+_MANIFEST_STAMP = {
+    "managed_by": "manifest",
+    "model_hint": "anthropic:claude-x",
+    "source": {"ref": "v1.1.0", "commit": "3f9c2e1", "dirty": False},
+}
+# Manifest apply writes its stamp into the config's own metadata, which is
+# where the load hook looks for it (a Studio agent's model must be in the
+# catalog; a manifest agent's is resolved from its hint instead).
 MANIFEST_AGENT = StoredAgent(
     id="order-holds",
     name="Order Holds",
     version=4,
-    config={"model": {"id": "claude-x", "provider": "Anthropic"}},
-    ixora={
-        "managed_by": "manifest",
-        "model_hint": "anthropic:claude-x",
-        "source": {"ref": "v1.1.0", "commit": "3f9c2e1", "dirty": False},
+    config={
+        "model": {"id": "claude-x", "provider": "Anthropic"},
+        "metadata": {"ixora": _MANIFEST_STAMP},
     },
+    ixora=_MANIFEST_STAMP,
     owner="adam",
 )
 
