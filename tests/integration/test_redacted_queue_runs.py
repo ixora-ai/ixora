@@ -197,6 +197,9 @@ def served(
         finally:
             issuer.signing_keys.cache_clear()
     _forget(bound_engine)
+    # The accounts these tests mint: other tests count the accounts they find.
+    with bound_engine.begin() as conn:
+        conn.execute(text("DELETE FROM ai.agno_service_accounts"))
 
 
 def _wait(

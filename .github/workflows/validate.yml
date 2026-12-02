@@ -2,6 +2,11 @@ name: Validate
 
 on:
   push:
+    # Nothing here checks Markdown, the web UI or the example manifests.
+    paths-ignore:
+      - "**/*.md"
+      - "carbon-ui/**"
+      - "examples/**"
   pull_request:
     types:
       - opened

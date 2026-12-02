@@ -463,10 +463,11 @@ async def test_pool_discards_a_connection_when_the_caller_is_cancelled(
 
 
 async def test_pool_acquire_times_out_when_exhausted(daemon: FakeDaemon) -> None:
-    pool = MapepirePool(
-        _server(daemon), max_size=1, acquire_timeout=0.05, lookup_as="test"
-    )
+    pool = MapepirePool(_server(daemon), max_size=1, lookup_as="test")
     conn = await pool.acquire()
+    # Shortened only now: the first acquire opens a connection, which can take
+    # longer than the timeout on a busy machine.
+    pool._acquire_timeout = 0.05
     with pytest.raises(MapepireTimeoutError):
         await pool.acquire()
     await pool.release(conn)

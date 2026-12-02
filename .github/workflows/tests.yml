@@ -4,26 +4,52 @@ on:
   push:
     branches:
       - main
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
-      - "carbon-ui/**"
+    # Markdown, docs, the web UI and the example manifests need no test run.
+    # The folders listed last stay in, Markdown included: the agent prompts
+    # under agents/instructions/, the shipped skills and the test fixtures
+    # are Markdown that the tests read.
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+      - "!carbon-ui/**"
+      - "!examples/**"
+      - "agents/**"
+      - "tests/**"
+      - ".skills/**"
+      - ".agents/**"
   pull_request:
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
-      - "carbon-ui/**"
+    # Markdown, docs, the web UI and the example manifests need no test run.
+    # The folders listed last stay in, Markdown included: the agent prompts
+    # under agents/instructions/, the shipped skills and the test fixtures
+    # are Markdown that the tests read.
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+      - "!carbon-ui/**"
+      - "!examples/**"
+      - "agents/**"
+      - "tests/**"
+      - ".skills/**"
+      - ".agents/**"
+
+# A new push to a pull request replaces the run for the old commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UV_SYSTEM_PYTHON: 1
 
 jobs:
   # -----------------------------------------------------------------
-  # Tier 1 (unit) + Tier 3 (HTTP) — no infrastructure required
-  # Enforces 85% line coverage on the gated source files.
+  # Tier 1 (unit) + toolkit tier — no infrastructure required
+  # Enforces 85% line coverage on the gated source files. These two tiers
+  # cover the gated files; the HTTP tier runs in its own job without coverage.
   # -----------------------------------------------------------------
-  unit-and-http:
-    name: Unit & HTTP
+  unit-and-tools:
+    name: Unit & Tools
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -45,8 +71,8 @@ jobs:
       - name: Install the project with dev dependencies
         run: uv sync --extra dev
 
-      - name: Run unit + http tiers (with coverage)
-        run: uv run pytest tests/unit tests/http tests/tools --cov --cov-report=
+      - name: Run unit + tools tiers (with coverage)
+        run: uv run pytest tests/unit tests/tools -n auto --cov --cov-report=
 
       - name: Enforce coverage gate on tier-1 source files
         run: |
@@ -65,6 +91,32 @@ jobs:
           name: coverage-html
           path: htmlcov/
           retention-days: 7
+
+  # -----------------------------------------------------------------
+  # Tier 3 (HTTP) — no infrastructure required, no coverage.
+  # -----------------------------------------------------------------
+  http:
+    name: HTTP
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the project with dev dependencies
+        run: uv sync --extra dev
+
+      - name: Run HTTP tier
+        run: uv run pytest tests/http -n auto --durations=20
 
   # -----------------------------------------------------------------
   # Tier 2 (integration) — runs against a Postgres service container.
@@ -120,4 +172,4 @@ jobs:
           exit 1
 
       - name: Run integration tier
-        run: uv run pytest tests/integration tests/registry -v
+        run: uv run pytest tests/integration tests/registry -n auto --durations=20

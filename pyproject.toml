@@ -61,6 +61,7 @@ dev = [
   "pytest",
   "pytest-asyncio",
   "pytest-cov",
+  "pytest-xdist",
   "coverage[toml]",
   "jsonschema",
 ]

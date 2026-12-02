@@ -45,30 +45,32 @@ test:
 	uv run pytest
 
 test-unit:
-	uv run pytest tests/unit
+	uv run pytest tests/unit -n auto
 
 test-http:
-	uv run pytest tests/http
+	uv run pytest tests/http -n auto
 
 test-yaml:
 	uv run pytest tests/yaml
 
+# At most 4 workers: each one opens its own database and connection pools, and
+# one per core on a large machine runs Postgres out of connections.
 test-integration:
-	uv run pytest tests/integration tests/registry
+	uv run pytest tests/integration tests/registry -n 4
 
 # Live tier: needs DB2i_HOST/DB2i_USER/DB2i_PASS in the environment (auto-skips otherwise).
 test-live:
 	uv run pytest tests/live -v
 
 test-cov:
-	uv run pytest tests/unit tests/http tests/tools --cov --cov-report=
+	uv run pytest tests/unit tests/tools -n auto --cov --cov-report=
 	uv run coverage report \
 		--include='vault/keyring.py,vault/redact.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/registry.py,agents/utils/web_context.py,mapepire/pool.py,mapepire/connection.py,agents/tools/ibmi/preflight.py' \
 		--fail-under=85 \
 		--show-missing
 
 test-cov-html:
-	uv run pytest tests/unit tests/http tests/tools --cov --cov-report=html
+	uv run pytest tests/unit tests/tools -n auto --cov --cov-report=html
 	@echo "HTML coverage: open htmlcov/index.html"
 
 reset-test-db:
