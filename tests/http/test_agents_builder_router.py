@@ -92,6 +92,19 @@ def test_delete_absent_404(client, monkeypatch):
     assert "not found" in resp.json()["detail"]
 
 
+def test_delete_looks_up_agents_only(client, monkeypatch, bindings):
+    """F42: a team or workflow id is 404 here; agents:delete archives agents
+    only. The type filter is agno's, so the lookup must carry it."""
+    from agno.db.base import ComponentType
+
+    db = mock_db(monkeypatch, existing=None)
+    resp = client.delete("/agents/ops-team")
+    assert resp.status_code == 404
+    assert "not found" in resp.json()["detail"]
+    assert db.get_component.call_args.kwargs["component_type"] is ComponentType.AGENT
+    db.delete_component.assert_not_called()
+
+
 def test_delete_keeps_legacy_tool_scope_dir(client, monkeypatch, tools_dir):
     # Archive is reversible: a restored legacy agent must still find its
     # on-disk tools. The id stays reserved, so no other agent can inherit them.
@@ -178,7 +191,7 @@ def test_another_callers_draft_is_not_found(
     404, as an unknown id is, not a 403 that says it exists."""
     db = mock_db(monkeypatch)
 
-    def get_component(component_id, user_id=None):
+    def get_component(component_id, component_type=None, user_id=None):
         # agno's catalog rule for a draft: its owner, or an unscoped caller.
         draft = {"component_id": component_id, "user_id": "devuser"}
         return draft if user_id in (None, "devuser") else None

@@ -196,7 +196,7 @@ The first apply makes the caller the agent's **owner** (agno's `components.user_
 | Fill profile slots with connections | `PUT /agents/{id}/bindings` | `ixora agents bind <id> <slot>=<connection> ... [--allow-override]` |
 | Set or clear the default model | `PUT /agents/{id}/model` (`{"model": null}` clears) | `ixora agents set-model <id> <provider:model-id>` or `--clear` |
 | Pick a model for one run | `model` form field on the run | `ixora agents run <id> '<message>' --model <provider:model-id>` |
-| Archive | `DELETE /agents/{id}` | `ixora agents delete <id>` |
+| Archive (agents only; a team or workflow id is 404 `agent_not_found`, archive it with `DELETE /components/{id}`) | `DELETE /agents/{id}` | `ixora agents delete <id>` |
 
 - Rollback leaves bindings in place. It answers 400 `invalid_version` for a version that is not published or that pins an archived member, and 404 `agent_not_found` or `version_not_found`.
 - Only a connection's owner can bind it. A binding covers the definition its owner consented to: when someone else changes the tool surface (tools, toolsets, toolkits with their scope and filters), the slot reads as unbound until the owner binds again.

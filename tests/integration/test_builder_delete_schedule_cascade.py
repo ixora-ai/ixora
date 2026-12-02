@@ -104,3 +104,24 @@ def test_delete_archives_and_blocks_schedule_reenable_until_restore(
     restored_row = builder_db.get_schedule(schedule_id)
     assert restored_row is not None
     assert archived_target_refusal(builder_db, Schedule.from_dict(restored_row)) is None
+
+
+def test_a_team_id_is_not_an_agent_here(builder_db) -> None:  # type: ignore[no-untyped-def]
+    """F42: agents:delete archives agents only; the owner's own team is 404
+    and stays live (it is archived through DELETE /components/{id})."""
+    tid = f"itest-team-{uuid.uuid4().hex[:8]}"
+    builder_db.create_component_with_config(
+        component_id=tid,
+        component_type=ComponentType.TEAM,
+        name=tid,
+        config={"name": tid},
+        stage="published",
+        user_id="bob",
+    )
+    try:
+        with pytest.raises(HTTPException) as excinfo:
+            _delete_agent_sync(tid, "bob")
+        assert excinfo.value.status_code == 404
+        assert builder_db.get_component(tid) is not None
+    finally:
+        builder_db.delete_component(tid, hard_delete=True)
