@@ -37,7 +37,7 @@ Run Ixora from this repo with Docker or Podman, building the images from source.
    ixora connections add --host acmedev.example.com --user DEVUSER
    ```
 
-5. Open the web UI signed in with `ixora ui`. The UI is at <http://localhost:3000>.
+5. Open the web UI signed in with `ixora ui --ui-url http://localhost:3000`. The repo's stack serves the UI on port 3000; `ixora ui` alone opens the release compose file's port, 13000.
 
 No IBM i credentials or model provider keys go in `.env`. The API reaches the IBM i directly, on stored connections, and models read their keys from stored providers.
 
@@ -182,10 +182,10 @@ With reload on, compose also sets `WATCHFILES_FORCE_POLLING=true`. On a Podman m
 
 ### Frontend
 
-The `carbon-ui` service builds from `carbon-ui/Dockerfile`. For faster iteration, run the UI on the host and point it at `http://localhost:8000`:
+The `carbon-ui` service builds from `carbon-ui/Dockerfile`. For faster iteration, run the UI on the host. `IXORA_API_PORT` sets the API port a new browser starts on (default 18000, the release compose file's):
 
 ```bash
-cd carbon-ui && pnpm install && pnpm dev   # dev server on :3001
+cd carbon-ui && pnpm install && IXORA_API_PORT=8000 pnpm dev   # dev server on :3001
 ```
 
 ### Local agent runner

@@ -40,13 +40,18 @@ def test_db_pass_is_required() -> None:
 
 def test_ports_publish_on_loopback_by_default() -> None:
     ports = {name: svc["ports"] for name, svc in COMPOSE["services"].items()}
-    assert ports["db"] == ["127.0.0.1:${IXORA_DB_PORT:-5432}:5432"]
+    assert ports["db"] == ["127.0.0.1:${IXORA_DB_PORT:-15432}:5432"]
     assert ports["api"] == [
-        "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:${IXORA_API_PORT:-8000}:8000"
+        "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:${IXORA_API_PORT:-18000}:8000"
     ]
     assert ports["ui"] == [
-        "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:${IXORA_UI_PORT:-3000}:3000"
+        "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:${IXORA_UI_PORT:-13000}:3000"
     ]
+
+
+def test_ui_learns_the_api_host_port() -> None:
+    ui_env = COMPOSE["services"]["ui"]["environment"]
+    assert ui_env["IXORA_API_PORT"] == "${IXORA_API_PORT:-18000}"
 
 
 def test_api_wiring() -> None:

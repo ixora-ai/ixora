@@ -18,7 +18,7 @@ Every `/auth/users*` route needs an admin: members hold no `users:*` scope. Role
 2. Redeem the code from your workstation. Register the instance and sign in in one step:
 
    ```bash
-   ixora instances add --id local --agentos-url http://localhost:8000 --invite <code>
+   ixora instances add --id local --agentos-url http://localhost:18000 --invite <code>
    ```
 
    For an instance the CLI already knows, run `ixora login -i local --invite <code>`.
@@ -53,7 +53,7 @@ In token mode, the boot logs a warning when no enabled admin (other than `local`
 
 - `ixora login` needs a configured instance (`-i <id>`) and refuses `--url`. With `--invite`, it prompts for a new password when the code is an invite or reset code.
 - `ixora logout` refuses a service-account token (`agno_pat_…`). Revoke one with `ixora sa revoke <name>`.
-- `ixora ui` opens `http://localhost:3000` for a local instance (a `localhost` or `127.0.0.1` URL). For a remote instance, or a changed `IXORA_UI_PORT`, pass `--ui-url`.
+- `ixora ui` opens `http://localhost:13000` for a local instance (a `localhost` or `127.0.0.1` URL), the release compose file's UI. For a remote instance, the repo's compose stack (`http://localhost:3000`), or a changed `IXORA_UI_PORT`, pass `--ui-url`.
 - Repeated failures get `429 rate_limited`: see [authentication.md → Rate limiting](authentication.md#rate-limiting).
 
 Where the CLI keeps credentials:

@@ -212,7 +212,7 @@ The full request lifecycle, from sign-in to the IBM i job, is in [docs/auth/READ
 
 ### Calling the HTTP API
 
-- **Base URL.** `http://localhost:8000` for the repo's compose stack and the release compose file (unless `IXORA_API_PORT` changes it).
+- **Base URL.** `http://localhost:8000` for the repo's compose stack. `http://localhost:18000` for the release compose file, unless `IXORA_API_PORT` changes it.
 - **Credential.** Send `Authorization: Bearer <token>`, where the token is an access JWT or a service-account token (`agno_pat_…`). To get a JWT, `POST /auth/token` with `Authorization: Bearer <ixp_ sign-in key>`.
 - **Schema.** `GET /openapi.json` (public), or `ixora docs`.
 - **Body size.** Each route accepts a request body up to its allowance (`app/body_limit.py`), whether or not the caller is signed in. A larger body is refused with `413 request_too_large` before the API reads it, with or without `Content-Length`.

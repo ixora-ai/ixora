@@ -9,7 +9,7 @@
 #   cp example.env .env           # then set DB_PASS
 #   docker compose up -d
 #   docker compose exec api python -m auth invite admin --role admin
-#   ixora instances add --id local --agentos-url http://127.0.0.1:8000 --invite
+#   ixora instances add --id local --agentos-url http://127.0.0.1:18000 --invite
 #
 # Data lives in two volumes: `db-data` (the database) and `ixora-data` (the
 # vault key the API generates on first boot, at /data/ixora-vault.key). Their
@@ -32,7 +32,7 @@ services:
     restart: unless-stopped
     # Loopback only: write access to the database is admin access.
     ports:
-      - "127.0.0.1:${IXORA_DB_PORT:-5432}:5432"
+      - "127.0.0.1:${IXORA_DB_PORT:-15432}:5432"
     environment:
       POSTGRES_USER: ${DB_USER:-ai}
       POSTGRES_PASSWORD: ${DB_PASS:?Set DB_PASS in .env}
@@ -50,7 +50,7 @@ services:
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     restart: unless-stopped
     ports:
-      - "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:${IXORA_API_PORT:-8000}:8000"
+      - "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:${IXORA_API_PORT:-18000}:8000"
     # Every key in .env reaches the API, so any setting in the docs/config.md
     # file of this release can be added there.
     env_file: .env
@@ -84,7 +84,10 @@ services:
     image: ghcr.io/ixora-ai/ixora-ui:${IXORA_VERSION:-__IXORA_VERSION__}
     restart: unless-stopped
     ports:
-      - "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:${IXORA_UI_PORT:-3000}:3000"
+      - "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:${IXORA_UI_PORT:-13000}:3000"
+    environment:
+      # The API's host port. The UI starts browsers on http://localhost:<port>.
+      IXORA_API_PORT: ${IXORA_API_PORT:-18000}
     depends_on:
       api:
         condition: service_healthy
