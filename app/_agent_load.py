@@ -266,16 +266,22 @@ def _with_live_model(data: dict[str, Any]) -> dict[str, Any]:
 
 def _with_live_roles(data: dict[str, Any]) -> dict[str, Any]:
     """A manifest agent's ``data`` with its model roles as they run now: the
-    stored role keys are dropped, and each role the manifest names gets its
-    live model while the catalog holds it (:func:`runtime.models.role_model`).
-    A follow-up model turns follow-ups on; one that is off turns them off.
-    Any other config is returned as it is."""
+    stored role keys, and a model inside a ``followups`` mapping, are dropped
+    (a version applied before ``options`` refused them may carry them), and
+    each role the manifest names gets its live model while the catalog holds
+    it (:func:`runtime.models.role_model`). A follow-up model turns follow-ups
+    on; one that is off turns them off. Any other config is returned as it
+    is."""
+    from runtime.agents import is_manifest_managed
     from runtime.models import MODEL_ROLES, manifest_role_hints, role_model
 
-    hints = manifest_role_hints(data or {})
-    if not hints:
+    if not is_manifest_managed((data or {}).get("metadata")):
         return data
     config = {k: v for k, v in data.items() if k not in MODEL_ROLES}
+    followups = config.get("followups")
+    if isinstance(followups, dict) and "model" in followups:
+        config["followups"] = {k: v for k, v in followups.items() if k != "model"}
+    hints = manifest_role_hints(data)
     agent_id = data.get("id")
     for role, hint in hints.items():
         model = role_model(role, hint, agent_id)

@@ -292,6 +292,25 @@ def test_a_role_whose_model_does_not_build_is_off(
     assert agent.reasoning_model is None
 
 
+def test_role_models_a_manifest_does_not_name_are_dropped(
+    catalog: list[str], built: list[str], candidates: None
+) -> None:
+    """A version applied before ``options`` refused role models may carry
+    them; a manifest agent runs only the roles its manifest names."""
+    catalog.append("anthropic:claude-main")
+    config = _manifest_config()
+    config["reasoning_model"] = {"id": "o3", "provider": "OpenAI"}
+    config["followup_model"] = "openai:o3"
+    config["followups"] = {"model": "openai:o3", "num_followups": 2}
+
+    agent = Agent.from_dict(config)
+
+    assert agent.reasoning_model is None
+    assert agent.followup_model is None
+    assert agent.followups.model is None
+    assert built == ["anthropic:claude-main"]
+
+
 def test_a_manifest_without_roles_keeps_its_followups(
     catalog: list[str], built: list[str], candidates: None
 ) -> None:
