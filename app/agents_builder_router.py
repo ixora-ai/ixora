@@ -29,6 +29,7 @@ from typing import Any
 
 from agno.db.base import ComponentDependencyError, ComponentType
 from agno.os.middleware.user_scope import get_scoped_user_id
+from agno.os.routers.components.components import _conflict_detail
 from fastapi import APIRouter, HTTPException, Path, Request
 
 from app.errors import ApiError
@@ -67,10 +68,16 @@ def _delete_agent_sync(component_id: str, scoped_user_id: str | None) -> None:
     # brings the agent back; its schedules stay disabled until resumed. The
     # legacy ``user_tools/<id>`` directory is left in place for the restore.
     try:
-        archived = db.delete_component(component_id)
+        # Scoped as agno's DELETE /components/{id}: only the caller's own live
+        # parents veto, and the ownership re-check runs in the transaction.
+        archived = db.delete_component(component_id, user_id=scoped_user_id)
     except ComponentDependencyError as exc:
-        # A live team still pins this agent; agno's own delete route answers 409.
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        # A live team still pins this agent; agno's own delete route answers
+        # 409, with the ids the caller may not see redacted.
+        raise HTTPException(
+            status_code=409,
+            detail=_conflict_detail(db, component_id, scoped_user_id, exc),
+        ) from exc
     if not archived:
         raise _agent_not_found(component_id)
     logger.info("Archived agent '%s'", component_id)

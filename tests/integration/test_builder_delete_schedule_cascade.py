@@ -125,3 +125,42 @@ def test_a_team_id_is_not_an_agent_here(builder_db) -> None:  # type: ignore[no-
         assert builder_db.get_component(tid) is not None
     finally:
         builder_db.delete_component(tid, hard_delete=True)
+
+
+def test_anothers_draft_team_neither_blocks_nor_shows(builder_db) -> None:  # type: ignore[no-untyped-def]
+    """F41: eve's private draft team pinning alice's published agent does not
+    block alice's archive here, as on agno's DELETE /components/{id}, so its
+    id never reaches alice in a 409."""
+    suffix = uuid.uuid4().hex[:8]
+    aid, tid = f"itest-agent-{suffix}", f"itest-eve-draft-{suffix}"
+    builder_db.create_component_with_config(
+        component_id=aid,
+        component_type=ComponentType.AGENT,
+        name=aid,
+        config={"name": aid},
+        stage="published",
+        user_id="alice",
+    )
+    builder_db.create_component_with_config(
+        component_id=tid,
+        component_type=ComponentType.TEAM,
+        name=tid,
+        config={"name": tid},
+        user_id="eve",
+        links=[
+            {
+                "link_kind": "member",
+                "link_key": aid,
+                "child_component_id": aid,
+                "child_version": 1,
+                "position": 0,
+            }
+        ],
+    )
+    try:
+        _delete_agent_sync(aid, "alice")
+        archived = builder_db.get_component(aid, include_deleted=True)
+        assert archived is not None and archived["deleted_at"] is not None
+    finally:
+        builder_db.delete_component(tid, hard_delete=True)
+        builder_db.delete_component(aid, hard_delete=True)
