@@ -1,67 +1,84 @@
 # CLAUDE.md
 
-Ixora is a multi-agent AI platform for IBM i built on **Agno AgentOS** — specialized agents for security auditing, database queries, system health, and work management, coordinated by teams and backed by a learning system.
+Ixora is an experimental open source agent runtime for IBM i, built on **Agno AgentOS**. Its agents do work on an IBM i through SQL. This repo is the runtime: the agent API, the web UI and Postgres. The `ixora` CLI (`ixora-cli` repo) is the client, and the public docs are in `mintlify-docs`.
 
-Python 3.12+ · FastAPI/AgentOS · Next.js/Carbon UI · Postgres+pgvector · Docker Compose. **Prefix every Python command with `uv run`.** This file owns platform mechanics; workspace orientation and cross-repo conventions live in the workspace-root `CLAUDE.md`.
+Python 3.12+ · FastAPI/AgentOS · Next.js/Carbon UI · Postgres+pgvector · Docker Compose. **Prefix every Python command with `uv run`.** Workspace orientation and the conventions that span repos live in the workspace-root `CLAUDE.md`.
 
-## Architecture
+## Principles
 
-`carbon-ui` (:3000) → `agentos-api` (:8000) → IBM i (Mapepire, :8076), with `agentos-db` (Postgres+pgvector, :5432) behind the API. Three services, no MCP container: every IBM i tool call runs in-process through `IBMiToolkit` (`agents/tools/ibmi/`) and its Mapepire backend (`agents/tools/ibmi/backends/mapepire.py`, wire client in `mapepire/`).
+Use these to decide a design question before you read the detailed docs.
 
-Components — agents, teams, workflows, knowledge — are declared in the component registry under `app/packs/`, which `app/factory.py` loads at startup. **Work from the registry code, not a description of it**: before adding or changing a component, read an existing pack entry and copy its shape (`agents/ibmi_sysadmin_agent.py` is the canonical agent). New components also get rows in `docs/agents.md` and `docs/deployment.md`.
+1. **SQL is the interface to IBM i.** An agent reads and changes the system through SQL statements and the IBM i SQL services. Each tool call runs in the API process, through `IBMiToolkit` over Mapepire. There is no MCP container. A new IBM i capability is a SQL tool first.
+2. **Agents are data.** An agent is a YAML manifest that a user applies with `ixora agents apply`. The instance stores it as a versioned component. The code-defined agents and the team in the `ibmi-core` pack are the built-in set. To add or show an agent, write a manifest (see `examples/`). Add a code-defined agent only when the task asks for a new built-in.
+3. **Ixora is a thin layer on agno.** Find the agno API that covers a need before you write code. Ixora adds what IBM i needs: connections, the vault, profile slots, bindings and manifests. The `agno-style` skill lists which agno idioms to use and which are too much at this scale.
+4. **The CLI is the control plane.** An instance is three containers that the operator runs with compose. All state lives in the instance: users, roles, connections, model providers, agents. The CLI reaches it over HTTP. Models, provider keys and roles change without a restart. Nothing depends on os.agno.com.
+5. **The IBM i user profile is the authority.** Ixora does not manage user profiles and does not replace IBM i security. A tool call runs under a stored connection, and that profile's authority decides what the call can do.
+6. **Security stays strict.** The status "experimental" does not relax the vault, sign-in, the read-only floor or the approval step for writes. A change to one of these needs the owner's decision.
 
-The `ixora` CLI drives the running AgentOS; the `ibmi` CLI is a host-side dev tool for exploring the same IBM i (the `ibmi-cli` skill), not something the platform bundles or calls. Confirm topology via the `use-ixora` skill before hunting for a separate server or container.
+## What "experimental" means for your work
 
-Lean on Agno's own APIs and patterns before hand-rolling — the `agno-style` skill covers which idioms to borrow (and which are over-engineering at this scale).
+- Be ambitious. Propose the better design, including a large one, and say what it costs.
+- Break and delete. No compatibility shims, no deprecation periods, no dead version gates. Remove the code that a new design replaces.
+- Choose the smallest design that works at this scale. Do not add abstraction or configuration for a future need.
 
-## Local dev stack
+## Layout
+
+`carbon-ui` → `agentos-api` → IBM i (Mapepire, :8076), with `agentos-db` (Postgres+pgvector) behind the API. The source build uses ports 8000, 3000 and 5432. The release compose file uses 18000, 13000 and 15432.
+
+| Path | Holds |
+|---|---|
+| `app/` | `factory.py` builds the AgentOS; `app/packs/catalog/` declares the built-in components |
+| `agents/`, `teams/` | The built-in agents and team; `agents/tools/ibmi/` is `IBMiToolkit` |
+| `mapepire/` | The Mapepire wire client and pools |
+| `runtime/`, `connections/`, `vault/` | Which connection a tool call runs on, and where its password comes from |
+| `auth/` | Sign-in, principals, roles, service accounts |
+| `registry/`, `skills/`, `toolkits/`, `knowledge/`, `learning/` | Stored components and what a manifest can attach |
+| `db/` | The `ixora` schema and the boot migration |
+| `tools/*.yaml` | The SQL tools |
+| `examples/` | Complete agent manifests |
+
+Work from the code. Before you change a component, read an existing one and copy its shape.
+
+## Dev loop
 
 ```bash
-docker compose up -d                    # full stack; profile: rag (see compose.yaml)
-docker compose restart agentos-api      # required after Python edits — no hot reload by default (UVICORN_RELOAD=1 opts in)
+docker compose up -d
+docker compose restart agentos-api      # after every Python edit; there is no hot reload by default
 ```
 
-`agentos-api` serves `/health` and carries a compose-level healthcheck — when scripting a wait, read `docker inspect --format '{{.State.Health.Status}}'` (or use `depends_on: condition: service_healthy`) rather than polling `/health`.
+**Verify each change end to end, on the running stack and against a real IBM i.** Green lint and tests are not verification. Drive the instance with the `ixora` CLI (`agents run`, `traces`, `sessions`), on a stored connection to an IBM i dev system; the `use-ixora` skill owns that surface. Report what you ran and what the system returned. If you could not reach an IBM i, say so.
 
-**Verify changes end-to-end against this running stack** — green lint/tests are not verification. Drive the running AgentOS through the `ixora` CLI (`agents run`, `teams run`, `traces`, `sessions`); the `use-ixora` skill owns that surface — discover flags with `--help`, don't restate them here. For raw HTTP API access (scripts, integrations), base URL and auth are in `docs/architecture.md`.
+To wait for the API in a script, read `docker inspect --format '{{.State.Health.Status}}'`. The live test tier (`make test-live`, marker `requires_ibmi`) needs `DB2i_HOST/USER/PASS` and skips without them.
 
-## Testing & gates
+Tests, the test tiers, and the files to regenerate after an edit are in `CONTRIBUTING.md` → Tests and checks. `make lint` and `make test-*` mirror CI. CI fails when `make manifest` or `make manifest-schema` output is stale.
 
-Pick the test tier by dependency: pure logic → `tests/unit/` (85% coverage gate) · Postgres/fs/external → `tests/integration/` (real Postgres at `agentos-db:5432`, never SQLite) · FastAPI routes/middleware → `tests/http/` (`build_app` fixture) · toolkit/preflight → `tests/tools/` · tool YAML → `tests/yaml/` · registry → `tests/registry/` (needs Postgres, runs with the integration job) · a real IBM i → `tests/live/` (`@pytest.mark.requires_ibmi`, needs `DB2i_HOST/USER/PASS`, auto-skips; `make test-live`). `make lint` / `make test-*` mirror CI; `make help` lists everything. Tests never see the repo-root `.env` — `tests/conftest.py` disables pydantic-settings' `env_file` before collection — so a test that needs a value sets it with `monkeypatch.setenv`, and a failure that depends on your checkout's `.env` is a bug, not something to work around. The integration tier reuses `agentos_test` across runs and migrates agno's tables into it at bootstrap; if that migration ever fails after an agno upgrade, `make reset-test-db` drops and re-creates the database.
+## Rules that are easy to break
 
-Regenerate-after-edit gates — CI fails if these are stale:
-- registry/component list → `make manifest`
-- agent manifest schema → `make manifest-schema`
+Each rule names the doc that explains it.
 
-Not CI-checked, so regenerate by hand: `tools/*.yaml` → `uv run python parse_mcp_tools.py` · typed config in `config/*.py` → `make sync-env` (`make sync-env-check` verifies) · `pyproject.toml` deps → `uv lock`, then `./scripts/generate_requirements.sh`, then rebuild the image.
+- Never write a model ID from memory. Resolution order: `docs/config.md`.
+- IBM i credentials never come from the environment. A tool call runs on the connection bound to the agent's profile slot, or on the caller's default connection: `docs/agent-runtime/README.md`.
+- Write roles only through ixora's routes and `PrincipalService`. agno's `/authz` writes are refused: `auth/README.md`.
+- The API runs one uvicorn worker, because Mapepire pools live in process memory: `docs/architecture.md`.
+- Schema changes run at boot from `db/migrate.py`. Additive changes apply on their own. A rename, a drop, a data move or a change to an existing column needs an explicit step. A new database or vector table must be added there: `docs/architecture.md` → Boot migration.
+- A path-based knowledge insert leaves metadata NULL. Follow `knowledge/security/knowledge_base.py`.
+- `config.settings` is a frozen singleton that reads the environment once at startup. Do not instantiate or change config elsewhere.
+- Tests never read the repo-root `.env`. A test sets what it needs with `monkeypatch.setenv`.
+- Prefer sync code. agno's auto-init usually makes async unnecessary.
+- `.agents/skills/` holds skills for coding agents that work on this repo. `.skills/` holds the skills shipped to the platform's own agents.
+- `_archive/` is excluded from lint and coverage. `.project/` is gitignored scratch.
 
-## Gotchas
-
-- Model IDs and defaults drift — never inline them from memory; the resolution order lives in `docs/config.md`.
-- Auth is `IXORA_AUTH=token` (default: agno's `AuthMiddleware` verifies an access JWT, exchanged from an `ixp_` sign-in key at `POST /auth/token`, or an `agno_pat_` service-account token; `auth/caller.py` resolves the principal and ixora's route scopes) or `none` (local dev, `RUNTIME_ENV=dev` and loopback `Host`/`Origin` only: every request is the `local` admin). IBM i credentials never come from the environment: an agent's tool call runs on the stored connection bound to its profile slot (on the caller's default instead when the binding allows override), else on the caller's default connection when the agent is theirs or code-defined (`runtime.resolve.resolve_target`); scheduled runs use bindings only. The agent runtime model is in `docs/agent-runtime/`; for auth, connections and the vault, see `docs/auth/`.
-- Roles are agno managed roles (`auth/roles.py`) in the main database (`ai.agno_authz_*`), not a column of `ixora.principals`. Write them only through ixora's routes and `PrincipalService`, which run the guards and the service-account resync; agno's `/authz` writes answer `403 authz_read_only`. A token carries no scopes except an admin's `agent_os:admin`, and `auth/caller.py` reads the person's role on each request. agno never applies a role to an `agno_pat_` token, so a service account's stored scopes are the meet of its role and its owner's (`auth/service_accounts.py:resync`). agno's audit trail (change and decision) is on in token mode and admin-readable only (`ixora audit`).
-- Mapepire pools live in process memory (one per connection and credential version, LRU-bounded, drained on shutdown) — the API runs a single uvicorn worker. Each connection's JDBC `access` option (default `read call`) is the read-only floor for its jobs; `access=all` opens writes and lifts the statement gate on the confirmation-gated tools, but `run_tool` runs only one SELECT, WITH or VALUES statement on every connection (anything else must be declared `security.readOnly: false`).
-- Knowledge inserts: path-based inserts silently leave metadata NULL — follow `knowledge/security/knowledge_base.py`.
-- Schema upgrades run at boot, not from a deploy script: `db/migrate.py:migrate_databases()` fires in `app/main.py` before the first `create_agent_os()`, covering the main DB, each `*_contents` DB, and the `user_id` column pre-3.0 PgVector tables need for scoped search. Any new database or vector table gets added there — agno's own migrate route reaches neither. agno's authorization tables are created first (`db/migrate.py:ensure_authz_tables`, also called by the instance-secret export, the boot's first `ixora` sync), because that sync moves data into them. The `ixora` schema (`db/tables.py`) syncs only when its stored fingerprint differs from the definitions: new tables, columns, indexes, unique constraints, foreign keys, and check-constraint changes apply on their own; a rename, a drop, a data move, a NOT NULL column without a default, or a change to an existing column's type, nullability, or default, or to an existing index, unique constraint, or foreign key needs an explicit step in `_plan` and a `SYNC_STEPS` bump. `python -m db.migrate [--check]` syncs, or prints the sync, by hand. See `docs/architecture.md` → Boot migration.
-- Config is a frozen singleton (`config.settings`): read env once at startup; never instantiate or mutate config ad hoc.
-- Prefer sync over async — agno's auto-init usually makes async unnecessary.
-- `.agents/skills/` is tooling for coding agents working on this repo; `.skills/` is the runtime skill payload shipped to the platform's own agents. Two trees, two audiences.
-- `_archive/` is excluded from lint/coverage — never put production agents there. `.project/` is gitignored scratch.
-
-## Detailed docs
+## Docs
 
 | Doc | Focus |
-|-----|-------|
+|---|---|
 | `docs/README.md` | Index of every platform doc |
-| `docs/architecture.md` | Services, IBM i execution, model config, tool pipeline, storage, API auth |
-| `docs/agents.md` | Agent pattern (two-variant), shared blocks, inventory |
+| `CONTRIBUTING.md` | Local stack, sign-in, adding components, tests and checks |
+| `docs/architecture.md` | Services, IBM i execution, tool pipeline, storage, boot migration |
 | `docs/agent-builder.md` | Manifest agents: format, apply and diff, versions, SQL tool YAML |
-| `docs/teams.md` | Team coordination, routing |
-| `docs/registry.md` | Registry contents, tool rehydration, skills on load |
-| `docs/deployment.md` | Pack selection, dependency resolution, artifact index |
-| `docs/config.md` | Env var reference |
-| `docs/docker-guide.md` | Docker/Podman setup, profiles |
-| `docs/knowledge.md` · `docs/learning.md` | Curated KB + agent learning |
-| `docs/auth/` | Auth architecture, connections, vault strategies, operations, security model, reference |
-| `auth/README.md` | Auth module reference: routes, refusals, module layout |
-| `docs/agent-runtime/` | Connections, bindings, default connections, vault; decision log and threat model |
+| `docs/agent-runtime/` | Connections, profile slots, bindings, the vault, the decision log |
+| `docs/auth/` · `auth/README.md` | Sign-in, roles, service accounts, security model |
+| `docs/agents.md` · `docs/teams.md` | The built-in agents and team |
+| `docs/deployment.md` · `docs/registry.md` | Pack selection, the artifact index, the component registry |
+| `docs/skills.md` · `docs/toolkits.md` · `docs/knowledge.md` · `docs/learning.md` | What a manifest can attach |
+| `docs/config.md` · `docs/docker-guide.md` | Settings, Docker and Podman |
