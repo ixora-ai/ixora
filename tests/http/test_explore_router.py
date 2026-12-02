@@ -866,7 +866,9 @@ async def _status(client: httpx.AsyncClient, url: str) -> int:
 
 
 async def _until(client: httpx.AsyncClient, url: str, status: int) -> None:
-    deadline = time.monotonic() + 5
+    # A guard against hanging, not a timing claim: each poll that is answered
+    # carries a 20 MB response, which takes seconds on a busy CI runner.
+    deadline = time.monotonic() + 30
     while (got := await _status(client, url)) != status:
         assert time.monotonic() < deadline, f"still {got}, never {status}"
         await asyncio.sleep(0.05)
