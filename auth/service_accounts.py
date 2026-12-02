@@ -81,6 +81,20 @@ def _accounts_table(conn: Connection) -> str | None:
     return _existing(conn, db.db_schema, db.service_accounts_table_name)
 
 
+def created_at(conn: Connection, name: str) -> int | None:
+    """When account ``name`` was first minted (epoch seconds), revoked rows
+    included: a rotation mints a new row under the name, and its schedules
+    must keep firing. A name stays with its first owner (:func:`held_by_other`)
+    and removing that owner deletes every row, so a freed name starts over."""
+    table = _accounts_table(conn)
+    if table is None:
+        return None
+    return conn.execute(
+        text(f"SELECT MIN(created_at) FROM {table} WHERE name = :name"),
+        {"name": name},
+    ).scalar_one()
+
+
 def owner(conn: Connection, name: str) -> Owner | None:
     """The unrevoked account ``name`` with its owner and both roles, in one
     query. An owner with two role assignments raises (fail closed)."""

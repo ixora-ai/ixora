@@ -448,7 +448,9 @@ After the commit the route evicts the removed service accounts' tokens from
 agno's verifier cache, closes the Mapepire pools of the removed connections,
 and clears the stored-skills cache. Refused: yourself, the last active admin,
 and `admin` while `IXORA_ADMIN_TOKEN_SHA256` is set. A run already in flight
-for the user can still write its session after the removal.
+for the user can still write its session after the removal. A schedule that a
+request in flight writes after the removal is older than the next user (or
+service account) given the name, so it never fires (see Scheduled runs).
 
 ## What agno and ixora see
 
@@ -475,7 +477,10 @@ roles. The owner must still hold the route's scopes, a person through their
 role and an account through its stored scopes (`403 schedule_owner_denied`):
 agno skips its own owner re-check while it trusts token scopes. The principal is then
 that person with `via="__scheduler__"` and no admin reach; an unowned schedule
-runs as `__scheduler__`. Under `IXORA_AUTH=none` the loopback also runs as
+runs as `__scheduler__`. A schedule created before its owner (person or
+service account) was never fires: the attempt fails before agno calls the
+endpoint (`app/_schedule_owner.py`), because the owner is only a name and a
+removed user's name can be given again. Under `IXORA_AUTH=none` the loopback also runs as
 `__scheduler__`: a scheduled run uses bindings only, never a default
 connection. A request carrying the internal token is exempt there from the
 loopback `Host` check: agno sends a Company Task's run to itself through an

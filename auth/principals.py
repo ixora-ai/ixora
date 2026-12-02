@@ -546,6 +546,19 @@ class PrincipalService:
         with self._engine.connect() as conn:
             return sa.owner(conn, name)
 
+    def owner_since(self, owner: str) -> int | None:
+        """When schedule owner ``owner`` (a person's name, or ``sa:<account>``)
+        was created, in whole epoch seconds; ``None`` when there is none."""
+        with self._engine.connect() as conn:
+            if owner.startswith(sa.SERVICE_ACCOUNT_PRINCIPAL_PREFIX):
+                return sa.created_at(
+                    conn, owner.removeprefix(sa.SERVICE_ACCOUNT_PRINCIPAL_PREFIX)
+                )
+            created = conn.execute(
+                select(principals.c.created_at).where(principals.c.name == owner)
+            ).scalar_one_or_none()
+        return None if created is None else int(created.timestamp())
+
     def record_event(self, action: str, *, credential_id: str) -> None:
         """An auth audit row, by the request's principal, for a change agno's
         own routes made (:mod:`auth.audit`)."""

@@ -275,6 +275,91 @@ def test_sign_ins_are_audited(service: PrincipalService, bound_engine: Engine) -
     ]
 
 
+def test_owner_since_is_when_the_person_or_account_was_created(
+    service: PrincipalService, agno_db: PostgresDb, bound_engine: Engine
+) -> None:
+    """The creation time a schedule is checked against (F29): a person's row,
+    or the account's own first mint (not its owner's), in whole seconds."""
+    _active(service, "bob")
+    with bound_engine.connect() as conn:
+        created = conn.execute(
+            select(principals.c.created_at).where(principals.c.name == "bob")
+        ).scalar_one()
+    _mint(agno_db, "ci", "bob", ["agents:run"])
+
+    assert service.owner_since("bob") == int(created.timestamp())
+    minted = service.owner_since("sa:ci")
+    assert minted is not None and abs(minted - time.time()) < 60
+    assert service.owner_since("nobody") is None
+    assert service.owner_since("sa:nobody") is None
+
+
+async def test_a_rotated_accounts_schedule_still_fires(
+    service: PrincipalService,
+    agno_db: PostgresDb,
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rotating an account (revoke, then mint the same name) keeps its older
+    schedules firing, and re-enabling a person keeps theirs (F29)."""
+    from agno.db.schemas.service_accounts import ServiceAccount
+    from agno.scheduler.executor import ScheduleExecutor
+
+    import app._schedule_owner  # noqa: F401  (the patch)
+
+    _active(service, "bob")
+    first = int(time.time()) - 600
+    table = f"{agno_db.db_schema}.{agno_db.service_accounts_table_name}"
+    for i, minted in enumerate((first, first + 300)):  # mint, then rotate
+        if i:
+            with bound_engine.begin() as conn:
+                conn.execute(
+                    text(f"UPDATE {table} SET revoked_at = :t WHERE name = 'ci'"),
+                    {"t": minted},
+                )
+        agno_db.create_service_account(
+            ServiceAccount(
+                id=str(uuid4()),
+                name="ci",
+                token_hash=f"hash-{i}",
+                token_prefix="agno_pat_x",
+                scopes=["agents:run"],
+                user_id="bob",
+                created_by="bob",
+                created_at=minted,
+            ).to_dict()
+        )
+    bob_since = service.owner_since("bob")
+    service.disable("bob")
+    service.enable("bob")
+
+    assert service.owner_since("sa:ci") == first
+    assert service.owner_since("bob") == bob_since
+
+    monkeypatch.setattr(principals_module, "get_principal_service", lambda: service)
+    runner = ScheduleExecutor("http://127.0.0.1:1", "internal")
+    fired: list[str | None] = []
+
+    async def request(*args: Any) -> dict[str, Any]:
+        fired.append(args[2])
+        return {"status": "success"}
+
+    monkeypatch.setattr(runner, "_simple_request", request)
+    for owner, created in (("sa:ci", first + 60), ("bob", bob_since or 0)):
+        await runner._call_endpoint(
+            Schedule(
+                id=f"s-{owner}",
+                name="s",
+                cron_expr="* * * * *",
+                endpoint="/connections",
+                method="POST",
+                user_id=owner,
+                created_at=created,
+            )
+        )
+    assert fired == ["http://127.0.0.1:1/connections"] * 2
+
+
 def test_a_reset_replaces_the_password_and_every_sign_in_key(
     service: PrincipalService, agno_db: PostgresDb
 ) -> None:

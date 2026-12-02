@@ -19,6 +19,8 @@ Patches applied:
       leader of a team Ixora knows under an instance default of ``bypass``,
       runs its confirmation-required tools without pausing
       (``runtime.approvals``)
+    - _schedule_owner: A schedule created before its owner (a name freed by
+      a removal and given again) never fires
 """
 
 import logging
@@ -28,6 +30,7 @@ import app._agent_load  # noqa: F401
 import app._approval_mode  # noqa: F401
 import app._anthropic_strict_tools  # noqa: F401
 import app._describe_no_connect  # noqa: F401
+import app._schedule_owner  # noqa: F401
 
 # A sync of the ixora schema (db.tables) prints each change to stdout at INFO,
 # whatever LOG_LEVEL says: it runs only when the schema changed, and first from
