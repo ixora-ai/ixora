@@ -241,3 +241,30 @@ def test_a_table_from_before_the_record_is_checked_by_its_dimensions(
         "Knowledge base 'embedder_probe_b' was built with an embedder of 8 "
         "dimensions, and the embedder is now ollama:y (16 dimensions)"
     ) in caplog.text
+
+
+def test_an_embedder_of_unknown_dimensions_is_not_checked(
+    clean: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    from agents.base import DIMENSIONS_UNKNOWN
+    from knowledge.embedding_guard import check_knowledge_embedders
+
+    built = _knowledge(_vector(clean, TABLES[0], "ollama:a", 8))
+    check_knowledge_embedders([built])
+    built.insert(name="alpha", text_content="Alpha notes.")
+    old = _vector(clean, TABLES[1], "ollama:a", 8)
+    old.create()
+    check_knowledge_embedders([_knowledge(old)])
+
+    unknown = [_knowledge(_vector(clean, table, "ollama:a", 4096)) for table in TABLES]
+    for knowledge in unknown:
+        setattr(knowledge.vector_db.embedder, DIMENSIONS_UNKNOWN, True)  # type: ignore[union-attr]
+    with caplog.at_level(logging.WARNING):
+        check_knowledge_embedders(unknown)
+
+    assert "re-ingest" not in caplog.text
+    assert "dimensions are unknown" in caplog.text
+    # The empty table keeps its dimensions; both records stay.
+    assert _column_dimensions(clean, TABLES[1]) == 8
+    assert _record(clean, TABLES[0]) == ("ollama:a", 8)
+    assert _record(clean, TABLES[1]) == ("ollama:a", 8)

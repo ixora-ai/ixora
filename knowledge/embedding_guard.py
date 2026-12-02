@@ -13,7 +13,8 @@ table, the embedder (``provider:model``) and dimensions that built it. At boot
   differ from the current embedder. A table from before the record existed is
   recorded when its dimensions match.
 
-Nothing is re-embedded: the warning says to re-ingest.
+An embedder whose test embedding failed at this boot (dimensions unknown)
+is not checked. Nothing is re-embedded: the warning says to re-ingest.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import Connection
 
-from agents.base import EMBEDDER_MODEL
+from agents.base import DIMENSIONS_UNKNOWN, EMBEDDER_MODEL
 from db.engine import get_engine
 from db.tables import knowledge_embedders
 
@@ -42,6 +43,13 @@ def check_knowledge_embedders(knowledge_bases: list[Knowledge]) -> None:
 
 
 def _check(name: str, vector_db: PgVector) -> None:
+    if getattr(vector_db.embedder, DIMENSIONS_UNKNOWN, False):
+        logger.warning(
+            "Knowledge base %r: its embedder's dimensions are unknown, so the "
+            "embedder that built its table is not checked at this boot",
+            name,
+        )
+        return
     embedder = (
         getattr(vector_db.embedder, EMBEDDER_MODEL, None)
         or type(vector_db.embedder).__name__

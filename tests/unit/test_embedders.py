@@ -200,6 +200,7 @@ def test_a_failed_test_embedding_warns_and_keeps_the_class_default(
         embedder = base.get_embedder("ollama:some-new-model")
 
     assert embedder.dimensions == 4096
+    assert getattr(embedder, base.DIMENSIONS_UNKNOWN) is True
     assert "did not answer a test embedding" in caplog.text
     assert "connection refused" in caplog.text
     assert base._probed == {}
@@ -216,3 +217,18 @@ def test_an_endpoint_name_wins_over_a_named_provider(
 
     assert type(embedder).__name__ == "OpenAILikeEmbedder"
     assert embedder.base_url == "http://x/v1"
+
+
+def test_an_endpoint_on_a_known_class_name_is_still_probed(
+    monkeypatch: pytest.MonkeyPatch, offline: list[Any]
+) -> None:
+    # An endpoint named like a provider whose class knows its dimensions is
+    # an OpenAI-compatible server: its model is probed.
+    monkeypatch.setattr(
+        settings.models, "endpoints", {"openai": EndpointConfig(base_url="http://x/v1")}
+    )
+
+    embedder = base.get_embedder("openai:bge-m3")
+
+    assert (type(embedder).__name__, embedder.dimensions) == ("OpenAILikeEmbedder", 512)
+    assert len(offline) == 1

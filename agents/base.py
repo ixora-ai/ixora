@@ -232,8 +232,10 @@ EMBEDDER_CLASSES: dict[str, tuple[str, str, str]] = {
     ),
 }
 
-# The providers whose agno class knows its models' dimensions.
-_CLASS_KNOWS_DIMENSIONS = frozenset({"openai", "google", "aws-bedrock"})
+# The agno classes that know their models' dimensions.
+_CLASS_KNOWS_DIMENSIONS = frozenset(
+    {"OpenAIEmbedder", "AzureOpenAIEmbedder", "GeminiEmbedder", "AwsBedrockEmbedder"}
+)
 
 # Dimensions of common models whose class does not know them, so the built-in
 # knowledge bases need no test embedding at boot. Any other model is probed.
@@ -250,6 +252,13 @@ _KNOWN_DIMENSIONS: dict[str, int] = {
 
 # The model string an embedder was built from (``provider:model``).
 EMBEDDER_MODEL = "_ixora_embedder"
+
+# Set on an embedder whose model did not answer its test embedding: its
+# dimensions are the class default, not the model's.
+DIMENSIONS_UNKNOWN = "_ixora_dimensions_unknown"
+
+# A test embedding runs at boot, under the boot lock: one try, briefly.
+_PROBE_TIMEOUT = 15.0
 
 # Dimensions learned by a test embedding, by model string, for this process.
 _probed: dict[str, int] = {}
@@ -338,12 +347,14 @@ def probe_dimensions(embedder: Any) -> int:
     from agno.knowledge.embedder.openai import OpenAIEmbedder
 
     if isinstance(embedder, OpenAIEmbedder):
+        client = embedder.client.with_options(timeout=_PROBE_TIMEOUT, max_retries=0)
         request: dict[str, Any] = {"model": embedder.id, "input": _PROBE_TEXT}
-        vector = embedder.client.embeddings.create(**request).data[0].embedding
+        vector = client.embeddings.create(**request).data[0].embedding
     elif type(embedder).__name__ == "OllamaEmbedder":
-        vector = embedder.client.embed(model=embedder.id, input=_PROBE_TEXT)[
-            "embeddings"
-        ][0]
+        from ollama import Client
+
+        ollama = Client(host=embedder.host, timeout=_PROBE_TIMEOUT)
+        vector = ollama.embed(model=embedder.id, input=_PROBE_TEXT)["embeddings"][0]
     else:
         vector = embedder.get_embedding(_PROBE_TEXT)
     if not vector:
@@ -351,16 +362,15 @@ def probe_dimensions(embedder: Any) -> int:
     return len(vector)
 
 
-def _settle_dimensions(embedder: Any, model: str, provider: str, model_id: str) -> None:
+def _settle_dimensions(embedder: Any, model: str, model_id: str) -> None:
     """Give ``embedder`` its model's real dimensions: the class's own, a known
     model's, or one test embedding (once per process and model).
 
-    A failed test embedding logs a warning and leaves the class default; the
-    boot guard (``knowledge.embedding_guard``) catches a table built with it.
+    A failed test embedding logs a warning, leaves the class default and marks
+    the embedder (:data:`DIMENSIONS_UNKNOWN`); the boot guard
+    (``knowledge.embedding_guard``) then leaves its tables alone.
     """
-    if provider in _CLASS_KNOWS_DIMENSIONS and embedder.dimensions:
-        return
-    if provider == "azure-openai" and embedder.dimensions:
+    if type(embedder).__name__ in _CLASS_KNOWS_DIMENSIONS and embedder.dimensions:
         return
     known = _KNOWN_DIMENSIONS.get(model_id.removesuffix(":latest"))
     if known is None and model not in _probed:
@@ -374,6 +384,7 @@ def _settle_dimensions(embedder: Any, model: str, provider: str, model_id: str) 
                 model,
                 exc,
             )
+            setattr(embedder, DIMENSIONS_UNKNOWN, True)
             return
     embedder.dimensions = known or _probed[model]
 
@@ -407,7 +418,7 @@ def get_embedder(model: str | None = None) -> Any:
             "openai:text-embedding-3-small"
         )
     embedder = _build_embedder(provider, model_id)
-    _settle_dimensions(embedder, model, provider, model_id)
+    _settle_dimensions(embedder, model, model_id)
     setattr(embedder, EMBEDDER_MODEL, model)
     return embedder
 
