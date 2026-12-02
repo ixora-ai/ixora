@@ -5,32 +5,38 @@ on:
     branches:
       - main
     # Markdown, docs, the web UI and the example manifests need no test run.
-    # The skill folders are listed last to keep them in: tests parse every
-    # shipped SKILL.md and check the references under .skills/.
+    # The folders listed last stay in, Markdown included: the agent prompts
+    # under agents/instructions/, the shipped skills and the test fixtures
+    # are Markdown that the tests read.
     paths:
       - "**"
       - "!docs/**"
       - "!**/*.md"
       - "!carbon-ui/**"
       - "!examples/**"
+      - "agents/**"
+      - "tests/**"
       - ".skills/**"
       - ".agents/**"
   pull_request:
     # Markdown, docs, the web UI and the example manifests need no test run.
-    # The skill folders are listed last to keep them in: tests parse every
-    # shipped SKILL.md and check the references under .skills/.
+    # The folders listed last stay in, Markdown included: the agent prompts
+    # under agents/instructions/, the shipped skills and the test fixtures
+    # are Markdown that the tests read.
     paths:
       - "**"
       - "!docs/**"
       - "!**/*.md"
       - "!carbon-ui/**"
       - "!examples/**"
+      - "agents/**"
+      - "tests/**"
       - ".skills/**"
       - ".agents/**"
 
 # A new push to a pull request replaces the run for the old commit.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

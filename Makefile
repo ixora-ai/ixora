@@ -53,8 +53,10 @@ test-http:
 test-yaml:
 	uv run pytest tests/yaml
 
+# At most 4 workers: each one opens its own database and connection pools, and
+# one per core on a large machine runs Postgres out of connections.
 test-integration:
-	uv run pytest tests/integration tests/registry -n auto
+	uv run pytest tests/integration tests/registry -n 4
 
 # Live tier: needs DB2i_HOST/DB2i_USER/DB2i_PASS in the environment (auto-skips otherwise).
 test-live:
