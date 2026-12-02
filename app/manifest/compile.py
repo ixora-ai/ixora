@@ -146,15 +146,18 @@ def _validate_toolsets(toolsets: list[str]) -> None:
         )
 
 
-def _validate_knowledge(name: str) -> None:
-    from registry.databases import create_knowledge_entries
+def _validate_knowledge(name: str) -> str:
+    """agno's name for the knowledge base ``name`` (a display name, or a
+    created knowledge base's id): what the agent's config stores."""
+    from knowledge.bases import available_names, resolve_name
 
-    available = [k.name for k in create_knowledge_entries()]
-    if name not in available:
+    resolved = resolve_name(name)
+    if resolved is None:
         raise ManifestError(
             f"knowledge: unknown knowledge base {name!r}. "
-            f"Available: {', '.join(a for a in available if a)}."
+            f"Available: {', '.join(available_names())}."
         )
+    return resolved
 
 
 def _scoped(scope: str, owner: str | None) -> dict[str, Any]:
@@ -543,8 +546,7 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
             )
     toolsets = list(manifest.tools.toolsets)
     _validate_toolsets(toolsets)
-    if manifest.knowledge:
-        _validate_knowledge(manifest.knowledge)
+    knowledge = _validate_knowledge(manifest.knowledge) if manifest.knowledge else None
     skills, skill_uses = _resolve_skills(manifest.skills, principal)
     toolkits, toolkit_uses = _resolve_toolkits(manifest.tools.toolkits, principal)
     known, overrides = _split_options(
@@ -662,8 +664,8 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
     )
     config = _resolve_db_in_config(config, get_postgres_db(), None)
     config["id"] = manifest.id
-    if manifest.knowledge:
-        config["knowledge"] = {"name": manifest.knowledge}
+    if knowledge:
+        config["knowledge"] = {"name": knowledge}
     config[DEFINITION_KEY] = definition
     return Compiled(
         agent_id=manifest.id,

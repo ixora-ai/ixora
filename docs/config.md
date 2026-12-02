@@ -83,7 +83,7 @@ Read by `config/models.py`, merged with `agent_models.yaml` in `agents/config.py
 | `IXORA_EP_<NAME>_API_KEY` | unset | Conventional name for an endpoint's bearer token, referenced by that endpoint's `api_key_var`. Not a typed setting |
 | `IXORA_CONTEXT_PROVIDER_MODEL` | the default model | Model for every context provider's sub-agent (for example `query_web`). Also `defaults.context_provider_model` |
 | `IXORA_LEARNING_MODEL` | the default model | Model the learning stores use for extraction. Also `defaults.learning_model` |
-| `IXORA_EMBEDDING_MODEL` | `defaults.embedding_model`, else `openai:text-embedding-3-small` | Embedding model of the knowledge bases, as `provider:model`. See [Embedding model](#embedding-model) |
+| `IXORA_EMBEDDING_MODEL` | `defaults.embedding_model`, else `openai:text-embedding-3-small` | Embedding model of the built-in knowledge bases, and the default for created ones, as `provider:model`. See [Embedding model](#embedding-model) |
 
 ### OpenAI-compatible endpoints
 
@@ -107,7 +107,7 @@ IXORA_AGENT_MODEL=vllm:llama-3.1-8b
 
 ### Embedding model
 
-`IXORA_EMBEDDING_MODEL` sets the embedder of every built-in knowledge base (User Documents, IBM i Security Knowledge, IBM i Learned Knowledge). It takes `provider:model`, like a chat model. The provider is the text before the first colon, so `ollama:nomic-embed-text:latest` keeps its tag.
+`IXORA_EMBEDDING_MODEL` sets the embedder of every built-in knowledge base (User Documents, IBM i Security Knowledge, IBM i Learned Knowledge), and the default embedder of a knowledge base created with `ixora knowledge create`. A created knowledge base keeps its own embedder: changing this setting leaves it alone. See [knowledge.md](knowledge.md#created-knowledge-bases). It takes `provider:model`, like a chat model. The provider is the text before the first colon, so `ollama:nomic-embed-text:latest` keeps its tag.
 
 | Provider | Example | Credentials |
 |---|---|---|

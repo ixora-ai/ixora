@@ -63,7 +63,7 @@ def load_bundle(
 
 def stub_platform(monkeypatch: pytest.MonkeyPatch) -> None:
     """Stub what compiling reads besides the bundle: the registry database
-    handle, the knowledge registry, and the model catalog (the instance
+    handle, the knowledge registry (no created knowledge bases), and the model catalog (the instance
     default plus :data:`OTHER_MODEL`)."""
     import app.manifest.compile as compile_mod
     import registry.databases as databases_mod
@@ -76,8 +76,16 @@ def stub_platform(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         databases_mod,
         "create_knowledge_entries",
-        lambda: [SimpleNamespace(name="User Documents")],
+        lambda: [
+            SimpleNamespace(
+                name="User Documents",
+                vector_db=SimpleNamespace(table_name="user_knowledge"),
+            )
+        ],
     )
+    import knowledge.bases as bases_mod
+
+    monkeypatch.setattr(bases_mod, "custom_knowledge", lambda: [])
     monkeypatch.setattr(
         compile_mod, "catalog_model_ids", lambda: [DEFAULT_MODEL_ID, OTHER_MODEL]
     )

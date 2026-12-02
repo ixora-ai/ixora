@@ -171,6 +171,7 @@ _TRUNCATE_TABLES = (
     "ixora.model_catalog",
     "ixora.runtime_settings",
     "ixora.knowledge_embedders",
+    "ixora.knowledge_bases",
     "ixora.role_templates",
     "ixora.service_account_roles",
     # agno's role store and audit trails: their writes commit on their own

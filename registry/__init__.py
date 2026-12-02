@@ -29,8 +29,8 @@ from config import settings
 from learning import get_learning
 from registry.databases import (
     create_db_entries,
-    create_knowledge_entries,
     create_vector_db_entries,
+    knowledge_entries,
 )
 from registry.models import create_model_entries
 
@@ -64,7 +64,7 @@ def create_registry() -> Registry:
     models = create_model_entries()
     dbs = create_db_entries()
     vector_dbs = create_vector_db_entries()
-    knowledge = create_knowledge_entries()
+    knowledge = knowledge_entries()
     # The one named machine every core agent/team shares. AgentOS also walks
     # code-defined components into the registry, but the Studio agent builds
     # its own registry that is never walked — declaring it here keeps both
