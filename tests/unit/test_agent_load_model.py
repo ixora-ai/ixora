@@ -29,6 +29,23 @@ from db.redacted import RedactingPostgresDb
 from db.session import DB_ID, get_postgres_db
 
 
+@pytest.fixture(autouse=True)
+def catalog(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The catalog a stored model is checked against, in memory. Left empty it
+    lets every model through, so tests of other parts of the load need not
+    list theirs; a test that fills it gets the real check."""
+    allowed: list[str] = []
+    check = models_mod.require_catalog
+
+    def _require(model: str) -> None:
+        if allowed:
+            check(model)
+
+    monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: list(allowed))
+    monkeypatch.setattr(models_mod, "require_catalog", _require)
+    return allowed
+
+
 @pytest.fixture
 def built(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """``build_model`` returns a marked live model and records its argument."""
@@ -107,6 +124,76 @@ def test_another_agno_provider_is_left_to_agno(built: list[str]) -> None:
 
     assert type(agent.model).__name__ == "Ollama"
     assert built == []
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        {"id": "claude-pricey", "provider": "Anthropic"},
+        {"id": "llama3", "provider": "Ollama"},
+        "anthropic:claude-pricey",
+    ],
+)
+@pytest.mark.parametrize("cls", [Agent, Team])
+def test_a_stored_model_outside_the_catalog_does_not_load(
+    catalog: list[str], built: list[str], cls: type, model: Any
+) -> None:
+    """F34: a Studio agent or team never runs a model the catalog leaves out,
+    and never falls back to another model."""
+    from agno.exceptions import ComponentRehydrationError
+
+    catalog.append("anthropic:claude-allowed")
+
+    with pytest.raises(ComponentRehydrationError, match="not in this instance's"):
+        cls.from_dict({"id": "studio", "model": model})
+    assert built == []
+
+
+@pytest.mark.parametrize("cls", [Agent, Team])
+def test_a_failed_catalog_read_refuses_the_load(
+    monkeypatch: pytest.MonkeyPatch, catalog: list[str], built: list[str], cls: type
+) -> None:
+    """F34: when the catalog cannot be read, a stored agent or team does not
+    load on its stored model (fails closed)."""
+    catalog.append("anthropic:claude-x")
+
+    def _down() -> list[str]:
+        raise RuntimeError("database is down")
+
+    monkeypatch.setattr(models_mod, "catalog_model_ids", _down)
+    model = {"id": "claude-x", "provider": "Anthropic"}
+
+    with pytest.raises(RuntimeError, match="database is down"):
+        cls.from_dict({"id": "studio", "model": model})
+    assert built == []
+
+
+def test_a_stored_catalog_model_loads(catalog: list[str], built: list[str]) -> None:
+    catalog.append("anthropic:claude-allowed")
+    model = {"id": "claude-allowed", "provider": "Anthropic"}
+
+    agent = Agent.from_dict({"id": "studio", "model": model})
+    team = Team.from_dict({"id": "studio-team", "model": model})
+
+    assert agent.model.provider == "live"
+    assert built == ["anthropic:claude-allowed"]
+    assert team.model.id == "claude-allowed"
+
+
+def test_a_manifest_agent_is_not_held_to_its_stored_model(
+    monkeypatch: pytest.MonkeyPatch, catalog: list[str], built: list[str]
+) -> None:
+    """A manifest agent's stored model is not what it runs: D8 resolves it."""
+    catalog.append("anthropic:claude-allowed")
+    monkeypatch.setattr(
+        models_mod.ModelWiring,
+        "candidates",
+        lambda self, agent_id, hint: [("anthropic:claude-allowed", "default")],
+    )
+
+    agent = Agent.from_dict(_manifest_config())  # stores anthropic:claude-old
+
+    assert agent.model.id == "claude-allowed"
 
 
 # ---------------------------------------------------------------------------

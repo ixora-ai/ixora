@@ -23,10 +23,13 @@ Before the original runs:
   it is. A manifest agent runs the model D8 resolves — override, else its
   manifest's preference when the catalog holds it, else the instance
   default — not the one frozen into its config at apply time; the first of
-  those that builds wins. Another stored config whose model names a model
-  provider, an ``IXORA_ENDPOINTS`` name, or a name agno does not know is built
-  through ixora's resolver, so it gets its URL and key without agno's
-  registry; other agno providers stay with agno.
+  those that builds wins. Another stored config's model must be in the
+  catalog: one outside it raises agno's ``ComponentRehydrationError`` (422
+  with the catalog message), for agents and teams alike, and the component
+  drops out of listings. One that names a model provider, an
+  ``IXORA_ENDPOINTS`` name, or a name agno does not know is built through
+  ixora's resolver, so it gets its URL and key without agno's registry; other
+  agno providers stay with agno.
 
 After the original builds the agent:
 
@@ -222,11 +225,30 @@ def _os_db(db_data: dict[str, Any], registry: Any = None) -> Any:
     return get_postgres_db()
 
 
+def _not_in_catalog(exc: Exception) -> Exception:
+    """A :class:`runtime.models.ModelNotInCatalog` as the error agno lets
+    through to the caller (422 with the message), not "not found"."""
+    from agno.exceptions import ComponentRehydrationError
+
+    return ComponentRehydrationError(str(exc))
+
+
 def _with_live_model(data: dict[str, Any]) -> dict[str, Any]:
     """``data`` with its model replaced by the live model it runs with, or
-    ``data`` itself when agno keeps the stored model or the build fails."""
-    from runtime.models import stored_model
+    ``data`` itself when agno keeps the stored model or the build fails. A
+    model outside the catalog is refused, never kept or replaced; the catalog
+    is checked outside the fallback, so a failed catalog read (a database
+    error) refuses the load too, as for a stored team."""
+    from runtime.models import (
+        ModelNotInCatalog,
+        require_stored_catalog_model,
+        stored_model,
+    )
 
+    try:
+        require_stored_catalog_model(data or {})
+    except ModelNotInCatalog as exc:
+        raise _not_in_catalog(exc) from exc
     try:
         model = stored_model(data or {})
     except Exception:  # noqa: BLE001 — keep the stored model rather than fail
@@ -289,7 +311,12 @@ def _install_team() -> None:
     @functools.wraps(original)
     def _patched(cls: Any, data: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
         from runtime.agents import STORED_TEAM_KEY
+        from runtime.models import ModelNotInCatalog, require_stored_catalog_model
 
+        try:
+            require_stored_catalog_model(data or {})
+        except ModelNotInCatalog as exc:
+            raise _not_in_catalog(exc) from exc
         team = original(cls, _without_refused("team", data), *args, **kwargs)
         dependencies = team.dependencies if isinstance(team.dependencies, dict) else {}
         team.dependencies = {**dependencies, STORED_TEAM_KEY: True}

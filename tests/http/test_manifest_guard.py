@@ -356,3 +356,36 @@ def test_a_learning_reference_reaches_agno(
     resp = client.request(method, path, json=body(learning))
     assert resp.status_code in (200, 201)
     assert resp.json() == body(learning)
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/components"),
+        ("POST", "/components/plain/configs"),
+        ("PATCH", "/full/components/plain/configs/2"),
+    ],
+)
+def test_a_model_outside_the_catalog_never_reaches_agno(
+    client, monkeypatch, method, path
+) -> None:
+    """F34: a stored agent or team runs only a catalog model, as the run form
+    and ``PUT /agents/{id}/model`` require."""
+    import runtime.models as models_mod
+
+    monkeypatch.setattr(
+        models_mod, "catalog_model_ids", lambda: ["anthropic:claude-allowed"]
+    )
+    for model in (
+        {"provider": "Anthropic", "id": "claude-pricey"},
+        {"provider": "Ollama", "id": "llama3"},
+        "anthropic:claude-pricey",
+    ):
+        resp = client.request(method, path, json={"config": {"model": model}})
+        assert resp.status_code == 400
+        assert resp.json()["error_id"] == "model_not_in_catalog"
+
+    body = {"config": {"model": {"provider": "Anthropic", "id": "claude-allowed"}}}
+    resp = client.request(method, path, json=body)
+    assert resp.status_code in (200, 201)
+    assert resp.json() == body
