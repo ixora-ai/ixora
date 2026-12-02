@@ -23,13 +23,20 @@ Before the original runs:
   it is. A manifest agent runs the model D8 resolves — override, else its
   manifest's preference when the catalog holds it, else the instance
   default — not the one frozen into its config at apply time; the first of
-  those that builds wins. Another stored config's model must be in the
+  those that builds wins. Another stored config's models (``model``,
+  ``reasoning_model``, ``followup_model``, ``followups.model``) must be in the
   catalog: one outside it raises agno's ``ComponentRehydrationError`` (422
   with the catalog message), for agents and teams alike, and the component
   drops out of listings. One that names a model provider, an
   ``IXORA_ENDPOINTS`` name, or a name agno does not know is built through
   ixora's resolver, so it gets its URL and key without agno's registry; other
   agno providers stay with agno.
+- **Model roles.** A manifest agent's ``reasoning_model`` and
+  ``followup_model`` run the manifest's preference, built through ixora's
+  resolver, only while the catalog holds it; otherwise the role is off (no
+  reasoning step, no follow-ups), never filled by another model. Stored role
+  keys are dropped first, so the catalog of the moment decides, not the one
+  at apply time (:func:`runtime.models.role_model`).
 
 After the original builds the agent:
 
@@ -257,6 +264,34 @@ def _with_live_model(data: dict[str, Any]) -> dict[str, Any]:
     return data if model is None else {**data, "model": model}
 
 
+def _with_live_roles(data: dict[str, Any]) -> dict[str, Any]:
+    """A manifest agent's ``data`` with its model roles as they run now: the
+    stored role keys, and a model inside a ``followups`` mapping, are dropped
+    (a version applied before ``options`` refused them may carry them), and
+    each role the manifest names gets its live model while the catalog holds
+    it (:func:`runtime.models.role_model`). A follow-up model turns follow-ups
+    on; one that is off turns them off. Any other config is returned as it
+    is."""
+    from runtime.agents import is_manifest_managed
+    from runtime.models import MODEL_ROLES, manifest_role_hints, role_model
+
+    if not is_manifest_managed((data or {}).get("metadata")):
+        return data
+    config = {k: v for k, v in data.items() if k not in MODEL_ROLES}
+    followups = config.get("followups")
+    if isinstance(followups, dict) and "model" in followups:
+        config["followups"] = {k: v for k, v in followups.items() if k != "model"}
+    hints = manifest_role_hints(data)
+    agent_id = data.get("id")
+    for role, hint in hints.items():
+        model = role_model(role, hint, agent_id)
+        if model is not None:
+            config[role] = model
+        if role == "followup_model":
+            config["followups"] = model is not None
+    return config
+
+
 def _install() -> None:
     import agno.agent._storage as storage
 
@@ -277,7 +312,7 @@ def _install() -> None:
 
         surface = definition_surface(data or {})
         author = ixora_metadata(data or {}).get("applied_by")
-        config = _with_live_model(_without_refused("agent", data))
+        config = _with_live_roles(_with_live_model(_without_refused("agent", data)))
         agent = original(cls, config, *args, **kwargs)
         _attach_skills(agent, data)
         _attach_toolkits(agent, data)

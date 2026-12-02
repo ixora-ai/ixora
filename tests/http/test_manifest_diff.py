@@ -237,3 +237,15 @@ def test_a_toolkit_resolved_to_another_scope_is_surface(base) -> None:
     assert summaries(old, new) == [
         ("surface", "toolkit github (personal: alice) → (instance)")
     ]
+
+
+def test_model_role_changes_are_content(base) -> None:
+    old = definition(base)
+    new = dict(old, reasoning_model="openai:o3", followup_model=OTHER_MODEL)
+    assert summaries(old, new) == [
+        ("content", "reasoning_model (none) → openai:o3"),
+        ("content", f"followup_model (none) → {OTHER_MODEL}"),
+    ]
+    assert summaries(new, dict(new, reasoning_model="openai:o4")) == [
+        ("content", "reasoning_model openai:o3 → openai:o4")
+    ]

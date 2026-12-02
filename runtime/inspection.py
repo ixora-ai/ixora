@@ -24,7 +24,9 @@ author stamps), not settings.
 ``source``:
 
 - ``manifest`` / ``stored``: the key is in the stored config (a manifest
-  agent's compiled manifest, a Studio agent's config);
+  agent's compiled manifest, a Studio agent's config), or is a model role
+  (``reasoning_model``, ``followup_model``) the manifest names and the
+  catalog holds;
 - ``code``: a code-defined agent's value that is not agno's default;
 - ``override``: the model set with ``ixora agents set-model``;
 - ``ixora``: not in the stored config and not agno's default, so added when
@@ -49,7 +51,7 @@ from agno.models.base import Model
 from pydantic import BaseModel
 
 from runtime.agents import CodeComponent, StoredAgent
-from runtime.models import ModelRule
+from runtime.models import ModelRule, manifest_role_hints
 
 SettingSource = Literal["manifest", "stored", "code", "override", "ixora", "default"]
 
@@ -58,6 +60,7 @@ SECTIONS: dict[str, tuple[str, ...]] = {
         "model",
         "fallback_models",
         "reasoning_model",
+        "followup_model",
         "parser_model",
         "output_model",
     ),
@@ -194,6 +197,7 @@ def inspect_view(
     else:
         kind, stored, version_ = "code", {}, None
     baseline = _baseline(kind != "code")
+    roles = manifest_role_hints(stored)
     settings: list[Setting] = []
     for key in inspect.signature(Agent.__init__).parameters:
         if key == "self" or key in _LEFT_OUT:
@@ -203,7 +207,7 @@ def inspect_view(
         source: SettingSource
         if key == "model":
             source = _model_source(kind, model_rule)
-        elif key in stored:
+        elif key in stored or (key in roles and value is not None):
             source = "manifest" if kind == "manifest" else "stored"
         elif value == default:
             source = "default"

@@ -443,6 +443,32 @@
       "description": "Preferred `provider:model-id`, used only when the instance's catalog has it; otherwise the instance default runs.",
       "title": "Model"
     },
+    "reasoning_model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "`provider:model-id` that plans before the agent answers (agno's reasoning_model). Used only when the instance's catalog has it; otherwise the agent runs with no reasoning step.",
+      "title": "Reasoning Model"
+    },
+    "followup_model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "`provider:model-id` that suggests follow-up prompts after each answer (agno's followup_model). Used only when the instance's catalog has it; otherwise the agent suggests none.",
+      "title": "Followup Model"
+    },
     "profiles": {
       "description": "Profile slots. None declared means one implicit slot, `default`.",
       "maxProperties": 32,

@@ -412,6 +412,22 @@ class AgentManifest(_Strict):
             "catalog has it; otherwise the instance default runs."
         ),
     )
+    reasoning_model: str | None = Field(
+        default=None,
+        description=(
+            "`provider:model-id` that plans before the agent answers (agno's "
+            "reasoning_model). Used only when the instance's catalog has it; "
+            "otherwise the agent runs with no reasoning step."
+        ),
+    )
+    followup_model: str | None = Field(
+        default=None,
+        description=(
+            "`provider:model-id` that suggests follow-up prompts after each "
+            "answer (agno's followup_model). Used only when the instance's "
+            "catalog has it; otherwise the agent suggests none."
+        ),
+    )
     profiles: dict[SlotName, Profile] = Field(
         default_factory=dict,
         max_length=MAX_PROFILES,
@@ -665,6 +681,15 @@ class VersionInfo(BaseModel):
     dirty: bool | None
     created_at: datetime
     current: bool
+    model: str | None = Field(
+        default=None, description="The version's manifest `model` preference."
+    )
+    reasoning_model: str | None = Field(
+        default=None, description="The version's manifest `reasoning_model`."
+    )
+    followup_model: str | None = Field(
+        default=None, description="The version's manifest `followup_model`."
+    )
 
 
 class RollbackResult(BaseModel):

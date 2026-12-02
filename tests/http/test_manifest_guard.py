@@ -389,3 +389,49 @@ def test_a_model_outside_the_catalog_never_reaches_agno(
     resp = client.request(method, path, json=body)
     assert resp.status_code in (200, 201)
     assert resp.json() == body
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/components"),
+        ("POST", "/components/plain/configs"),
+        ("PATCH", "/full/components/plain/configs/2"),
+    ],
+)
+@pytest.mark.parametrize(
+    "roles",
+    [
+        {"reasoning_model": {"provider": "OpenAI", "id": "o3"}},
+        {"reasoning_model": "openai:o3"},
+        {"followup_model": {"provider": "Anthropic", "id": "claude-pricey"}},
+        {"followups": {"model": "ollama:llama3"}},
+    ],
+)
+def test_a_role_model_outside_the_catalog_never_reaches_agno(
+    client, monkeypatch, method, path, roles
+) -> None:
+    """The reasoning and follow-up models of a stored agent or team are held to
+    the catalog, as its model is, with or without a model beside them."""
+    import runtime.models as models_mod
+
+    monkeypatch.setattr(
+        models_mod, "catalog_model_ids", lambda: ["anthropic:claude-allowed"]
+    )
+    allowed = {"provider": "Anthropic", "id": "claude-allowed"}
+    for config in (roles, {"model": allowed, **roles}):
+        resp = client.request(method, path, json={"config": config})
+        assert resp.status_code == 400
+        assert resp.json()["error_id"] == "model_not_in_catalog"
+
+    body = {
+        "config": {
+            "model": allowed,
+            "reasoning_model": allowed,
+            "followup_model": "anthropic:claude-allowed",
+            "followups": {"model": allowed},
+        }
+    }
+    resp = client.request(method, path, json=body)
+    assert resp.status_code in (200, 201)
+    assert resp.json() == body
