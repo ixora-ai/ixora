@@ -835,12 +835,10 @@ class ToolkitsService:
         url = values.get("url", current.url)
         url_changed = url != current.url
         if url_changed:
-            # The toolkit decides, not the caller: an instance toolkit, or its
-            # owner's current role.
             check_url(
                 url,
                 person=current.owner or "",
-                allow_private=stored.allow_private,
+                allow_private=_may_reach_private(stored, principal),
                 refuse_query=True,
             )
 
@@ -1010,7 +1008,7 @@ class ToolkitsService:
             check_url,
             toolkit.url,
             person=toolkit.owner or "",
-            allow_private=stored.allow_private,
+            allow_private=_may_reach_private(stored, principal),
         )
         headers = await asyncio.to_thread(self.reveal_headers, stored, actor=principal)
         offered = await _list_tools(_unfiltered(stored, headers), host)
@@ -1037,6 +1035,17 @@ class ToolkitsService:
                 if tool not in offered
             ],
         )
+
+
+def _may_reach_private(stored: StoredToolkit, principal: Principal) -> bool:
+    """Whether ``principal`` may point (update) or connect (test) ``stored`` at
+    a private address: an instance toolkit, or a personal one whose owner is an
+    enabled admin and whose caller holds ``agent_os:admin``, as on add. An
+    admin's member-scoped service account acts as the admin but gets no more
+    than a member's reach."""
+    return stored.toolkit.scope == INSTANCE or (
+        stored.allow_private and principal.is_admin
+    )
 
 
 def _unfiltered(stored: StoredToolkit, headers: dict[str, str]) -> IxoraMCPTools:

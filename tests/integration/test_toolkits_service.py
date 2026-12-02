@@ -438,6 +438,31 @@ def test_private_urls_follow_the_scope_and_the_owners_role(
         )
 
 
+async def test_a_member_scoped_token_of_an_admin_gets_no_private_reach(
+    service, people, mcp_server
+) -> None:
+    """An admin's service account with the member role acts as the admin
+    without ``agent_os:admin``: add refuses it a private URL, and so do
+    update and test of the admin's personal toolkit (F32)."""
+    admin = people["admin"]
+    token = Principal(admin.id, admin.name, "member", False, via="sa:bot")
+    internal = "https://internal.acmedev.example.com/mcp"
+    _add(service, token, headers={})
+    with pytest.raises(UrlRefused, match="private address"):
+        service.update(token, "github", changes={"url": internal})
+    with pytest.raises(UrlRefused, match="https is required"):
+        service.update(
+            token, "github", changes={"url": "http://mcp.acmedev.example.com/mcp"}
+        )
+
+    # The admin's own credential may; the token still cannot test it.
+    service.update(admin, "github", changes={"url": internal})
+    with pytest.raises(UrlRefused, match="private address"):
+        await service.test(token, "github")
+    assert mcp_server == []
+    assert (await service.test(admin, "github")).tools
+
+
 def test_private_addresses_follow_the_owners_current_role(
     service, people, bound_engine
 ) -> None:

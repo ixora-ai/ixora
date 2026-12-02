@@ -98,7 +98,7 @@ The API server opens the connection, so the URL is checked on add, on an update 
   - an IPv6 address that carries an IPv4 address (IPv4-mapped `::ffff:0:0/96`, IPv4-compatible `::a.b.c.d`, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`, Teredo `2001::/32`) is public only when that IPv4 address is. Local-use NAT64 (`64:ff9b:1::/48`) is always refused: where it carries the IPv4 address depends on the network.
 - **For an instance toolkit, or an enabled admin's personal toolkit:** any `http` or `https` URL, private addresses included.
 
-The toolkit decides, not the caller: its scope, and for a personal toolkit its owner's current role. An admin's personal toolkit on a private address stops connecting when its owner is demoted. A disabled owner's personal toolkit does not run at all (see [Credentials](#credentials-runs-use-the-stored-header-values)).
+At run time the toolkit decides: its scope, and for a personal toolkit its owner's current role. On add, update and test the caller counts too: a personal toolkit reaches private addresses only when its owner is an enabled admin and the caller's credential holds `agent_os:admin`, so an admin's service account with the member role gets a member's reach. An admin's personal toolkit on a private address stops connecting when its owner is demoted. A disabled owner's personal toolkit does not run at all (see [Credentials](#credentials-runs-use-the-stored-header-values)).
 
 Refusals are 400 `toolkit_url_refused`, with the reason in `detail` (`https is required`, `api.example resolves to a private address`, `agentos-db is a service of this stack`).
 
