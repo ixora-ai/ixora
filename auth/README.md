@@ -537,6 +537,7 @@ caller middleware checks a schedule owner against them. `DELETE
   | Create a Product; create a Project or Task in any Product | always |
   | Update, archive or restore a Product; write its wiki; add, archive or restore its Sources; create a Routine in it | they own the Product |
   | Archive a Product or Project | they own it and every live Project and Task in it (archiving takes those down too) |
+  | Restore a Product or Project | they own it and every Project and Task its archive took down (restoring brings those back too); otherwise `409 not_owner`, and an admin restores it |
   | Apply company setup (`POST /company/setup`, `ixora company apply`) | no Product exists yet, or they own the `company-setup` Product |
   | Update, pause, resume, cancel, trigger, archive or restore a Routine | they own the Routine |
   | Update, archive, restore or transition (approve, complete, cancel) a Project | they own the Project |

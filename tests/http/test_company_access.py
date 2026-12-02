@@ -277,6 +277,38 @@ def test_a_member_archives_a_product_or_project_only_when_all_in_it_is_theirs(
     assert admin.call("DELETE", f"/products/{mine}").status_code == 204
 
 
+def test_a_member_restores_a_product_or_project_only_when_its_archive_took_only_theirs(
+    company: FastAPI, callers: Callers
+) -> None:
+    """Restoring a Product or Project restores what its archive took down: a
+    member is refused 409 when that holds someone else's record, and nothing
+    is restored; an admin restores it."""
+    member = _Company(company, callers, MEMBER)
+    other = _Company(company, callers, OTHER)
+    admin = _Company(company, callers, ADMIN)
+    product = member.made("/products", {"name": "Shared"})["id"]
+    project = member.made("/projects", {"product_id": product, "name": "Holds"})["id"]
+    theirs = other.made(
+        "/tasks", {"product_id": product, "project_id": project, "title": "Theirs"}
+    )["id"]
+
+    for path in (f"/projects/{project}", f"/products/{product}"):
+        assert admin.call("DELETE", path).status_code == 204
+        refused = member.call("POST", f"{path}/restore")
+        assert refused.status_code == 409, (path, refused.text)
+        assert refused.json()["error_id"] == "not_owner"
+        assert "only an admin may restore it" in refused.json()["detail"]
+        assert member.call("GET", path).status_code == 404
+        assert other.call("GET", f"/tasks/{theirs}").status_code == 404
+        assert admin.call("POST", f"{path}/restore").status_code == 200
+        assert other.call("GET", f"/tasks/{theirs}").status_code == 200
+
+    # Once the other member's Task is gone, the member restores their own.
+    assert other.call("DELETE", f"/tasks/{theirs}").status_code == 204
+    assert admin.call("DELETE", f"/products/{product}").status_code == 204
+    assert member.call("POST", f"/products/{product}/restore").status_code == 200
+
+
 _SETUP = {
     "name": "ACMEDEV operations",
     "sources": [{"type": "website", "reference": "https://www.ibm.com/docs/en/i"}],
@@ -853,6 +885,7 @@ def test_the_boot_stops_when_company_records_cannot_be_held_to_owners(
     from agno.company import bootstrap, files, sources
     from agno.company.manager import CompanyManager
     from agno.db.base import AsyncBaseDb
+    from agno.db.sql import company as sql_company
 
     import app.company_access as access
 
@@ -874,6 +907,7 @@ def test_the_boot_stops_when_company_records_cannot_be_held_to_owners(
         (sources, "is_remote_git", None),
         (files.CompanyFiles, "awrite", None),
         (files, "_locate", None),
+        (sql_company, "_restore_children", None),
     ):
         monkeypatch.setattr(CompanyManager, access._PATCHED, False)
         if value is None:

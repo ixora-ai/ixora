@@ -9,7 +9,9 @@ changes any record; anyone else only their own:
   archiving or restoring its Sources, creating a Routine in it: the Product's
   owner (``product.user_id``). Archiving a Product or Project archives the
   live Projects and Tasks in it, so a non-admin archives one only when each
-  of those is theirs too;
+  of those is theirs too; restoring one restores what its archive took down,
+  so a non-admin restores one only when each of those is theirs (``409
+  not_owner`` otherwise);
 - updating, pausing, resuming, cancelling, triggering, archiving or restoring
   a Routine: the Routine's owner (its schedule's ``user_id``);
 - updating, archiving, restoring or transitioning a Project: its owner;
@@ -63,6 +65,8 @@ is an admin's. Reads are not checked.
   in a Task's session: ``POST /company/runs/{run_id}/cancel``;
 - ``CompanyTaskTools._patch_routine``: Ixora Assistant turning a Routine's
   auto-accept on or off;
+- ``agno.db.sql.company._restore_children``: the Projects and Tasks a
+  Product's or Project's restore brings back, in its transaction;
 - ``agno.company.bootstrap.arehydrate_product``: the Sources of
   ``POST /company/setup``, which it writes outside the manager (the boot's
   own declarations have no actor, and pass);
@@ -74,7 +78,10 @@ is an admin's. Reads are not checked.
   tools refuse a Company Routine already.
 
 A refusal is :class:`NotOwner`: ``403 not_owner`` over REST, and a
-``PermissionError`` agno's tools return to the model as the tool's error. The
+``PermissionError`` agno's tools return to the model as the tool's error. A
+restore refused for what it brings back is ``409 not_owner`` (only the REST
+routes restore a Product or Project, and agno answers a ``PermissionError``
+there as a bare 403). The
 boot stops when Company's database is not a synchronous one (the sync
 ``CompanyManager`` is the one checked) or a patched agno symbol moved.
 """
@@ -311,6 +318,44 @@ def _require_own_children(db: Any, method: str, record_id: str, kind: str) -> No
                 f"This {kind} holds a {child_kind} someone else owns; only an "
                 "admin may archive it.",
             ) from None
+
+
+def _checked_restore_children(function: Callable[..., Any]) -> Callable[..., Any]:
+    """agno's restore of a Product's or Project's children, in the restore's
+    own transaction: a non-admin restores the parent only when every child its
+    archive took down is theirs; the refusal, ``409 not_owner``, rolls the
+    restore back."""
+
+    @functools.wraps(function)
+    def restore_children(
+        sess: Any, table: Any, condition: Any, parent: dict[str, str], now: int
+    ) -> Any:
+        actor = company_actor()
+        if actor is not None and not actor.admin:
+            from sqlalchemy import select
+
+            kind = parent["type"].capitalize()
+            child_kind = "Task" if "project_id" in table.c else "Project"
+            rows = sess.execute(
+                select(table).where(condition, table.c.deleted_at.is_not(None))
+            ).mappings()
+            for row in rows:
+                # The rows agno restores: the last event is this parent's archive.
+                last = (row["transitions"] or [{}])[-1]
+                if last.get("action") != "archive" or last.get("archived_by") != parent:
+                    continue
+                try:
+                    require_owner(child_kind, row["user_id"])
+                except NotOwner:
+                    raise ApiError(
+                        409,
+                        "not_owner",
+                        f"This {kind}'s archive took a {child_kind} someone else "
+                        "owns; only an admin may restore it.",
+                    ) from None
+        return function(sess, table, condition, parent, now)
+
+    return restore_children
 
 
 def _routine_writes_its_wiki(product_id: str) -> bool:
@@ -554,6 +599,7 @@ def _patch_agno() -> None:
     """Wrap agno's Company write paths, once per process."""
     from agno.company import bootstrap, files, sources
     from agno.company.manager import CompanyManager
+    from agno.db.sql import company as sql_company
     from agno.os.manager.company_tasks import CompanyTaskTools
     from agno.os.routers.company import runs
 
@@ -578,6 +624,8 @@ def _patch_agno() -> None:
         for name in ("write", "awrite")
         if lacks(files.CompanyFiles, name, "path")
     )
+    if lacks(sql_company, "_restore_children", "sess", "table", "condition", "parent"):
+        missing.append("agno.db.sql.company._restore_children")
     for module, name in ((sources, "is_remote_git"), (files, "_locate")):
         if not callable(getattr(module, name, None)):
             missing.append(f"{module.__name__}.{name}")
@@ -599,6 +647,9 @@ def _patch_agno() -> None:
         CompanyTaskTools._patch_routine
     )
     bootstrap.arehydrate_product = _checked_rehydrate(bootstrap.arehydrate_product)
+    sql_company._restore_children = _checked_restore_children(
+        sql_company._restore_children
+    )
     files.CompanyFiles.write = _checked_write(files.CompanyFiles.write)  # type: ignore[method-assign]
     files.CompanyFiles.awrite = _checked_awrite(files.CompanyFiles.awrite)  # type: ignore[method-assign]
     setattr(CompanyManager, _PATCHED, True)
