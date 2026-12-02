@@ -670,9 +670,11 @@ class ToolkitsService:
 
     def used_by(self, toolkit_id: UUID | str) -> builtins.list[str]:
         """Components whose current config names the toolkit in
-        ``dependencies.toolkits`` (live components only); a built-in one is
+        ``dependencies.toolkits`` (live, manifest-managed components only: the
+        only configs a toolkit attaches to); a built-in one is
         its :data:`BUILTIN_IDS` entry. A marker that is not a list names none."""
         from db import get_postgres_db
+        from runtime.agents import MANAGED_BY
 
         agno = get_postgres_db()
         schema = agno.db_schema
@@ -686,10 +688,16 @@ class ToolkitsService:
                 THEN cc.config->'dependencies'->'toolkits' ELSE '[]'::jsonb END
             ) AS t ON TRUE
             WHERE c.deleted_at IS NULL AND t->>'id' = :id
+              AND cc.config->'metadata'->'ixora'->>'managed_by' = :managed_by
             ORDER BY c.component_id
         """)
         with self._db().connect() as db:
-            return [str(r[0]) for r in db.execute(sql, {"id": str(toolkit_id)})]
+            return [
+                str(r[0])
+                for r in db.execute(
+                    sql, {"id": str(toolkit_id), "managed_by": MANAGED_BY}
+                )
+            ]
 
     # -- writes --------------------------------------------------------------
 

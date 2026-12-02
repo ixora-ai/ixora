@@ -376,3 +376,19 @@ def test_a_marker_that_is_not_a_list_breaks_no_toolkit_lookup(
     assert service.used_by(github_id) == []
     assert service.used_by(SLACK_ID) == []
     service.remove(people["alice"], "github")
+
+
+def test_an_unmanaged_marker_does_not_block_removal(
+    service, people, agno_db, store
+) -> None:
+    """A member's own component that copies a toolkit id into an unstamped
+    ``dependencies.toolkits`` never attaches it, so it does not hold the
+    owner's removal back (F36)."""
+    service.add(people["alice"], name="github", url="https://mcp.acmedev.example.com/")
+    github_id = service.get(people["alice"], "github").id
+    store(
+        "squat",
+        {"name": "Squat", "dependencies": {"toolkits": [{"id": str(github_id)}]}},
+    )
+    assert service.used_by(github_id) == []
+    service.remove(people["alice"], "github")
