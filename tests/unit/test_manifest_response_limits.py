@@ -235,17 +235,34 @@ def test_tool_statements_share_the_diffs_5000_lines() -> None:
     ]
 
 
-@pytest.mark.parametrize("lines_a_side", [2500, 8000])
-def test_the_worst_order_is_quick(lines_a_side: int) -> None:
+def _worst_order(lines_a_side: int) -> tuple[str, str]:
     """The same lines on each side, in the order slowest for difflib (pairs
-    interleaved): 2,500 a side, all the budget, took 0.32 s; 8,000 a side
-    took 3.1 s before the budget, and now are not compared."""
+    interleaved)."""
     lines = [f"a{i:x}" for i in range(lines_a_side)]
     half = lines_a_side // 2
     shuffled = [lines[j] for r in range(half) for j in range(r, lines_a_side, half)]
+    return _text(lines), _text(shuffled)
+
+
+def test_the_worst_order_within_the_budget_is_bounded() -> None:
+    """2,500 lines a side, all the budget: 0.32 s here, 1.5 s on a CI runner
+    under coverage. The bound is loose on purpose: it catches a return to
+    the square of the lines (500,000 took 469 s), not a slow runner."""
+    old, new = _worst_order(2500)
     started = time.monotonic()
-    classify({"instructions": _text(lines)}, {"instructions": _text(shuffled)})
-    assert time.monotonic() - started < 1.5
+    classify({"instructions": old}, {"instructions": new})
+    assert time.monotonic() - started < 10
+
+
+def test_past_the_budget_nothing_is_compared() -> None:
+    """12,000 lines a side in the worst order took 8.3 s before the budget;
+    now they are not compared, so they take about as long as splitting them."""
+    old, new = _worst_order(12_000)
+    started = time.monotonic()
+    [change] = classify({"instructions": old}, {"instructions": new})
+    elapsed = time.monotonic() - started
+    assert change.summary == "instructions changed (too large to show line by line)"
+    assert elapsed < 2
 
 
 # ---------------------------------------------------------------------------
