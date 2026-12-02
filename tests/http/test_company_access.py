@@ -277,6 +277,31 @@ def test_a_member_archives_a_product_or_project_only_when_all_in_it_is_theirs(
     assert admin.call("DELETE", f"/products/{mine}").status_code == 204
 
 
+def test_the_archive_checks_the_children_it_takes_down_in_its_own_transaction(
+    company: FastAPI, callers: Callers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner check sees the children agno archives, not an earlier
+    listing: one that missed a child (added, or shifted between offset
+    pages, after it ran) still refuses, and nothing is archived."""
+    member = _Company(company, callers, MEMBER)
+    other = _Company(company, callers, OTHER)
+    product = member.made("/products", {"name": "Shared"})["id"]
+    project = member.made("/projects", {"product_id": product, "name": "Holds"})["id"]
+    theirs = other.made(
+        "/tasks", {"product_id": product, "project_id": project, "title": "Theirs"}
+    )["id"]
+    db = _os(company)._company_db
+    for lister in ("get_tasks", "get_projects"):
+        monkeypatch.setattr(db, lister, lambda **_: ([], 0))
+
+    for path in (f"/projects/{project}", f"/products/{product}"):
+        refused = member.call("DELETE", path)
+        assert _not_owner(refused), (path, refused.text)
+        assert "only an admin may archive it" in refused.json()["detail"]
+        assert other.call("GET", f"/tasks/{theirs}").status_code == 200
+        assert member.call("GET", path).status_code == 200
+
+
 def test_a_member_restores_a_product_or_project_only_when_its_archive_took_only_theirs(
     company: FastAPI, callers: Callers
 ) -> None:
@@ -907,6 +932,7 @@ def test_the_boot_stops_when_company_records_cannot_be_held_to_owners(
         (sources, "is_remote_git", None),
         (files.CompanyFiles, "awrite", None),
         (files, "_locate", None),
+        (sql_company, "_archive_children", None),
         (sql_company, "_restore_children", None),
     ):
         monkeypatch.setattr(CompanyManager, access._PATCHED, False)

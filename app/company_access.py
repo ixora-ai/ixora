@@ -65,8 +65,9 @@ is an admin's. Reads are not checked.
   in a Task's session: ``POST /company/runs/{run_id}/cancel``;
 - ``CompanyTaskTools._patch_routine``: Ixora Assistant turning a Routine's
   auto-accept on or off;
-- ``agno.db.sql.company._restore_children``: the Projects and Tasks a
-  Product's or Project's restore brings back, in its transaction;
+- ``agno.db.sql.company._archive_children`` and ``_restore_children``: the
+  Projects and Tasks a Product's or Project's archive takes down or restore
+  brings back, in its own transaction;
 - ``agno.company.bootstrap.arehydrate_product``: the Sources of
   ``POST /company/setup``, which it writes outside the manager (the boot's
   own declarations have no actor, and pass);
@@ -99,6 +100,7 @@ from typing import Any
 from agno.db.base import AsyncBaseDb, BaseDb
 from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID
 from agno.db.schemas.service_accounts import SERVICE_ACCOUNT_PRINCIPAL_PREFIX
+from sqlalchemy import select
 from starlette.middleware import Middleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -282,42 +284,35 @@ def _check_source(db: Any, method: str, arguments: dict[str, Any]) -> None:
         _require_remote_source(source.get("type"), source.get("reference"))
 
 
-# An archive that takes the live children down with it: the argument naming
-# the parent, as each child lister filters by it.
-_ARCHIVES: dict[str, str] = {"delete": "product_id", "delete_project": "project_id"}
-_PAGE = 100
+def _checked_archive_children(function: Callable[..., Any]) -> Callable[..., Any]:
+    """agno's archive of a Product's or Project's live children, in the
+    archive's own transaction under the Product lock that every child create,
+    move and restore also takes: a non-admin archives the parent only when
+    every child is theirs; the refusal rolls the archive back."""
 
-
-def _children(db: Any, method: str, record_id: str) -> Any:
-    """The live Projects and Tasks archiving ``record_id`` takes down."""
-    key = _ARCHIVES[method]
-    listers = [("Task", db.get_tasks)]
-    if method == "delete":
-        listers.insert(0, ("Project", db.get_projects))
-    for kind, lister in listers:
-        page = 1
-        while True:
-            rows, total = lister(limit=_PAGE, page=page, **{key: record_id})
+    @functools.wraps(function)
+    def archive_children(
+        sess: Any, table: Any, condition: Any, parent: dict[str, str], now: int
+    ) -> Any:
+        actor = company_actor()
+        if actor is not None and not actor.admin:
+            kind = parent["type"].capitalize()
+            child_kind = "Task" if "project_id" in table.c else "Project"
+            rows = sess.execute(
+                select(table).where(condition, table.c.deleted_at.is_(None))
+            ).mappings()
             for row in rows:
-                yield kind, row
-            if page * _PAGE >= total or not rows:
-                break
-            page += 1
+                try:
+                    require_owner(child_kind, row["user_id"])
+                except NotOwner:
+                    raise NotOwner(
+                        kind,
+                        f"This {kind} holds a {child_kind} someone else owns; only "
+                        "an admin may archive it.",
+                    ) from None
+        return function(sess, table, condition, parent, now)
 
-
-def _require_own_children(db: Any, method: str, record_id: str, kind: str) -> None:
-    actor = company_actor()
-    if actor is None or actor.admin:
-        return
-    for child_kind, child in _children(db, method, record_id):
-        try:
-            require_owner(child_kind, child.get("user_id"))
-        except NotOwner:
-            raise NotOwner(
-                kind,
-                f"This {kind} holds a {child_kind} someone else owns; only an "
-                "admin may archive it.",
-            ) from None
+    return archive_children
 
 
 def _checked_restore_children(function: Callable[..., Any]) -> Callable[..., Any]:
@@ -332,8 +327,6 @@ def _checked_restore_children(function: Callable[..., Any]) -> Callable[..., Any
     ) -> Any:
         actor = company_actor()
         if actor is not None and not actor.admin:
-            from sqlalchemy import select
-
             kind = parent["type"].capitalize()
             child_kind = "Task" if "project_id" in table.c else "Project"
             rows = sess.execute(
@@ -384,8 +377,6 @@ def _check_manager_call(db: Any, method: str, record_id: str | None) -> None:
     record = _record(db, kind, record_id)
     if record is not None:
         require_owner(kind, record.get("user_id"))
-        if method in _ARCHIVES:
-            _require_own_children(db, method, record_id, kind)
 
 
 def _checked(method: str, function: Callable[..., Any]) -> Callable[..., Any]:
@@ -624,8 +615,11 @@ def _patch_agno() -> None:
         for name in ("write", "awrite")
         if lacks(files.CompanyFiles, name, "path")
     )
-    if lacks(sql_company, "_restore_children", "sess", "table", "condition", "parent"):
-        missing.append("agno.db.sql.company._restore_children")
+    missing.extend(
+        f"agno.db.sql.company.{name}"
+        for name in ("_archive_children", "_restore_children")
+        if lacks(sql_company, name, "sess", "table", "condition", "parent")
+    )
     for module, name in ((sources, "is_remote_git"), (files, "_locate")):
         if not callable(getattr(module, name, None)):
             missing.append(f"{module.__name__}.{name}")
@@ -647,6 +641,9 @@ def _patch_agno() -> None:
         CompanyTaskTools._patch_routine
     )
     bootstrap.arehydrate_product = _checked_rehydrate(bootstrap.arehydrate_product)
+    sql_company._archive_children = _checked_archive_children(
+        sql_company._archive_children
+    )
     sql_company._restore_children = _checked_restore_children(
         sql_company._restore_children
     )
