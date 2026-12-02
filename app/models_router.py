@@ -51,6 +51,7 @@ from runtime.models import (
     ModelNotInCatalog,
     ModelUnavailable,
     catalog_entries,
+    catalog_model,
     default_model,
     get_model_catalog,
     provider_source,
@@ -163,24 +164,6 @@ def _find_member(team: Any, member_id: str) -> Any:
             if found is not None:
                 return found
     return None
-
-
-def _resolve_model(model_id: str) -> Any:
-    # Lazy import: agents.base builds the shared PostgresDb wrapper at import
-    # time, which this module's HTTP-tier tests must not require.
-    from agents.base import get_model
-
-    try:
-        resolved = get_model(model_id)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=400, detail=f"Cannot resolve model '{model_id}': {exc}"
-        ) from exc
-    if resolved is None:
-        raise HTTPException(
-            status_code=400, detail=f"Cannot resolve model '{model_id}'"
-        )
-    return resolved
 
 
 # ---------------------------------------------------------------------------
@@ -313,13 +296,11 @@ def build_models_router(agent_os: AgentOS) -> APIRouter:
         summary="Set Team Model",
         description=(
             "Switch a team leader's model at runtime, or a member's via "
-            "member_id. Takes effect on the next run; does not persist across "
-            "restarts."
+            "member_id. The model must be in the catalog. Takes effect on the "
+            "next run; does not persist across restarts."
         ),
     )
-    async def set_team_model(
-        team_id: str, body: SetTeamModelRequest
-    ) -> SetModelResponse:
+    def set_team_model(team_id: str, body: SetTeamModelRequest) -> SetModelResponse:
         team = _find_component(agent_os.teams, team_id)
         if team is None:
             raise HTTPException(status_code=404, detail=f"Team '{team_id}' not found")
@@ -331,7 +312,13 @@ def build_models_router(agent_os: AgentOS) -> APIRouter:
                     status_code=404,
                     detail=f"Member '{body.member_id}' not found in team '{team_id}'",
                 )
-        swap_model(target, _resolve_model(body.model))
+        try:
+            model = catalog_model(body.model)
+        except ModelNotInCatalog as exc:
+            raise ApiError(400, "model_not_in_catalog", str(exc)) from None
+        except ModelUnavailable as exc:
+            raise ApiError(400, "model_unavailable", str(exc)) from None
+        swap_model(target, model)
         logger.info(
             "Team %r%s model set to %r",
             team_id,
