@@ -4,7 +4,8 @@ Public (no credential; rate limited per client IP by ``AUTH_RATE_LIMIT``):
 ``POST /auth/login``, ``POST /auth/token``, ``POST /auth/logout``. Failed
 password sign-ins lock out a name from one client IP, never from every IP,
 and at most :data:`PASSWORD_CHECKS` password checks (PBKDF2) run at once,
-shared out between client IPs (:func:`_password_check`). Any caller:
+shared out between client IPs (:func:`_password_check`); redeeming a code
+with a password takes one too. Any caller:
 ``GET /auth/me``, ``GET /auth/scopes``, ``POST /auth/login-links`` (people
 only). ``/auth/users*`` need ``users:read`` / ``users:write`` /
 ``users:delete``, which only admins hold; the caller middleware enforces them
@@ -20,9 +21,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import unicodedata
 from collections import Counter
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -207,6 +209,15 @@ class LoginRequest(BaseModel):
     @classmethod
     def _valid_name(cls, value: str | None) -> str | None:
         return None if value is None else validate_principal_name(value)
+
+    # A control character (NUL above all) fails the key's insert after the
+    # password hash, rolling back the code's redemption: refused up front.
+    @field_validator("label")
+    @classmethod
+    def _printable_label(cls, value: str | None) -> str | None:
+        if value is not None and any(unicodedata.category(c) == "Cc" for c in value):
+            raise ValueError("label must not contain control characters")
+        return value
 
     @model_validator(mode="after")
     def _one_way_in(self) -> LoginRequest:
@@ -406,13 +417,18 @@ async def login(
     label = body.label or body.client
     password = None if body.password is None else body.password.get_secret_value()
     if body.code is not None:
-        signed = await run_in_threadpool(
-            service.redeem,
-            body.code.get_secret_value(),
-            password,
-            client=body.client,
-            label=label,
+        # An invite or reset code hashes the new password: one of the slots.
+        checked = (
+            nullcontext() if password is None else _password_check(_client_ip(request))
         )
+        async with checked:
+            signed = await run_in_threadpool(
+                service.redeem,
+                body.code.get_secret_value(),
+                password,
+                client=body.client,
+                label=label,
+            )
         evict(request, signed.revoked)
         return _signed_in(signed)
     name = body.name or ""

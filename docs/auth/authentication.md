@@ -167,7 +167,7 @@ belongs to the admin role only (`reserved`), and whether the caller holds it
 
 1. The client sends either `{name, password}` or `{code, password?}`, plus
    `client` (`cli`, the default, or `browser`) and an optional `label` (1 to 64
-   characters; defaults to the client kind). Extra fields are refused.
+   characters, no control characters; defaults to the client kind). Extra fields are refused.
 2. With a name and password, the server checks the password. A wrong password,
    an unknown user, a disabled user and a user with no password all return the
    same `401 invalid_credentials`, after the same PBKDF2 work: a dummy hash is
@@ -428,7 +428,8 @@ Local development only.
   `invalid_credentials` failures in 15 minutes, that name gets
   `429 rate_limited` from that IP until fewer than 10 failures remain in the
   window. Other addresses can still sign in as it. Only failures count.
-- At most 4 password checks (PBKDF2) run at once. A password sign-in that finds
+- At most 4 password checks (PBKDF2) run at once. Redeeming an invite or reset
+  code hashes the new password, so it takes one too. A password sign-in that finds
   none free waits up to 15 seconds for one, then gets `429 rate_limited` with
   `Retry-After: 1`. When 512 sign-ins already wait, it gets that 429 at once.
   A freed slot goes to the waiting sign-in whose client IP runs the fewest

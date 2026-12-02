@@ -606,6 +606,40 @@ async def test_a_sign_in_cut_short_gives_back_its_place() -> None:
             await anyio.sleep(1)
 
 
+async def test_redeeming_a_code_with_a_password_takes_a_check_slot(
+    app: FastAPI, service: FakeService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An invite or reset code hashes the new password, so it waits for a
+    password check slot like a password sign-in (F27)."""
+    monkeypatch.setattr(router_mod, "_PASSWORD_CHECK_QUEUE", 0)
+    async with AsyncExitStack() as running:
+        for i in range(CHECKS):
+            await running.enter_async_context(
+                router_mod._password_check(f"198.51.100.{i}")
+            )
+        async with _from(app, "203.0.113.9") as http:
+            response = await http.post(
+                "/auth/login", json={"code": "ixc_x", "password": PASSWORD}
+            )
+
+    assert (response.status_code, response.json()["error_id"]) == (429, "rate_limited")
+    assert "redeem" not in [call for call, _ in service.calls]
+
+
+def test_a_label_with_a_control_character_is_refused(
+    client: TestClient, service: FakeService
+) -> None:
+    """A NUL would fail the key's insert after the hash and leave the code
+    reusable (F27)."""
+    response = client.post(
+        "/auth/login",
+        json={"code": "ixc_x", "password": PASSWORD, "label": "laptop\u0000"},
+    )
+
+    assert response.status_code == 422
+    assert "redeem" not in [call for call, _ in service.calls]
+
+
 def test_a_reset_code_evicts_the_service_accounts_it_revoked(
     client: TestClient,
     service: FakeService,
