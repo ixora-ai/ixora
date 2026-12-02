@@ -66,13 +66,18 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import Any
 
 from agno.agent import Agent
 from agno.os.services import runs as run_service
 from agno.os.services import sessions as session_service
 from agno.run import RunContext
-from agno.run.authorization import arequire_permission
+from agno.run.authorization import (
+    arequire_permission,
+    authorization_scope,
+    current_authorization,
+)
 from agno.run.requirement import RunRequirement
 from agno.team import Team
 from agno.tools import tool
@@ -461,6 +466,10 @@ async def _reject_children(
         session_id=stored.session_id,
         user_id=user_id or stored.user_id,
     )
+    # agno checks a component's run permission only inside a manager's tool
+    # call, and this runs before any: check it here, as an approval is checked.
+    authority = current_authorization()
+    enforced = authority and replace(authority, enforce_tools=True)
     for requirement in stored.active_requirements:
         execution = requirement.tool_execution
         if execution is None or execution.tool_name != continue_paused_run.name:
@@ -472,7 +481,10 @@ async def _reject_children(
         note = getattr(wire, "confirmation_note", None)
         if note is None:
             note = entry.confirmation_note
-        child = await _reject_child(execution.tool_args or {}, note, run_context, team)
+        with authorization_scope(lambda: enforced):
+            child = await _reject_child(
+                execution.tool_args or {}, note, run_context, team
+            )
         # agno gives the model the tool execution's note, which it binds from
         # the payload entry; the requirement keeps the person's note.
         shown = rejection_result(note, child)
