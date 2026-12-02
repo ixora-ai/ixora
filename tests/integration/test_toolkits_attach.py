@@ -360,3 +360,19 @@ def test_slack_attaches_while_slack_token_is_set(
         "Agent 'notifier': toolkit 'slack' is not configured (SLACK_TOKEN is not "
         "set); skipped"
     ) in caplog.text
+
+
+@pytest.mark.parametrize("marker", [None, "github", 7, {"id": "x"}])
+def test_a_marker_that_is_not_a_list_breaks_no_toolkit_lookup(
+    service, people, agno_db, store, marker
+) -> None:
+    """A stored config whose ``dependencies.toolkits`` is JSON null, a string,
+    a number or an object must not make ``used_by`` fail for every toolkit (F28)."""
+    service.add(people["alice"], name="github", url="https://mcp.acmedev.example.com/")
+    config = _config("broken", ["github"], people["alice"])
+    config["dependencies"] = {**config["dependencies"], "toolkits": marker}
+    store("broken", config)
+    github_id = service.get(people["alice"], "github").id
+    assert service.used_by(github_id) == []
+    assert service.used_by(SLACK_ID) == []
+    service.remove(people["alice"], "github")

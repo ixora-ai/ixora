@@ -671,7 +671,7 @@ class ToolkitsService:
     def used_by(self, toolkit_id: UUID | str) -> builtins.list[str]:
         """Components whose current config names the toolkit in
         ``dependencies.toolkits`` (live components only); a built-in one is
-        its :data:`BUILTIN_IDS` entry."""
+        its :data:`BUILTIN_IDS` entry. A marker that is not a list names none."""
         from db import get_postgres_db
 
         agno = get_postgres_db()
@@ -682,7 +682,8 @@ class ToolkitsService:
             JOIN "{schema}"."{agno.component_configs_table_name}" cc
               ON cc.component_id = c.component_id AND cc.version = c.current_version
             JOIN LATERAL jsonb_array_elements(
-              COALESCE(cc.config->'dependencies'->'toolkits', '[]'::jsonb)
+              CASE WHEN jsonb_typeof(cc.config->'dependencies'->'toolkits') = 'array'
+                THEN cc.config->'dependencies'->'toolkits' ELSE '[]'::jsonb END
             ) AS t ON TRUE
             WHERE c.deleted_at IS NULL AND t->>'id' = :id
             ORDER BY c.component_id
