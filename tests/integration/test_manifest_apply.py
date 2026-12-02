@@ -830,7 +830,14 @@ async def test_a_diff_keeps_its_place_until_its_response_has_been_read(
 ) -> None:
     """A response near the cap (about 2,000 references) that nobody reads
     stays in the server until its client reads it or hangs up, and so does the
-    run's place."""
+    run's place.
+
+    The response is about 1.8 MB. On Linux the kernel's loopback buffers grow
+    to several MB on their own, so the whole response would leave the server
+    at once and the place would come back (rightly: Python no longer holds
+    the bytes). The server's listening socket and the client's socket
+    therefore get small buffers: a connection the server accepts inherits its
+    listener's SO_SNDBUF, and a fixed size turns the kernel's growth off."""
     wide = _Wide(["*JOBCTL"])
     for module in (apply_mod, checks_mod, authority_mod):
         monkeypatch.setattr(module, "get_connections_service", lambda: wide)
@@ -848,7 +855,10 @@ async def test_a_diff_keeps_its_place_until_its_response_has_been_read(
         f"Content-Type: application/json\r\nContent-Length: {len(payload)}\r\n\r\n"
     ).encode() + payload
     server = _served(agno_db, {"adam": adam}, True)
-    serving = asyncio.create_task(server.serve())
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    listener.bind(("127.0.0.1", 0))
+    serving = asyncio.create_task(server.serve(sockets=[listener]))
     writer: asyncio.StreamWriter | None = None
     try:
         await _until(lambda: server.started)
