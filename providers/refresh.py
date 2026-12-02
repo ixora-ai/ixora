@@ -8,11 +8,12 @@ getter is the one place where a key change reaches every holder.
 
 ``agents.base`` tags each model whose provider is not an environment provider
 (``_ixora_provider = <name>``, ``_ixora_cred = None``). :func:`install` wraps
-the getters of ``Claude``, ``OpenAIChat``, ``OpenAIResponses``, ``Gemini``
-and ``OpenAIEmbedder``. A custom provider's class (agno's ``DeepSeek``,
-``xAI``, ...) subclasses ``OpenAIChat`` or ``OpenAIResponses`` and keeps its
-getters (:func:`providers.kinds.custom_providers` admits no other), so the
-same wrappers serve it. On a tagged object, each call:
+the getters of ``Claude``, ``OpenAIChat``, ``OpenAIResponses``, ``Gemini``,
+``OpenAIEmbedder`` (and so ``OpenAILikeEmbedder``) and ``GeminiEmbedder``. A
+custom provider's class (agno's ``DeepSeek``, ``xAI``, ...) subclasses
+``OpenAIChat`` or ``OpenAIResponses`` and keeps its getters
+(:func:`providers.kinds.custom_providers` admits no other), so the same
+wrappers serve it. On a tagged object, each call:
 
 1. reads the provider's credential (:meth:`ProvidersService.credential`); no
    provider, or a key that cannot be read, raises
@@ -73,6 +74,23 @@ def _set_compatible(model: Any, key: str | None, url: str) -> None:
     model.base_url = url
 
 
+def _set_embedder(embedder: Any, kind: str, key: str | None, url: str) -> None:
+    """Give an embedder its provider's key and URL and drop its clients."""
+    if kind == "google":
+        embedder.api_key = key
+        embedder.vertexai = False
+        embedder.gemini_client = None
+        return
+    if kind == "openai":
+        embedder.api_key = key
+        embedder.base_url = BUILTIN_URLS["openai"]
+    else:
+        embedder.api_key = key or PLACEHOLDER_KEY
+        embedder.base_url = url
+    embedder.openai_client = None
+    embedder.async_client = None
+
+
 _SETTERS: dict[str, Callable[[Any, str | None, str], None]] = {
     "anthropic": _set_anthropic,
     "openai": _set_openai,
@@ -105,10 +123,7 @@ def _refresh(obj: Any, *, embedder: bool = False) -> str:
     if getattr(obj, STAMP, None) != stamp:
         key = cred.api_key.get_secret_value() if cred.api_key is not None else None
         if embedder:
-            obj.api_key = key
-            obj.base_url = BUILTIN_URLS["openai"]
-            obj.openai_client = None
-            obj.async_client = None
+            _set_embedder(obj, cred.kind, key, cred.base_url)
         else:
             _SETTERS[cred.kind](obj, key, cred.base_url)
             for attr in ("client", "async_client"):
@@ -157,15 +172,42 @@ def _build_async(model: Any) -> None:
         model.async_client = AsyncOpenAI(**params)
 
 
-def _wrap_property(cls: type, attr: str) -> None:
+def _wrap_property(
+    cls: type, attr: str, *, build: Callable[[Any], None] | None = None
+) -> None:
     original = cls.__dict__[attr]
 
     def getter(self: Any) -> Any:
         if getattr(self, TAG, None) is not None:
-            _refresh(self, embedder=True)
+            kind = _refresh(self, embedder=True)
+            if build is not None and kind == OPENAI_COMPATIBLE:
+                build(self)
         return original.fget(self)
 
     setattr(cls, attr, property(getter, doc=original.__doc__))
+
+
+def _build_embedder_sync(embedder: Any) -> None:
+    """An OpenAI-compatible embedder client that does not follow redirects."""
+    if embedder.openai_client is None:
+        from openai import DefaultHttpxClient, OpenAI
+
+        embedder.openai_client = OpenAI(
+            api_key=embedder.api_key,
+            base_url=embedder.base_url,
+            http_client=DefaultHttpxClient(follow_redirects=False),
+        )
+
+
+def _build_embedder_async(embedder: Any) -> None:
+    if embedder.async_client is None:
+        from openai import AsyncOpenAI, DefaultAsyncHttpxClient
+
+        embedder.async_client = AsyncOpenAI(
+            api_key=embedder.api_key,
+            base_url=embedder.base_url,
+            http_client=DefaultAsyncHttpxClient(follow_redirects=False),
+        )
 
 
 def install() -> None:
@@ -174,6 +216,7 @@ def install() -> None:
 
     if getattr(agno_models, _SENTINEL, False):
         return
+    from agno.knowledge.embedder.google import GeminiEmbedder
     from agno.knowledge.embedder.openai import OpenAIEmbedder
     from agno.models.anthropic import Claude
     from agno.models.google import Gemini
@@ -185,6 +228,9 @@ def install() -> None:
     _wrap(OpenAIChat, "get_client", build=_build_sync)
     _wrap(OpenAIChat, "get_async_client", build=_build_async)
     _wrap(Gemini, "get_client", build=None)
-    _wrap_property(OpenAIEmbedder, "client")
-    _wrap_property(OpenAIEmbedder, "aclient")
+    # OpenAILikeEmbedder (stored and custom providers) inherits these.
+    _wrap_property(OpenAIEmbedder, "client", build=_build_embedder_sync)
+    _wrap_property(OpenAIEmbedder, "aclient", build=_build_embedder_async)
+    # GeminiEmbedder.aclient returns its client.
+    _wrap_property(GeminiEmbedder, "client")
     setattr(agno_models, _SENTINEL, True)

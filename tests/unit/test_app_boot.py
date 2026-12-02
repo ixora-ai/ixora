@@ -47,7 +47,7 @@ def test_boot_runs_every_step_in_order_under_the_lock(
         boot_module, "check_vault_on_boot", lambda: calls.append("vault")
     )
     monkeypatch.setattr(
-        boot_module, "warn_without_openai", lambda: calls.append("openai")
+        boot_module, "check_embedders", lambda: calls.append("embedders")
     )
     monkeypatch.setattr(
         boot_module, "warn_reserved_component_ids", lambda: calls.append("reserved")
@@ -64,7 +64,7 @@ def test_boot_runs_every_step_in_order_under_the_lock(
         ),
         "migrate",
         "vault",
-        "openai",
+        "embedders",
         "reserved",
         "auth",
         ("seed", SKILLS_DIR),
@@ -103,7 +103,8 @@ def test_other_passwords_and_dev_boot(
 
 _OPENAI_WARNING = (
     "No openai model provider: knowledge search and learned knowledge need it "
-    "for embeddings. Add it with: ixora models providers add openai"
+    "for embeddings (IXORA_EMBEDDING_MODEL). Add it with: ixora models "
+    "providers add openai"
 )
 
 
@@ -114,14 +115,21 @@ def _stored(monkeypatch: pytest.MonkeyPatch, names: set[str]) -> None:
     monkeypatch.setattr(service_mod, "get_providers_service", lambda: rows)
 
 
+def _knowledge(model: str) -> Any:
+    from agents.base import get_embedder
+
+    return SimpleNamespace(vector_db=SimpleNamespace(embedder=get_embedder(model)))
+
+
 def test_the_openai_warning_is_logged_once_when_openai_is_missing(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     no_provider_env: None,
 ) -> None:
     _stored(monkeypatch, {"anthropic"})
+    kb = _knowledge("openai:text-embedding-3-small")
 
-    boot_module.warn_without_openai()
+    boot_module.warn_without_embedder_provider([kb, kb])
 
     assert [r.getMessage() for r in caplog.records] == [_OPENAI_WARNING]
 
@@ -139,9 +147,23 @@ def test_no_openai_warning_when_a_provider_exists(
     else:
         _stored(monkeypatch, {"openai"})
 
-    boot_module.warn_without_openai()
+    boot_module.warn_without_embedder_provider(
+        [_knowledge("openai:text-embedding-3-small")]
+    )
 
     assert _OPENAI_WARNING not in caplog.text
+
+
+def test_an_ollama_embedder_needs_no_stored_provider(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    no_provider_env: None,
+) -> None:
+    _stored(monkeypatch, set())
+
+    boot_module.warn_without_embedder_provider([_knowledge("ollama:nomic-embed-text")])
+
+    assert caplog.records == []
 
 
 class _Components:

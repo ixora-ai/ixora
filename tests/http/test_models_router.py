@@ -332,6 +332,28 @@ def test_get_default_names_its_source(catalog: _FakeCatalog) -> None:
     }
 
 
+def test_get_embedder_names_the_model_and_its_dimensions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import agents.config
+    import registry.databases
+    from agents.base import EMBEDDER_MODEL
+
+    embedder = SimpleNamespace(**{EMBEDDER_MODEL: "ollama:nomic-embed-text"})
+    knowledge = SimpleNamespace(
+        vector_db=SimpleNamespace(embedder=embedder, dimensions=768)
+    )
+    monkeypatch.setattr(agents.config, "EMBEDDING_MODEL", "ollama:nomic-embed-text")
+    monkeypatch.setattr(
+        registry.databases, "create_knowledge_entries", lambda: [knowledge]
+    )
+
+    resp = _client(_os()).get("/models/embedder")
+
+    assert resp.status_code == 200
+    assert resp.json() == {"model": "ollama:nomic-embed-text", "dimensions": 768}
+
+
 def test_put_default_returns_the_previous_one(catalog: _FakeCatalog) -> None:
     client = _client(_os())
 

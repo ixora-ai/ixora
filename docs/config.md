@@ -83,8 +83,7 @@ Read by `config/models.py`, merged with `agent_models.yaml` in `agents/config.py
 | `IXORA_EP_<NAME>_API_KEY` | unset | Conventional name for an endpoint's bearer token, referenced by that endpoint's `api_key_var`. Not a typed setting |
 | `IXORA_CONTEXT_PROVIDER_MODEL` | the default model | Model for every context provider's sub-agent (for example `query_web`). Also `defaults.context_provider_model` |
 | `IXORA_LEARNING_MODEL` | the default model | Model the learning stores use for extraction. Also `defaults.learning_model` |
-| `IXORA_EMBEDDING_MODEL` | `defaults.embedding_model`, else `text-embedding-3-small` | Embedding model for knowledge bases |
-| `IXORA_EMBEDDING_PROVIDER` | `defaults.embedding_provider`, else `openai` | Embedding provider. Only `openai` is supported |
+| `IXORA_EMBEDDING_MODEL` | `defaults.embedding_model`, else `openai:text-embedding-3-small` | Embedding model of the knowledge bases, as `provider:model`. See [Embedding model](#embedding-model) |
 
 ### OpenAI-compatible endpoints
 
@@ -104,7 +103,33 @@ IXORA_AGENT_MODEL=vllm:llama-3.1-8b
 - Endpoints are read at startup. Change them in the environment and restart the instance.
 - Include the API version path (`/v1`) in `base_url`. From inside the container, reach a server on the host at `host.docker.internal` (Docker Desktop, Podman machine) or the host bridge IP (Linux).
 - An endpoint is an environment provider: `ixora models providers list` shows it, and the API cannot change it.
-- Embeddings do not use endpoints. `OpenAIEmbedder` always calls `api.openai.com`.
+- An endpoint also serves embeddings: `IXORA_EMBEDDING_MODEL=vllm:bge-m3` embeds through the `vllm` endpoint.
+
+### Embedding model
+
+`IXORA_EMBEDDING_MODEL` sets the embedder of every built-in knowledge base (User Documents, IBM i Security Knowledge, IBM i Learned Knowledge). It takes `provider:model`, like a chat model. The provider is the text before the first colon, so `ollama:nomic-embed-text:latest` keeps its tag.
+
+| Provider | Example | Credentials |
+|---|---|---|
+| `openai` | `openai:text-embedding-3-small` | the `openai` [model provider](#model-providers), stored or `OPENAI_API_KEY` |
+| `google` | `google:gemini-embedding-001` | the `google` model provider, stored or `GOOGLE_API_KEY` |
+| `openrouter` | `openrouter:openai/text-embedding-3-small` | the `openrouter` model provider, stored or `OPENROUTER_API_KEY` |
+| a stored OpenAI-compatible provider | `gpu-box:bge-m3` | that provider's URL and key |
+| an `IXORA_ENDPOINTS` name | `vllm:bge-m3` | the endpoint's URL and `api_key_var` |
+| `ollama` | `ollama:nomic-embed-text` | `OLLAMA_HOST` (default `http://localhost:11434`) |
+| `vllm` | `vllm:BAAI/bge-m3` | `VLLM_BASE_URL` (default `http://localhost:8000/v1/`) and `VLLM_API_KEY` |
+| `cohere` | `cohere:embed-english-v3.0` | `CO_API_KEY` |
+| `azure-openai` | `azure-openai:text-embedding-3-small` | `AZURE_EMBEDDER_OPENAI_API_KEY`, `AZURE_EMBEDDER_OPENAI_ENDPOINT`, `AZURE_EMBEDDER_DEPLOYMENT`, `AZURE_EMBEDDER_OPENAI_API_VERSION` |
+| `aws-bedrock` | `aws-bedrock:cohere.embed-multilingual-v3` | the AWS credential chain (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, ...) |
+
+- The model provider store holds only the first four rows' providers. `ollama`, `vllm`, `cohere`, `azure-openai` and `aws-bedrock` are agno provider names, which the store refuses, so their SDKs read the variables above. To reach an Ollama or vLLM server through the store instead, add an OpenAI-compatible provider under another name at its `/v1` URL.
+- watsonx and other OpenAI-compatible services go through a stored OpenAI-compatible provider or an endpoint.
+- Every embedding package ships in the image. A missing one stops the boot with an error naming the provider and the package.
+- Dimensions come from agno's class (`openai`, `google`, `aws-bedrock`, `azure-openai`), from a short list of common models (`nomic-embed-text`, `mxbai-embed-large`, `all-minilm`, Cohere's `embed-*` models), or else from one test embedding at boot. When that test fails, the boot logs a warning and knowledge ingest fails until the model answers and the instance restarts.
+- `ixora status` and `GET /models/embedder` show the embedder and its dimensions.
+- The boot warns when a stored provider the embedder needs is missing.
+
+To switch embedders, change the setting, restart, and re-ingest. Each vector table records the embedder that built it (`ixora.knowledge_embedders`). At boot, a knowledge base whose vectors another embedder built is logged as `knowledge base X was built with Y ... re-ingest it`, and its search finds nothing useful until you delete its content, restart, and upload the content again. Delete the content before you switch to skip the second restart. See [knowledge.md](knowledge.md#embedding-model).
 
 ## Model providers
 

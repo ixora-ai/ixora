@@ -6,6 +6,7 @@ Tool constructors live in ``agents.utils.toolsets``.
 
 from __future__ import annotations
 
+import importlib
 import logging
 import os
 from typing import Any
@@ -16,7 +17,6 @@ from agents.config import (
     AGENT_OVERRIDES,
     DEFAULT_MODEL_ID,
     EMBEDDING_MODEL,
-    EMBEDDING_PROVIDER,
     PINNED_LEADER_MODEL_ID,
     PINNED_TEAM_MODEL_ID,
 )
@@ -200,23 +200,216 @@ def get_model(
     return model
 
 
-def get_embedder(model_id: str | None = None, provider: str | None = None) -> Any:
-    """Create an embedder using project defaults.
+# The named embedding providers: agno's embedder class for each, and the pip
+# package it needs. Everything else is an ``IXORA_ENDPOINTS`` name or a stored
+# OpenAI-compatible provider (``OpenAILikeEmbedder``).
+EMBEDDER_CLASSES: dict[str, tuple[str, str, str]] = {
+    "openai": ("agno.knowledge.embedder.openai", "OpenAIEmbedder", "openai"),
+    "azure-openai": (
+        "agno.knowledge.embedder.azure_openai",
+        "AzureOpenAIEmbedder",
+        "openai",
+    ),
+    "google": ("agno.knowledge.embedder.google", "GeminiEmbedder", "google-genai"),
+    "cohere": ("agno.knowledge.embedder.cohere", "CohereEmbedder", "cohere"),
+    "aws-bedrock": (
+        "agno.knowledge.embedder.aws_bedrock",
+        "AwsBedrockEmbedder",
+        "boto3",
+    ),
+    "ollama": ("agno.knowledge.embedder.ollama", "OllamaEmbedder", "ollama"),
+    # agno's VLLMEmbedder imports the whole vllm package even to reach a
+    # server, so a vLLM server is reached as an OpenAI-compatible one.
+    "vllm": (
+        "agno.knowledge.embedder.openai_like",
+        "OpenAILikeEmbedder",
+        "openai",
+    ),
+    "openrouter": (
+        "agno.knowledge.embedder.openai_like",
+        "OpenAILikeEmbedder",
+        "openai",
+    ),
+}
 
-    The embedder always calls api.openai.com with the ``openai`` provider's
-    key: from the environment when it holds ``openai``, else from the stored
-    provider (tagged, as a model is); named endpoints never apply to it.
-    """
-    mid = model_id or EMBEDDING_MODEL
-    prov = provider or EMBEDDING_PROVIDER
-    if prov == "openai":
-        from agno.knowledge.embedder.openai import OpenAIEmbedder
+# The providers whose agno class knows its models' dimensions.
+_CLASS_KNOWS_DIMENSIONS = frozenset({"openai", "google", "aws-bedrock"})
 
-        embedder = OpenAIEmbedder(id=mid)
-        if kinds.is_environment_provider("openai"):
+# Dimensions of common models whose class does not know them, so the built-in
+# knowledge bases need no test embedding at boot. Any other model is probed.
+_KNOWN_DIMENSIONS: dict[str, int] = {
+    "nomic-embed-text": 768,
+    "mxbai-embed-large": 1024,
+    "all-minilm": 384,
+    "embed-english-v3.0": 1024,
+    "embed-multilingual-v3.0": 1024,
+    "embed-english-light-v3.0": 384,
+    "embed-multilingual-light-v3.0": 384,
+    "embed-v4.0": 1536,
+}
+
+# The model string an embedder was built from (``provider:model``).
+EMBEDDER_MODEL = "_ixora_embedder"
+
+# Dimensions learned by a test embedding, by model string, for this process.
+_probed: dict[str, int] = {}
+
+_PROBE_TEXT = "dimension probe"
+
+
+def _embedder_class(provider: str) -> Any:
+    module, class_name, package = EMBEDDER_CLASSES[provider]
+    try:
+        return getattr(importlib.import_module(module), class_name)
+    except ImportError as exc:
+        raise ValueError(
+            f"Embedding provider '{provider}' needs the Python package "
+            f"'{package}', which is not installed ({exc})"
+        ) from None
+
+
+def _openai_like(model_id: str, base_url: str, api_key: str | None) -> Any:
+    from agno.knowledge.embedder.openai_like import OpenAILikeEmbedder
+    from openai import omit
+
+    # The probed or known dimensions are the model's own: never ask a server
+    # for others (many OpenAI-compatible servers refuse ``dimensions``).
+    return OpenAILikeEmbedder(
+        id=model_id,
+        base_url=base_url,
+        api_key=api_key or refresh.PLACEHOLDER_KEY,
+        request_params={"dimensions": omit},
+    )
+
+
+def _build_embedder(provider: str, model_id: str) -> Any:
+    """The embedder for ``provider:model_id``, without its dimensions settled."""
+    endpoint = settings.models.endpoints.get(provider)
+    if endpoint is not None:
+        api_key = None
+        if endpoint.api_key_var:
+            api_key = (os.environ.get(endpoint.api_key_var) or "").strip() or None
+        return _openai_like(model_id, endpoint.base_url, api_key)
+    if provider == "vllm":
+        # The variables (and default URL) agno's vLLM chat model reads.
+        return _openai_like(
+            model_id,
+            os.environ.get("VLLM_BASE_URL", "http://localhost:8000/v1/"),
+            os.environ.get("VLLM_API_KEY"),
+        )
+    if provider == "openrouter":
+        custom = kinds.custom_providers()[provider]
+        embedder = _openai_like(
+            model_id, custom.base_url, os.environ.get(custom.key_variable)
+        )
+        if kinds.is_environment_provider(provider):
             return embedder
-        return refresh.tag(embedder, "openai")
-    raise ValueError(f"Unsupported embedding provider: {prov}")
+        return refresh.tag(embedder, provider)
+    if provider in EMBEDDER_CLASSES:
+        cls = _embedder_class(provider)
+        embedder = cls(id=model_id)
+        if provider in ("openai", "google") and not kinds.is_environment_provider(
+            provider
+        ):
+            return refresh.tag(embedder, provider)
+        return embedder
+    # Another custom provider (together, fireworks, ...) is not one: it has
+    # no embedder here, and its stored key is for chat.
+    if (
+        kinds.NAME_RE.match(provider)
+        and not kinds.is_reserved(provider)
+        and not kinds.is_custom(provider)
+    ):
+        return refresh.tag(_openai_like(model_id, "", None), provider)
+    supported = sorted(EMBEDDER_CLASSES)
+    raise ValueError(
+        f"Unsupported embedding provider '{provider}'. Use one of "
+        f"{', '.join(supported)}, an IXORA_ENDPOINTS name, or a stored "
+        "OpenAI-compatible provider."
+    )
+
+
+def probe_dimensions(embedder: Any) -> int:
+    """Embed one test string with ``embedder`` and return the vector's length.
+
+    Raises whatever the embedding call raises; an empty vector is a
+    ``ValueError``.
+    """
+    from agno.knowledge.embedder.openai import OpenAIEmbedder
+
+    if isinstance(embedder, OpenAIEmbedder):
+        request: dict[str, Any] = {"model": embedder.id, "input": _PROBE_TEXT}
+        vector = embedder.client.embeddings.create(**request).data[0].embedding
+    elif type(embedder).__name__ == "OllamaEmbedder":
+        vector = embedder.client.embed(model=embedder.id, input=_PROBE_TEXT)[
+            "embeddings"
+        ][0]
+    else:
+        vector = embedder.get_embedding(_PROBE_TEXT)
+    if not vector:
+        raise ValueError("the test embedding came back empty")
+    return len(vector)
+
+
+def _settle_dimensions(embedder: Any, model: str, provider: str, model_id: str) -> None:
+    """Give ``embedder`` its model's real dimensions: the class's own, a known
+    model's, or one test embedding (once per process and model).
+
+    A failed test embedding logs a warning and leaves the class default; the
+    boot guard (``knowledge.embedding_guard``) catches a table built with it.
+    """
+    if provider in _CLASS_KNOWS_DIMENSIONS and embedder.dimensions:
+        return
+    if provider == "azure-openai" and embedder.dimensions:
+        return
+    known = _KNOWN_DIMENSIONS.get(model_id.removesuffix(":latest"))
+    if known is None and model not in _probed:
+        try:
+            _probed[model] = probe_dimensions(embedder)
+        except Exception as exc:
+            logger.warning(
+                "Embedding model %r did not answer a test embedding, so its "
+                "dimensions are unknown (%s). Knowledge ingest and search fail "
+                "until it answers; then restart the instance.",
+                model,
+                exc,
+            )
+            return
+    embedder.dimensions = known or _probed[model]
+
+
+def get_embedder(model: str | None = None) -> Any:
+    """Build the embedder for ``model`` (``provider:model``; default
+    ``IXORA_EMBEDDING_MODEL``).
+
+    The provider is the text before the first colon, so an Ollama ID such as
+    ``ollama:nomic-embed-text:latest`` keeps its tag. Resolution follows
+    :func:`_resolve_model_id`:
+
+    1. An ``IXORA_ENDPOINTS`` name: ``OpenAILikeEmbedder`` at its URL, with
+       the key from its ``api_key_var``.
+    2. A named provider (:data:`EMBEDDER_CLASSES`). ``openai``, ``google`` and
+       ``openrouter`` are tagged, so they read the stored provider's key on
+       each client getter (:mod:`providers.refresh`), unless the environment
+       holds the provider. The others read their own environment variables.
+    3. Any other valid provider name: ``OpenAILikeEmbedder`` for the stored
+       OpenAI-compatible provider of that name, tagged.
+
+    The embedder carries its model string (:data:`EMBEDDER_MODEL`) and its
+    model's real dimensions (:func:`_settle_dimensions`). A missing package
+    or an unknown provider raises ``ValueError``.
+    """
+    model = model or EMBEDDING_MODEL
+    provider, sep, model_id = model.partition(":")
+    if not (sep and provider and model_id):
+        raise ValueError(
+            f"Embedding model '{model}' must be provider:model, for example "
+            "openai:text-embedding-3-small"
+        )
+    embedder = _build_embedder(provider, model_id)
+    _settle_dimensions(embedder, model, provider, model_id)
+    setattr(embedder, EMBEDDER_MODEL, model)
+    return embedder
 
 
 # Module-level PostgresDb wrapper shared by every agent, team, and workflow.

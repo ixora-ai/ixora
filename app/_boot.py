@@ -4,9 +4,10 @@ schema → vault → auth → builtin skills.
 First, outside ``RUNTIME_ENV=dev``, it refuses the database password ``ai``
 (the old dev default): write access to the database is admin access.
 
-After the vault check, one warning when no ``openai`` model provider exists:
-the knowledge and learned-knowledge embedder needs it, and one naming each
-stored component whose id agno reserves for its built-in managers.
+After the vault check, the embedders: a warning when the stored provider the
+knowledge embedder needs is missing, and one per knowledge base built with
+another embedder (:mod:`knowledge.embedding_guard`). Then one warning naming
+each stored component whose id agno reserves for its built-in managers.
 
 It must precede ``create_agent_os``: AgentOS creates its tables on construction
 and a 3.0 PostgresDb refuses to open a table still in the 2.x shape. The schema
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import logging
 
+from agno.knowledge import Knowledge
 from agno.registry._reserved import RESERVED_MANAGER_IDS
 from agno.utils.log import log_warning
 from sqlalchemy import text
@@ -40,19 +42,46 @@ BOOT_LOCK_KEY = 0x69786F7261
 logger = logging.getLogger(__name__)
 
 
-def warn_without_openai() -> None:
-    """Warn when ``openai`` is neither an environment nor a stored provider."""
-    from providers.kinds import is_environment_provider
+def warn_without_embedder_provider(knowledge_bases: list[Knowledge]) -> None:
+    """Warn once per stored provider a knowledge base's embedder reads its key
+    from when the store does not hold it.
+
+    Only an embedder served by the provider store is tagged
+    (``agents.base.get_embedder``); one whose provider the environment holds,
+    or whose SDK reads its own variables (Ollama, Cohere, AWS Bedrock, ...),
+    needs nothing stored.
+    """
+    from providers.refresh import TAG
     from providers.service import get_providers_service
 
-    if is_environment_provider("openai") or "openai" in (
-        get_providers_service().snapshot()
-    ):
+    needed: set[str] = {
+        tag
+        for k in knowledge_bases
+        if k.vector_db is not None
+        and (tag := getattr(k.vector_db.embedder, TAG, None)) is not None
+    }
+    if not needed:
         return
-    logger.warning(
-        "No openai model provider: knowledge search and learned knowledge need "
-        "it for embeddings. Add it with: ixora models providers add openai"
-    )
+    stored = get_providers_service().snapshot()
+    for provider in sorted(needed - set(stored)):
+        logger.warning(
+            "No %s model provider: knowledge search and learned knowledge need "
+            "it for embeddings (IXORA_EMBEDDING_MODEL). Add it with: ixora "
+            "models providers add %s",
+            provider,
+            provider,
+        )
+
+
+def check_embedders() -> None:
+    """The embedder checks of the built-in knowledge bases: the stored
+    provider, then the embedder that built each vector table."""
+    from knowledge.embedding_guard import check_knowledge_embedders
+    from registry.databases import create_knowledge_entries
+
+    knowledge_bases = create_knowledge_entries()
+    warn_without_embedder_provider(knowledge_bases)
+    check_knowledge_embedders(knowledge_bases)
 
 
 def warn_reserved_component_ids() -> None:
@@ -130,7 +159,7 @@ def boot() -> None:
         conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": BOOT_LOCK_KEY})
         migrate_databases()
         check_vault_on_boot()
-        warn_without_openai()
+        check_embedders()
         warn_reserved_component_ids()
         bootstrap_auth()
         get_skills_store().seed_builtin(SKILLS_DIR)

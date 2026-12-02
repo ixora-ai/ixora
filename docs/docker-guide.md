@@ -28,7 +28,7 @@ Run Ixora from this repo with Docker or Podman, building the images from source.
    curl http://localhost:8000/health
    ```
 
-4. Invite yourself as the first admin, redeem the code with the CLI, add a model provider (its key is sealed in the vault; add `openai` too for knowledge embeddings), and store an IBM i connection. The first connection becomes your default, and the built-in agents run on it:
+4. Invite yourself as the first admin, redeem the code with the CLI, add a model provider (its key is sealed in the vault; add `openai` too for knowledge embeddings, or set another [embedding model](config.md#embedding-model)), and store an IBM i connection. The first connection becomes your default, and the built-in agents run on it:
 
    ```bash
    docker compose exec agentos-api python -m auth invite admin --role admin

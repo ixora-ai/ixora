@@ -12,9 +12,25 @@ All three are declared in the `ibmi-core` pack and built by `knowledge/factory.p
 
 - PgVector with hybrid search (semantic plus keyword).
 - A contents table named `<vector table>_contents`.
-- Embeddings from `agents.base.get_embedder()`, set by `IXORA_EMBEDDING_MODEL` and `IXORA_EMBEDDING_PROVIDER`. Only the `openai` provider is supported.
+- Embeddings from `agents.base.get_embedder()`, set by `IXORA_EMBEDDING_MODEL` (see [Embedding model](#embedding-model)).
 
 The **display name** is how a manifest attaches a base (`knowledge: User Documents`) and what `ixora knowledge bases` prints.
+
+## Embedding model
+
+Each knowledge base has its own `PgVector` and its own embedder, and a table is always searched with the embedder that built it. The built-in bases all use `IXORA_EMBEDDING_MODEL` (`provider:model`, default `openai:text-embedding-3-small`). The providers and their credentials are listed in [config.md](config.md#embedding-model).
+
+`create_knowledge(name, table_name, embedder=...)` takes an embedder or a `provider:model` string, so knowledge bases with different embedders work side by side. `get_embedder(model)` builds one embedder from a model string and gives it the model's real dimensions.
+
+### Switching embedders
+
+Vectors from one model are useless to another, and a table of other dimensions refuses every insert. `ixora.knowledge_embedders` records the embedder (`provider:model`) and dimensions that built each vector table. At boot (`knowledge/embedding_guard.py`), for each knowledge base:
+
+- No table yet: the current embedder is recorded; it builds the table on the first upload.
+- An empty table: when its dimensions differ, it is dropped and created again; the current embedder is recorded.
+- A table with rows: when the recorded embedder or the table's dimensions differ, the boot logs `Knowledge base 'X' was built with Y, and the embedder is now Z: re-ingest it.` Nothing is re-embedded.
+
+To re-ingest a knowledge base, delete its content (`ixora knowledge delete-all --knowledge-id <id>`), restart, and upload it again. Delete the content before you change the setting to need one restart only.
 
 ## How agents search
 

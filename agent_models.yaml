@@ -19,8 +19,7 @@
 #                                         # (entity_memory, session_context, etc.)
 #                                         # When unset, the shared learning
 #                                         # machine extracts with `defaults.model`.
-#     embedding_model: "model-id"         # Default embedder
-#     embedding_provider: "provider"      # Embedder provider
+#     embedding_model: "provider:model-id" # Embedder of the knowledge bases
 #
 #   agents:
 #     <agent-id>:                       # Per-agent overrides. `model` sets a
@@ -43,8 +42,7 @@ defaults:
   # learning_model: "anthropic:claude-haiku-4-5"  # uncomment to force a
   # cheaper global extraction model; otherwise the shared learning machine
   # extracts with `model`.
-  embedding_model: "text-embedding-3-small"
-  embedding_provider: "openai"
+  embedding_model: "openai:text-embedding-3-small"
 
 # Per-agent overrides (optional). Uncomment to customize a specific component:
 agents: {}
