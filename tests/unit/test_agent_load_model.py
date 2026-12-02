@@ -223,6 +223,89 @@ def test_a_manifest_agent_is_not_held_to_its_stored_model(
 
 
 # ---------------------------------------------------------------------------
+# Model roles of a manifest agent
+# ---------------------------------------------------------------------------
+
+
+def _with_roles(**roles: str) -> dict[str, Any]:
+    config = _manifest_config()
+    config["ixora_definition"] = {"id": "order-holds", **roles}
+    # Stale role keys a config may carry are never what runs.
+    config["reasoning_model"] = {"id": "stale", "provider": "OpenAI"}
+    return config
+
+
+@pytest.fixture
+def candidates(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        models_mod.ModelWiring,
+        "candidates",
+        lambda self, agent_id, hint: [("anthropic:claude-main", "default")],
+    )
+
+
+def test_roles_in_the_catalog_run_their_models(
+    catalog: list[str], built: list[str], candidates: None
+) -> None:
+    catalog += ["anthropic:claude-main", "openai:o3", "openai:gpt-mini"]
+
+    agent = Agent.from_dict(
+        _with_roles(reasoning_model="openai:o3", followup_model="openai:gpt-mini")
+    )
+
+    assert agent.reasoning_model.id == "o3"
+    assert agent.followup_model.id == "gpt-mini"
+    assert agent.followups is True
+    assert sorted(built) == ["anthropic:claude-main", "openai:gpt-mini", "openai:o3"]
+
+
+def test_roles_outside_the_catalog_are_off(
+    catalog: list[str], built: list[str], candidates: None
+) -> None:
+    """Never a fallback: no reasoning step, no follow-ups on the main model."""
+    catalog.append("anthropic:claude-main")
+    config = _with_roles(reasoning_model="openai:o3", followup_model="openai:gpt-mini")
+    config["followups"] = True
+
+    agent = Agent.from_dict(config)
+
+    assert agent.reasoning_model is None
+    assert agent.followup_model is None
+    assert agent.followups is False
+    assert built == ["anthropic:claude-main"]
+
+
+def test_a_role_whose_model_does_not_build_is_off(
+    monkeypatch: pytest.MonkeyPatch, catalog: list[str], candidates: None
+) -> None:
+    catalog += ["anthropic:claude-main", "openai:o3"]
+
+    def _build(model_id: str) -> Any:
+        if model_id == "openai:o3":
+            raise RuntimeError("no such model")
+        return Claude(id="claude-main")
+
+    monkeypatch.setattr(models_mod, "build_model", _build)
+
+    agent = Agent.from_dict(_with_roles(reasoning_model="openai:o3"))
+
+    assert agent.reasoning_model is None
+
+
+def test_a_manifest_without_roles_keeps_its_followups(
+    catalog: list[str], built: list[str], candidates: None
+) -> None:
+    catalog.append("anthropic:claude-main")
+    config = _manifest_config()
+    config["followups"] = True
+
+    agent = Agent.from_dict(config)
+
+    assert agent.followups is True
+    assert agent.followup_model is None
+
+
+# ---------------------------------------------------------------------------
 # Refused keys
 # ---------------------------------------------------------------------------
 

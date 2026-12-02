@@ -65,7 +65,7 @@ from db import get_postgres_db
 from skills import secret_scan
 from runtime.agents import MANAGED_BY, REFUSED_CONFIG_KEYS
 from runtime.bindings import DEFAULT_SLOT
-from runtime.models import catalog_model_ids
+from runtime.models import MODEL_ROLES, catalog_model_ids
 
 DEFINITION_KEY = "ixora_definition"
 
@@ -89,7 +89,16 @@ _REFUSED_OPTION_KEYS: dict[str, str] = {
         "use the top-level `learning` field",
     ),
     **dict.fromkeys(
-        ("name", "description", "instructions", "model", "knowledge", "metadata"),
+        (
+            "name",
+            "description",
+            "instructions",
+            "model",
+            "reasoning_model",
+            "followup_model",
+            "knowledge",
+            "metadata",
+        ),
         "use the top-level field of that name",
     ),
     **dict.fromkeys(
@@ -327,7 +336,7 @@ def _resolve_toolkits(
 
 
 def _split_options(
-    options: dict[str, Any], learning: bool | None
+    options: dict[str, Any], learning: bool | None, followup_model: str | None
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """``(builder knobs, raw config overrides)`` from ``options``."""
     refused = [key for key in options if key in _REFUSED_OPTION_KEYS]
@@ -337,6 +346,17 @@ def _split_options(
             + "; ".join(
                 f"{key} is not allowed ({_REFUSED_OPTION_KEYS[key]})" for key in refused
             )
+        )
+    # agno's FollowupConfig form carries its own model, which would run outside
+    # the catalog, and agno refuses it beside a top-level followup_model.
+    followups = options.get("followups")
+    if isinstance(followups, dict) and (
+        "model" in followups or followup_model is not None
+    ):
+        raise ManifestError(
+            "options: followups as a mapping is not allowed with a model or "
+            "beside `followup_model`; set the model with the top-level "
+            "`followup_model` and the count with options.num_followups."
         )
     known = {key: options[key] for key in _KNOWN_OPTION_KEYS if key in options}
     if known.get("enable_agentic_memory") and known.get("update_memory_on_run"):
@@ -358,6 +378,32 @@ def _split_options(
         known["session_state"] = session_state or None
     overrides = {k: v for k, v in options.items() if k not in _KNOWN_OPTION_KEYS}
     return known, overrides
+
+
+_ROLE_OFF = {
+    "reasoning_model": "the agent runs with no reasoning step",
+    "followup_model": "the agent suggests no follow-up prompts",
+}
+
+
+def _roles(manifest: AgentManifest) -> list[str]:
+    """Warnings for the model roles this instance's catalog does not have: such
+    a role is switched off, never run on another model. A role in the catalog
+    must resolve. The runtime resolves each role again when the agent loads
+    (:func:`runtime.models.role_model`), so nothing is stored for it here."""
+    warnings: list[str] = []
+    hints = {role: hint for role in MODEL_ROLES if (hint := getattr(manifest, role))}
+    catalog = catalog_model_ids() if hints else []
+    for role, hint in hints.items():
+        if hint not in catalog:
+            warnings.append(
+                f"{role} {hint!r} is not in this instance's catalog; {_ROLE_OFF[role]}."
+            )
+            continue
+        _, err = _resolve_model_dict(hint)
+        if err is not None:
+            raise ManifestError(f"{role}: {err}")
+    return warnings
 
 
 def _model(hint: str | None) -> tuple[dict[str, Any], list[str]]:
@@ -501,7 +547,9 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
         _validate_knowledge(manifest.knowledge)
     skills, skill_uses = _resolve_skills(manifest.skills, principal)
     toolkits, toolkit_uses = _resolve_toolkits(manifest.tools.toolkits, principal)
-    known, overrides = _split_options(manifest.options, manifest.learning)
+    known, overrides = _split_options(
+        manifest.options, manifest.learning, manifest.followup_model
+    )
     if "ixora" in manifest.metadata:
         raise ManifestError("metadata: the key `ixora` is reserved.")
 
@@ -515,6 +563,13 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
                 "description": manifest.description,
                 "instructions": instructions,
                 "model": manifest.model,
+                # Written only when set, so a manifest without them keeps the
+                # digest it had before the roles existed.
+                **{
+                    role: getattr(manifest, role)
+                    for role in MODEL_ROLES
+                    if getattr(manifest, role) is not None
+                },
                 "profiles": {slot: p.model_dump() for slot, p in profiles.items()},
                 "tools": {
                     "profile": default_slot,
@@ -556,6 +611,7 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
     digest = hashlib.sha256(canonical_json(definition).encode()).hexdigest()
 
     model_dict, warnings = _model(manifest.model)
+    warnings += _roles(manifest)
     warnings += _not_queries(tools)
     extra_tools, extra_inventory = _derive_scope_from_yaml({"tools": tools})
     dependencies: dict[str, Any] = {

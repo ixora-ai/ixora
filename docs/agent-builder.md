@@ -56,6 +56,8 @@ name: Order Holds                           # required
 description: Reports orders stuck on hold and releases credit holds that qualify.
 instructions: { file: instructions.md }     # or an inline string
 model: anthropic:claude-sonnet-4-6          # a preference; used only if the instance catalog has it
+reasoning_model: openai:o3                  # plans before answering; off unless the catalog has it
+followup_model: anthropic:claude-haiku-4-5  # suggests follow-up prompts; off unless the catalog has it
 profiles:                                   # slots; none declared means one slot, `default`
   inspect:
     description: Read orders and hold history in ORDLIB
@@ -96,8 +98,9 @@ Rules:
 - **`tools.toolsets` and `tools.toolkits`** are different things. `toolsets` are curated IBM i SQL bundles that run on the IBM i through the slot's connection. `toolkits` are external MCP servers stored on the instance (`ixora toolkits add`): every call sends data to the toolkit's host, outside the instance, with the toolkit's stored credentials. A toolkit reference only narrows (`include_tools` within the toolkit's, extra `exclude_tools` and `confirm`). See [toolkits.md](toolkits.md).
 - **Scopes.** Skills and toolkits live in a scope: `builtin`, `instance` (shared, written by admins), or `personal` (one person's). A name resolves for the person who applies: their personal item, then the instance one, then the builtin one. `scope:` on a reference picks one. A bare name never reaches anyone else's personal item, admins included. See [skills.md](skills.md#scopes) and [toolkits.md](toolkits.md#scopes).
 - **`skills`**: a name pins its latest version in the scope it resolves to; `{name, version}` pins a version there; `owner/name` or `{name, owner}` names another member's personal skill (every member can read every skill); `{path}` folders are pushed by the CLI first, to your personal scope. See [skills.md](skills.md).
+- **Model roles.** `model` answers and calls tools. `reasoning_model` plans before each answer, and `followup_model` suggests follow-up prompts after it (agno's fields of those names). Each takes `provider:model-id`. A role runs its model only while the instance catalog has it. Otherwise the role is off: the agent runs with no reasoning step or no follow-ups, never on another model. `agents diff` and `agents apply` warn about each role that is off. The catalog is read again each time the agent loads, so adding the model later turns the role on without a new apply. `ixora agents set-model` and `--model` on a run change only `model`. agno 3.2 runs a reasoning step only on a model it knows as a reasoning model (for example OpenAI `o3`, Claude with thinking, DeepSeek-R1, or an Ollama model with the `thinking` capability through the `ollama` provider); with any other model the role is set but agno skips the step.
 - **`knowledge`** is a display name from `ixora knowledge bases`. An unknown name is a 400 that lists the available ones. See [knowledge.md](knowledge.md).
-- **`options`** refuses keys that have a top-level field of their own (`name`, `description`, `instructions`, `model`, `knowledge`, `metadata`), the learning keys (`learning`, `learning_name`, `enable_learning`), the keys the compiler sets (`tools`, `dependencies`, `db`, `ixora_definition`), and the keys no stored agent carries (`filesystem`, `offload_tool_results`, `save_response_to_file`). With `learning: true`, it also refuses `enable_agentic_memory` and `update_memory_on_run`.
+- **`options`** refuses keys that have a top-level field of their own (`name`, `description`, `instructions`, `model`, `reasoning_model`, `followup_model`, `knowledge`, `metadata`), the learning keys (`learning`, `learning_name`, `enable_learning`), the keys the compiler sets (`tools`, `dependencies`, `db`, `ixora_definition`), and the keys no stored agent carries (`filesystem`, `offload_tool_results`, `save_response_to_file`). With `learning: true`, it also refuses `enable_agentic_memory` and `update_memory_on_run`. A `followups` mapping (agno's `FollowupConfig`) is refused when it names a model or sits beside `followup_model`; `followups: true` and `num_followups` are allowed.
 - **`company`** defaults to `true`: the agent loads with the Company tools while `IXORA_COMPANY` is on (read Products, Projects and Tasks; propose a Project or a Task). `company: false` leaves them off. Changing it is a surface change in `agents diff`. See [agents.md](agents.md#company-tools).
 - **`metadata.ixora`** is reserved for the apply stamp.
 
@@ -127,7 +130,7 @@ Every list, map and free-form field of the manifest has a maximum, far above rea
 | `ixora agents bind`: slot and connection names | 1,024 characters | | a slot name holds at most 32 characters and a connection name 64 (`owner/name`: 129), so 1,024 is a backstop |
 | `description` (the agent's and a profile's) | 2,048 characters | 149 | 13 times the largest |
 | `instructions` written inline | 256 KiB, as a referenced file | 1,277 bytes (from a file; 435 inline) | 200 times the largest |
-| `id`, `name`, `model`, `knowledge`, `source` | no limit of its own | | each appears once in a response; the 4 MiB body bounds it |
+| `id`, `name`, `model`, `reasoning_model`, `followup_model`, `knowledge`, `source` | no limit of its own | | each appears once in a response; the 4 MiB body bounds it |
 
 A tool file is parsed whole before its tools are counted: up to about 100 MiB for 256 KiB of dense YAML (nested flow lists), one file at a time. A tool that fails the SQL tools schema reports its first 20 errors, each cut to 512 characters, and says there are more. A check note keeps at most 512 characters of the IBM i's own text, with control characters escaped. A diff compares at most 5,000 lines in all line by line (both sides of `description`, `instructions` and each tool's statement); past that, a field says `changed (too large to show line by line)`, so its worst order costs 0.32 s, off the event loop.
 
@@ -152,6 +155,7 @@ Apply compiles the manifest into an agno agent config:
   | `toolkits` | Toolkits and the manifest's narrowing: `[{id, name, scope, owner?, include_tools, exclude_tools, confirm}]` (`owner` for a personal toolkit); never a URL or credential |
 
 - **`metadata.ixora`:** the stamp: `managed_by: manifest`, the definition digest, the git source, the model preference, and `applied_by`.
+- **Model roles** are not in the config. The definition records them, and the load hook builds each one while the catalog has it.
 - **`ixora_definition`:** the normalized manifest, stored beside the config. The next apply compares against it. Each skill and toolkit in it carries the scope its name resolved to (and the person, for a personal one), so the same manifest applied by someone who resolves a name differently is a new version.
 - **`id`:** the agent's id, so the load hook knows it before agno sets it on the loaded agent.
 
@@ -191,7 +195,7 @@ The first apply makes the caller the agent's **owner** (agno's `components.user_
 
 | Action | Route | CLI |
 |---|---|---|
-| List versions with stage and git source | `GET /agents/{id}/versions` | `ixora agents versions <id>` |
+| List versions with stage, git source and model preferences (`model`, `reasoning_model`, `followup_model`) | `GET /agents/{id}/versions` | `ixora agents versions <id>` |
 | Make a published version current | `POST /agents/{id}/versions/{version}/current` | `ixora agents rollback <id> <version>` |
 | Fill profile slots with connections | `PUT /agents/{id}/bindings` | `ixora agents bind <id> <slot>=<connection> ... [--allow-override]` |
 | Set or clear the default model | `PUT /agents/{id}/model` (`{"model": null}` clears) | `ixora agents set-model <id> <provider:model-id>` or `--clear` |

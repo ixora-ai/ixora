@@ -33,7 +33,10 @@ models (a per-agent YAML model, ``IXORA_TEAM_MODEL``, ``IXORA_LEADER_MODEL``,
 not. A run in flight finishes on the model it started with.
 
 A manifest agent is resolved each time agno loads it (``app._agent_load``), so
-a new catalog or default applies without re-applying. A code-defined agent's
+a new catalog or default applies without re-applying. Its model roles
+(``reasoning_model``, ``followup_model``) run only the manifest's preference,
+and only while the catalog holds it; otherwise the role is off
+(:func:`role_model`). An override or the default never fills a role. A code-defined agent's
 default is the model its code built, or the current platform default when its
 code built it from the default (:func:`code_model`); an override is applied to
 the live object at startup (:meth:`ModelWiring.apply_overrides`) and on every
@@ -659,6 +662,49 @@ def require_stored_catalog_model(config: Mapping[str, Any]) -> None:
         ref = stored_model_ref(model)
         if ref is not None:
             require_catalog(ref[0])
+
+
+# The model roles a manifest may name beside ``model``, by agno's field names.
+MODEL_ROLES = ("reasoning_model", "followup_model")
+
+
+def manifest_role_hints(config: Mapping[str, Any]) -> dict[str, str]:
+    """The model each role of a manifest agent's config prefers, from the
+    definition stored beside it; ``{}`` for any other config."""
+    from app.manifest.compile import DEFINITION_KEY
+
+    if not is_manifest_managed(config.get("metadata")):
+        return {}
+    definition = config.get(DEFINITION_KEY)
+    if not isinstance(definition, Mapping):
+        return {}
+    return {
+        role: hint
+        for role in MODEL_ROLES
+        if isinstance(hint := definition.get(role), str)
+    }
+
+
+def role_model(role: str, hint: str, agent_id: Any = None) -> Any | None:
+    """The live model a manifest role runs, or ``None``: the role is off.
+
+    A role runs only its manifest's preference, and only while the catalog
+    holds it; it never falls back to another model. A catalog that cannot be
+    read, or a model that does not build, leaves the role off too, with a
+    warning in the log."""
+    try:
+        if hint not in catalog_model_ids():
+            return None
+        return build_model(hint)
+    except Exception:
+        logger.warning(
+            "The %s %r of agent %r is off: it could not be resolved",
+            role,
+            hint,
+            agent_id,
+            exc_info=True,
+        )
+        return None
 
 
 def stored_model(config: Mapping[str, Any]) -> Any | None:

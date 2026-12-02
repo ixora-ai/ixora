@@ -40,6 +40,7 @@ from fastapi import APIRouter, Depends, Path, Request
 
 from app.errors import ApiError, ApiRoute
 from app.manifest.apply import ApplyConflict, run, stamp_source
+from app.manifest.compile import DEFINITION_KEY
 from app.manifest.schema import (
     ApplyResult,
     Bundle,
@@ -58,6 +59,7 @@ from runtime.agents import (
     require_owner,
 )
 from runtime.bindings import get_bindings_service
+from runtime.models import MODEL_ROLES
 
 manifest_router = APIRouter(tags=["manifests"], route_class=ApiRoute)
 
@@ -131,7 +133,15 @@ def _versions(agent_id: str, scoped_user_id: str | None) -> list[VersionInfo]:
         rows = [row for row in rows if row.get("stage") == "published"]
     infos: list[VersionInfo] = []
     for row in rows:
-        source = ixora_metadata(row.get("config") or {}).get("source") or {}
+        config = row.get("config") or {}
+        source = ixora_metadata(config).get("source") or {}
+        definition = config.get(DEFINITION_KEY)
+        models = {
+            key: value
+            for key in ("model", *MODEL_ROLES)
+            if isinstance(definition, dict)
+            and isinstance(value := definition.get(key), str)
+        }
         infos.append(
             VersionInfo(
                 version=row["version"],
@@ -141,6 +151,7 @@ def _versions(agent_id: str, scoped_user_id: str | None) -> list[VersionInfo]:
                 dirty=source.get("dirty"),
                 created_at=datetime.fromtimestamp(row["created_at"], tz=UTC),
                 current=row["version"] == current,
+                **models,
             )
         )
     return infos

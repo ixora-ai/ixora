@@ -268,6 +268,70 @@ def test_model_hint_outside_catalog_warns_and_uses_default() -> None:
 
 
 # --------------------------------------------------------------------------
+# model roles
+# --------------------------------------------------------------------------
+
+
+def test_model_roles_in_catalog_are_recorded_and_not_stored() -> None:
+    """The roles are in the definition (so diff and versions see them) and
+    resolved again at load, so the config carries none."""
+    compiled = compile_manifest(
+        model=OTHER_MODEL, reasoning_model=OTHER_MODEL, followup_model=OTHER_MODEL
+    )
+
+    assert compiled.definition["reasoning_model"] == OTHER_MODEL
+    assert compiled.definition["followup_model"] == OTHER_MODEL
+    assert "reasoning_model" not in compiled.config
+    assert "followup_model" not in compiled.config
+    assert compiled.warnings == []
+
+
+def test_model_roles_outside_catalog_warn_that_they_are_off() -> None:
+    compiled = compile_manifest(
+        reasoning_model="openai:o3", followup_model="openai:gpt-4o-mini"
+    )
+
+    assert compiled.definition["reasoning_model"] == "openai:o3"
+    assert compiled.warnings == [
+        "reasoning_model 'openai:o3' is not in this instance's catalog; the "
+        "agent runs with no reasoning step.",
+        "followup_model 'openai:gpt-4o-mini' is not in this instance's "
+        "catalog; the agent suggests no follow-up prompts.",
+    ]
+
+
+def test_a_manifest_without_roles_keeps_its_digest() -> None:
+    """The roles are written only when set, so a manifest from before them
+    re-applies unchanged."""
+    plain = compile_manifest()
+
+    assert "reasoning_model" not in plain.definition
+    assert "followup_model" not in plain.definition
+    assert compile_manifest(reasoning_model=OTHER_MODEL).digest != plain.digest
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"reasoning_model": OTHER_MODEL},
+        {"followup_model": OTHER_MODEL},
+        {"followups": {"model": "openai:o3"}},
+    ],
+)
+def test_options_cannot_name_a_role_model(options: dict[str, Any]) -> None:
+    """A role model in ``options`` would bypass the catalog."""
+    with pytest.raises(ManifestError, match="options: "):
+        compile_manifest(options=options)
+
+
+def test_a_followups_mapping_beside_followup_model_is_refused() -> None:
+    with pytest.raises(ManifestError, match="followup_model"):
+        compile_manifest(
+            followup_model=OTHER_MODEL, options={"followups": {"num_followups": 2}}
+        )
+
+
+# --------------------------------------------------------------------------
 # options, knowledge, learning, metadata
 # --------------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
 """Classify what changed between two manifest definitions.
 
 - ``content`` — what the agent reads: name, description, instructions, model
-  preference, tool statements and descriptions, skills (their version or the
+  preferences (``model``, ``reasoning_model``, ``followup_model``), tool statements and descriptions, skills (their version or the
   scope the name resolved to), knowledge, learning, options, metadata. Needs
   nothing.
 - ``surface`` — what the agent can call: a tool added, removed, or moved to
@@ -24,7 +24,14 @@ from typing import Any
 
 from app.manifest.schema import Change, ChangeClass
 
-_SIMPLE_CONTENT = ("name", "model", "knowledge", "learning")
+_SIMPLE_CONTENT = (
+    "name",
+    "model",
+    "reasoning_model",
+    "followup_model",
+    "knowledge",
+    "learning",
+)
 # The lines one diff compares with difflib, both sides of every field together
 # (description, instructions, each tool's statement). difflib's time grows with
 # the square of a field's lines in the worst order: 5,000 lines a side took

@@ -1022,6 +1022,10 @@ def _config(commit: str | None, dirty: bool | None) -> dict[str, Any]:
     return {"name": "Order Holds", "metadata": {"ixora": {"source": source}}}
 
 
+# A version records no model preferences unless its manifest named them.
+_NO_MODELS = {"model": None, "reasoning_model": None, "followup_model": None}
+
+
 def test_versions_lists_history_with_git_source(client, db) -> None:
     db.get_component.return_value = {"current_version": 1}
     db.list_configs.return_value = [
@@ -1057,6 +1061,7 @@ def test_versions_lists_history_with_git_source(client, db) -> None:
             "dirty": False,
             "created_at": "2026-09-21T14:16:40Z",
             "current": False,
+            **_NO_MODELS,
         },
         {
             "version": 2,
@@ -1066,6 +1071,7 @@ def test_versions_lists_history_with_git_source(client, db) -> None:
             "dirty": True,
             "created_at": "2026-09-21T14:15:00Z",
             "current": False,
+            **_NO_MODELS,
         },
         {
             "version": 1,
@@ -1075,9 +1081,38 @@ def test_versions_lists_history_with_git_source(client, db) -> None:
             "dirty": None,
             "created_at": "2026-09-21T14:13:20Z",
             "current": True,
+            **_NO_MODELS,
         },
     ]
     db.list_configs.assert_called_once_with("order-holds", include_config=True)
+
+
+def test_versions_show_each_versions_model_preferences(client, db) -> None:
+    db.get_component.return_value = {"current_version": 2}
+    roles = {
+        "model": "anthropic:claude-sonnet-4-6",
+        "reasoning_model": "openai:o3",
+        "followup_model": "anthropic:claude-haiku-4-5",
+    }
+    db.list_configs.return_value = [
+        {
+            "version": 2,
+            "stage": "published",
+            "created_at": 1790000100,
+            "config": {**_config("b2", False), "ixora_definition": roles},
+        },
+        {
+            "version": 1,
+            "stage": "published",
+            "created_at": 1790000000,
+            "config": {**_config("a1", False), "ixora_definition": {"model": None}},
+        },
+    ]
+    resp = client.get("/agents/order-holds/versions")
+    assert resp.status_code == 200, resp.text
+    [two, one] = resp.json()
+    assert {k: two[k] for k in roles} == roles
+    assert {k: one[k] for k in roles} == dict.fromkeys(roles)
 
 
 def test_versions_of_an_unknown_agent_404(client, db) -> None:
