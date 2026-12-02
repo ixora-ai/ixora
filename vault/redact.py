@@ -337,8 +337,13 @@ _QUOTED = r"'(?:[^']|'')*'"
 # A value that is not a secret: a special value, a CL or host variable, a
 # parameter marker, or one already masked.
 _KEEP = ("*", "&", ":", "?")
-# Cheap gate: text without any of these carries no password syntax.
-_HINT = re.compile(r"PASSWORD|PWD|CRYPT|USRPRF", re.IGNORECASE)
+# Cheap gate: text without any of these, in any case, carries no password
+# syntax (:func:`_hinted`).
+_HINTS = ("PASSWORD", "PWD", "CRYPT", "USRPRF")
+# :func:`_hinted` upper-cases this many characters at a time, each slice
+# overlapping the last by one character less than the longest hint.
+_SLICE = 64 * 1024
+_OVERLAP = max(len(hint) for hint in _HINTS) - 1
 # A CL keyword touches its parenthesis: ``PASSWORD(x)``, never the prose of
 # "a password (not *NOPWD)". Every pattern here runs on hostile text (request
 # lines, stored sessions), so each must stay linear: an unquoted value's
@@ -378,9 +383,38 @@ def _masked_group(match: re.Match[str]) -> str:
     return match.group(1) + _mask(match.group(2)) + "".join(match.groups()[2:])
 
 
+def _hinted(text: str) -> bool:
+    """Whether ``text`` holds one of :data:`_HINTS` in any case, so the
+    patterns below can match.
+
+    A substring test on the upper-cased text: a case-insensitive alternation
+    has no literal for the regex engine to search for, so it tries every
+    position (12 times slower on a large tool result, and every stored run and
+    log line passes here). It passes every text that
+    ``PASSWORD|PWD|CRYPT|USRPRF`` matches under ``re.IGNORECASE``: each
+    character that matches one of these letters case-insensitively (the ASCII
+    letter in either case, or ``ſ`` for ``S``) upper-cases to that one letter,
+    and ``str.upper`` maps each character on its own. A character that
+    upper-cases to more than one (``ß`` to ``SS``) can only pass more text to
+    the patterns, which then decide as before.
+
+    The text is upper-cased in slices of :data:`_SLICE` characters, so the
+    copy stays bounded: one copy of a large non-ASCII text would take up to
+    13 times its size. Consecutive slices overlap by one character less than
+    the longest hint. ``str.upper`` never drops a character, so a hint of
+    ``n`` letters comes from at most ``n`` consecutive characters, and those
+    lie whole in some slice."""
+    step = _SLICE - _OVERLAP
+    for start in range(0, max(len(text) - _OVERLAP, 1), step):
+        upper = text[start : start + _SLICE].upper()
+        if any(hint in upper for hint in _HINTS):
+            return True
+    return False
+
+
 def mask_passwords(text: str) -> str:
     """``text`` with the value of every password parameter masked."""
-    if not _HINT.search(text):
+    if not _hinted(text):
         return text
     # A keyword after the last ``)`` can never close: search only up to it, so
     # an unclosed keyword is not scanned to the end of the text. Before it,

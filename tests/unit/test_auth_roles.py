@@ -3,7 +3,13 @@ shipped templates (``auth.roles``)."""
 
 from __future__ import annotations
 
+import itertools
+import random
+import time
+from collections.abc import Sequence
+
 import pytest
+from agno.os.scopes import LEGACY_RESOURCE_ALIASES
 
 from app.errors import ApiError
 from auth.roles import (
@@ -20,7 +26,7 @@ from auth.roles import (
     role_slug,
     validate_scopes,
 )
-from auth.scopes import ADMIN_SCOPE
+from auth.scopes import ADMIN_SCOPE, holds
 
 MEMBER = list(MEMBER_V1)
 
@@ -157,6 +163,93 @@ def test_missing() -> None:
     assert missing(MEMBER, ["vault:read", "agents:run"]) == ["vault:read"]
     assert missing([ADMIN_SCOPE], ["vault:write"]) == []
     assert missing([], ["agents:read"]) == ["agents:read"]
+
+
+def _agnos_check(held: list[str], wanted: list[str]) -> list[str]:
+    """``missing`` without its verbatim shortcut: agno's check for each scope."""
+    return [s for s in wanted if not holds(held, s)]
+
+
+# Every scope of one to four parts over these segments: the resource families,
+# agno's legacy alias, the wildcard, an empty part, agno's placeholder id, and
+# the parts of the admin scope.
+_SEGMENTS = (
+    "",
+    "*",
+    "x",
+    "read",
+    "run",
+    "agents",
+    "agent",
+    "teams",
+    "team",
+    "workflows",
+    "workflow",
+    "sessions",
+    "<resource-id>",
+    *ADMIN_SCOPE.split(":"),
+    *LEGACY_RESOURCE_ALIASES,
+    *LEGACY_RESOURCE_ALIASES.values(),
+)
+_GENERATED = [
+    ":".join(parts)
+    for count in (1, 2, 3, 4)
+    for parts in itertools.product(dict.fromkeys(_SEGMENTS), repeat=count)
+]
+
+
+def test_missing_agrees_with_agnos_check_for_every_generated_scope() -> None:
+    """A scope held verbatim skips agno's check only where agno grants it to
+    itself: malformed scopes (one part, four, an empty part) still go
+    through agno and stay missing."""
+    differ = [s for s in _GENERATED if missing([s], [s]) != _agnos_check([s], [s])]
+    assert differ == []
+    assert missing([":agents:read"], [":agents:read"]) == [":agents:read"]
+    assert missing(["a:b:c:d"], ["a:b:c:d"]) == ["a:b:c:d"]
+
+
+def test_missing_agrees_with_agnos_check_on_mixed_scope_sets() -> None:
+    rng = random.Random(330)
+    pool = [*_GENERATED, *TEMPLATES["member"].scopes, "agents:order-status:run"]
+    for _ in range(2000):
+        held = rng.sample(pool, rng.randint(0, 70))
+        if rng.random() < 0.02:
+            held.append(ADMIN_SCOPE)
+        wanted = [
+            *rng.sample(held, min(len(held), rng.randint(0, 10))),
+            *rng.sample(pool, rng.randint(0, 10)),
+        ]
+        rng.shuffle(wanted)
+        assert missing(held, wanted) == _agnos_check(held, wanted), (held, wanted)
+
+
+def test_a_role_checked_against_itself_asks_agno_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The service-account check on every request: the role's scopes against
+    the account's, usually the same list. agno's check alone costs about 2 ms
+    here (65 scopes parsed again for each of 65)."""
+    import auth.roles
+
+    member = list(TEMPLATES["member"].scopes)
+    asked: list[str] = []
+
+    def counting_holds(held: Sequence[str], scope: str) -> bool:
+        asked.append(scope)
+        return holds(held, scope)
+
+    monkeypatch.setattr(auth.roles, "holds", counting_holds)
+    assert missing(member, member) == []
+    assert asked == []
+    assert missing(member, [*member, "vault:read"]) == ["vault:read"]
+    assert asked == ["vault:read"]
+
+    monkeypatch.undo()
+    start = time.perf_counter()
+    for _ in range(200):
+        missing(member, member)
+    # agno's check took about 0.4 s for these 200 calls.
+    assert time.perf_counter() - start < 0.05
 
 
 # --------------------------------------------------------------------------

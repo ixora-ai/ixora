@@ -188,8 +188,30 @@ def meet(a: Sequence[str], b: Sequence[str]) -> list[str]:
 
 
 def missing(held: Sequence[str], wanted: Sequence[str]) -> list[str]:
-    """The scopes of ``wanted`` that ``held`` does not grant."""
-    return [s for s in wanted if not holds(held, s)]
+    """The scopes of ``wanted`` that ``held`` does not grant.
+
+    A wanted scope that ``held`` lists verbatim and that grants itself
+    (:func:`_grants_itself`) is granted without asking agno, whose check
+    parses every held scope again for each wanted one: 2 ms for the member
+    role against itself, on every service-account request. agno's check only
+    adds grants as held scopes are added, so a scope held verbatim is granted
+    exactly when it grants itself. Every other scope goes through
+    :func:`auth.scopes.holds`."""
+    verbatim = set(held)
+    return [
+        s
+        for s in wanted
+        if not (s in verbatim and _grants_itself(s)) and not holds(held, s)
+    ]
+
+
+def _grants_itself(scope: str) -> bool:
+    """Whether agno grants ``scope`` to a caller holding only ``scope``: the
+    admin scope, or two or three parts, none empty. agno parses one part, or
+    four or more, as an unknown scope that matches nothing, and an empty part
+    (``:agents:read``) can fail to match itself."""
+    parts = scope.split(":")
+    return scope == ADMIN_SCOPE or (len(parts) in (2, 3) and all(parts))
 
 
 def validate_scopes(scopes: Sequence[str]) -> list[str]:
