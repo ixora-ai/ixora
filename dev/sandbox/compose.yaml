@@ -98,7 +98,7 @@ services:
       start_period: 600s
 
   ui:
-    image: ${SBX_UI_IMAGE:-ghcr.io/ibmi-agi/ixora-ui:latest}
+    image: ${SBX_UI_IMAGE:-ghcr.io/ixora-ai/ixora-ui:latest}
     container_name: ixora-sbx-${SBX_NAME}-ui
     profiles: ["ui"]
     restart: "no"

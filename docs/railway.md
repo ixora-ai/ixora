@@ -123,12 +123,12 @@ Back up the database before deploying a build that moves roles into agno's role 
 
 Railway's GitHub trigger deploys `ixora` on every push to a branch, from the repo's `Dockerfile`, with the same variables, start command and volume. Connect it to `main`.
 
-In the dashboard: the environment's `ixora` service → Settings → Source → Connect Repo `ibmi-agi/ixora`, branch `main`, and turn on Wait for CI so a push deploys only after its GitHub checks pass. The Railway GitHub app needs access to `ibmi-agi/ixora`.
+In the dashboard: the environment's `ixora` service → Settings → Source → Connect Repo `ixora-ai/ixora`, branch `main`, and turn on Wait for CI so a push deploys only after its GitHub checks pass. The Railway GitHub app needs access to `ixora-ai/ixora`.
 
 The same from the CLI, in a directory linked to the environment:
 
 ```bash
-railway environment edit --service-config ixora source.repo ibmi-agi/ixora
+railway environment edit --service-config ixora source.repo ixora-ai/ixora
 railway environment edit --service-config ixora source.branch main
 railway environment edit --service-config ixora source.checkSuites true
 ```
