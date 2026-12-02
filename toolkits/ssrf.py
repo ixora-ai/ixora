@@ -3,11 +3,11 @@
 A toolkit makes the API server open HTTP connections to a URL someone typed.
 For a toolkit whose owner is not an admin, that URL must be https and every
 address its host resolves to must be public: never loopback, private (RFC 1918,
-fc00::/7), link-local (169.254/16 with the cloud metadata address, fe80::/10),
-CGNAT (100.64/10), unspecified, multicast, or reserved; and the host must not
-be one of this stack's own services. An IPv6 address that carries an IPv4
-address (IPv4-mapped, IPv4-compatible, NAT64, 6to4, Teredo) is public only when
-that IPv4 address is. An admin's toolkit may use any http(s) URL.
+fc00::/7, site-local fec0::/10), link-local (169.254/16 with the cloud
+metadata address, fe80::/10), CGNAT (100.64/10), unspecified, multicast, or
+reserved; and the host must not be one of this stack's own services. An IPv6
+address that carries an IPv4 address (IPv4-mapped, IPv4-translated,
+IPv4-compatible, NAT64, 6to4, Teredo) is public only when that IPv4 address is. An admin's toolkit may use any http(s) URL.
 
 The check runs on add, update, test, and again when a run connects. A
 toolkit held to public addresses then connects only to an address its connect
@@ -66,9 +66,14 @@ def _stack_hosts() -> set[str]:
 # they carry, so ``::127.0.0.1`` would pass on its own.
 _NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
 _IPV4_COMPATIBLE = ipaddress.IPv6Network("::/96")
+# IPv4-translated (RFC 2765, SIIT): Python's ``ipv4_mapped`` does not read it.
+_IPV4_TRANSLATED = ipaddress.IPv6Network("::ffff:0:0:0/96")
 # NAT64 for a local network (RFC 8215): where the IPv4 address sits depends on
 # the operator's prefix length, so none of it is public.
 _NAT64_LOCAL = ipaddress.IPv6Network("64:ff9b:1::/48")
+# Site-local (RFC 3879 deprecated it; some networks still route it): Python
+# counts it as global.
+_SITE_LOCAL = ipaddress.IPv6Network("fec0::/10")
 
 
 def _embedded_ipv4(ip: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
@@ -77,7 +82,7 @@ def _embedded_ipv4(ip: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
         return [ip.sixtofour]
     if ip.teredo is not None:
         return list(ip.teredo)  # the relay server and the client
-    if ip in _NAT64 or ip in _IPV4_COMPATIBLE:
+    if ip in _NAT64 or ip in _IPV4_COMPATIBLE or ip in _IPV4_TRANSLATED:
         return [ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)]
     return []
 
@@ -106,7 +111,7 @@ def _public(address: str) -> bool:
     if isinstance(ip, ipaddress.IPv6Address):
         if ip.ipv4_mapped is not None:
             return _global(ip.ipv4_mapped)
-        if ip in _NAT64_LOCAL:
+        if ip in _NAT64_LOCAL or ip in _SITE_LOCAL:
             return False
         if not all(_global(v4) for v4 in _embedded_ipv4(ip)):
             return False

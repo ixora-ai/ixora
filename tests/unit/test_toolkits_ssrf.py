@@ -71,6 +71,8 @@ def test_public_https_url_passes_and_returns_the_host(dns) -> None:
         "240.0.0.1",  # reserved
         "::ffff:10.0.0.1",  # IPv4-mapped private
         "::ffff:127.0.0.1",
+        "fec0::1",  # site-local (deprecated, still routed on some networks)
+        "feff::1",
     ],
 )
 def test_private_addresses_are_refused(dns, address: str) -> None:
@@ -85,6 +87,8 @@ def test_private_addresses_are_refused(dns, address: str) -> None:
         "::127.0.0.1",  # IPv4-compatible
         "::10.0.0.1",
         "::169.254.169.254",
+        "::ffff:0:127.0.0.1",  # IPv4-translated (SIIT)
+        "::ffff:0:a00:1",  # IPv4-translated 10.0.0.1
         "64:ff9b::7f00:1",  # NAT64 of 127.0.0.1
         "64:ff9b::a00:1",  # NAT64 of 10.0.0.1
         "64:ff9b:1::808:808",  # local-use NAT64, whatever it carries
@@ -102,7 +106,9 @@ def test_ipv6_forms_carrying_a_private_ipv4_address_are_refused(
         check_url("https://api.example/mcp", person="alice", allow_private=False)
 
 
-@pytest.mark.parametrize("address", ["64:ff9b::808:808", "::808:808"])
+@pytest.mark.parametrize(
+    "address", ["64:ff9b::808:808", "::808:808", "::ffff:0:808:808"]
+)
 def test_ipv6_forms_carrying_a_public_ipv4_address_pass(dns, address: str) -> None:
     dns["api.example"] = [address]
     assert (
@@ -224,6 +230,7 @@ def test_admins_may_use_any_http_url(dns, url: str) -> None:
         ("fe80::1", ["fe80::1"]),
         ("::ffff:169.254.169.254", ["::ffff:169.254.169.254"]),
         ("64:ff9b::a9fe:a9fe", ["64:ff9b::a9fe:a9fe"]),  # NAT64 of 169.254.169.254
+        ("::ffff:0:a9fe:a9fe", ["::ffff:0:a9fe:a9fe"]),  # IPv4-translated
         ("fd00:ec2::254", ["fd00:ec2::254"]),  # AWS's IPv6 metadata address
     ],
 )
