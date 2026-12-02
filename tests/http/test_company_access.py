@@ -411,7 +411,7 @@ def test_only_an_admin_adds_a_source_read_from_the_servers_disk(
 
     for source in (
         {"type": "website", "reference": "https://www.ibm.com/docs/en/i"},
-        {"type": "git", "reference": "https://github.com/ibmi-agi/ixora"},
+        {"type": "git", "reference": "https://github.com/ixora-ai/ixora"},
     ):
         member.made("/sources", {"product_id": product, **source})
     for source in _disk_sources(tmp_path):

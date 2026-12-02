@@ -10,7 +10,7 @@ description: >-
   fail", "is there a service for Y" or "is the system OK", even when it
   does not say "IBM i".
 metadata:
-  author: ibmi-agi
+  author: ixora-ai
   version: "0.3.0"
 ---
 

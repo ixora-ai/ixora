@@ -22,7 +22,7 @@ pnpm dev          # http://localhost:3001
 The container image (`carbon-ui/Dockerfile`) installs with pnpm and runs `next start` on port 3000:
 
 - Repo compose: the `carbon-ui` service, at `http://localhost:3000`.
-- Release compose (`deploy/compose.yaml`): the `ui` service runs the published `ghcr.io/ibmi-agi/ixora-ui` image, at `http://localhost:3000` (`IXORA_UI_PORT`). `ixora ui` opens it with a single-use login link.
+- Release compose (`deploy/compose.yaml`): the `ui` service runs the published `ghcr.io/ixora-ai/ixora-ui` image, at `http://localhost:3000` (`IXORA_UI_PORT`). `ixora ui` opens it with a single-use login link.
 
 ## Which API it talks to
 

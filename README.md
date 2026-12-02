@@ -45,7 +45,7 @@ Steps:
 
    ```bash
    mkdir -p ~/ixora && cd ~/ixora
-   gh release download <tag> -R ibmi-agi/ixora -p compose.yaml -p example.env
+   gh release download <tag> -R ixora-ai/ixora -p compose.yaml -p example.env
    cp example.env .env
    ```
 
@@ -91,7 +91,7 @@ Settings, volumes and upgrades: [docs/config.md → Release compose](docs/config
 For development, build and run the stack from a checkout. The repo's `compose.yaml` builds the images and mounts the source; its services are `agentos-db`, `agentos-api` and `carbon-ui`.
 
 ```bash
-git clone https://github.com/ibmi-agi/ixora.git && cd ixora
+git clone https://github.com/ixora-ai/ixora.git && cd ixora
 cp example.env .env                     # set DB_PASS
 docker compose up -d
 docker compose exec agentos-api python -m auth invite admin --role admin

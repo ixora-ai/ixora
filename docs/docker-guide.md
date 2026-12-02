@@ -14,7 +14,7 @@ Run Ixora from this repo with Docker or Podman, building the images from source.
 1. Clone the repo and create `.env`:
 
    ```bash
-   git clone https://github.com/ibmi-agi/ixora.git && cd ixora
+   git clone https://github.com/ixora-ai/ixora.git && cd ixora
    cp example.env .env
    ```
 
@@ -240,10 +240,10 @@ systemctl --user enable --now podman.socket
 The default database image (`agnohq/pgvector`) has no ppc64le build. Set this in `.env`, with the ixora release you run (the `latest` tag no longer moves):
 
 ```bash
-IXORA_DB_IMAGE=ghcr.io/ibmi-agi/ixora-db:v1.0.0
+IXORA_DB_IMAGE=ghcr.io/ixora-ai/ixora-db:v1.0.0
 ```
 
-The `ghcr.io/ibmi-agi/*` images are private, so pulling it needs registry authentication (see [GHCR image pull fails](#ghcr-image-pull-fails)). Then follow [Quick start](#quick-start) with `podman compose` in place of `docker compose`.
+The `ghcr.io/ixora-ai/*` images are private, so pulling it needs registry authentication (see [GHCR image pull fails](#ghcr-image-pull-fails)). Then follow [Quick start](#quick-start) with `podman compose` in place of `docker compose`.
 
 ## Podman
 
@@ -379,7 +379,7 @@ An `unauthorized` or `denied` error on a `ghcr.io` pull means you need to log in
 echo "$GITHUB_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
 ```
 
-The `ghcr.io/ibmi-agi/*` images (`ixora-api`, `ixora-ui`, `ixora-db`) are private, so anonymous pulls are refused.
+The `ghcr.io/ixora-ai/*` images (`ixora-api`, `ixora-ui`, `ixora-db`) are private, so anonymous pulls are refused.
 
 ## Quick reference
 

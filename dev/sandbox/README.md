@@ -97,7 +97,7 @@ Put `--name <name>` before the command to pick a sandbox, as in `sbx --name pr42
 | CLI code | Nothing for `sbx ixora`; `sbx restart` for the container |
 | API settings, such as `IXORA_MODELS`, in `.state/<name>/api.env` | `sbx up` |
 
-`sbx up --ui` adds the web UI from `SBX_UI_IMAGE` (default `ghcr.io/ibmi-agi/ixora-ui:latest`). Open it signed in:
+`sbx up --ui` adds the web UI from `SBX_UI_IMAGE` (default `ghcr.io/ixora-ai/ixora-ui:latest`). Open it signed in:
 
 ```bash
 dev/sandbox/sbx ixora ui --ui-url http://localhost:23000

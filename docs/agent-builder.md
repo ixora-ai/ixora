@@ -48,7 +48,7 @@ This page covers the platform side: the manifest format, what apply stores, vers
 ## The manifest
 
 ```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ibmi-agi/ixora/main/docs/schemas/agent-manifest.v2.schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ixora-ai/ixora/main/docs/schemas/agent-manifest.v2.schema.json
 apiVersion: ixora/v2                        # optional
 kind: Agent                                 # required
 id: order-holds                             # required; stable

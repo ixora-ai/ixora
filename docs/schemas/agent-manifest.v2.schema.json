@@ -526,5 +526,5 @@
   "title": "Ixora agent manifest (ixora/v2)",
   "type": "object",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/ibmi-agi/ixora/docs/schemas/agent-manifest.v2.schema.json"
+  "$id": "https://github.com/ixora-ai/ixora/docs/schemas/agent-manifest.v2.schema.json"
 }

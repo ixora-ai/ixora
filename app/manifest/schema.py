@@ -679,7 +679,7 @@ def manifest_json_schema() -> dict[str, Any]:
     schema = AgentManifest.model_json_schema()
     schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
     schema["$id"] = (
-        "https://github.com/ibmi-agi/ixora/docs/schemas/agent-manifest.v2.schema.json"
+        "https://github.com/ixora-ai/ixora/docs/schemas/agent-manifest.v2.schema.json"
     )
     schema["title"] = "Ixora agent manifest (ixora/v2)"
     return schema

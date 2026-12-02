@@ -11,7 +11,7 @@ description: >-
   message ID. Not for business-data exploration, general text-to-SQL or
   security posture audits.
 metadata:
-  author: ibmi-agi
+  author: ixora-ai
   version: "0.2.0"
 ---
 

@@ -30,7 +30,7 @@ Prerequisites: Docker or Podman, an Anthropic API key, an IBM i running the Mape
 1. Create `.env`:
 
    ```bash
-   git clone https://github.com/ibmi-agi/ixora.git && cd ixora
+   git clone https://github.com/ixora-ai/ixora.git && cd ixora
    cp example.env .env
    ```
 

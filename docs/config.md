@@ -243,7 +243,7 @@ Read by `config/database.py`. The user and database defaults match the compose `
 | `DB_PORT` | `5432` | Postgres port |
 | `DB_DATABASE` | `ai` | Database name |
 | `WAIT_FOR_DB` | unset | Read by `scripts/entrypoint.sh`. When `true`, the container waits until Postgres at `DB_HOST:DB_PORT` answers before it starts the API, and exits after 300 s. Both compose files set it |
-| `IXORA_DB_IMAGE` | `agnohq/pgvector:18` | Read by compose: the Postgres image. On ppc64le, set `ghcr.io/ibmi-agi/ixora-db:<release>`, for example `v1.0.0`; the `latest` tag no longer moves |
+| `IXORA_DB_IMAGE` | `agnohq/pgvector:18` | Read by compose: the Postgres image. On ppc64le, set `ghcr.io/ixora-ai/ixora-db:<release>`, for example `v1.0.0`; the `latest` tag no longer moves |
 
 ## Multi-system identity
 
@@ -289,7 +289,7 @@ Read by `config/tools.py`.
 Each release attaches `compose.yaml` and `example.env` (source: `deploy/` in this repo). They run one instance with Docker or Podman: Postgres (`db`), the API (`api`) and the web UI (`ui`). The ixora CLI does not start, stop or configure it; it connects to the API like any other instance.
 
 ```bash
-gh release download <tag> -R ibmi-agi/ixora -p compose.yaml -p example.env
+gh release download <tag> -R ixora-ai/ixora -p compose.yaml -p example.env
 cp example.env .env                     # set DB_PASS
 docker compose up -d                    # or: podman compose up -d
 docker compose exec api python -m auth invite admin --role admin

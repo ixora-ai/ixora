@@ -27,7 +27,7 @@ def test_images_carry_the_release_tag_placeholder() -> None:
     # docker-images.yml replaces the placeholder with the release tag.
     for service, image in (("api", "ixora-api"), ("ui", "ixora-ui")):
         assert COMPOSE["services"][service]["image"] == (
-            f"ghcr.io/ibmi-agi/{image}:${{IXORA_VERSION:-__IXORA_VERSION__}}"
+            f"ghcr.io/ixora-ai/{image}:${{IXORA_VERSION:-__IXORA_VERSION__}}"
         )
 
 

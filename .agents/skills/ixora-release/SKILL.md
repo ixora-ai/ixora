@@ -1,6 +1,6 @@
 ---
 name: ixora-release
-description: Cut a versioned release of the Ixora platform (the ibmi-agi/ixora repo) by dispatching its release.yml workflow, then follow the image build and check the versions.json manifest. Use when the user asks to cut, tag, publish or ship an Ixora release, bump the platform version, or find out why a release has no images or no versions.json. For the ixora CLI (@ibm/ixora on npm), use release-ixora-cli.
+description: Cut a versioned release of the Ixora platform (the ixora-ai/ixora repo) by dispatching its release.yml workflow, then follow the image build and check the versions.json manifest. Use when the user asks to cut, tag, publish or ship an Ixora release, bump the platform version, or find out why a release has no images or no versions.json. For the ixora CLI (@ibm/ixora on npm), use release-ixora-cli.
 ---
 
 # Ixora release
@@ -21,7 +21,7 @@ A finished release reaches users: the install and upgrade docs download its `com
 
 ```bash
 LAST=$(gh release view --json tagName -q .tagName)
-gh api "repos/ibmi-agi/ixora/compare/$LAST...main" -q '.commits[].commit.message | split("\n")[0]'
+gh api "repos/ixora-ai/ixora/compare/$LAST...main" -q '.commits[].commit.message | split("\n")[0]'
 gh run list --workflow=tests.yml --branch main --limit 1
 ```
 
@@ -59,7 +59,7 @@ Check that each image exists under the tag. Each line must print `ok`:
 
 ```bash
 for img in ixora-api ixora-ui ixora-db; do
-  docker manifest inspect "ghcr.io/ibmi-agi/$img:$TAG" > /dev/null && echo "$img ok"
+  docker manifest inspect "ghcr.io/ixora-ai/$img:$TAG" > /dev/null && echo "$img ok"
 done
 ```
 
