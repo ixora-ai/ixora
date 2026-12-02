@@ -9,8 +9,10 @@ from __future__ import annotations
 import io
 import json
 import logging
+import random
+import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from uuid import uuid4
 
 import pytest
@@ -270,6 +272,145 @@ def test_password_syntax_is_masked_in_log_lines(log: Log) -> None:
 
     assert "Hunter22" not in stream.getvalue()
     assert "PASSWORD(********)" in stream.getvalue()
+
+
+# The gate ``_hinted`` replaced: a case-insensitive alternation of the hints.
+_REGEX_GATE = re.compile("|".join(redact._HINTS), re.IGNORECASE)
+_HINT_LETTERS = sorted(set("".join(redact._HINTS)))
+# Characters whose case mapping is unusual: several upper-case to two or more
+# characters (ß, ŉ, ǰ, ΐ, ﬆ), ſ and the Kelvin sign fold to ASCII letters,
+# and ı / İ are the Turkish i.
+_ODD_CASE = ("ß", "ſ", "K", "ı", "İ", "ŉ", "ǰ", "ΐ", "ﬆ", "ͅ", "é")
+_SYNTAX = ("(", ")", "'", "''", " ", "=>", "=", "*NONE", "&PW", ":HV", "x9")
+
+
+def _case_variants(letter: str) -> list[str]:
+    """``letter`` as each character in :data:`_ODD_CASE` or its own two
+    cases that matches it under ``re.IGNORECASE``."""
+    candidates = (letter, letter.lower(), *_ODD_CASE)
+    return [c for c in candidates if re.fullmatch(letter, c, re.IGNORECASE)]
+
+
+def _gate_texts(rng: random.Random, count: int) -> list[str]:
+    """Seeded texts around the hint words and the keywords that carry a
+    password: each letter in either case or as another character that matches
+    it case-insensitively, sometimes broken by a character with an odd case
+    mapping, among CL and SQL syntax and random code points."""
+    words = (*redact._HINTS, "CHGUSRPRF JOE", "ENCRYPT_AES", "ENCRYPTION PASSWORD")
+    texts = []
+    for _ in range(count):
+        parts = []
+        for _ in range(rng.randint(1, 6)):
+            pick = rng.random()
+            if pick < 0.45:
+                word = "".join(
+                    rng.choice(_case_variants(c)) if c.isalpha() else c
+                    for c in rng.choice(words)
+                )
+                if rng.random() < 0.2:
+                    at = rng.randrange(len(word) + 1)
+                    word = word[:at] + rng.choice(_ODD_CASE) + word[at:]
+                parts.append(word)
+            elif pick < 0.7:
+                parts.append(rng.choice(_SYNTAX))
+            elif pick < 0.85:
+                parts.append(rng.choice(_ODD_CASE))
+            else:
+                code = rng.randrange(0x110000)
+                parts.append("x" if 0xD800 <= code <= 0xDFFF else chr(code))
+        texts.append("".join(parts))
+    return texts
+
+
+def test_the_gate_passes_every_text_the_case_insensitive_pattern_matches() -> None:
+    texts = _gate_texts(random.Random(330), 20_000)
+    matched = [t for t in texts if _REGEX_GATE.search(t)]
+    assert len(matched) > 5_000  # the fuzz reaches the gate
+    assert [t for t in matched if not redact._hinted(t)] == []
+    # The premise of _hinted: str.upper maps each character on its own.
+    assert all("".join(c.upper() for c in t) == t.upper() for t in texts)
+
+
+def test_the_gate_leaves_masking_as_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
+    texts = _gate_texts(random.Random(331), 5_000)
+    masked = [redact.mask_passwords(t) for t in texts]
+    assert sum(m != t for m, t in zip(masked, texts, strict=True)) > 100
+    monkeypatch.setattr(redact, "_hinted", lambda text: bool(_REGEX_GATE.search(text)))
+    assert [redact.mask_passwords(t) for t in texts] == masked
+
+
+@pytest.mark.slow
+def test_every_character_that_matches_a_hint_letter_upper_cases_to_it() -> None:
+    """Every code point: one that matches a hint letter under
+    ``re.IGNORECASE`` upper-cases to that one ASCII letter, so a text the
+    case-insensitive pattern matches holds the hint in upper case."""
+    letters = re.compile(f"[{''.join(_HINT_LETTERS)}]", re.IGNORECASE)
+    found = []
+    for code in range(0x110000):
+        if 0xD800 <= code <= 0xDFFF:
+            continue
+        char = chr(code)
+        if letters.fullmatch(char):
+            upper = char.upper()
+            assert upper in _HINT_LETTERS, (hex(code), upper)
+            assert re.fullmatch(upper, char, re.IGNORECASE), hex(code)
+            found.append(char)
+    assert "ſ" in found and len(found) == 2 * len(_HINT_LETTERS) + 1
+
+
+@pytest.mark.parametrize(
+    "hint", [*redact._HINTS, "PAßWORD", "pwd", "uſrprf", "CrYpT"], ids=repr
+)
+def test_a_hint_across_a_slice_boundary_is_found_at_every_offset(hint: str) -> None:
+    """The gate upper-cases overlapping slices: a hint is found wherever it
+    falls against a slice boundary, also when one character becomes two
+    (``PAßWORD`` upper-cases to ``PASSWORD``)."""
+    assert _REGEX_GATE.search(hint) or hint == "PAßWORD"
+    step = redact._SLICE - redact._OVERLAP
+    for boundary in (redact._SLICE, step, step + redact._SLICE, 2 * step):
+        for offset in range(-len(hint) - 1, 2):
+            at = boundary + offset
+            text = "é" * at + hint + "é" * 40
+            assert redact._hinted(text), (boundary, offset)
+            assert redact._hinted("é" * at + hint), (boundary, offset)
+    # A hint split by one character is no hint.
+    assert not redact._hinted("é" * (redact._SLICE - 3) + "PASS-WORD" + "é" * 10)
+
+
+def test_the_gate_holds_a_bounded_copy_of_a_large_non_ascii_text() -> None:
+    """One upper-cased copy of 10 MB of non-ASCII text takes about 130 MiB."""
+    import tracemalloc
+
+    text = "é" * 10_000_000 + "x"
+    tracemalloc.start()
+    try:
+        assert not redact._hinted(text)
+        assert redact.mask_passwords(text) is text
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 4 * 1024 * 1024
+
+
+def test_the_gate_is_faster_than_the_pattern_it_replaces() -> None:
+    """Most stored text (a tool's JSON rows) holds no hint: the gate is all
+    the masking it gets."""
+    rows = [
+        {"TABLE_NAME": f"T{i:05d}", "TABLE_TEXT": "Catalog table"} for i in range(8000)
+    ]
+    text = json.dumps(rows)
+
+    def best(gate: Callable[[str], object]) -> float:
+        times = []
+        for _ in range(5):
+            start = time.perf_counter()
+            gate(text)
+            times.append(time.perf_counter() - start)
+        return min(times)
+
+    assert not redact._hinted(text)
+    # About 12 times faster when measured; 3 leaves room for a noisy runner.
+    assert best(redact._hinted) * 3 < best(_REGEX_GATE.search)
 
 
 def test_open_runs_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
