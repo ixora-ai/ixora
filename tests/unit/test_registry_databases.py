@@ -39,6 +39,7 @@ def knowledge(monkeypatch: pytest.MonkeyPatch) -> list[SimpleNamespace]:
         for table in _TABLES
     ]
     monkeypatch.setattr(databases_mod, "create_knowledge_entries", lambda: kbs)
+    monkeypatch.setattr("knowledge.bases.custom_knowledge", lambda: [])
     return kbs
 
 

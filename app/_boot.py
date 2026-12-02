@@ -74,12 +74,12 @@ def warn_without_embedder_provider(knowledge_bases: list[Knowledge]) -> None:
 
 
 def check_embedders() -> None:
-    """The embedder checks of the built-in knowledge bases: the stored
-    provider, then the embedder that built each vector table."""
+    """The embedder checks of every knowledge base, built-in or created: the
+    stored provider, then the embedder that built each vector table."""
     from knowledge.embedding_guard import check_knowledge_embedders
-    from registry.databases import create_knowledge_entries
+    from registry.databases import knowledge_entries
 
-    knowledge_bases = create_knowledge_entries()
+    knowledge_bases = knowledge_entries()
     warn_without_embedder_provider(knowledge_bases)
     check_knowledge_embedders(knowledge_bases)
 

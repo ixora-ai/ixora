@@ -127,6 +127,14 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "POST /toolkits": ["toolkits:write"],
     "PATCH /toolkits/*": ["toolkits:write"],
     "DELETE /toolkits/*": ["toolkits:delete"],
+    # Knowledge bases (knowledge.bases): shared, so anyone with the knowledge
+    # scopes creates, changes and removes one; the built-in ones are refused.
+    "GET /knowledge-bases": ["knowledge:read"],
+    "GET /knowledge-bases/*": ["knowledge:read"],
+    "POST /knowledge-bases": ["knowledge:write"],
+    "POST /knowledge-bases/*/embedder": ["knowledge:write"],
+    "PATCH /knowledge-bases/*": ["knowledge:write"],
+    "DELETE /knowledge-bases/*": ["knowledge:delete"],
     # Model providers are admin-only on purpose, reading their URLs included.
     "GET /model-providers": ["config:write"],
     "GET /model-providers/supported": ["config:write"],

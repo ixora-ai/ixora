@@ -6,8 +6,9 @@ person's role lives in agno's role store: :mod:`auth.roles`), the vault
 (encrypted secrets and their audit trail), stored IBM i connections, toolkits
 (external MCP servers), per-agent wiring (profile-slot bindings and model
 overrides), model providers, the models admins add to the catalog, the runtime
-settings admins change without a restart (the default model), and the embedder
-that built each knowledge base's vector table. UUID primary keys are generated
+settings admins change without a restart (the default model), the embedder
+that built each knowledge base's vector table, and the knowledge bases people
+create. UUID primary keys are generated
 in Python so a row's id is known before its INSERT: the vault binds each
 ciphertext to its row id.
 
@@ -440,6 +441,28 @@ knowledge_embedders = Table(
     Column("embedder", Text, nullable=False),
     Column("dimensions", Integer, nullable=False),
     _updated_at(),
+)
+
+
+# The knowledge bases people create through the API (``knowledge.bases``); the
+# built-in ones are code. ``id`` is the slug clients name it by and agno's
+# name for it; ``name`` is its display name, unique without regard to case
+# (checked in code). The vector table and its ``<table_name>_contents`` table
+# live in agno's schema.
+knowledge_bases = Table(
+    "knowledge_bases",
+    ixora_metadata,
+    Column("id", Text, primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("description", Text, nullable=False, server_default=""),
+    Column("created_by", ForeignKey(principals.c.id)),
+    # ``provider:model`` and its dimensions.
+    Column("embedder", Text, nullable=False),
+    Column("dimensions", Integer, nullable=False),
+    Column("table_name", Text, nullable=False),
+    _created_at(),
+    _updated_at(),
+    UniqueConstraint("table_name", name="knowledge_bases_table_name_key"),
 )
 
 

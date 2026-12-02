@@ -102,7 +102,9 @@ The shipped roles:
   - read on traces and metrics;
   - knowledge, learnings and evals: read, write, delete. agno's user
     isolation keeps writes to the caller's own rows; shared (unowned) rows
-    stay admin-only to change. agno's learnings router gives a member's
+    stay admin-only to change. The same scopes create, change and remove
+    knowledge bases (`/knowledge-bases`), which every member shares
+    ([docs/knowledge.md](../docs/knowledge.md#created-knowledge-bases)). agno's learnings router gives a member's
     `POST /learnings` their own `user_id`, so it never creates a shared
     learning;
   - connections: read, write, delete, and `connections:run` (explore);

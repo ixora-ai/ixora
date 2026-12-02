@@ -389,7 +389,7 @@ def _settle_dimensions(embedder: Any, model: str, model_id: str) -> None:
     embedder.dimensions = known or _probed[model]
 
 
-def get_embedder(model: str | None = None) -> Any:
+def get_embedder(model: str | None = None, *, dimensions: int | None = None) -> Any:
     """Build the embedder for ``model`` (``provider:model``; default
     ``IXORA_EMBEDDING_MODEL``).
 
@@ -408,7 +408,8 @@ def get_embedder(model: str | None = None) -> Any:
 
     The embedder carries its model string (:data:`EMBEDDER_MODEL`) and its
     model's real dimensions (:func:`_settle_dimensions`). A missing package
-    or an unknown provider raises ``ValueError``.
+    or an unknown provider raises ``ValueError``. ``dimensions``, when known
+    (a stored knowledge base's), are used as they are, with no test embedding.
     """
     model = model or EMBEDDING_MODEL
     provider, sep, model_id = model.partition(":")
@@ -418,7 +419,10 @@ def get_embedder(model: str | None = None) -> Any:
             "openai:text-embedding-3-small"
         )
     embedder = _build_embedder(provider, model_id)
-    _settle_dimensions(embedder, model, model_id)
+    if dimensions is None:
+        _settle_dimensions(embedder, model, model_id)
+    else:
+        embedder.dimensions = dimensions
     setattr(embedder, EMBEDDER_MODEL, model)
     return embedder
 

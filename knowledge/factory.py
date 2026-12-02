@@ -22,6 +22,7 @@ def create_knowledge(
     *,
     max_results: int | None = None,
     embedder: Embedder | str | None = None,
+    knowledge_class: type[Knowledge] = Knowledge,
 ) -> Knowledge:
     """Create a Knowledge instance with PgVector hybrid search.
 
@@ -32,6 +33,7 @@ def create_knowledge(
         embedder: The embedder that builds and searches the table, or its
             ``provider:model`` string (``agents.base.get_embedder``). Default:
             ``IXORA_EMBEDDING_MODEL``.
+        knowledge_class: ``Knowledge`` or a subclass of it.
 
     Returns:
         Configured Knowledge instance.
@@ -50,4 +52,4 @@ def create_knowledge(
     }
     if max_results is not None:
         kwargs["max_results"] = max_results
-    return Knowledge(**kwargs)
+    return knowledge_class(**kwargs)
