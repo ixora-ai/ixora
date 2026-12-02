@@ -121,7 +121,7 @@ OVER: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
     (
         "toolsets repeated",
         _set(_tools, "toolsets", ["a", "b", "a"]),
-        "listed more than once: a",
+        "listed more than once: 'a'",
     ),
     (
         "tools.ibmi",

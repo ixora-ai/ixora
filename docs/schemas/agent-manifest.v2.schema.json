@@ -36,6 +36,7 @@
         "toolsets": {
           "description": "Curated IBM i toolset names (see GET /toolsets).",
           "items": {
+            "maxLength": 1024,
             "type": "string"
           },
           "maxItems": 256,
@@ -49,6 +50,9 @@
           },
           "description": "SQL tools keyed by tool name \u2014 the `tools:` block of a sql-tools-config file.",
           "maxProperties": 1000,
+          "propertyNames": {
+            "maxLength": 1024
+          },
           "title": "Ibmi",
           "type": "object"
         },
@@ -66,6 +70,7 @@
           "items": {
             "anyOf": [
               {
+                "maxLength": 1024,
                 "type": "string"
               },
               {
@@ -88,6 +93,7 @@
         "description": {
           "anyOf": [
             {
+              "maxLength": 2048,
               "type": "string"
             },
             {
@@ -110,18 +116,21 @@
       "properties": {
         "object": {
           "description": "LIBRARY for a *LIB, else LIBRARY/OBJECT (e.g. ORDLIB/ORDHDR).",
+          "maxLength": 1024,
           "pattern": "^[^/\\s]+(/[^/\\s]+)?$",
           "title": "Object",
           "type": "string"
         },
         "type": {
           "description": "Object type, e.g. \"*LIB\", \"*FILE\".",
+          "maxLength": 1024,
           "pattern": "^\\*[A-Z]+$",
           "title": "Type",
           "type": "string"
         },
         "authority": {
           "description": "Authority, e.g. \"*USE\", \"*CHANGE\", \"*EXECUTE\".",
+          "maxLength": 1024,
           "minLength": 1,
           "title": "Authority",
           "type": "string"
@@ -176,6 +185,7 @@
         "function_usage": {
           "description": "Function usage ids, e.g. QIBM_DB_SQLADM.",
           "items": {
+            "maxLength": 1024,
             "type": "string"
           },
           "maxItems": 2000,
@@ -193,6 +203,7 @@
         "name": {
           "anyOf": [
             {
+              "maxLength": 1024,
               "type": "string"
             },
             {
@@ -224,6 +235,7 @@
         "owner": {
           "anyOf": [
             {
+              "maxLength": 1024,
               "type": "string"
             },
             {
@@ -270,12 +282,14 @@
       "properties": {
         "privilege": {
           "description": "e.g. EXECUTE, SELECT.",
+          "maxLength": 1024,
           "minLength": 1,
           "title": "Privilege",
           "type": "string"
         },
         "on": {
           "description": "e.g. PROCEDURE ORDLIB.RELEASE_HOLD, TABLE X.Y.",
+          "maxLength": 1024,
           "minLength": 1,
           "title": "On",
           "type": "string"
@@ -294,6 +308,7 @@
       "properties": {
         "name": {
           "description": "Toolkit name (see `ixora toolkits list`).",
+          "maxLength": 1024,
           "title": "Name",
           "type": "string"
         },
@@ -319,6 +334,7 @@
           "anyOf": [
             {
               "items": {
+                "maxLength": 1024,
                 "type": "string"
               },
               "maxItems": 1024,
@@ -335,6 +351,7 @@
         "exclude_tools": {
           "description": "Tools to leave out, besides the toolkit's.",
           "items": {
+            "maxLength": 1024,
             "type": "string"
           },
           "maxItems": 1024,
@@ -344,6 +361,7 @@
         "confirm": {
           "description": "Tools that pause the run for approval, besides the toolkit's.",
           "items": {
+            "maxLength": 1024,
             "type": "string"
           },
           "maxItems": 1024,
@@ -386,6 +404,7 @@
     "description": {
       "anyOf": [
         {
+          "maxLength": 2048,
           "type": "string"
         },
         {
@@ -443,6 +462,7 @@
       "items": {
         "anyOf": [
           {
+            "maxLength": 1024,
             "type": "string"
           },
           {

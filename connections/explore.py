@@ -55,7 +55,7 @@ from app.manifest.schema import (
     ManifestError,
     ManifestTools,
     within_json_bytes,
-    within_max_length,
+    within_limits,
 )
 from auth.principals import Principal
 from config import settings
@@ -83,6 +83,11 @@ Limit = Annotated[int, Field(ge=1)]
 
 class _Op(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _within_limits(cls, data: Any) -> Any:
+        return within_limits(cls, data)
 
 
 class SchemasOp(_Op):
@@ -139,11 +144,6 @@ class ToolOp(_Op):
     tools: ManifestTools
     files: dict[str, str] = Field(default={}, max_length=MAX_BUNDLE_FILES)
     limit: Limit = 100
-
-    @model_validator(mode="before")
-    @classmethod
-    def _within_max_length(cls, data: Any) -> Any:
-        return within_max_length(cls, data)
 
     @field_validator("parameters", mode="before")
     @classmethod

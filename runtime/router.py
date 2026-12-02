@@ -57,7 +57,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from app.errors import ApiError, ApiRoute
-from app.manifest.schema import MAX_PROFILES, within_max_length
+from app.manifest.schema import MAX_PROFILES, Name, within_limits
 from auth.dependencies import current_principal
 from auth.principals import Principal
 from auth.scopes import holds, readable
@@ -170,7 +170,7 @@ class BindingRow(BaseModel):
 class BindRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    bindings: dict[str, str] = Field(
+    bindings: dict[Name, Name] = Field(
         min_length=1,
         max_length=MAX_PROFILES,
         description=(
@@ -188,8 +188,8 @@ class BindRequest(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _within_max_length(cls, data: Any) -> Any:
-        return within_max_length(cls, data)
+    def _within_limits(cls, data: Any) -> Any:
+        return within_limits(cls, data)
 
 
 class BindResponse(BaseModel):

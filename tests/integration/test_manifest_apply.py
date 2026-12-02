@@ -1006,3 +1006,19 @@ def test_a_manifest_at_the_tool_and_requirement_limits_is_accepted(client) -> No
     resp = client.post("/manifests:diff", json=body)
 
     assert resp.status_code == 200, resp.text[:500]
+
+
+def test_a_refused_manifest_lists_at_most_20_errors(client) -> None:
+    """300 invalid declared objects: one error each, of which the 422 lists
+    the first 20 and counts the rest."""
+    body = load_bundle(ORDER_HOLDS_DIR)
+    body["manifest"]["profiles"]["inspect"]["requires"]["objects"] = [
+        {"object": "LIB/O", "authority": "*USE"} for _ in range(300)
+    ]
+
+    resp = client.post("/manifests:diff", json=body)
+
+    assert (resp.status_code, resp.json()["error_id"]) == (422, "invalid_request")
+    problems = resp.json()["detail"].split("; ")
+    assert len(problems) == 21
+    assert problems[-1] == "and 280 more errors"

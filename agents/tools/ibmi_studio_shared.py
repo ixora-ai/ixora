@@ -299,8 +299,11 @@ def _canonicalize_tools_yaml(tools_yaml: str) -> tuple[str | None, list[str]]:
     return _canonicalize_tools_dict(data)
 
 
-# The most schema errors _validate_tools_yaml reports for one document.
+# The most schema errors _validate_tools_yaml reports for one document, and the
+# most of each it keeps: jsonschema writes the offending value into the message
+# (a 200 KB parameters string made one line of 200 KB).
 _MAX_ERRORS = 20
+_MAX_ERROR_TEXT = 512
 
 
 def _validate_tools_yaml(data: dict[str, Any]) -> list[str]:
@@ -322,7 +325,10 @@ def _validate_tools_yaml(data: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     for error in sorted(found[:_MAX_ERRORS], key=lambda e: list(e.path)):
         path = ".".join(str(p) for p in error.absolute_path) or "(root)"
-        errors.append(f"{path}: {error.message}")
+        line = f"{path}: {error.message}"
+        errors.append(
+            line if len(line) <= _MAX_ERROR_TEXT else line[:_MAX_ERROR_TEXT] + "..."
+        )
     if len(found) > _MAX_ERRORS:
         errors.append(f"and more: only the first {_MAX_ERRORS} errors are listed")
     return errors

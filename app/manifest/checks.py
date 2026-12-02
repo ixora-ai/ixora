@@ -340,6 +340,22 @@ async def _system_schema(target: ConnectionTarget, schema: str) -> str | None:
     return name if _SYSTEM_NAME.fullmatch(name) else None
 
 
+# The most of a daemon's own text a note keeps: each note is in the response,
+# and the member's daemon writes the text (up to 8 KiB, which JSON can make six
+# times as long).
+_NOTE_TEXT = 512
+
+
+def _shown(text: str) -> str:
+    """``text`` as a note keeps it: control characters escaped, and cut to
+    _NOTE_TEXT characters."""
+    escaped = "".join(
+        ch if ch.isprintable() else repr(ch)[1:-1] for ch in text[:_NOTE_TEXT]
+    )
+    cut = len(text) > _NOTE_TEXT or len(escaped) > _NOTE_TEXT
+    return escaped[:_NOTE_TEXT] + ("..." if cut else "")
+
+
 def _failure(target: ConnectionTarget, exc: BaseException) -> str:
     """Why a check could not run, as its note says it. A transport failure
     says only that: the owner may point the connection's host name at any
@@ -360,7 +376,7 @@ def _failure(target: ConnectionTarget, exc: BaseException) -> str:
             f"could not reach the IBM i of connection {target.name} at its "
             "stored address (the server log has the reason)"
         )
-    return str(exc)
+    return _shown(str(exc))
 
 
 class _Report:

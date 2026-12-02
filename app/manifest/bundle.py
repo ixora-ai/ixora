@@ -18,19 +18,20 @@ import yaml
 
 from agents.tools.ibmi_studio_shared import _validate_tools_yaml
 from app.manifest.schema import (
+    MAX_FILE_BYTES,
     MAX_MANIFEST_TOOLS,
     MAX_TOOL_VALUES,
     TOO_MANY_TOOL_VALUES,
     FileRef,
     ManifestError,
     ManifestTools,
+    refuse_long_tool_names,
     tool_values,
 )
 from app.yaml_safe import load_no_aliases
 
-# The largest curated tool file in tools/ is about 22 KB; the skills store
-# caps a whole skill at 1 MiB.
-MAX_FILE_BYTES = 256 * 1024
+# The largest curated tool file in tools/ is about 22 KB (each file at most
+# MAX_FILE_BYTES); the skills store caps a whole skill at 1 MiB.
 MAX_BUNDLE_BYTES = 1024 * 1024
 
 
@@ -102,6 +103,11 @@ def resolve_tools(
             raise ManifestError(f"{field}: invalid YAML: {exc}") from exc
         if not isinstance(document, dict):
             raise ManifestError(f"{field}: must be a mapping with a `tools:` block.")
+        block = document.get("tools")
+        try:
+            refuse_long_tool_names(list(block) if isinstance(block, dict) else [])
+        except ValueError as exc:
+            raise ManifestError(f"{field}: {exc}.") from None
         errors = _validate_tools_yaml(document)
         if errors:
             raise ManifestError(f"{field}: " + "; ".join(errors))
