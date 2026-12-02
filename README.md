@@ -61,7 +61,7 @@ Steps:
 
    ```bash
    docker compose exec api python -m auth invite admin --role admin
-   ixora instances add --id local --agentos-url http://127.0.0.1:8000 --invite
+   ixora instances add --id local --agentos-url http://127.0.0.1:18000 --invite
    ```
 
 5. Add a model provider. The key is sealed in the vault; add `openai` too for knowledge embeddings:
@@ -82,7 +82,7 @@ Steps:
    ixora agents run ibmi-agent 'What tables are in ACMEDEV?'
    ```
 
-8. Open the web UI signed in with `ixora ui`. The UI is at <http://localhost:3000>.
+8. Open the web UI signed in with `ixora ui`. The UI is at <http://localhost:13000>.
 
 Settings, volumes and upgrades: [docs/config.md → Release compose](docs/config.md#release-compose). Coming from the 0.x preview: there is no in-place upgrade; follow [docs/release-notes/v1.md](docs/release-notes/v1.md).
 

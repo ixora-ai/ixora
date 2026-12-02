@@ -318,8 +318,10 @@ gh release download <tag> -R ixora-ai/ixora -p compose.yaml -p example.env
 cp example.env .env                     # set DB_PASS
 docker compose up -d                    # or: podman compose up -d
 docker compose exec api python -m auth invite admin --role admin
-ixora instances add --id local --agentos-url http://127.0.0.1:8000 --invite
+ixora instances add --id local --agentos-url http://127.0.0.1:18000 --invite
 ```
+
+The host ports default to 18000 for the API, 13000 for the web UI and 15432 for Postgres. The containers listen on 8000, 3000 and 5432. The `ui` service also receives `IXORA_API_PORT`, so a new browser starts on the API's host port.
 
 What the API container receives:
 

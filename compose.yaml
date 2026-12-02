@@ -131,6 +131,9 @@ services:
     restart: unless-stopped
     ports:
       - "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:3000:3000"
+    environment:
+      # The API's host port. The UI starts browsers on http://localhost:<port>.
+      IXORA_API_PORT: "8000"
     depends_on:
       agentos-api:
         condition: service_healthy

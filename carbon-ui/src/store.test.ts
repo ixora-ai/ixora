@@ -3,9 +3,21 @@ import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_ENDPOINT, useStore } from './store'
 
 describe('default endpoint', () => {
-  it("is the release compose file's API port", () => {
-    expect(DEFAULT_ENDPOINT).toBe('http://localhost:8000')
+  it("is the release compose file's API port when the page sets none", () => {
+    expect(DEFAULT_ENDPOINT).toBe('http://localhost:18000')
     expect(useStore.getState().selectedEndpoint).toBe(DEFAULT_ENDPOINT)
+  })
+
+  it('is the API port the UI server was started with', async () => {
+    vi.resetModules()
+    vi.stubGlobal('window', { __IXORA_API_PORT__: '28000' })
+    try {
+      const store = await import('./store')
+      expect(store.DEFAULT_ENDPOINT).toBe('http://localhost:28000')
+    } finally {
+      vi.unstubAllGlobals()
+      vi.resetModules()
+    }
   })
 })
 

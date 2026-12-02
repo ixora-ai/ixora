@@ -28,8 +28,22 @@ export interface EndpointConfig {
   credential: string | null
 }
 
-/** The API a new browser starts on: the release compose file's API. */
-export const DEFAULT_ENDPOINT = 'http://localhost:8000'
+/** The release compose file's default host port for the API. */
+export const DEFAULT_API_PORT = '18000'
+
+/**
+ * The host port the API was published on, as the UI server read it from
+ * IXORA_API_PORT when it served the page (see app/layout.tsx). Falls back to
+ * the compose default when unset and during server rendering.
+ */
+export function apiPort(): string {
+  const port =
+    typeof window === 'undefined' ? undefined : window.__IXORA_API_PORT__
+  return port ?? DEFAULT_API_PORT
+}
+
+/** The API a new browser starts on: the API this stack started with. */
+export const DEFAULT_ENDPOINT = `http://localhost:${apiPort()}`
 
 /** The active endpoint's sign-in state before the refresher has resolved it. */
 const UNRESOLVED_AUTH = {
