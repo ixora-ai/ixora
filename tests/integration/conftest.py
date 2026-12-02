@@ -10,6 +10,8 @@ DB selection:
 - Otherwise, the same ``DB_HOST/DB_PORT/DB_USER/DB_PASS`` env vars used in
   production are read; the database name defaults to ``agentos_test``
   (overridable via ``IXORA_TEST_DB_NAME``).
+- Under pytest-xdist each worker gets its own database, named with the
+  worker id as a suffix (``agentos_test_gw0``), so the tier runs in parallel.
 
 The fixtures auto-create the database (and the ``vector`` extension) on
 first run; they do not drop it on teardown — fast reruns over many
@@ -40,6 +42,15 @@ from sqlalchemy import insert, text
 from sqlalchemy.engine import Connection, Engine, create_engine
 
 logger = logging.getLogger(__name__)
+
+# One database per pytest-xdist worker: the tests truncate shared tables, so
+# two workers cannot share one. Set in the environment, before any fixture
+# reads it, so the processes the tests start use the same database.
+_worker = getenv("PYTEST_XDIST_WORKER")
+if _worker and not getenv("IXORA_TEST_DATABASE_URL"):
+    _base = getenv("IXORA_TEST_DB_NAME", "agentos_test")
+    if not _base.endswith(f"_{_worker}"):
+        os.environ["IXORA_TEST_DB_NAME"] = f"{_base}_{_worker}"
 
 
 # ---------------------------------------------------------------------------

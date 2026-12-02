@@ -54,7 +54,7 @@ test-yaml:
 	uv run pytest tests/yaml
 
 test-integration:
-	uv run pytest tests/integration tests/registry
+	uv run pytest tests/integration tests/registry -n auto
 
 # Live tier: needs DB2i_HOST/DB2i_USER/DB2i_PASS in the environment (auto-skips otherwise).
 test-live:

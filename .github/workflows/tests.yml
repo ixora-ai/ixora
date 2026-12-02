@@ -166,4 +166,4 @@ jobs:
           exit 1
 
       - name: Run integration tier
-        run: uv run pytest tests/integration tests/registry -v
+        run: uv run pytest tests/integration tests/registry -n auto --durations=20
