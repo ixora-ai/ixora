@@ -222,6 +222,49 @@ def test_the_embedder_clients_are_refreshed(service: _Service) -> None:
     assert (embedder.client.api_key, embedder.aclient.api_key) == ("sk-2", "sk-2")
 
 
+def test_an_openai_compatible_embedder_gets_its_key_url_and_no_redirects(
+    service: _Service,
+) -> None:
+    from agno.knowledge.embedder.openai_like import OpenAILikeEmbedder
+
+    service.put("gpu-box", "openai-compatible", VLLM_URL, None)
+    embedder = tag(OpenAILikeEmbedder(id="bge-m3", base_url=""), "gpu-box")
+
+    client, aclient = embedder.client, embedder.aclient
+
+    assert str(client.base_url).rstrip("/") == VLLM_URL
+    assert client.api_key == "sk-not-required"
+    assert client._client.follow_redirects is False
+    assert aclient._client.follow_redirects is False
+
+
+def test_a_custom_provider_embedder_gets_the_stored_key(service: _Service) -> None:
+    from agno.knowledge.embedder.openai_like import OpenAILikeEmbedder
+
+    service.put("openrouter", "custom", "https://openrouter.ai/api/v1", "or-1")
+    embedder = tag(OpenAILikeEmbedder(id="m", base_url="x"), "openrouter")
+
+    assert embedder.client.api_key == "or-1"
+    assert str(embedder.client.base_url).rstrip("/") == "https://openrouter.ai/api/v1"
+
+
+def test_the_gemini_embedder_gets_the_key_and_not_vertex(service: _Service) -> None:
+    from agno.knowledge.embedder.google import GeminiEmbedder
+
+    service.put("google", "google", "https://generativelanguage.googleapis.com", "g-1")
+    embedder = tag(GeminiEmbedder(vertexai=True), "google")
+
+    first = embedder.client
+    assert (embedder.api_key, embedder.vertexai) == ("g-1", False)
+    assert embedder.aclient is first
+
+    service.put(
+        "google", "google", "https://generativelanguage.googleapis.com", "g-2", 2
+    )
+    assert embedder.client is not first
+    assert embedder.api_key == "g-2"
+
+
 def test_a_deep_copy_keeps_the_tag_and_rebuilds_with_the_current_key(
     service: _Service,
 ) -> None:

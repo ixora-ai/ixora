@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from agno.knowledge import Knowledge
+from agno.knowledge.embedder.base import Embedder
 from agno.vectordb.pgvector import PgVector, SearchType
 
 from agents.base import get_embedder
@@ -20,6 +21,7 @@ def create_knowledge(
     table_name: str,
     *,
     max_results: int | None = None,
+    embedder: Embedder | str | None = None,
 ) -> Knowledge:
     """Create a Knowledge instance with PgVector hybrid search.
 
@@ -27,6 +29,9 @@ def create_knowledge(
         name: Display name for the knowledge base.
         table_name: PostgreSQL table name for vector storage.
         max_results: Optional limit on search results returned.
+        embedder: The embedder that builds and searches the table, or its
+            ``provider:model`` string (``agents.base.get_embedder``). Default:
+            ``IXORA_EMBEDDING_MODEL``.
 
     Returns:
         Configured Knowledge instance.
@@ -37,7 +42,9 @@ def create_knowledge(
             db_url=db_url,
             table_name=table_name,
             search_type=SearchType.hybrid,
-            embedder=get_embedder(),
+            embedder=(
+                embedder if isinstance(embedder, Embedder) else get_embedder(embedder)
+            ),
         ),
         "contents_db": get_postgres_db(contents_table=f"{table_name}_contents"),
     }

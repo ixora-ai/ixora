@@ -263,10 +263,34 @@ def test_endpoint_models_are_untagged(
 def test_the_embedder_is_tagged_unless_the_environment_holds_openai(
     no_provider_env: None, no_engine: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert _tag(base.get_embedder()) == "openai"
+    assert _tag(base.get_embedder("openai:text-embedding-3-small")) == "openai"
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-env")
-    assert _tag(base.get_embedder()) is None
+    assert _tag(base.get_embedder("openai:text-embedding-3-small")) is None
+
+
+def test_an_endpoint_serves_the_embedder_too(
+    monkeypatch: pytest.MonkeyPatch, no_engine: None
+) -> None:
+    # Endpoints apply to the embedder as they do to chat models: an
+    # OpenAI-compatible embedder at the endpoint's URL, untagged.
+    monkeypatch.setattr(
+        settings.models,
+        "endpoints",
+        {"mygw": EndpointConfig(base_url="http://x/v1", api_key_var="MYGW_KEY")},
+    )
+    monkeypatch.setenv("MYGW_KEY", "gw-key")
+    monkeypatch.setattr(base, "probe_dimensions", lambda embedder: 384)
+    monkeypatch.setattr(base, "_probed", {})
+
+    embedder = base.get_embedder("mygw:bge-small")
+
+    assert (embedder.base_url, embedder.api_key, embedder.dimensions) == (
+        "http://x/v1",
+        "gw-key",
+        384,
+    )
+    assert _tag(embedder) is None
 
 
 def test_explicit_unresolvable_model_raises(

@@ -5,10 +5,11 @@ trail, the shipped role templates applied and each service account's role (a
 person's role lives in agno's role store: :mod:`auth.roles`), the vault
 (encrypted secrets and their audit trail), stored IBM i connections, toolkits
 (external MCP servers), per-agent wiring (profile-slot bindings and model
-overrides), model providers, the models admins add to the catalog, and the
-runtime settings admins change without a restart (the default model). UUID
-primary keys are generated in Python so a row's id is known before its INSERT:
-the vault binds each ciphertext to its row id.
+overrides), model providers, the models admins add to the catalog, the runtime
+settings admins change without a restart (the default model), and the embedder
+that built each knowledge base's vector table. UUID primary keys are generated
+in Python so a row's id is known before its INSERT: the vault binds each
+ciphertext to its row id.
 
 The database stores a fingerprint of these definitions (``schema_version``).
 :func:`ensure_ixora_tables` runs at boot: when the stored fingerprint is the
@@ -427,6 +428,18 @@ runtime_settings = Table(
     Column(
         "updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
+)
+
+
+# The embedder that built each knowledge base's vector table, by table name:
+# ``provider:model`` and its dimensions (``knowledge.embedding_guard``).
+knowledge_embedders = Table(
+    "knowledge_embedders",
+    ixora_metadata,
+    Column("table_name", Text, primary_key=True),
+    Column("embedder", Text, nullable=False),
+    Column("dimensions", Integer, nullable=False),
+    _updated_at(),
 )
 
 

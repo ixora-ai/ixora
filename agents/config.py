@@ -77,15 +77,12 @@ def resolve_context_provider_model_id(agent_model_id: str | None) -> str | None:
     return CONTEXT_PROVIDER_MODEL_ID or agent_model_id
 
 
+# The embedder of every built-in knowledge base, as ``provider:model``
+# (``agents.base.get_embedder``).
 EMBEDDING_MODEL = (
     settings.models.embedding_model
     or _DEFAULTS.get("embedding_model")
-    or "text-embedding-3-small"
-)
-EMBEDDING_PROVIDER = (
-    settings.models.embedding_provider
-    or _DEFAULTS.get("embedding_provider")
-    or "openai"
+    or "openai:text-embedding-3-small"
 )
 
 # ---------------------------------------------------------------------------

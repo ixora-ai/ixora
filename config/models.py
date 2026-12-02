@@ -97,10 +97,8 @@ class ModelSettings(BaseSettings):
         default=None, alias="IXORA_CONTEXT_PROVIDER_MODEL"
     )
     learning_model: str | None = Field(default=None, alias="IXORA_LEARNING_MODEL")
+    # ``provider:model``, like the chat models (agents.base.get_embedder).
     embedding_model: str | None = Field(default=None, alias="IXORA_EMBEDDING_MODEL")
-    embedding_provider: str | None = Field(
-        default=None, alias="IXORA_EMBEDDING_PROVIDER"
-    )
 
     @cached_property
     def endpoints(self) -> dict[str, EndpointConfig]:

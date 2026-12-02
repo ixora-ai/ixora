@@ -13,6 +13,9 @@ model at runtime.
 - ``DELETE /models/{model}`` removes one the API added. An environment entry
   is ``model_from_environment`` (409); the stored default model, or a model an
   existing agent overrides with, is ``model_in_use`` (409, ``agents``).
+- ``GET /models/embedder`` returns the knowledge bases' embedder
+  (``IXORA_EMBEDDING_MODEL``) and its dimensions; it changes only with a
+  restart.
 - ``GET /models/default`` returns the platform default and its ``source``
   (``api`` when an admin stored it, else ``environment``). ``PUT`` stores one
   (it must be in the catalog and build); ``DELETE`` returns to the
@@ -112,6 +115,11 @@ class AddModelRequest(BaseModel):
 class DefaultModelBody(BaseModel):
     model: str  # "provider:model-id"
     source: Literal["api", "environment"]
+
+
+class EmbedderBody(BaseModel):
+    model: str  # "provider:model-id"
+    dimensions: int | None  # None: no built-in knowledge base embeds with it
 
 
 class SetDefaultModelRequest(BaseModel):
@@ -230,6 +238,32 @@ def build_models_router(agent_os: AgentOS) -> APIRouter:
     def get_default_model() -> DefaultModelBody:
         model, source = default_model(fresh=True)
         return DefaultModelBody(model=model, source=source)
+
+    @router.get(
+        "/models/embedder",
+        response_model=EmbedderBody,
+        operation_id="get_embedder",
+        summary="Get the Embedder",
+        description=(
+            "The embedding model of the built-in knowledge bases "
+            "(IXORA_EMBEDDING_MODEL) and its dimensions."
+        ),
+    )
+    def get_embedder() -> EmbedderBody:
+        from agents.base import EMBEDDER_MODEL
+        from agents.config import EMBEDDING_MODEL
+        from registry.databases import create_knowledge_entries
+
+        dimensions = next(
+            (
+                getattr(k.vector_db, "dimensions", None)
+                for k in create_knowledge_entries()
+                if getattr(getattr(k.vector_db, "embedder", None), EMBEDDER_MODEL, None)
+                == EMBEDDING_MODEL
+            ),
+            None,
+        )
+        return EmbedderBody(model=EMBEDDING_MODEL, dimensions=dimensions)
 
     @router.put(
         "/models/default",

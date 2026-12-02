@@ -139,6 +139,8 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "GET /models/default": ["config:read"],
     "PUT /models/default": ["config:write"],
     "DELETE /models/default": ["config:write"],
+    # The knowledge bases' embedder, read like the default model.
+    "GET /models/embedder": ["config:read"],
     # The instance default approval mode, likewise.
     "GET /approval-mode": ["config:read"],
     "PUT /approval-mode": ["config:write"],

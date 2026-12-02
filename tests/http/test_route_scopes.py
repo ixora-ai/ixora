@@ -236,6 +236,7 @@ def test_providers_and_catalog_writes_need_config_write(method: str, path: str) 
     assert (policy.kind, policy.scopes) == ("ixora", ("config:write",))
     assert route_policy("GET", "/models").scopes == ("config:read",)
     assert route_policy("GET", "/models/default").scopes == ("config:read",)
+    assert route_policy("GET", "/models/embedder").scopes == ("config:read",)
 
 
 @pytest.mark.parametrize(("method", "path"), _ADMIN_ONLY)

@@ -44,6 +44,11 @@ dependencies = [
   "httpx",
   "ollama>=0.6.1",
   "google-genai>=1.68.0",
+  # Embedders (agents.base.get_embedder): Cohere, and AWS Bedrock (aioboto3
+  # for agno's async ingest path).
+  "cohere",
+  "boto3",
+  "aioboto3",
   "a2a-sdk>=1.2.2,<2",
   # YAML tool parameter `pattern`s match with a timeout (`re` has none).
   "regex>=2026.9.10",
