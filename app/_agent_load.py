@@ -23,7 +23,8 @@ Before the original runs:
   it is. A manifest agent runs the model D8 resolves — override, else its
   manifest's preference when the catalog holds it, else the instance
   default — not the one frozen into its config at apply time; the first of
-  those that builds wins. Another stored config's model must be in the
+  those that builds wins. Another stored config's models (``model``,
+  ``reasoning_model``, ``followup_model``, ``followups.model``) must be in the
   catalog: one outside it raises agno's ``ComponentRehydrationError`` (422
   with the catalog message), for agents and teams alike, and the component
   drops out of listings. One that names a model provider, an

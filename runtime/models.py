@@ -37,8 +37,9 @@ a new catalog or default applies without re-applying. A code-defined agent's
 default is the model its code built, or the current platform default when its
 code built it from the default (:func:`code_model`); an override is applied to
 the live object at startup (:meth:`ModelWiring.apply_overrides`) and on every
-set or clear. Other stored agents and teams run the model stored in their
-definition, which must be in the catalog: a write naming another is refused
+set or clear. Other stored agents and teams run the models stored in their
+definition (``model``, ``reasoning_model``, ``followup_model``), which must be
+in the catalog: a write naming another is refused
 (``app.manifest.guard``), and a row stored before that refusal does not load
 (:func:`stored_model`, :func:`require_stored_catalog_model`).
 
@@ -630,15 +631,34 @@ def stored_model_ref(model: Any) -> tuple[str, bool] | None:
     return f"{key}:{model['id']}", False
 
 
+# The keys of a stored agent or team config that name a model agno builds and
+# runs: the main model and the two role models. A ``followups`` dict (agno's
+# ``FollowupConfig``) carries the follow-up model under its own ``model``.
+STORED_MODEL_KEYS = ("model", "reasoning_model", "followup_model")
+
+
+def stored_model_refs(config: Mapping[str, Any]) -> list[Any]:
+    """Every model a stored config names, as stored: ``model``,
+    ``reasoning_model``, ``followup_model`` and ``followups.model``."""
+    found = [config.get(key) for key in STORED_MODEL_KEYS]
+    followups = config.get("followups")
+    if isinstance(followups, Mapping):
+        found.append(followups.get("model"))
+    return [model for model in found if model is not None]
+
+
 def require_stored_catalog_model(config: Mapping[str, Any]) -> None:
     """Raise :class:`ModelNotInCatalog` when a stored agent's or team's config
-    that is not manifest-managed names a model outside the catalog. A manifest
-    agent's model is resolved by D8 (:func:`stored_model`) instead."""
+    that is not manifest-managed names a model outside the catalog, as its
+    ``model``, ``reasoning_model``, ``followup_model`` or ``followups.model``
+    (agno builds and runs each). A manifest agent's models are resolved when
+    it loads (:func:`stored_model`) instead."""
     if is_manifest_managed(config.get("metadata")):
         return
-    ref = stored_model_ref(config.get("model"))
-    if ref is not None:
-        require_catalog(ref[0])
+    for model in stored_model_refs(config):
+        ref = stored_model_ref(model)
+        if ref is not None:
+            require_catalog(ref[0])
 
 
 def stored_model(config: Mapping[str, Any]) -> Any | None:

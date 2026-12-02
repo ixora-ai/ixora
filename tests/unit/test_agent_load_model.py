@@ -149,6 +149,32 @@ def test_a_stored_model_outside_the_catalog_does_not_load(
     assert built == []
 
 
+@pytest.mark.parametrize(
+    "roles",
+    [
+        {"reasoning_model": {"id": "o3", "provider": "OpenAI"}},
+        {"reasoning_model": "openai:o3"},
+        {"followup_model": {"id": "claude-pricey", "provider": "Anthropic"}},
+        {"followups": {"model": {"id": "llama3", "provider": "Ollama"}}},
+    ],
+)
+@pytest.mark.parametrize("cls", [Agent, Team])
+def test_a_stored_role_model_outside_the_catalog_does_not_load(
+    catalog: list[str], built: list[str], cls: type, roles: dict[str, Any]
+) -> None:
+    """agno rebuilds the reasoning and follow-up models from a stored config
+    and runs them on the instance's keys, so they are held to the catalog as
+    the main model is."""
+    from agno.exceptions import ComponentRehydrationError
+
+    catalog.append("anthropic:claude-allowed")
+    model = {"id": "claude-allowed", "provider": "Anthropic"}
+
+    with pytest.raises(ComponentRehydrationError, match="not in this instance's"):
+        cls.from_dict({"id": "studio", "model": model, **roles})
+    assert built == []
+
+
 @pytest.mark.parametrize("cls", [Agent, Team])
 def test_a_failed_catalog_read_refuses_the_load(
     monkeypatch: pytest.MonkeyPatch, catalog: list[str], built: list[str], cls: type

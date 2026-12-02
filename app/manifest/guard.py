@@ -28,7 +28,8 @@ stored agent or team carries (:data:`runtime.agents.REFUSED_CONFIG_KEYS`,
 database (:func:`runtime.agents.db_divergence`), in the body or its config. A
 row stored before the refusal loads without them, on the OS database
 (``app._agent_load``). They refuse with 400 ``model_not_in_catalog`` a
-``model`` outside the instance catalog
+``model``, ``reasoning_model``, ``followup_model`` or ``followups.model``
+outside the instance catalog
 (:func:`runtime.models.require_stored_catalog_model`); a row stored before
 that refusal does not load.
 
@@ -56,7 +57,11 @@ from runtime.agents import (
     learning_refused,
 )
 from runtime.bindings import get_bindings_service
-from runtime.models import ModelNotInCatalog, require_stored_catalog_model
+from runtime.models import (
+    ModelNotInCatalog,
+    require_stored_catalog_model,
+    stored_model_refs,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -134,16 +139,17 @@ def _refusal(body: bytes) -> ApiError | None:
 
 
 def _model_refusal(body: bytes) -> ApiError | None:
-    """Why a component or config write is refused for its model: the body or
-    its ``config`` names a model outside the catalog. Reads the catalog only
-    when a model is named."""
+    """Why a component or config write is refused for its models: the body or
+    its ``config`` names a model outside the catalog, as its ``model``,
+    ``reasoning_model``, ``followup_model`` or ``followups.model``. Reads the
+    catalog only when a model is named."""
     request = json_object(body)
     if request is None:
         return None
     parts = [p for p in (request, request.get("config")) if isinstance(p, dict)]
     try:
         for part in parts:
-            if part.get("model") is not None:
+            if stored_model_refs(part):
                 require_stored_catalog_model(part)
     except ModelNotInCatalog as exc:
         return ApiError(400, "model_not_in_catalog", str(exc))
