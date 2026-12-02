@@ -16,6 +16,11 @@ call that already has a result and does not run it again.
   :class:`ClaimsBusy`.
 - On any other database (the test suite's SQLite): a set in this process.
 
+One person holds at most :data:`CLAIMS_PER_PERSON` claims at once in a
+process, so one person's continues cannot take the whole pool; a claim over
+that is refused with :class:`TooManyClaims`. The person is the request's
+principal (a service account counts as its owner), else the run's caller.
+
 A claim is released when the continue ends, whether it ran, failed or was
 refused, so a later continue of the same run can claim it again. A claim
 taken where one on that run is already held (the same task, or a task it
@@ -27,7 +32,8 @@ Who claims:
   (``POST /agents/{id}/runs/{run_id}/continue`` and ``/teams/...``, streamed,
   non-streamed and background), including runs that rode the durable queue.
   A second continue of a claimed run is refused with 409
-  ``run_continue_in_progress``.
+  ``run_continue_in_progress``, a claim over the person's cap with 429
+  ``run_continue_limit``.
 - :func:`install_continue_claim`, around agno's ``continue_paused_run``
   service: the MCP ``continue_run`` tool and the A2A continue. The claim is
   held where the continue executes, so it outlives an MCP request whose
@@ -45,6 +51,7 @@ import json
 import logging
 import re
 import threading
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from typing import Any
@@ -64,6 +71,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.asgi import buffered, form_field
 from app.errors import ApiError
+from auth.context import current_principal
 from db.session import get_postgres_db
 
 logger = logging.getLogger(__name__)
@@ -85,6 +93,10 @@ _HELD_BY_TASK: ContextVar[frozenset[str]] = ContextVar(
 #: Assistant approval holds two: its own run's and the child run's.
 CLAIM_CONNECTIONS = 20
 _CLAIM_WAIT_SECONDS = 1
+#: Claims one person can hold at once in one API process: four Ixora
+#: Assistant approvals, or eight plain continues, in flight together.
+CLAIMS_PER_PERSON = 8
+_HELD_BY_PERSON: Counter[str] = Counter()
 
 
 class RunClaimed(Exception):
@@ -107,14 +119,31 @@ class ClaimsBusy(Exception):
         )
 
 
-class RunClaim:
-    """The claim on ``run_id``: :meth:`acquire` raises :class:`RunClaimed`
-    when another continue holds it and :class:`ClaimsBusy` when this process
-    holds as many claims as it can; :meth:`release` gives it back. Also an
-    async context manager."""
+class TooManyClaims(ClaimsBusy):
+    """The person holds :data:`CLAIMS_PER_PERSON` claims already."""
 
-    def __init__(self, run_id: str) -> None:
+    def __init__(self) -> None:
+        Exception.__init__(
+            self,
+            f"You are continuing {CLAIMS_PER_PERSON} runs at once, the most one "
+            "person can. Retry when one of them finishes: nothing of this run "
+            "was continued.",
+        )
+
+
+class RunClaim:
+    """The claim on ``run_id`` for the request's person, else ``user_id``
+    (outside a request, as in agno's queue worker): :meth:`acquire`
+    raises :class:`RunClaimed` when another continue holds it,
+    :class:`TooManyClaims` when the person holds as many claims as they can,
+    and :class:`ClaimsBusy` when this process holds as many claims as it can;
+    :meth:`release` gives it back. Also an async context manager."""
+
+    def __init__(self, run_id: str, user_id: str | None = None) -> None:
         self.run_id = run_id
+        principal = current_principal.get()
+        self.user_id = principal.name if principal is not None else user_id
+        self._counted: str | None = None
         self._connection: Connection | None = None
         self._held_here = False
         self._held_before: frozenset[str] | None = None
@@ -123,6 +152,34 @@ class RunClaim:
         held = _HELD_BY_TASK.get()
         if self.run_id in held:
             return  # this task's own claim
+        self._count()
+        try:
+            await self._take()
+        except BaseException:
+            self._uncount()
+            raise
+        self._held_before = held
+        _HELD_BY_TASK.set(held | {self.run_id})
+
+    def _count(self) -> None:
+        user = self.user_id
+        if user is None:
+            return
+        with _HELD_HERE_LOCK:
+            if _HELD_BY_PERSON[user] >= CLAIMS_PER_PERSON:
+                raise TooManyClaims()
+            _HELD_BY_PERSON[user] += 1
+        self._counted = user
+
+    def _uncount(self) -> None:
+        user, self._counted = self._counted, None
+        if user is not None:
+            with _HELD_HERE_LOCK:
+                _HELD_BY_PERSON[user] -= 1
+                if _HELD_BY_PERSON[user] <= 0:
+                    del _HELD_BY_PERSON[user]
+
+    async def _take(self) -> None:
         engine = getattr(get_postgres_db(), "db_engine", None)
         if not isinstance(engine, Engine) or engine.dialect.name != "postgresql":
             with _HELD_HERE_LOCK:
@@ -142,8 +199,6 @@ class RunClaim:
                 raise
             except PoolTimeout:
                 raise ClaimsBusy() from None
-        self._held_before = held
-        _HELD_BY_TASK.set(held | {self.run_id})
 
     async def release(self) -> None:
         if self._held_before is not None:
@@ -153,6 +208,7 @@ class RunClaim:
             with _HELD_HERE_LOCK:
                 _HELD_HERE.discard(self.run_id)
             self._held_here = False
+        self._uncount()
         connection, self._connection = self._connection, None
         if connection is not None:
             await asyncio.to_thread(_unlock, connection, self.run_id)
@@ -270,11 +326,16 @@ class ContinueClaimMiddleware:
         if await run_in_threadpool(_readable_run, run_id, request) is None:
             await self.app(scope, receive, send)
             return
-        claim = RunClaim(run_id)
+        claim = RunClaim(run_id, getattr(request.state, "user_id", None))
         try:
             await claim.acquire()
         except RunClaimed as exc:
             await _refuse(409, "run_continue_in_progress", str(exc))(
+                scope, receive, send
+            )
+            return
+        except TooManyClaims as exc:
+            await _refuse(429, "run_continue_limit", str(exc), retry_after=True)(
                 scope, receive, send
             )
             return
@@ -353,7 +414,7 @@ def claimed(continue_paused_run: ContinueService) -> ContinueService:
         if isinstance(component, Workflow):
             return await continue_paused_run(component, run_id=run_id, **kwargs)
         try:
-            async with RunClaim(run_id):
+            async with RunClaim(run_id, kwargs.get("user_id")):
                 if kwargs.get("requirements"):
                     row = await asyncio.to_thread(
                         get_postgres_db().get_run, run_id, deserialize=False
@@ -366,6 +427,8 @@ def claimed(continue_paused_run: ContinueService) -> ContinueService:
                 return await continue_paused_run(component, run_id=run_id, **kwargs)
         except RunClaimed as exc:
             raise ContinueRefused("run_continue_in_progress", str(exc)) from None
+        except TooManyClaims as exc:
+            raise ContinueRefused("run_continue_limit", str(exc)) from None
         except ClaimsBusy as exc:
             raise ContinueRefused("run_continue_busy", str(exc)) from None
 

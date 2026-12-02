@@ -313,6 +313,7 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 | `bindings_required` | 409 | Run guard: a scheduled run or schedule targets an agent with a slot that has no binding in force. |
 | `run_continue_in_progress` | 409 | Another continue of the same agent or team run is executing. On MCP `continue_run`: a tool error with this text. See [architecture.md → Continuing a paused run](../architecture.md#continuing-a-paused-run). |
 | `run_running` | 409 | A continue answers requirements of a run whose stored status is `PENDING` or `RUNNING`. When nothing is executing (the process of a background continue stopped), a continue with no answers finishes the run without running its pending calls. |
+| `run_continue_limit` | 429 | The caller (with their service accounts) already has 8 continues in flight in this API process (`CLAIMS_PER_PERSON`); carries `Retry-After`. Nothing of the continue ran. On MCP `continue_run`: a tool error with this text. |
 | `run_continue_busy` | 503 | The API process holds as many continue claims as it can; carries `Retry-After`. Nothing of the continue ran. On MCP `continue_run`: a tool error with this text. |
 | `model_not_in_catalog` | 400 | `PUT /agents/{id}/model` or a run's `model` form field names a model not in the instance catalog. |
 | `model_unavailable` | 400 | The named model cannot be built. |

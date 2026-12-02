@@ -223,7 +223,7 @@ async def _paused_child(
         )
     except session_service.RunOwnershipError:
         raise Refused(_NOT_HERE) from None
-    claim = RunClaim(run_id)
+    claim = RunClaim(run_id, user_id)
     try:
         await claim.acquire()
     except (RunClaimed, ClaimsBusy) as exc:
