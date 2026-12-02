@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ibmi-agi/ixora/main/docs/schemas/agent-manifest.v2.schema.json
+apiVersion: ixora/v2
+kind: Agent
+id: salary-analyst
+name: Salary Analyst
+description: Compares pay by job and department in the Db2 for i SAMPLE database with custom SQL tools.
+instructions: { file: instructions.md }
+tools:
+  ibmi_files: [tools/salary.yaml]
+company: false
