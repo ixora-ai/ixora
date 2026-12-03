@@ -49,18 +49,28 @@ Run a released version of Ixora on your machine with one command. At the end you
 
 ### Install
 
-1. Run the install script of a release. Replace `<tag>` with a tag from the [releases page](https://github.com/ixora-ai/ixora/releases).
+1. Run the install script. It installs the latest stable release.
 
    macOS and Linux:
 
    ```bash
-   curl -fsSL https://github.com/ixora-ai/ixora/releases/download/<tag>/install.sh | sh
+   curl -fsSL https://github.com/ixora-ai/ixora/releases/latest/download/install.sh | sh
    ```
 
    Windows (PowerShell):
 
    ```powershell
-   irm https://github.com/ixora-ai/ixora/releases/download/<tag>/install.ps1 | iex
+   irm https://github.com/ixora-ai/ixora/releases/latest/download/install.ps1 | iex
+   ```
+
+   To install another release, such as a prerelease, name its tag from the [releases page](https://github.com/ixora-ai/ixora/releases):
+
+   ```bash
+   curl -fsSL https://github.com/ixora-ai/ixora/releases/download/<tag>/install.sh | sh -s -- --version <tag>
+   ```
+
+   ```powershell
+   $env:IXORA_VERSION = '<tag>'; irm https://github.com/ixora-ai/ixora/releases/download/<tag>/install.ps1 | iex
    ```
 
    The script asks for one thing: a password for the admin user, of at least 12 characters. It does the rest:

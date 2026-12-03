@@ -3,10 +3,11 @@
 # =============================================================================
 #
 # Starts one Ixora instance on this machine with Docker Desktop or Podman
-# Desktop, installs the `ixora` CLI and signs it in as admin. Each release
-# attaches this file with its tag filled in.
+# Desktop, installs the `ixora` CLI and signs it in as admin. It installs the
+# latest stable release, or the release named with -Version. Each release
+# attaches this file.
 #
-#   irm https://github.com/ixora-ai/ixora/releases/download/<tag>/install.ps1 | iex
+#   irm https://github.com/ixora-ai/ixora/releases/latest/download/install.ps1 | iex
 #
 # `irm | iex` takes no flags. Set an environment variable first:
 #
@@ -29,7 +30,7 @@ function Install-Ixora {
     param(
         # Folder for compose.yaml and .env.
         [string]$Dir = $env:IXORA_DIR,
-        # Release to install. Default: the release of this script.
+        # Release to install. Default: the latest stable release.
         [string]$Version = $env:IXORA_VERSION,
         [ValidateSet('', 'docker', 'podman')]
         [string]$Runtime = $env:IXORA_RUNTIME,
@@ -44,7 +45,7 @@ function Install-Ixora {
         [switch]$PasswordStdin,
         # Answer yes to every question.
         [switch]$Yes,
-        # Move an existing install to the release of this script.
+        # Move an existing install to the latest stable release, or to -Version.
         [switch]$Upgrade,
         # Stop and remove the containers. Keeps the data.
         [switch]$Uninstall,
@@ -54,8 +55,6 @@ function Install-Ixora {
 
     $ErrorActionPreference = 'Stop'
 
-    # The release workflow writes the release tag here.
-    $releaseVersion = '__IXORA_VERSION__'
     $repoUrl = 'https://github.com/ixora-ai/ixora'
     $docsUrl = 'https://github.com/ixora-ai/ixora/blob/main/docs/config.md#release-compose'
     # Every 1.x CLI, prereleases of 1.0.0 included. npm.cmd is a batch file, so
@@ -89,11 +88,38 @@ function Install-Ixora {
         if ($port -and $port -notmatch '^\d+$') { Stop-Install "A port is a number, not '$port'." }
     }
     $versionChosen = $Version
-    if (-not $Version) { $Version = $releaseVersion }
-    if (-not $Uninstall -and $Version -notmatch '^v\d[A-Za-z0-9._-]*$') {
-        Stop-Install 'This copy of install.ps1 carries no release tag. Pass -Version <tag>, for example -Version v1.0.0.'
+    if ($Version -and $Version -notmatch '^v\d[A-Za-z0-9._-]*$') {
+        Stop-Install "'$Version' is not a release tag. A tag looks like v1.0.0."
     }
-    if (-not $downloadUrl) { $downloadUrl = "$repoUrl/releases/download/$Version" }
+    if (-not $Version -and $downloadUrl -and -not $Uninstall) {
+        Stop-Install 'IXORA_DOWNLOAD_URL needs a release tag. Pass -Version <tag>.'
+    }
+
+    # With no -Version, asks GitHub which release is the latest:
+    # /releases/latest redirects to /releases/tag/<tag>. GitHub never names a
+    # prerelease there.
+    function Get-LatestVersion {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $latest = ''
+        try {
+            $response = Invoke-WebRequest -Uri "$repoUrl/releases/latest" -Method Head -UseBasicParsing
+            # Windows PowerShell 5.1 and PowerShell 7 keep the final address in different places.
+            if ($response.BaseResponse.ResponseUri) { $latest = $response.BaseResponse.ResponseUri.AbsoluteUri }
+            else { $latest = $response.BaseResponse.RequestMessage.RequestUri.AbsoluteUri }
+        }
+        catch { $latest = '' }
+        if ($latest -notmatch '/releases/tag/(v\d[A-Za-z0-9._-]*)$') {
+            Stop-Install "Could not find the latest release at $repoUrl/releases/latest. Check your network, or pass -Version <tag>."
+        }
+        $tag = $Matches[1]
+        if ($tag -like 'v0.*') {
+            Stop-Install @"
+The latest stable release is $tag, and this script installs v1.0.0 or later.
+  To install a prerelease, pass its tag with -Version. The tags are listed at $repoUrl/releases
+"@
+        }
+        return $tag
+    }
 
     # Read the password before anything else can touch standard input.
     $adminPassword = ''
@@ -479,6 +505,8 @@ Stop, start and upgrade: $docsUrl
         if (-not ((Test-Path (Join-Path $Dir '.env')) -and (Test-Path (Join-Path $Dir 'compose.yaml')))) {
             Stop-Install "No install found in $Dir. Pass its folder with -Dir, or run without -Upgrade to install."
         }
+        if (-not $Version) { $Version = Get-LatestVersion }
+        if (-not $downloadUrl) { $downloadUrl = "$repoUrl/releases/download/$Version" }
         $current = Get-InstalledVersion
         if ($current -eq $Version) { Write-Host "This install already runs $Version." }
         else {
@@ -525,6 +553,12 @@ The data volume '${project}_db-data' of an earlier install exists, but $Dir has 
     # Before anything is written, so a busy port leaves no half-made install.
     Read-Ports
     if (-not (Test-StackRunning)) { Test-Ports @($state.EffApi, $state.EffUi, $state.EffDb) }
+
+    # Before the CLI install, so a release that cannot be found stops here.
+    if ($fresh -or -not (Test-Path (Join-Path $Dir 'compose.yaml'))) {
+        if (-not $Version) { $Version = Get-LatestVersion }
+        if (-not $downloadUrl) { $downloadUrl = "$repoUrl/releases/download/$Version" }
+    }
 
     Write-Step 'Installing the ixora CLI'
     Install-Cli

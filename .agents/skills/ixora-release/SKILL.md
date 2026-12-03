@@ -8,7 +8,7 @@ description: Cut a versioned release of the Ixora platform (the ixora-ai/ixora r
 A release is two workflows. Read `.github/workflows/release.yml` and `docker-images.yml` when a detail matters; both are short.
 
 1. `release.yml` (manual dispatch) takes the latest `vX.Y.Z` tag, bumps it, pushes the new tag from `main`, creates the GitHub release with generated notes, and dispatches `docker-images.yml` on the tag.
-2. `docker-images.yml` rebuilds only the images whose paths changed since the previous tag (`ixora-api`, `ixora-ui`, `ixora-db`), re-tags the unchanged ones, and uploads `versions.json` to the release. It also uploads the release assets `compose.yaml`, `install.sh` and `install.ps1` (each with the new tag filled in), `example.env`, and `SHA256SUMS`, which the install scripts check their downloads against. It never moves the `latest` image tag: `latest` stays at the last preview release, `v0.0.42`, and each release's `compose.yaml` pins its own tag.
+2. `docker-images.yml` rebuilds only the images whose paths changed since the previous tag (`ixora-api`, `ixora-ui`, `ixora-db`), re-tags the unchanged ones, and uploads `versions.json` to the release. It also uploads the release assets `compose.yaml` (with the new tag filled in), `install.sh`, `install.ps1`, `example.env`, and `SHA256SUMS`, which the install scripts check their downloads against. It never moves the `latest` image tag: `latest` stays at the last preview release, `v0.0.42`, and each release's `compose.yaml` pins its own tag.
 
 ## Before dispatching
 

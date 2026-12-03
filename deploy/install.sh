@@ -4,10 +4,10 @@
 # =============================================================================
 #
 # Starts one Ixora instance on this machine with Docker or Podman, installs the
-# `ixora` CLI and signs it in as admin. Each release attaches this file with
-# its tag filled in.
+# `ixora` CLI and signs it in as admin. It installs the latest stable release,
+# or the release named with --version. Each release attaches this file.
 #
-#   curl -fsSL https://github.com/ixora-ai/ixora/releases/download/<tag>/install.sh | sh
+#   curl -fsSL https://github.com/ixora-ai/ixora/releases/latest/download/install.sh | sh
 #
 # Flags go after `sh -s --`:
 #
@@ -21,9 +21,6 @@
 # =============================================================================
 
 set -eu
-
-# The release workflow writes the release tag here.
-RELEASE_VERSION="__IXORA_VERSION__"
 
 REPO_URL="https://github.com/ixora-ai/ixora"
 DOCS_URL="https://github.com/ixora-ai/ixora/blob/main/docs/config.md#release-compose"
@@ -40,7 +37,7 @@ Install, upgrade or remove a local Ixora instance.
 Usage: install.sh [flags]
 
   --dir <path>            Folder for compose.yaml and .env (default: ~/ixora)
-  --version <tag>         Release to install (default: the release of this script)
+  --version <tag>         Release to install (default: the latest stable release)
   --runtime docker|podman Container tool (default: Docker if it runs, else Podman)
   --api-port <port>       Host port of the API (default: 18000)
   --ui-port <port>        Host port of the web UI (default: 13000)
@@ -49,7 +46,8 @@ Usage: install.sh [flags]
   --no-register           Do not create the admin or sign the CLI in
   --password-stdin        Read the admin password from standard input
   --yes                   Answer yes to every question
-  --upgrade               Move an existing install to the release of this script
+  --upgrade               Move an existing install to the latest stable release,
+                          or to the release named with --version
   --uninstall             Stop and remove the containers. Keeps the data
   --purge                 With --uninstall: also delete the data volumes
   --help                  Show this text
@@ -166,12 +164,33 @@ parse_args() {
   done
 
   VERSION_CHOSEN="$VERSION"
-  [ -n "$VERSION" ] || VERSION="$RELEASE_VERSION"
-  if [ "$MODE" != "uninstall" ]; then
+  if [ -n "$VERSION" ]; then
     case "$VERSION" in
       *[!A-Za-z0-9._-]*) die "'$VERSION' is not a release tag." ;;
       v[0-9]*) ;;
-      *) die "This copy of install.sh carries no release tag. Pass --version <tag>, for example --version v1.0.0." ;;
+      *) die "'$VERSION' is not a release tag. A tag looks like v1.0.0." ;;
+    esac
+  elif [ -n "$DOWNLOAD_URL" ] && [ "$MODE" != "uninstall" ]; then
+    die "IXORA_DOWNLOAD_URL needs a release tag. Pass --version <tag>."
+  fi
+}
+
+# Sets VERSION and DOWNLOAD_URL. With no --version, asks GitHub which release
+# is the latest: /releases/latest redirects to /releases/tag/<tag>. GitHub
+# never names a prerelease there.
+resolve_version() {
+  if [ -z "$VERSION" ]; then
+    has curl || die "curl is required to download the release."
+    latest="$(curl -fsSLI --retry 3 -o /dev/null -w '%{url_effective}' "$REPO_URL/releases/latest" </dev/null)" ||
+      die "Could not find the latest release at $REPO_URL/releases/latest. Check your network, or pass --version <tag>."
+    case "$latest" in
+      */releases/tag/v[0-9]*) VERSION="${latest##*/}" ;;
+      *) die "Could not find the latest release at $REPO_URL/releases/latest. Pass --version <tag>." ;;
+    esac
+    case "$VERSION" in
+      *[!A-Za-z0-9._-]*) die "'$VERSION' is not a release tag." ;;
+      v0.*) die "The latest stable release is $VERSION, and this script installs v1.0.0 or later.
+  To install a prerelease, pass its tag with --version. The tags are listed at $REPO_URL/releases" ;;
     esac
   fi
   [ -n "$DOWNLOAD_URL" ] || DOWNLOAD_URL="$REPO_URL/releases/download/$VERSION"
@@ -613,6 +632,9 @@ run_install() {
   read_ports
   if ! stack_running; then check_ports; fi
 
+  # Before the CLI install, so a release that cannot be found stops here.
+  if [ "$FRESH" = "1" ] || [ ! -f "$DIR/compose.yaml" ]; then resolve_version; fi
+
   step "Installing the ixora CLI"
   install_cli
 
@@ -644,6 +666,7 @@ run_upgrade() {
   [ -f "$DIR/.env" ] && [ -f "$DIR/compose.yaml" ] ||
     die "No install found in $DIR. Pass its folder with --dir, or run without --upgrade to install."
   DIR="$(cd "$DIR" && pwd)"
+  resolve_version
   current="$(installed_version)"
   if [ "$current" = "$VERSION" ]; then
     say "This install already runs $VERSION."

@@ -335,14 +335,24 @@ Data lives in two volumes: `db-data` (the database) and `ixora-data` (the vault 
 
 ### Install script
 
-Each release also attaches `install.sh` (macOS and Linux) and `install.ps1` (Windows), with `SHA256SUMS` for the release files. The script runs the steps above: it checks the machine, installs the `ixora` CLI with npm, downloads `compose.yaml` and `example.env` and checks them against `SHA256SUMS`, writes `.env` with a random `DB_PASS`, starts the instance with `compose up -d --wait`, creates the admin and signs the CLI in.
+Each release also attaches `install.sh` (macOS and Linux) and `install.ps1` (Windows), with `SHA256SUMS` for the release files. The script is the same file in every release. It installs the latest stable release, or the release named with `--version`. It runs the steps above: it checks the machine, installs the `ixora` CLI with npm, downloads `compose.yaml` and `example.env` and checks them against `SHA256SUMS`, writes `.env` with a random `DB_PASS`, starts the instance with `compose up -d --wait`, creates the admin and signs the CLI in.
 
 ```bash
-curl -fsSL https://github.com/ixora-ai/ixora/releases/download/<tag>/install.sh | sh
+curl -fsSL https://github.com/ixora-ai/ixora/releases/latest/download/install.sh | sh
 ```
 
 ```powershell
-irm https://github.com/ixora-ai/ixora/releases/download/<tag>/install.ps1 | iex
+irm https://github.com/ixora-ai/ixora/releases/latest/download/install.ps1 | iex
+```
+
+GitHub never names a prerelease as the latest release, so the `latest` address serves the script of the latest stable release. To install a prerelease, download the script from that release and name the tag:
+
+```bash
+curl -fsSL https://github.com/ixora-ai/ixora/releases/download/<tag>/install.sh | sh -s -- --version <tag>
+```
+
+```powershell
+$env:IXORA_VERSION = '<tag>'; irm https://github.com/ixora-ai/ixora/releases/download/<tag>/install.ps1 | iex
 ```
 
 The script needs Docker or Podman with compose, already installed and running. It never uses `sudo` or administrator rights, never overwrites an existing `.env`, and asks for no provider key or IBM i credential. Run it again on an installed machine and it starts the instance with the same `.env` and data, and leaves the admin as it is.
@@ -350,14 +360,14 @@ The script needs Docker or Podman with compose, already installed and running. I
 | Flag (`install.sh`) | Flag (`install.ps1`) | Environment variable | Does |
 |---|---|---|---|
 | `--dir <path>` | `-Dir` | `IXORA_DIR` | Folder for `compose.yaml` and `.env`. Default `~/ixora` |
-| `--version <tag>` | `-Version` | `IXORA_VERSION` | Release to install. Default: the release the script came from |
+| `--version <tag>` | `-Version` | `IXORA_VERSION` | Release to install. Default: the latest stable release |
 | `--runtime docker\|podman` | `-Runtime` | `IXORA_RUNTIME` | Container tool. Default: Docker if it runs, else Podman |
 | `--api-port`, `--ui-port`, `--db-port` | `-ApiPort`, `-UiPort`, `-DbPort` | `IXORA_API_PORT`, `IXORA_UI_PORT`, `IXORA_DB_PORT` | Host ports, written to a new `.env` |
 | `--no-cli` | `-NoCli` | `IXORA_NO_CLI` | Do not install the CLI |
 | `--no-register` | `-NoRegister` | `IXORA_NO_REGISTER` | Do not create the admin or sign the CLI in |
 | `--password-stdin` | `-PasswordStdin` | `IXORA_PASSWORD_STDIN` | Read the admin password from standard input |
 | `--yes` | `-Yes` | `IXORA_YES` | Answer yes to every question |
-| `--upgrade` | `-Upgrade` | | Download the `compose.yaml` of the script's release (or `--version`), pull, and start. Keeps `.env` |
+| `--upgrade` | `-Upgrade` | | Download the `compose.yaml` of the latest stable release (or `--version`), pull, and start. Keeps `.env` |
 | `--uninstall` | `-Uninstall` | | `compose down`. Keeps the data volumes |
 | `--purge` | `-Purge` | | With `--uninstall`: also delete the data volumes, after a confirmation |
 
@@ -366,11 +376,11 @@ Pass flags to a piped script after `sh -s --`, for example `curl -fsSL <url> | s
 To install without a terminal, download the script first, because `curl | sh` uses standard input for the script itself:
 
 ```bash
-curl -fsSLO https://github.com/ixora-ai/ixora/releases/download/<tag>/install.sh
+curl -fsSLO https://github.com/ixora-ai/ixora/releases/latest/download/install.sh
 sh install.sh --yes --password-stdin < password.txt
 ```
 
-`IXORA_DOWNLOAD_URL` names another place to download `compose.yaml`, `example.env` and `SHA256SUMS` from, such as an internal mirror.
+`IXORA_DOWNLOAD_URL` names another place to download `compose.yaml`, `example.env` and `SHA256SUMS` from, such as an internal mirror. It needs `--version`, because the script cannot ask a mirror for the latest release.
 
 ## Troubleshooting
 

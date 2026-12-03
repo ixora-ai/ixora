@@ -91,13 +91,13 @@ def test_example_env_names_only_keys_compose_reads() -> None:
         assert f"${{{key}" in COMPOSE_TEXT, key
 
 
-def test_install_scripts_carry_one_release_tag_placeholder() -> None:
-    # docker-images.yml replaces every placeholder with the release tag, so a
-    # second one (in a comparison, say) would be rewritten too.
-    assert INSTALL_SH.count("__IXORA_VERSION__") == 1
-    assert 'RELEASE_VERSION="__IXORA_VERSION__"' in INSTALL_SH
-    assert INSTALL_PS1.count("__IXORA_VERSION__") == 1
-    assert "$releaseVersion = '__IXORA_VERSION__'" in INSTALL_PS1
+def test_install_scripts_carry_no_release_tag() -> None:
+    # One script serves every release: it asks GitHub for the latest stable
+    # release, or takes the tag from --version. The workflow uploads it as is.
+    for script in (INSTALL_SH, INSTALL_PS1):
+        assert "__IXORA_VERSION__" not in script
+        assert "/releases/latest" in script
+        assert "/releases/download/$" in script
 
 
 def test_install_scripts_run_nothing_when_cut_off() -> None:
@@ -130,7 +130,10 @@ def test_install_scripts_never_poll_a_port() -> None:
 
 def test_release_workflow_publishes_the_install_assets() -> None:
     workflow = (ROOT / ".github/workflows/docker-images.yml").read_text()
-    assert "for file in compose.yaml install.sh install.ps1; do" in workflow
+    assert (
+        "cp deploy/example.env deploy/install.sh deploy/install.ps1 release-assets/"
+        in workflow
+    )
     assert (
         "sha256sum compose.yaml example.env install.sh install.ps1 > SHA256SUMS"
         in workflow
