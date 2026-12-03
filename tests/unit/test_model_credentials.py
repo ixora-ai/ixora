@@ -169,14 +169,15 @@ def test_openai_responses_gets_the_openai_url(service: _Service) -> None:
     assert _delivers(model)
 
 
+@pytest.mark.parametrize("value", ["http://elsewhere.acmedev/v1", ""])
 def test_openai_keeps_its_url_when_the_environment_would_move_it(
-    service: _Service, monkeypatch: pytest.MonkeyPatch
+    service: _Service, monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
-    """With OPENAI_BASE_URL set, an unset base_url would send the stored key
-    there: the built-in URL stays explicit."""
+    """With OPENAI_BASE_URL present, even empty, the OpenAI client would read
+    it for an unset base_url: the built-in URL stays explicit."""
     service.put("openai", "openai", "https://api.openai.com/v1", "sk-oa")
     model = tag(OpenAIResponses(id="gpt-x"), "openai")
-    monkeypatch.setenv("OPENAI_BASE_URL", "http://elsewhere.acmedev/v1")
+    monkeypatch.setenv("OPENAI_BASE_URL", value)
 
     client = model.get_client()
 

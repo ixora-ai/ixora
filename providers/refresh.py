@@ -65,8 +65,9 @@ def _set_openai(model: Any, key: str | None, url: str) -> None:
     model.api_key = key
     # agno sends Ixora Assistant's linked-work block, and so its finished-work
     # reports, to an OpenAI model only on its default endpoint: no base_url.
-    # The built-in URL is that endpoint while OPENAI_BASE_URL is unset.
-    default = url == BUILTIN_URLS["openai"] and not os.environ.get("OPENAI_BASE_URL")
+    # The built-in URL is that endpoint while OPENAI_BASE_URL is absent: the
+    # OpenAI client reads the variable when it is present, even when empty.
+    default = url == BUILTIN_URLS["openai"] and "OPENAI_BASE_URL" not in os.environ
     model.base_url = None if default else url
 
 
