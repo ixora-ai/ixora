@@ -32,6 +32,7 @@ Use these to decide a design question before you read the detailed docs.
 | `mapepire/` | The Mapepire wire client and pools |
 | `runtime/`, `connections/`, `vault/` | Which connection a tool call runs on, and where its password comes from |
 | `auth/` | Sign-in, principals, roles, service accounts |
+| `interfaces/` | Slack bots: agno's Slack interface, one per agent or team |
 | `registry/`, `skills/`, `toolkits/`, `knowledge/`, `learning/` | Stored components and what a manifest can attach |
 | `db/` | The `ixora` schema and the boot migration |
 | `tools/*.yaml` | The SQL tools |
@@ -81,4 +82,5 @@ Each rule names the doc that explains it.
 | `docs/agents.md` · `docs/teams.md` | The built-in agents and team |
 | `docs/deployment.md` · `docs/registry.md` | Pack selection, the artifact index, the component registry |
 | `docs/skills.md` · `docs/toolkits.md` · `docs/knowledge.md` · `docs/learning.md` | What a manifest can attach |
+| `docs/interfaces.md` | Slack bots and who a Slack message runs as |
 | `docs/config.md` · `docs/docker-guide.md` | Settings, Docker and Podman |

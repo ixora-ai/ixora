@@ -119,6 +119,9 @@ The run guard's refusals on runs and schedules (`409 profile_unbound`, `409 bind
 | `GET /secrets` | `vault:read` | Instance secrets (`instance.env`) only: names and timestamps, never values. |
 | `PUT /secrets/{name}` | `vault:write` | Body `{value}`; `204`. `422 invalid_secret_name` for a refused name, `422 invalid_secret_value` for a value with a NUL character. |
 | `DELETE /secrets/{name}` | `vault:delete` | `204`; `404 secret_not_found`. |
+| `GET /interfaces` | `vault:read` | Slack bots and their status; never the token or signing secret ([interfaces.md](../interfaces.md)). |
+| `PUT /interfaces/slack/{agent\|team}/{id}` | `vault:write` | Body `{token, signing_secret, default_role?}`. Applies on the next restart. |
+| `DELETE /interfaces/slack/{agent\|team}/{id}` | `vault:delete` | `204`; `404 interface_not_found`. |
 | `GET /vault/status` | `vault:read` | `active_key_id`, `key_ids`, `rows_by_key_id`, `secrets`. |
 | `POST /vault/rotate` | `vault:write` | Re-encrypt every secret sealed with another key under the active key, all or nothing. `409 rotation_failed`. |
 

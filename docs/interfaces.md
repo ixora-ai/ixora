@@ -1,0 +1,62 @@
+# Interfaces
+
+An interface lets people message an agent or team from a chat application. Slack is the one Ixora has. It is agno's Slack interface (`agno.os.interfaces.slack`), mounted once for each bot an admin stores.
+
+## Slack bots
+
+A bot is one Slack app that answers for one agent or team:
+
+- a built-in agent or team,
+- a manifest agent (`ixora agents apply`), which runs its current published version,
+- Ixora Assistant (team `superagent`), which needs a role for Slack members (`--default-role`).
+
+Each bot has its own bot token and signing secret, stored in the vault as instance secrets (kinds `interface.slack.token` and `interface.slack.signing_secret`, named `<kind>:<id>`). The values are write-only.
+
+| Do this | Route | CLI |
+|---|---|---|
+| Add or replace a bot | `PUT /interfaces/slack/{agent\|team}/{id}` with `{token, signing_secret, default_role?}` | `ixora interfaces add slack --agent <id>` |
+| List bots and their status | `GET /interfaces` | `ixora interfaces list` |
+| Remove a bot | `DELETE /interfaces/slack/{agent\|team}/{id}` | `ixora interfaces remove slack <id>` |
+
+The routes need `vault:read`, `vault:write` and `vault:delete`, which only admins hold.
+
+**A bot applies on the next API restart.** agno mounts interfaces only when it builds the app. `GET /interfaces` reports each bot's `status`: `mounted`, `restart` (stored since the boot) or `skipped: <reason>` (its agent is gone, or a secret cannot be read). A skipped bot never stops the boot. A removed bot keeps answering until the restart.
+
+A mounted bot has two routes, which are the Request URLs of the Slack app:
+
+- `POST /slack/<id>/events` (Event Subscriptions)
+- `POST /slack/<id>/interactions` (Interactivity)
+
+## Who a Slack message runs as
+
+- **The request.** The two routes take no Ixora token. agno verifies Slack's signature on every request (HMAC-SHA256 with the bot's signing secret, and a timestamp at most five minutes old) and answers 403 otherwise. Ixora's caller middleware lets through these two exact paths and nothing else under `/slack`.
+- **The caller.** A Slack run has no caller. Its tool calls run only on the connections the agent is bound to (`ixora agents bind`), as a scheduled run's do. Nobody's default connection is used, and a call on an unbound profile slot is refused. So the IBM i user profile of the bound connection decides what anyone who can message the bot can do. Bind a bot's agent to a read-only service profile.
+- **The user.** The run's `user_id` is the Slack member id (`U…`), so each member has their own sessions and memories.
+- **Writes.** A confirmation-required tool pauses the run and shows Approve and Deny in the thread. The member who sent the message decides. The bound connection's access (`read call` by default) and the profile's authority still apply. An agent in approval mode `bypass` does not pause ([agents.md](agents.md#approval-mode)).
+- **Ixora Assistant.** `default_role` is the role agno checks a Slack member's permissions with. Ixora Assistant runs other agents and reads the Company, so its bot is refused without one (`422 default_role_required`).
+- **`IXORA_AUTH=none`.** No bot is mounted. A run with no caller is `local`'s in that mode, so every Slack member would run on `local`'s default connection.
+
+## What a Slack run skips
+
+A Slack run starts inside the API process, not through the run routes. `interfaces/slack.py` covers what the HTTP middleware would have done:
+
+- Each run and each continue is logged (`slack.run`, `slack.continue`) with the agent, the run id and the Slack member. The run itself is stored as any run is. There is no row in the decision trail.
+- Each continue of a paused run (an Approve or Deny click, or a cancel) holds the same claim as a REST continue ([architecture.md](architecture.md)), so a click and `ixora agents continue` on one run cannot both execute its confirmed calls.
+- The run guard does not run, so an unbound slot is refused at the tool call, not before the run starts.
+
+## Set up a Slack app
+
+1. Create a Slack app in your workspace. Give it the bot scopes `app_mentions:read`, `assistant:write`, `channels:history`, `channels:read`, `chat:write`, `im:history` and `users:read`.
+2. Install it, then copy the Bot User OAuth Token and the Signing Secret.
+3. Bind the agent, add the bot, and restart the API:
+
+   ```bash
+   ixora agents bind ibmi-agent svc@ACMEDEV
+   ixora interfaces add slack --agent ibmi-agent --token-stdin --signing-secret-stdin
+   ```
+
+4. In the Slack app, set the Event Subscriptions Request URL to `https://<your-host>/slack/ibmi-agent/events` and subscribe to the bot events `app_mention`, `assistant_thread_started` and `message.im`. Set the Interactivity Request URL to `https://<your-host>/slack/ibmi-agent/interactions`.
+
+Slack must reach the API over public HTTPS. In a channel, the bot answers messages that mention it; it always answers direct messages.
+
+The Slack *toolkit* (`SLACK_TOKEN`, [toolkits.md](toolkits.md)) is separate: it lets an agent post to Slack. A bot's token is never read from the environment.

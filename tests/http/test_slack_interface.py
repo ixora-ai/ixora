@@ -16,6 +16,8 @@ prove:
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import hashlib
 import hmac
 import json
@@ -223,7 +225,10 @@ def test_ixora_assistant_needs_a_default_role(
 # ---------------------------------------------------------------------------
 
 
-def test_mount_skips_a_bot_whose_target_is_gone(vault: FakeVault) -> None:
+def test_mount_skips_a_bot_whose_target_is_gone(
+    vault: FakeVault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(slack, "load_stored_agent", lambda agent_os, id: None)
     _add(vault)
     _add(vault, target_id="removed-agent")
     agent_os = AgentOS(agents=[Agent(id="ibmi-agent", name="IBM i Agent")])
@@ -237,6 +242,29 @@ def test_mount_skips_a_bot_whose_target_is_gone(vault: FakeVault) -> None:
         "/slack/ibmi-agent/events",
         "/slack/ibmi-agent/interactions",
     }
+
+
+def test_a_manifest_agent_bot_runs_the_current_version(
+    vault: FakeVault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    versions = [Agent(id="orders", name="Orders", description="v1")]
+    monkeypatch.setattr(slack, "load_stored_agent", lambda agent_os, id: versions[-1])
+    _add(vault, target_id="orders")
+    agent_os = AgentOS(agents=[Agent(id="ibmi-agent", name="IBM i Agent")])
+    slack.mount(agent_os)
+    (interface,) = agent_os.interfaces
+    entity = interface.ctx.entity
+    assert (interface.ctx.entity_id, interface.ctx.entity_name) == ("orders", "Orders")
+    assert entity.description == "v1"
+    # `ixora agents apply` makes a new version current.
+    versions.append(Agent(id="orders", name="Orders", description="v2"))
+    monkeypatch.setattr(slack.StoredAgent, "FRESH_SECONDS", 0.0)
+    assert entity.description == "v2"
+    assert entity.arun.__self__ is versions[-1]
+    # Archived or no longer published: the run fails, it does not use an old version.
+    monkeypatch.setattr(slack, "load_stored_agent", lambda agent_os, id: None)
+    with pytest.raises(RuntimeError, match="no longer published"):
+        entity.arun
 
 
 def test_mount_passes_the_stored_credentials_not_the_environment(
@@ -440,3 +468,50 @@ def test_only_the_bots_two_routes_are_public(served: TestClient) -> None:
         served.post("/agents/ibmi-agent/runs", data={"message": "hi"}).status_code
         == 401
     )
+
+
+# ---------------------------------------------------------------------------
+# One continue at a time
+# ---------------------------------------------------------------------------
+
+
+def _elsewhere(coro: Any) -> Any:
+    """``coro`` as another request runs it: a task that inherits no claim."""
+    return asyncio.create_task(coro, context=contextvars.Context())
+
+
+@pytest.mark.asyncio
+async def test_an_approval_click_holds_the_runs_claim(
+    roles: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A click continues the run under ``app.run_claims.RunClaim``: a second
+    continue of that run (another click, or ``ixora agents continue``) is
+    refused while the first executes, and the claim ends with the continue."""
+    from types import SimpleNamespace
+
+    from agno.os.interfaces.slack import executor, hitl
+
+    from app.run_claims import RunClaim, RunClaimed
+
+    slack.install()
+    assert hitl.continue_run is executor.continue_run
+    event = SimpleNamespace(run_id="run-1", user_id="U1", owner="U1")
+    ctx = SimpleNamespace(entity_type="agent", entity_id="ibmi-agent")
+    inside: list[str] = []
+
+    async def agno_continue(*args: Any, **kwargs: Any) -> bool:
+        inside.append(interface_run.get() or "")
+        # The REST continue of the same run, arriving now.
+        with pytest.raises(RunClaimed):
+            await _elsewhere(RunClaim("run-1", "admin").acquire())
+        return True
+
+    monkeypatch.setitem(slack._AGNO, "continue_run", agno_continue)
+    assert await executor.continue_run(event, None, ctx, []) is True
+    assert inside == ["slack"]
+
+    # The claim ended with the continue; held elsewhere, the click is refused.
+    async with RunClaim("run-1", "admin"):
+        with pytest.raises(executor.DecisionRefused, match="already being continued"):
+            await _elsewhere(executor.continue_run(event, None, ctx, []))
+    assert inside == ["slack"]

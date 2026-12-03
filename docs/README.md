@@ -50,6 +50,7 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 | [Workflows](workflows.md) | Multi-step workflow pipelines |
 | [Registry](registry.md) | The Agno registry for DB-backed components |
 | [Platform skills](skills.md) | SKILL.md bundles stored on the instance: scopes (builtin, instance, personal), name resolution, secret scan |
+| [Interfaces](interfaces.md) | Slack bots: one per agent or team, who a Slack message runs as, setup |
 | [Toolkits](toolkits.md) | External MCP servers stored on the instance: scopes, credential lending, URL rule |
 | [Knowledge](knowledge.md) | Curated knowledge bases |
 | [Learning](learning.md) | The shared learning system |

@@ -24,6 +24,13 @@ slot refuses the call. Nobody's default connection is used. A run's ``user_id``
 is the Slack member id. ``default_role`` names the role agno checks a member's
 permissions with; Ixora Assistant, which runs other agents, needs one.
 
+Which agents. A code-defined agent or team, and Ixora Assistant, are the
+objects the AgentOS holds. A manifest agent (``ixora agents apply``) is a row,
+loaded for each request; :class:`StoredAgent` stands in for it and loads its
+current published version, so a bot runs what the last apply or rollback made
+current. Like a scheduled run, a bot's run uses what the agent's owner attached
+to it, their personal toolkits included.
+
 A Slack run does not pass ixora's HTTP middleware, so two things are done
 here instead (:func:`install`): each run is logged (``slack.run``), and each
 continue of a paused run (an Approve or Deny click, a cancel) holds the same
@@ -36,6 +43,7 @@ from __future__ import annotations
 import functools
 import logging
 import re
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -60,6 +68,9 @@ _TARGET_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 # What happened to each stored bot at this boot, by ``<kind>:<id>``.
 _MOUNTED: dict[str, str] = {}
+# agno's own run_event, continue_run and cancel_paused, which :func:`install`
+# wraps.
+_AGNO: dict[str, Any] = {}
 # The AgentOS :func:`mount` was called with, for the routes.
 _AGENT_OS: Any = None
 
@@ -147,14 +158,57 @@ def remove(vault: Vault, *, kind: TargetKind, target_id: str, actor: str) -> boo
     return found
 
 
+class StoredAgent:
+    """A manifest agent as a bot's agent. Every attribute but ``id`` and
+    ``name`` is read from the agent's current published version, loaded as a
+    run route loads it (so ``app._agent_load`` finishes it) and kept for
+    :data:`FRESH_SECONDS`: one Slack message reads the agent several times."""
+
+    FRESH_SECONDS = 5.0
+
+    def __init__(self, agent_os: Any, agent_id: str, loaded: Any) -> None:
+        self.id = agent_id
+        self.name = getattr(loaded, "name", None) or agent_id
+        self._agent_os = agent_os
+        self._loaded = (time.monotonic(), loaded)
+
+    def _current(self) -> Any:
+        at, loaded = self._loaded
+        if time.monotonic() - at > self.FRESH_SECONDS:
+            fresh = load_stored_agent(self._agent_os, self.id)
+            if fresh is None:
+                raise RuntimeError(f"Agent {self.id} is no longer published.")
+            loaded = fresh
+            self._loaded = (time.monotonic(), loaded)
+        return loaded
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return getattr(self._current(), name)
+
+
+def load_stored_agent(agent_os: Any, agent_id: str) -> Any | None:
+    """The current published version of manifest agent ``agent_id``."""
+    from agno.os.utils import get_agent_by_id
+
+    try:
+        return get_agent_by_id(
+            agent_id, db=agent_os.db, registry=agent_os.registry, published_only=True
+        )
+    except Exception as exc:  # agno raises its HTTP error for a broken config
+        logger.warning("Stored agent %s could not be loaded: %s", agent_id, exc)
+        return None
+
+
 def is_manager(component: Any) -> bool:
     """Whether ``component`` is Ixora Assistant (agno's manager team)."""
     return _AGENT_OS is not None and component is _AGENT_OS.manager
 
 
 def target(kind: TargetKind, target_id: str, agent_os: Any = None) -> Any | None:
-    """The agent or team a bot answers for, as the AgentOS holds it: a
-    code-defined agent or team, or Ixora Assistant (agno's manager team)."""
+    """The agent or team a bot answers for: a code-defined agent or team,
+    Ixora Assistant (agno's manager team), or a manifest agent."""
     agent_os = agent_os or _AGENT_OS
     if agent_os is None:
         return None
@@ -165,6 +219,10 @@ def target(kind: TargetKind, target_id: str, agent_os: Any = None) -> Any | None
     for component in (agent_os.agents if kind == "agent" else agent_os.teams) or []:
         if getattr(component, "id", None) == target_id:
             return component
+    if kind == "agent":
+        loaded = load_stored_agent(agent_os, target_id)
+        if loaded is not None:
+            return StoredAgent(agent_os, target_id, loaded)
     return None
 
 
@@ -210,7 +268,8 @@ def mount(agent_os: Any) -> None:
             # Always explicit: agno reads SLACK_TOKEN and SLACK_SIGNING_SECRET
             # from the environment for a value it is not given.
             interface = Slack(
-                **{bot.kind: component},
+                agent=component if bot.kind == "agent" else None,
+                team=component if bot.kind == "team" else None,
                 prefix=bot.prefix,
                 token=_secret(vault, TOKEN_KIND, bot.name),
                 signing_secret=_secret(vault, SIGNING_SECRET_KIND, bot.name),
@@ -245,6 +304,9 @@ def install() -> None:
         executor.continue_run,
         executor.cancel_paused,
     )
+    _AGNO.update(
+        run_event=run_event, continue_run=continue_run, cancel_paused=cancel_paused
+    )
 
     @functools.wraps(run_event)
     async def marked_run(event_context: Any, client: Any, ctx: Any) -> None:
@@ -258,7 +320,7 @@ def install() -> None:
             event_context.owner,
             event_context.channel,
         )
-        await run_event(event_context, client, ctx)
+        await _AGNO["run_event"](event_context, client, ctx)
 
     @functools.wraps(continue_run)
     async def claimed_continue(
@@ -274,7 +336,7 @@ def install() -> None:
                     event_context.run_id,
                     kwargs.get("clicker") or event_context.owner,
                 )
-                return await continue_run(
+                return await _AGNO["continue_run"](
                     event_context, client, ctx, requirements, **kwargs
                 )
         except (RunClaimed, ClaimsBusy) as exc:
@@ -285,7 +347,7 @@ def install() -> None:
         interface_run.set("slack")
         try:
             async with RunClaim(event_context.run_id, event_context.user_id):
-                await cancel_paused(event_context, client, ctx)
+                await _AGNO["cancel_paused"](event_context, client, ctx)
         except (RunClaimed, ClaimsBusy) as exc:
             # Another continue of the run is executing: it decides the run.
             logger.warning(
