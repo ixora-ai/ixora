@@ -715,7 +715,7 @@ def test_a_members_company_run_uses_the_agents_bindings(
     token = current_principal.set(None)
     try:
         for authority in (
-            _RoutineAuthorization(_saved("adam"), routine_id="r1", product_id="p1"),
+            _RoutineAuthorization(_saved("adam"), routine_id="r1", goal_id="p1"),
             _ExecutorAuthorization(_saved("adam"), task_id="t1"),
         ):
             with _queued(authority):

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import asdict
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -34,9 +35,11 @@ from agno.agent import Agent
 from agno.models.base import Model
 from agno.models.response import ModelResponse
 from agno.os import AgentOS
+from agno.os.authz.provider import AuthorizationContext
 from agno.os.utils import flatten_routes
 from agno.team import Team
 from agno.registry._reserved import MINI_AGENT_ID
+from agno.run.authorization import AUTHORIZATION_HEADER
 from agno.tools.studio import StudioTools
 from agno.tools.studio_runner import StudioRunnerTools
 from fastapi import FastAPI
@@ -185,7 +188,7 @@ def test_a_member_reads_company_records_and_writes_only_owned_ones(
     client = TestClient(company)
     member, admin = callers.headers(MEMBER), callers.headers(ADMIN)
 
-    assert client.get("/company/products", headers=member).status_code == 200
+    assert client.get("/company/goals", headers=member).status_code == 200
     assert client.get("/company/details", headers=member).status_code in (200, 404)
     for method, path in (
         ("PATCH", "/company/details"),
@@ -201,16 +204,14 @@ def test_a_member_reads_company_records_and_writes_only_owned_ones(
     )
     assert (wiki.status_code, wiki.json()["error_id"]) == (403, "not_owner")
 
-    created = client.post(
-        "/company/products", json={"name": "Order desk"}, headers=member
-    )
+    created = client.post("/company/goals", json={"name": "Order desk"}, headers=member)
     assert created.status_code == 201, created.text
     assert created.json()["user_id"] == "devuser"
-    listed = client.get("/company/products", headers=admin).json()
+    listed = client.get("/company/goals", headers=admin).json()
     assert [p["name"] for p in listed["data"]] == ["Order desk"]
 
 
-def test_setup_creates_a_product_with_a_routine_on_mini_agent(
+def test_setup_creates_a_goal_with_a_routine_on_mini_agent(
     company: FastAPI, callers: Callers
 ) -> None:
     client = TestClient(company)
@@ -220,7 +221,7 @@ def test_setup_creates_a_product_with_a_routine_on_mini_agent(
         "/company/setup",
         json={
             "name": "ACMEDEV operations",
-            "purpose": "Watch the ACMEDEV system.",
+            "objective": "Watch the ACMEDEV system.",
             "sources": [
                 {"type": "website", "reference": "https://www.ibm.com/docs/en/i"}
             ],
@@ -309,7 +310,7 @@ def test_ixora_assistant_acts_under_a_members_company_scopes(
     company: FastAPI, callers: Callers
 ) -> None:
     """Ixora Assistant's Company tools act under the chatting caller's scopes,
-    as agno gives them to a real request: a member creates a Product they own,
+    as agno gives them to a real request: a member creates a Goal they own,
     and is refused the company details (company:write) as the REST route
     refuses them; an admin is not."""
     manager = _os(company)._manager
@@ -319,7 +320,7 @@ def test_ixora_assistant_acts_under_a_members_company_scopes(
 
     manager.team.model = model = _Scripted(
         [
-            [("create_company_product", {"name": "Order desk"})],
+            [("create_company_goal", {"name": "Order desk"})],
             [("update_company_details", {"name": "ACMEDEV"})],
         ]
     )
@@ -328,8 +329,8 @@ def test_ixora_assistant_acts_under_a_members_company_scopes(
         "update_company_details",
         "Permission required: company:write",
     )
-    [product] = client.get("/company/products", headers=admin).json()["data"]
-    assert (product["name"], product["user_id"]) == ("Order desk", "devuser")
+    [goal] = client.get("/company/goals", headers=admin).json()["data"]
+    assert (goal["name"], goal["user_id"]) == ("Order desk", "devuser")
 
     manager.team.model = model = _Scripted(
         [[("update_company_details", {"name": "ACMEDEV"})]]
@@ -626,15 +627,26 @@ def test_a_routine_fires_as_its_owner(
     """The scheduler fires a Routine at its executor's run route with agno's
     internal token and the owner's name; the caller middleware runs it as
     the owner, never as an admin, and the run guard lets Mini Agent (no
-    profile slots) through."""
+    profile slots) through. agno 3.3 fires a built-in component only with
+    the Routine's saved authority."""
     seen = _reached(company, "/agents/{agent_id}/runs")
     client = TestClient(company)
     owner = Principal(ADMIN.id, "admin", "admin", False, via="__scheduler__")
+    authority = {
+        "context": asdict(AuthorizationContext(principal_id="admin")),
+        "company_executor": True,
+        "company_goal_id": "g1",
+        "company_routine": True,
+        "company_routine_id": "r1",
+    }
 
     fired = client.post(
         f"/agents/{MINI_AGENT_ID}/runs",
         data={"message": "run", "stream": "false", "background": "true"},
-        headers=callers.headers(owner),
+        headers={
+            **callers.headers(owner),
+            AUTHORIZATION_HEADER: json.dumps(authority),
+        },
     )
 
     assert fired.status_code == 202, fired.text
