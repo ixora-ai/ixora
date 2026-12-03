@@ -37,6 +37,7 @@ from typing import Any
 from agno.agent import Agent
 from agno.agent._storage import is_learning_reference
 from agno.db.base import DELETED_CONFIG_STAGE, ComponentType
+from agno.db.utils import with_current_goals_table
 from agno.team import Team
 from agno.utils.string import generate_id_from_name
 from sqlalchemy import or_, select
@@ -97,9 +98,12 @@ def db_divergence(db_config: Mapping[str, Any]) -> list[str]:
     # agno 3.2 serializes the deprecated metrics_table only when it was
     # renamed; agno 3.1 always did, so a 3.1-stored block names it.
     expected.setdefault("metrics_table", db.metrics_table_name)
+    # agno 3.2 named the Goals table under "products_table"; agno reads a
+    # 3.2-stored block with this same normalizer.
+    stored = with_current_goals_table(dict(db_config))
     return sorted(
         key
-        for key, value in db_config.items()
+        for key, value in stored.items()
         if value is not None and expected.get(key) != value
     )
 

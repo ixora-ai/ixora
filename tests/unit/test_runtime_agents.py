@@ -534,3 +534,27 @@ def test_caller_wiring(
     assert [e and e.via for e in wiring.effective.values()] == effective
     assert wiring.override == frozenset({"inspect"})
     assert wiring.override_ignored is ignored
+
+
+def test_a_db_block_stored_on_agno_3_2_names_the_os_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """agno 3.2 serialized the Goals table as ``products_table``; agno 3.3's
+    migration leaves stored component configs as they are and reads the key
+    back as ``goals_table``. Such a block is not another database."""
+    from agno.db.sqlite import SqliteDb
+
+    db = SqliteDb(db_file=":memory:")
+    monkeypatch.setattr(agents_mod, "get_postgres_db", lambda: db)
+    current = db.to_dict()
+    stored = {key: value for key, value in current.items() if key != "goals_table"}
+    stored["products_table"] = "agno_company_products"
+
+    assert agents_mod.db_divergence(current) == []
+    assert agents_mod.db_divergence(stored) == []
+    assert agents_mod.db_divergence({**stored, "products_table": "elsewhere"}) == [
+        "goals_table"
+    ]
+    assert agents_mod.db_divergence({**current, "db_schema": "elsewhere"}) == [
+        "db_schema"
+    ]

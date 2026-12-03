@@ -22,6 +22,7 @@ database is touched.
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -348,12 +349,65 @@ def test_ensure_company_tables_creates_each_table_under_the_sync_lock(
     assert db.calls[1:] == [
         *(
             ("_get_table", {"table_type": t, "create_table_if_not_found": True})
-            for t in ("company", "products", "sources", "projects", "tasks")
+            for t in ("company", "goals", "sources", "projects", "tasks")
         ),
         ("jobs", {}),
         ("fs", {}),
         ("commit", {}),
     ]
+
+
+@pytest.mark.parametrize(
+    "ensure",
+    ["ensure_authz_tables", "ensure_metrics_tables", "ensure_company_tables"],
+)
+def test_boot_asks_agno_only_for_table_types_it_has(
+    ensure: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``PostgresDb._get_table`` raises ``ValueError`` for a table type it
+    does not know, after ``MigrationManager`` has committed: agno 3.3 renamed
+    ``products`` to ``goals``. The fake databases above accept any name, so
+    this reads the names out of agno's own ``_get_table``."""
+    import inspect
+    from contextlib import contextmanager
+
+    import agno.fs.db
+    from agno.db.postgres import PostgresDb
+
+    import db.migrate as migrate
+
+    known = inspect.getsource(PostgresDb._get_table)
+
+    class Db:
+        db_engine: Any = None
+
+        def __init__(self) -> None:
+            self.asked: list[str] = []
+            self.db_engine = self
+
+        @contextmanager
+        def begin(self) -> Any:
+            yield self
+
+        def execute(self, statement: Any) -> None:
+            pass
+
+        def _get_table(self, table_type: str, **kwargs: Any) -> None:
+            self.asked.append(table_type)
+
+        def __getattr__(self, name: str) -> Any:
+            return lambda *args, **kwargs: None
+
+    monkeypatch.setattr(
+        agno.fs.db,
+        "DbFileSystem",
+        lambda db: SimpleNamespace(_ensure_table=lambda: None),
+    )
+    db = Db()
+    getattr(migrate, ensure)(db)
+    assert db.asked
+    for table_type in db.asked:
+        assert f'table_type == "{table_type}"' in known, table_type
 
 
 @pytest.mark.parametrize(("argv", "created"), [(["--check"], 0), ([], 1)])
