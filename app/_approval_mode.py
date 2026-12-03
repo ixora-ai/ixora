@@ -44,6 +44,10 @@ logged as an error. The run records it in
 continue keeps the one an earlier segment wrote. A failed read is logged and
 treated as ``confirm``.
 
+A run a chat interface starts (a Slack bot, :mod:`interfaces.slack`) never
+runs under ``bypass``: its tools keep pausing, whatever the agent's mode or the
+instance default.
+
 Unchanged under ``bypass``: user-input and external-execution pauses,
 admin-required approvals (agno's ``@approval``, which sets
 ``approval_type``), the IBM i toolkit's describe-before-run and toolset
@@ -224,8 +228,13 @@ def apply_mode(agent: Any, functions: list[Any], run_response: Any) -> None:
     from agno.team import Team
     from agno.tools.function import Function
 
+    from auth.context import interface_origin
     from runtime.approvals import effective_mode
 
+    if interface_origin() is not None:
+        # A chat interface run (a Slack bot) is open to people who are not
+        # Ixora users, so it always pauses, whatever the agent's mode.
+        return
     user_id = getattr(run_response, "user_id", None)
     read: Callable[[], tuple[str, str]]
     if isinstance(agent, Team):

@@ -65,6 +65,11 @@ PUBLIC_PATHS: tuple[str, ...] = (
     "/favicon.ico",
 )
 
+# The routes of the chat interfaces mounted at this boot (interfaces.slack):
+# exact paths, each verified by the interface itself (Slack's request
+# signature). agno's AuthMiddleware lets the interface's prefix through.
+INTERFACE_PATHS: set[str] = set()
+
 # What agno's AuthMiddleware lets through on its own: its default public
 # routes, and the MCP server card ("discovery before authentication").
 AGNO_PUBLIC_PATHS: tuple[str, ...] = (
@@ -161,6 +166,10 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "PUT /secrets/*": ["vault:write"],
     "POST /vault/rotate": ["vault:write"],
     "DELETE /secrets/*": ["vault:delete"],
+    # Chat interface bots: each is two instance secrets.
+    "GET /interfaces": ["vault:read"],
+    "PUT /interfaces/*": ["vault:write"],
+    "DELETE /interfaces/*": ["vault:delete"],
     "GET /auth/users": ["users:read"],
     "POST /auth/users": ["users:write"],
     "PATCH /auth/users/*": ["users:write"],
@@ -297,7 +306,10 @@ AGNO_SCOPE_OVERRIDES: dict[str, list[str]] = {
 
 def is_public(path: str) -> bool:
     """Whether ``path`` needs no credential."""
-    return _matches(path, (*PUBLIC_PATHS, *AGNO_PUBLIC_PATHS))
+    return (
+        _matches(path, (*PUBLIC_PATHS, *AGNO_PUBLIC_PATHS))
+        or path.rstrip("/") in INTERFACE_PATHS
+    )
 
 
 def route_policy(method: str, path: str) -> Policy:
