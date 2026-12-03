@@ -81,9 +81,11 @@ AGNO_PUBLIC_PATHS: tuple[str, ...] = (
 
 # agno mounts these on every instance, and the caller middleware refuses every
 # caller there alike (``403 filesystem_disabled``; agno's gate asks no scope,
-# :data:`AGNO_SCOPE_OVERRIDES`). No agent here has a filesystem (a stored one
-# is refused, ``runtime.agents``), and an admin's listing builds every stored
-# agent twice to find none.
+# :data:`AGNO_SCOPE_OVERRIDES`). They browse the files of agents (a stored
+# agent with a filesystem is refused, ``runtime.agents``) and, since agno 3.3,
+# the Company files (wiki, Goal, Task and notes folders). Those stay behind
+# the ``/company`` routes, where ``app.company_access`` holds each record to
+# its owner; opening ``/filesystem`` needs its own review.
 DISABLED_PATHS: tuple[str, ...] = ("/filesystem", "/filesystem/*")
 
 _HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
@@ -185,6 +187,7 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "POST /agents/*/sessions/*/compact": ["agents:run"],
     "POST /teams/*/runs/*/resume": ["teams:run"],
     "POST /teams/*/sessions/*/fork": ["teams:run"],
+    "POST /teams/*/sessions/*/compact": ["teams:run"],
     "POST /workflows/*/runs/*/resume": ["workflows:run"],
     # The durable run queue's operator routes (on with IXORA_DURABLE_QUEUE;
     # agno's 503 placeholder without it). agno's own route dependency also
@@ -245,7 +248,7 @@ CATALOG_RESOURCES: tuple[str, ...] = (
     "traces",
     "workflows",
     "company",
-    "products",
+    "goals",
     "sources",
     "routines",
     "projects",
@@ -359,8 +362,9 @@ def missing_scopes(
 
 def readable(caller_scopes: Sequence[str], kind: str) -> set[str]:
     """The ids of the agents, teams or workflows (``kind``) the caller may
-    read, as agno's listings count them: ``{"*"}`` for every one, through the
-    global, wildcard or admin scope."""
+    read, as agno's listings count them. ``"*"`` stands for every one that is
+    not built in, through the global, wildcard or admin scope; a built-in
+    (``agno.os.scopes.built_in_ids``) is listed by its id."""
     return get_accessible_resource_ids(
         list(caller_scopes), kind, admin_scope=ADMIN_SCOPE, action="read"
     )

@@ -10,6 +10,7 @@ run the store's SQL against Postgres.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -19,6 +20,7 @@ from uuid import UUID, uuid4
 import pytest
 from agno.db.schemas.service_accounts import ServiceAccount
 from agno.os.authz import Authorization
+from agno.run.authorization import AUTHORIZATION_HEADER
 from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
@@ -29,7 +31,7 @@ from auth import issuer
 from auth.bootstrap import bootstrap_auth
 from auth.context import current_principal
 from auth.principals import Principal
-from auth.roles import MEMBER_V1, TEMPLATES
+from auth.roles import MEMBER_V1, MEMBER_V4, TEMPLATES
 from auth.scopes import ADMIN_SCOPE
 from auth.service_accounts import Owner
 from tests.http.conftest import INTERNAL_TOKEN as INTERNAL
@@ -721,8 +723,9 @@ def test_a_revoked_accounts_schedule_is_refused(
 def test_a_schedule_stops_once_its_owners_role_loses_the_scope(
     client: TestClient, store: FakeStore, roles: Authorization
 ) -> None:
-    """agno skips its owner re-check while token scopes are trusted; the
-    caller middleware re-checks the owner's role on each firing."""
+    """The caller middleware re-checks the owner's role on each firing. agno
+    re-checks only an owner who holds a stored role, on a schedule that saved
+    no authority."""
     store.person("bob")
     assert client.post("/agents/a/runs", headers=_scheduled("bob")).status_code == 200
 
@@ -781,6 +784,73 @@ def test_an_admins_schedule_passes_the_owner_check(
     store.person("admin", "admin")
 
     assert client.post("/agents/a/runs", headers=_scheduled("admin")).status_code == 200
+
+
+def _saved(owner: str, scopes: list[str], **marks: Any) -> dict[str, str]:
+    """A firing that carries the authority agno saved with the schedule or
+    Routine when ``owner`` wrote it (``scopes``: what their request held)."""
+    snapshot = {
+        "context": {"principal_id": owner, "scopes": scopes},
+        "service_account": False,
+        "enforce_tools": True,
+        "saved": True,
+        **marks,
+    }
+    return {**_scheduled(owner), AUTHORIZATION_HEADER: json.dumps(snapshot)}
+
+
+@pytest.mark.parametrize(
+    "marks",
+    [{"scheduled": True}, {"company_routine": True, "company_routine_id": "r1"}],
+    ids=["schedule", "routine"],
+)
+@pytest.mark.parametrize("target", ["miniagent", "platform-builder"])
+def test_a_members_work_saved_on_a_built_in_agent_keeps_running(
+    client: TestClient,
+    store: FakeStore,
+    roles: Authorization,
+    marks: dict[str, Any],
+    target: str,
+) -> None:
+    """A member's Routine or schedule saved before agno 3.3 targets Mini Agent
+    with the scopes the member held then (``agents:run``). agno lets that
+    saved authority reach Mini Agent; the caller middleware asks the owner's
+    role as it is now, which names each built-in since template version 4.
+    Without those scopes the firing is refused."""
+    store.person("bob")
+    saved = _saved("bob", ["agents:run"], **marks)
+    path = f"/agents/{target}/runs"
+
+    assert client.post(path, headers=saved).status_code == 200
+
+    roles.set_role_scopes(
+        "role:member", sorted(set(TEMPLATES["member"].scopes) - set(MEMBER_V4))
+    )
+    response = client.post(path, headers=saved)
+    assert response.status_code == 403
+    if target == "miniagent":
+        # agno passes Mini Agent on the saved scopes; ixora's check refuses.
+        assert response.json() == {
+            "error_id": "schedule_owner_denied",
+            "detail": "Schedule owner 'bob' no longer holds agents:run for "
+            "POST /agents/miniagent/runs.",
+        }
+    assert client.post("/agents/a/runs", headers=saved).status_code == 200
+
+
+def test_a_schedule_on_a_built_in_agent_needs_a_saved_authority(
+    client: TestClient, store: FakeStore
+) -> None:
+    """agno's rule since 3.3, for every owner: with no authority saved, nobody
+    can be shown to hold the built-in's own scope."""
+    store.person("bob")
+
+    response = client.post("/agents/miniagent/runs", headers=_scheduled("bob"))
+
+    assert response.status_code == 403
+    assert response.json() == {
+        "detail": "Insufficient permissions for scheduled target"
+    }
 
 
 # --------------------------------------------------------------------------

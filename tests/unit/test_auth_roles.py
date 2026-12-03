@@ -9,7 +9,7 @@ import time
 from collections.abc import Sequence
 
 import pytest
-from agno.os.scopes import LEGACY_RESOURCE_ALIASES
+from agno.os.scopes import LEGACY_RESOURCE_ALIASES, built_in_ids
 
 from app.errors import ApiError
 from auth.roles import (
@@ -17,6 +17,7 @@ from auth.roles import (
     MEMBER_V1,
     MEMBER_V2,
     MEMBER_V3,
+    MEMBER_V4,
     ROLE_NAME,
     TEMPLATES,
     Template,
@@ -158,6 +159,18 @@ def test_a_wildcard_meets_a_narrow_scope_as_the_narrow_one() -> None:
     ]
 
 
+def test_a_built_in_component_is_met_only_by_its_own_scope() -> None:
+    """What the service-account resync stores (``meet``) since agno 3.3: an
+    account keeps a built-in component only when its role and its owner's
+    both name it; ``agents:run`` on one side does not reach it."""
+    member = TEMPLATES["member"].scopes
+    assert set(MEMBER_V4) <= set(meet(member, member))
+    assert meet(["agents:run", "teams:run"], member) == ["agents:run", "teams:run"]
+    assert meet(["agents:miniagent:run"], ["agents:run"]) == []
+    # A scope stored under agno 3.2's name is one permission with the new one.
+    assert missing(member, ["products:read"]) == []
+
+
 def test_missing() -> None:
     assert missing(MEMBER, ["agents:order-status:run", "connections:read"]) == []
     assert missing(MEMBER, ["vault:read", "agents:run"]) == ["vault:read"]
@@ -201,10 +214,9 @@ _GENERATED = [
 def test_missing_agrees_with_agnos_check_for_every_generated_scope() -> None:
     """A scope held verbatim skips agno's check only where agno grants it to
     itself: malformed scopes (one part, four, an empty part) still go
-    through agno and stay missing."""
+    through agno, and one or four parts stay missing."""
     differ = [s for s in _GENERATED if missing([s], [s]) != _agnos_check([s], [s])]
     assert differ == []
-    assert missing([":agents:read"], [":agents:read"]) == [":agents:read"]
     assert missing(["a:b:c:d"], ["a:b:c:d"]) == ["a:b:c:d"]
 
 
@@ -266,21 +278,44 @@ def test_the_shipped_templates() -> None:
         True,
         False,
     )
-    assert (member.version, member.locked, member.default) == (3, False, True)
-    assert member.scopes == sorted({*MEMBER, *MEMBER_V2, *MEMBER_V3})
-    assert len(member.scopes) == 65
+    assert (member.version, member.locked, member.default) == (4, False, True)
+    assert member.scopes == sorted({*MEMBER, *MEMBER_V2, *MEMBER_V3, *MEMBER_V4})
+    assert len(member.scopes) == 71
+
+
+def test_members_reach_agnos_built_in_components_by_name() -> None:
+    """Template version 4: since agno 3.3 ``agents:run`` stops at a built-in
+    component, so the member role names each one. The ids come from agno;
+    this pins the scopes they give, so an agno change to its built-ins fails
+    here instead of changing a shipped template version."""
+    assert sorted(MEMBER_V4) == [
+        "agents:miniagent:read",
+        "agents:miniagent:run",
+        "agents:platform-builder:read",
+        "agents:platform-builder:run",
+        "teams:superagent:read",
+        "teams:superagent:run",
+    ]
+    for kind in ("agents", "teams"):
+        assert {s.split(":")[1] for s in MEMBER_V4 if s.startswith(kind)} == (
+            built_in_ids(kind)
+        )
+    assert validate_scopes(MEMBER_V4) == sorted(MEMBER_V4)
+    earlier = sorted({*MEMBER, *MEMBER_V2, *MEMBER_V3})
+    assert missing(earlier, list(MEMBER_V4)) == list(MEMBER_V4)
+    assert missing(TEMPLATES["member"].scopes, list(MEMBER_V4)) == []
 
 
 def test_members_write_the_company_records_that_have_an_owner() -> None:
     """Template version 3: a member reads every Company resource and writes
-    and archives Products, Projects, Tasks, Routines and Sources, whose owner
-    app.company_access checks, and writes the wiki of the Products they own.
+    and archives Goals, Projects, Tasks, Routines and Sources, whose owner
+    app.company_access checks, and writes the wiki of the Goals they own.
     The company details and the decision log have no owner: they stay
     read-only."""
-    company = ("company", "products", "sources", "routines", "projects", "tasks")
+    company = ("company", "goals", "sources", "routines", "projects", "tasks")
     company += ("wiki", "decisions")
     member = TEMPLATES["member"].scopes
-    owned = ("products", "projects", "tasks", "routines", "sources")
+    owned = ("goals", "projects", "tasks", "routines", "sources")
 
     assert all(f"{resource}:read" in member for resource in company)
     assert all(

@@ -103,12 +103,19 @@ The shipped roles:
   - `connections:read`, `connections:write`, `connections:delete`,
     `connections:run` (exploration);
   - skills and toolkits: read, write, delete;
-  - Company OS: `company:read`, `products:read`, `sources:read`,
+  - Company OS: `company:read`, `goals:read`, `sources:read`,
     `routines:read`, `projects:read`, `tasks:read`, `wiki:read`,
     `decisions:read` (template version 2); `:write` and `:delete` on
-    `products`, `sources`, `routines`, `projects` and `tasks`, and
+    `goals`, `sources`, `routines`, `projects` and `tasks`, and
     `wiki:write` (template version 3). A member changes only the Company
-    records they own ([auth/README.md](../../auth/README.md#company-os-and-ixora-assistant)).
+    records they own ([auth/README.md](../../auth/README.md#company-os-and-ixora-assistant));
+  - agno's built-in components, each by name (template version 4):
+    `teams:superagent:read` and `:run` (Ixora Assistant),
+    `agents:platform-builder:read` and `:run`, `agents:miniagent:read` and
+    `:run`. Since agno 3.3 `agents:run` and `teams:run` do not reach a
+    built-in component. A custom role is not changed at upgrade: the boot
+    log names each role without these scopes, and
+    `ixora roles edit <role> --add <scope>` adds them.
 
 Members do not hold:
 
@@ -122,7 +129,7 @@ Members do not hold:
 - any Company `:write` or `:delete`. Company records are instance-wide, and
   `tasks:write` alone is enough to accept and start agent work. The Company
   tools of Ixora Assistant (the team `superagent`) check the chatting
-  caller's scopes too, so a member cannot create a Product or a Routine
+  caller's scopes too, so a member cannot create a Goal or a Routine
   through it
   ([auth/README.md](../../auth/README.md#company-os-and-ixora-assistant)).
 
@@ -288,8 +295,9 @@ In token mode `CallerMiddleware` does this for each request:
      unexpired and whose owner is enabled. Otherwise
      `401 schedule_owner_inactive`. The owner must still hold the route's
      scopes, a person through their role and a service account through its
-     stored scopes within its roles (`403 schedule_owner_denied`; agno skips
-     its own owner re-check while it trusts token scopes). The principal is
+     stored scopes within its roles (`403 schedule_owner_denied`; agno
+     re-checks only an owner who holds a stored role, on a schedule that
+     saved no authority). The principal is
      that person (for a service account, its owner) with
      `is_admin=False` and `via="__scheduler__"`. With no header, the run
      executes as the built-in `__scheduler__` principal. IBM i tool calls in a
@@ -339,9 +347,10 @@ Every route has exactly one policy, looked up in this order
 
 1. **Disabled** (`DISABLED_PATHS`). agno's `/filesystem` and `/filesystem/*`,
    on every method. `CallerMiddleware` refuses them for every caller, admins
-   and service accounts included, with `403 filesystem_disabled`: no agent
-   here has a filesystem, and agno's listing would build every stored agent
-   twice to find none. agno's `AuthMiddleware` still authenticates the
+   and service accounts included, with `403 filesystem_disabled`: the routes
+   browse agent files and, since agno 3.3, the Company files (wiki, Goal,
+   Task and notes folders), which stay behind the `/company` routes and
+   their owner checks. agno's `AuthMiddleware` still authenticates the
    request, but asks no scope there: `app.factory.ungate_disabled_paths`
    passes it `AGNO_SCOPE_OVERRIDES` (`GET /filesystem/*` needs no scope),
    because agno's own map asks `filesystem:read`, which only `admin` holds.
@@ -358,7 +367,7 @@ Every route has exactly one policy, looked up in this order
    catalog writes, the vault, users, and agno routes that agno's own map
    leaves out:
    - agent, team and workflow run resume, agent and team session fork, and
-     agent session compaction (`agents:run`, `teams:run`, `workflows:run`);
+     agent and team session compaction (`agents:run`, `teams:run`, `workflows:run`);
    - `GET /authz/*`, agno's role API, admin only (`agent_os:admin`); every
      write there is refused before the policy lookup;
    - `/queue` and `/queue/*` on every method, admin only (`agent_os:admin`):
