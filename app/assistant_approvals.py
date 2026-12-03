@@ -111,9 +111,9 @@ _NOT_HERE = (
 )
 _CONTINUE_ROUTE = (
     "POST /agents/{agent_id}/runs/{run_id}/continue (or /teams/...) with the "
-    "run's session_id, and background=true for a background run, which "
-    "`ixora agents continue` and `ixora teams continue` call (with "
-    "--background)"
+    "run's session_id, and background=true for a background run. "
+    "`ixora agents continue` and `ixora teams continue` call it with "
+    "--session-id and send background=true themselves when the run needs it"
 )
 
 
