@@ -380,6 +380,8 @@ curl -fsSLO https://github.com/ixora-ai/ixora/releases/latest/download/install.s
 sh install.sh --yes --password-stdin < password.txt
 ```
 
+Each release also attaches `setup.md`, the same steps written for a coding agent. The agent installs the CLI and starts the instance, then hands the admin step to the person. The prompt that starts it is in the [README](../README.md#option-1-with-a-coding-agent-recommended).
+
 `IXORA_DOWNLOAD_URL` names another place to download `compose.yaml`, `example.env` and `SHA256SUMS` from, such as an internal mirror. It needs `--version`, because the script cannot ask a mirror for the latest release.
 
 ## Troubleshooting

@@ -38,7 +38,7 @@ flowchart LR
 
 ## Quickstart
 
-Run a released version of Ixora on your machine with one command. At the end you have a running instance and an agent that answers a question about your IBM i.
+Run a released version of Ixora on your machine. At the end you have a running instance and an agent that answers a question about your IBM i.
 
 ### What you need
 
@@ -49,52 +49,78 @@ Run a released version of Ixora on your machine with one command. At the end you
 
 ### Install
 
-1. Run the install script. It installs the latest stable release.
+There are three ways to install. Each one ends with a running instance and the `ixora` CLI. To build Ixora from the code instead, see [Build from source](#build-from-source).
 
-   macOS and Linux:
+#### Option 1: with a coding agent (recommended)
 
-   ```bash
-   curl -fsSL https://github.com/ixora-ai/ixora/releases/latest/download/install.sh | sh
-   ```
+Paste this prompt into a coding agent, such as Claude Code, IBM Bob or Cursor:
 
-   Windows (PowerShell):
+```text
+Set up Ixora on this machine. Download
+https://github.com/ixora-ai/ixora/releases/latest/download/setup.md
+with curl, read the whole file, and follow it exactly.
+```
 
-   ```powershell
-   irm https://github.com/ixora-ai/ixora/releases/latest/download/install.ps1 | iex
-   ```
+The agent follows [`deploy/setup.md`](deploy/setup.md): it installs the CLI, downloads the latest stable release into `~/ixora` and starts the instance. It then gives you the commands that create the admin user and sign the CLI in. You type the admin password yourself, and the agent never sees it.
 
-   To install another release, such as a prerelease, name its tag from the [releases page](https://github.com/ixora-ai/ixora/releases):
+#### Option 2: with the install script
 
-   ```bash
-   curl -fsSL https://github.com/ixora-ai/ixora/releases/download/<tag>/install.sh | sh -s -- --version <tag>
-   ```
+The script installs the latest stable release.
 
-   ```powershell
-   $env:IXORA_VERSION = '<tag>'; irm https://github.com/ixora-ai/ixora/releases/download/<tag>/install.ps1 | iex
-   ```
+macOS and Linux:
 
-   The script asks for one thing: a password for the admin user, of at least 12 characters. It does the rest:
+```bash
+curl -fsSL https://github.com/ixora-ai/ixora/releases/latest/download/install.sh | sh
+```
 
-   - checks the container tool and that ports 18000, 13000 and 15432 are free
-   - installs the `ixora` CLI with npm
-   - downloads the release's `compose.yaml` and `example.env` into `~/ixora` and checks them against the release checksums
-   - writes `.env` with a random database password
-   - starts the instance and waits until it is healthy
-   - creates the admin user and signs the CLI in
+Windows (PowerShell):
 
-2. Add a model provider. The command prompts for the API key:
+```powershell
+irm https://github.com/ixora-ai/ixora/releases/latest/download/install.ps1 | iex
+```
+
+To install another release, such as a prerelease, name its tag from the [releases page](https://github.com/ixora-ai/ixora/releases):
+
+```bash
+curl -fsSL https://github.com/ixora-ai/ixora/releases/download/<tag>/install.sh | sh -s -- --version <tag>
+```
+
+```powershell
+$env:IXORA_VERSION = '<tag>'; irm https://github.com/ixora-ai/ixora/releases/download/<tag>/install.ps1 | iex
+```
+
+The script asks for one thing: a password for the admin user, of at least 12 characters. It does the rest:
+
+- checks the container tool and that ports 18000, 13000 and 15432 are free
+- installs the `ixora` CLI with npm
+- downloads the release's `compose.yaml` and `example.env` into `~/ixora` and checks them against the release checksums
+- writes `.env` with a random database password
+- starts the instance and waits until it is healthy
+- creates the admin user and signs the CLI in
+
+Run the script again at any time: it keeps `.env` and your data. The same script upgrades (`--upgrade`) and removes (`--uninstall`) the instance. Its flags are in [docs/config.md](docs/config.md#install-script).
+
+#### Option 3: by hand
+
+Run each step yourself with [Manual setup](#manual-setup).
+
+### First steps
+
+After any of the three installs:
+
+1. Add a model provider. The command prompts for the API key:
 
    ```bash
    ixora models providers add anthropic
    ```
 
-3. Store an IBM i connection. Replace the host and user with your own:
+2. Store an IBM i connection. Replace the host and user with your own:
 
    ```bash
    ixora connections add --host acmedev.example.com --user DEVUSER
    ```
 
-4. Run an agent:
+3. Run an agent:
 
    ```bash
    ixora agents run ibmi-agent 'What tables are in ACMEDEV?'
@@ -102,15 +128,13 @@ Run a released version of Ixora on your machine with one command. At the end you
 
    The agent answers with a list of tables from your IBM i.
 
-5. Open the web UI, already signed in:
+4. Open the web UI, already signed in:
 
    ```bash
    ixora ui
    ```
 
    The UI is at <http://localhost:13000>.
-
-Run the script again at any time: it keeps `.env` and your data. The same script upgrades (`--upgrade`) and removes (`--uninstall`) the instance. Its flags are in [docs/config.md](docs/config.md#install-script).
 
 ### Manual setup
 
@@ -148,7 +172,7 @@ The install script runs these steps for you. Use them when you want to run each 
 
    The first command prints an invite code. The second command prompts for it.
 
-Then continue with step 2 of [Install](#install).
+Then continue with [First steps](#first-steps).
 
 The instance listens on `127.0.0.1` only. To change a port, set `IXORA_API_PORT`, `IXORA_UI_PORT` or `IXORA_DB_PORT` in `.env`. Settings, volumes and upgrades are in [docs/config.md](docs/config.md#release-compose). To move from the 0.x preview, follow [docs/release-notes/v1.md](docs/release-notes/v1.md).
 

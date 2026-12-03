@@ -12,6 +12,7 @@ COMPOSE = yaml.safe_load(COMPOSE_TEXT)
 EXAMPLE_ENV = (ROOT / "deploy/example.env").read_text()
 INSTALL_SH = (ROOT / "deploy/install.sh").read_text()
 INSTALL_PS1 = (ROOT / "deploy/install.ps1").read_text()
+SETUP_MD = (ROOT / "deploy/setup.md").read_text()
 
 
 def test_project_services_and_volumes() -> None:
@@ -120,10 +121,23 @@ def test_install_scripts_match_the_compose_file() -> None:
     assert "$_ -eq 'DB_PASS='" in INSTALL_PS1
 
 
+def test_setup_instructions_match_the_compose_file() -> None:
+    # deploy/setup.md gives a coding agent the same steps as the scripts.
+    for port in ("18000", "13000", "15432"):
+        assert port in SETUP_MD
+    assert "python -m auth invite admin --role admin" in SETUP_MD
+    assert "docker compose up -d --wait" in SETUP_MD
+    assert 'sed "s/^DB_PASS=$/' in SETUP_MD
+    assert "ixora_db-data" in SETUP_MD
+    # The CLI range of the scripts and of the instructions is one string.
+    assert "'@ibm/ixora@1.0.0-0 - 1'" in SETUP_MD
+    assert 'CLI_PACKAGE="@ibm/ixora@1.0.0-0 - 1"' in INSTALL_SH
+
+
 def test_install_scripts_never_poll_a_port() -> None:
     # Readiness comes from `compose up --wait`. A host health poll of a local
     # port can look like a port scan to endpoint security tools.
-    for script in (INSTALL_SH, INSTALL_PS1):
+    for script in (INSTALL_SH, INSTALL_PS1, SETUP_MD):
         for probe in ("/health", "nc -z", "Test-NetConnection", "/dev/tcp"):
             assert probe not in script
 
@@ -131,10 +145,10 @@ def test_install_scripts_never_poll_a_port() -> None:
 def test_release_workflow_publishes_the_install_assets() -> None:
     workflow = (ROOT / ".github/workflows/docker-images.yml").read_text()
     assert (
-        "cp deploy/example.env deploy/install.sh deploy/install.ps1 release-assets/"
+        "cp deploy/example.env deploy/install.sh deploy/install.ps1 deploy/setup.md release-assets/"
         in workflow
     )
     assert (
-        "sha256sum compose.yaml example.env install.sh install.ps1 > SHA256SUMS"
+        "sha256sum compose.yaml example.env install.sh install.ps1 setup.md > SHA256SUMS"
         in workflow
     )

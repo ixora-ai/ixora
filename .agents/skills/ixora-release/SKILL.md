@@ -8,7 +8,7 @@ description: Cut a versioned release of the Ixora platform (the ixora-ai/ixora r
 A release is two workflows. Read `.github/workflows/release.yml` and `docker-images.yml` when a detail matters; both are short.
 
 1. `release.yml` (manual dispatch) takes the latest `vX.Y.Z` tag, bumps it, pushes the new tag from `main`, creates the GitHub release with generated notes, and dispatches `docker-images.yml` on the tag.
-2. `docker-images.yml` rebuilds only the images whose paths changed since the previous tag (`ixora-api`, `ixora-ui`, `ixora-db`), re-tags the unchanged ones, and uploads `versions.json` to the release. It also uploads the release assets `compose.yaml` (with the new tag filled in), `install.sh`, `install.ps1`, `example.env`, and `SHA256SUMS`, which the install scripts check their downloads against. It never moves the `latest` image tag: `latest` stays at the last preview release, `v0.0.42`, and each release's `compose.yaml` pins its own tag.
+2. `docker-images.yml` rebuilds only the images whose paths changed since the previous tag (`ixora-api`, `ixora-ui`, `ixora-db`), re-tags the unchanged ones, and uploads `versions.json` to the release. It also uploads the release assets `compose.yaml` (with the new tag filled in), `install.sh`, `install.ps1`, `setup.md`, `example.env`, and `SHA256SUMS`, which the install scripts check their downloads against. It never moves the `latest` image tag: `latest` stays at the last preview release, `v0.0.42`, and each release's `compose.yaml` pins its own tag.
 
 ## Before dispatching
 
@@ -48,7 +48,7 @@ gh release download "$TAG" -p versions.json -O - \
   | jq -r '.images | to_entries[] | "\(.key): \(if .value.changed then "rebuilt" else "re-tagged" end)"'
 ```
 
-Check the release assets. The first command must list `compose.yaml`, `example.env`, `install.sh`, `install.ps1`, `SHA256SUMS` and `versions.json`. The second must show the `api` and `ui` images as `${IXORA_VERSION:-<the tag>}`, with no `__IXORA_VERSION__` left:
+Check the release assets. The first command must list `compose.yaml`, `example.env`, `install.sh`, `install.ps1`, `setup.md`, `SHA256SUMS` and `versions.json`. The second must show the `api` and `ui` images as `${IXORA_VERSION:-<the tag>}`, with no `__IXORA_VERSION__` left:
 
 ```bash
 gh release view "$TAG" --json assets -q '.assets[].name'
@@ -63,7 +63,7 @@ for img in ixora-api ixora-ui ixora-db; do
 done
 ```
 
-Report the release URL (`gh release view "$TAG" --json url -q .url`), which images were rebuilt and which were re-tagged, and that `versions.json`, `compose.yaml`, `example.env`, `install.sh`, `install.ps1` and `SHA256SUMS` are attached.
+Report the release URL (`gh release view "$TAG" --json url -q .url`), which images were rebuilt and which were re-tagged, and that `versions.json`, `compose.yaml`, `example.env`, `install.sh`, `install.ps1`, `setup.md` and `SHA256SUMS` are attached.
 
 ## Recovering a failed run
 
