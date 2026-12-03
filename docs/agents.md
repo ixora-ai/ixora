@@ -277,6 +277,7 @@ With `IXORA_COMPANY` on, every manifest agent gets `IxoraCompanyTools` (`app/com
 - **Goal pin.** In a Routine or Task run, every tool is limited to that run's Goal; a Task with no Goal limits its run to the records with no Goal. In a chat or a plain schedule's run, the tools reach every Goal.
 - **Asking first.** The toolkit's instructions tell the agent to ask the person before proposing in a chat, and to propose without asking in an unattended run.
 - **Routine runs.** agno refuses `propose_company_task` in a Routine run (it accepts only a proposal backed by a Source). A Routine run proposes a Project, which agno does not create twice under one name.
+- **Task input.** A Task's executor receives the Task's brief, its evidence and the context attached to the Task. Since agno 3.3 it receives no wiki page and no Goal page unless the Task's owner or an admin attached it as context (`POST /company/tasks/{id}/context`, or through Ixora Assistant).
 - **Task result.** The agent's final reply in a Task run is saved as the Task's result. There is no tool for it.
 - **Bindings.** The tools make no IBM i call and are not part of the surface a binding covers.
 

@@ -31,6 +31,8 @@ There is no alias for the old names.
 
 A Project or a Task no longer needs a Goal. A Task that names no Project goes into the Default Project.
 
+The migration rewrites the old tool names in the instructions of each stored Routine. It does not change text that a person wrote elsewhere: the message of a plain schedule, and the instructions in an agent manifest. If one names `list_company_products` or `get_company_product`, edit it.
+
 ### Scopes
 
 `products:read`, `products:write` and `products:delete` are now `goals:read`, `goals:write` and `goals:delete`.
@@ -80,6 +82,8 @@ agno 3.3 turns automatic acceptance on for a new Routine that does not set it. I
 ### Other
 
 - **Task context.** A Task carries context entries (`POST /company/tasks/{id}/context`, `DELETE /company/tasks/{id}/context/{entry_id}`). Only the Task's owner or an admin attaches or removes one.
+- **Task input.** A Task's executor receives the brief, the evidence and the attached context. It no longer receives the company wiki or the Goal's pages. An IBM i agent has no tool that reads them, so attach the pages it needs as context.
+- **Archived Goals.** Archiving a Goal pauses its Routines. Restoring the Goal leaves them paused: each Routine's owner, or an admin, resumes it.
 - **`/filesystem`.** Every `/filesystem` route is still refused for every caller with `403 filesystem_disabled`. The message is now "agno's filesystem routes are not enabled on this instance."
 - **`GET /config`.** The answer has an `authorization` block and feature flags. Every caller with `config:read` reads the basic fields; only an admin reads the role and audit settings.
 - **Team sessions.** `POST /teams/{id}/sessions/{session_id}/compact` needs `teams:run`.
