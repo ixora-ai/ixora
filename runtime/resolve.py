@@ -55,8 +55,8 @@ authority for a schedule's run, so in the worker it runs as ``local``, whose
 default connection fills a slot that has none, or replaces a binding that
 allows override. A Company Task or Routine run, and the runs nested in it,
 use bindings only in both modes, whoever owns the bound connection. So does a
-run a chat interface started (:data:`auth.context.interface_run`, a Slack
-message): its sender is not an ixora principal, so it has no caller and no
+run a chat interface started (:func:`auth.context.interface_origin`, a Slack
+message), in the process that took the message and in the queue worker: its sender is not an ixora principal, so it has no caller and no
 default connection is used.
 """
 
@@ -70,7 +70,7 @@ from uuid import UUID
 from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID
 from sqlalchemy import func, update
 
-from auth.context import current_principal, interface_run
+from auth.context import current_principal, interface_origin
 from auth.principals import LOCAL_PRINCIPAL, Principal
 from config import settings
 from connections.service import (
@@ -315,7 +315,7 @@ def _out_of_request() -> tuple[bool, Principal | None]:
     authority = current_authorization()
     if authority is not None and unattended(authority):
         return True, None
-    if interface_run.get() is not None:
+    if interface_origin() is not None:
         # A chat interface's run: the sender is not an ixora principal, so
         # there is no caller, whatever identity agno gave the sender.
         return False, None

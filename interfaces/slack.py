@@ -17,8 +17,12 @@ there, so every Slack member would run on ``local``'s default connection.
 Who a Slack message runs as. agno verifies Slack's request signature in the
 route and its middleware lets the route through; the routes are public to
 ixora's caller middleware too (:data:`auth.scopes.INTERFACE_PATHS`). So the
-run has no caller: :data:`auth.context.interface_run` marks it, and
-:func:`runtime.resolve.run_caller` answers ``None``. Its tool calls run only on
+run has no caller: :func:`auth.context.mark_interface` marks it, and
+:func:`runtime.resolve.run_caller` answers ``None``. The mark is also written
+on the authority agno built for the sender, because agno runs an Ixora
+Assistant turn, and the background runs it starts, in the durable queue
+worker: the ticket carries that authority, and
+:func:`auth.context.interface_origin` reads the mark there. Its tool calls run only on
 the connections the agent is bound to, as a scheduled run's do, and an unbound
 slot refuses the call. Nobody's default connection is used. A run's ``user_id``
 is the Slack member id. ``default_role`` names the role agno checks a member's
@@ -50,7 +54,7 @@ from typing import Any, Literal
 
 from pydantic import SecretStr
 
-from auth.context import interface_run
+from auth.context import mark_interface
 from auth.roles import role_slug
 from auth.scopes import INTERFACE_PATHS
 from config import settings
@@ -310,7 +314,7 @@ def install() -> None:
 
     @functools.wraps(run_event)
     async def marked_run(event_context: Any, client: Any, ctx: Any) -> None:
-        interface_run.set("slack")
+        mark_interface(getattr(event_context, "authority", None), "slack")
         logger.info(
             "slack.run %s=%s run_id=%s slack_team=%s slack_user=%s channel=%s",
             ctx.entity_type,
@@ -326,7 +330,7 @@ def install() -> None:
     async def claimed_continue(
         event_context: Any, client: Any, ctx: Any, requirements: Any, **kwargs: Any
     ) -> bool:
-        interface_run.set("slack")
+        mark_interface(getattr(event_context, "authority", None), "slack")
         try:
             async with RunClaim(event_context.run_id, event_context.user_id):
                 logger.info(
@@ -344,7 +348,7 @@ def install() -> None:
 
     @functools.wraps(cancel_paused)
     async def claimed_cancel(event_context: Any, client: Any, ctx: Any) -> None:
-        interface_run.set("slack")
+        mark_interface(getattr(event_context, "authority", None), "slack")
         try:
             async with RunClaim(event_context.run_id, event_context.user_id):
                 await _AGNO["cancel_paused"](event_context, client, ctx)

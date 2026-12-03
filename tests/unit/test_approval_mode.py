@@ -214,6 +214,35 @@ def test_an_interface_run_pauses_under_bypass(
 
     assert out.status == RunStatus.paused
     assert ran == []
+
+
+@pytest.mark.parametrize("how", HOW)
+def test_a_queued_interface_run_pauses_under_bypass(
+    how: str, toolkit: _Sql, ran: list[str], approval_modes: FakeApprovals
+) -> None:
+    """In agno's durable queue worker only the saved authority says the run
+    came from Slack (``auth.context.mark_interface``): it still pauses."""
+    from types import SimpleNamespace
+
+    from agno.os.authz.provider import AuthorizationContext
+    from agno.run.authorization import RunAuthorization, authorization_scope
+
+    from auth.context import INTERFACE_CLAIM
+
+    approval_modes.modes["order-holds"] = "bypass"
+    approval_modes.stored_default = "bypass"
+    authority = RunAuthorization(
+        SimpleNamespace(),  # type: ignore[arg-type]
+        AuthorizationContext(
+            principal_id="U0MEMBER", claims={INTERFACE_CLAIM: "slack"}
+        ),
+        enforce_tools=False,
+    )
+    with authorization_scope(lambda: authority):
+        out = _run(_stored("order-holds", [toolkit], _call()), how)
+
+    assert out.status == RunStatus.paused
+    assert ran == []
     assert METADATA_KEY not in (out.metadata or {})
 
 

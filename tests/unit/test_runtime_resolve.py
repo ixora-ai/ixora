@@ -482,6 +482,33 @@ def test_a_queued_run_is_its_submitters(monkeypatch: pytest.MonkeyPatch) -> None
         assert run_caller("adam") is None
 
 
+def test_a_queued_slack_run_has_no_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    """agno 3.3 runs an Ixora Assistant Slack turn, and the background runs it
+    starts, in the durable queue worker. The authority agno saved names the
+    Slack member, who is no ixora principal: the mark on the authority
+    (``auth.context.mark_interface``) survives the ticket, so the run has no
+    caller and nobody to audit, as in the process that took the message."""
+    from agno.os.authz.run_context import restore_authorization
+
+    from auth.context import interface_run, mark_interface
+
+    monkeypatch.setattr(PrincipalService, "get", lambda self, name: None)
+    sender = _saved("U0MEMBER")
+    token = interface_run.set(None)
+    try:
+        mark_interface(sender, "slack")
+    finally:
+        interface_run.reset(token)  # the worker is another task
+    # What the worker rebuilds from the ticket.
+    restored = restore_authorization(SimpleNamespace(), sender.snapshot())
+
+    with _queued(restored):
+        assert run_caller("U0MEMBER") is None
+        assert acting_principal() is None
+    with _queued(_saved("U0MEMBER")), pytest.raises(SubmitterInactive):
+        run_caller("U0MEMBER")  # unmarked: an unknown submitter, as before
+
+
 def test_a_call_in_a_queued_run_uses_and_audits_its_submitter(
     wired: tuple[UUID, _Connections, _Engine], monkeypatch: pytest.MonkeyPatch
 ) -> None:

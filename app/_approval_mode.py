@@ -228,10 +228,10 @@ def apply_mode(agent: Any, functions: list[Any], run_response: Any) -> None:
     from agno.team import Team
     from agno.tools.function import Function
 
-    from auth.context import interface_run
+    from auth.context import interface_origin
     from runtime.approvals import effective_mode
 
-    if interface_run.get() is not None:
+    if interface_origin() is not None:
         # A chat interface run (a Slack bot) is open to people who are not
         # Ixora users, so it always pauses, whatever the agent's mode.
         return
