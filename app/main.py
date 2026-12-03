@@ -23,6 +23,7 @@ from auth.caller import CallerMiddleware
 from auth.decisions import UnreachedRecorder
 from config import settings
 from connections.explore import ExploreResponseHold
+from interfaces import slack as slack_bots
 from knowledge.bases import attach as attach_knowledge_bases
 from knowledge.guard import KnowledgeUrlGuardMiddleware
 from runtime.guard import RunGuardMiddleware
@@ -79,6 +80,8 @@ agent_os, _deployment = create_agent_os(
     base_app=base_app,
 )
 
+# One Slack interface per stored bot (interfaces.slack); get_app() mounts them.
+slack_bots.mount(agent_os)
 app = agent_os.get_app()
 # Knowledge bases created from now on join agent_os's knowledge list and
 # registry (knowledge.bases).

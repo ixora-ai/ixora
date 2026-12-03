@@ -295,6 +295,7 @@ def ixora_base_app() -> FastAPI:
     from auth.router import auth_router
     from auth.sa_router import service_accounts_router
     from connections.router import connections_router
+    from interfaces import interfaces_router
     from knowledge.router import knowledge_bases_router
     from providers.router import providers_router
     from runtime.router import runtime_router
@@ -318,6 +319,7 @@ def ixora_base_app() -> FastAPI:
         manifest_router,
         skills_router,
         toolkits_router,
+        interfaces_router,
         knowledge_bases_router,
         agents_builder_router,
     ):
