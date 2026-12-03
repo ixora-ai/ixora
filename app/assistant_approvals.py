@@ -56,6 +56,17 @@ IBM i call resolves its connection for the same caller, against the version
 that runs (:mod:`runtime.resolve`). Workflow runs are refused: they pause on
 step requirements, which carry no tool call to show. The code is async:
 agno's continue service is.
+
+A run Ixora Assistant started in the background (``start_background_run``,
+since agno 3.3) is not approved here. ``check_background_run`` returns its
+``PAUSED`` state in the runner's shape, and its session is the one the checks
+above expect, but the run rode the durable queue, which owns its continue:
+agno's continue service refuses it (409) unless it is sent with
+``background=true``, which answers before the run ends. So
+:data:`APPROVAL_INSTRUCTIONS` tells Ixora Assistant not to call
+``continue_paused_run`` for it and to name the run's continue route with
+``background=true``; a call made anyway returns agno's refusal as its error,
+and nothing runs.
 """
 
 from __future__ import annotations
@@ -276,7 +287,8 @@ async def continue_paused_run(
     """Approve the calls a run you started with run_agent or run_team is
     paused on, and continue that run. The person approves this call before it
     runs. Call it as soon as such a run returns status PAUSED on
-    confirmations, without asking the person first.
+    confirmations, without asking the person first. Not for a run started
+    with start_background_run: it cannot continue one.
 
     Args:
         calls (list[dict]): One object per entry of the result's requirements,
@@ -571,6 +583,13 @@ APPROVAL_INSTRUCTIONS = (
     "approvals (`ixora approvals resolve`), then the person who started the "
     "run continues it with `ixora agents continue` (or `ixora teams "
     "continue`) and its session_id. Name no other page, interface or place.\n"
+    "A run you started with start_background_run is not approved here. When "
+    "check_background_run returns status PAUSED, do not call "
+    "continue_paused_run: it cannot continue a background run. Tell the "
+    "person what the run waits for, with its run_id and session_id, and that "
+    "the person who started it answers it through "
+    "POST /agents/{agent_id}/runs/{run_id}/continue (or /teams/...) with its "
+    "session_id, the requirements answered and background=true.\n"
     "When continue_paused_run returns an error, give the "
     "person that error as it is, and add no place or way to approve the run "
     "that the error does not name: there is none."
