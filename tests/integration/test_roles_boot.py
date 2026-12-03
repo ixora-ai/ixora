@@ -378,6 +378,35 @@ def test_a_member_role_at_version_3_gains_agnos_built_in_components(
     ]
 
 
+def test_a_member_role_without_teams_run_gains_no_run_of_ixora_assistant(
+    bound_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An admin took ``teams:run`` from the member role on agno 3.2: version 4
+    adds the built-in components only for the type-wide scopes the role still
+    holds, and the removal stays at the next boot."""
+    caplog.set_level("INFO", logger="auth.roles")
+    store = role_store()
+    slug = role_slug("member")
+    edited = sorted({*MEMBER_V1, *MEMBER_V2, *MEMBER_V3} - {"teams:run"})
+    store.set_role_scopes(slug, edited, actor="admin")
+    with bound_engine.begin() as conn:
+        conn.execute(
+            role_templates.update()
+            .where(role_templates.c.role == "member")
+            .values(version=3)
+        )
+
+    reconcile_templates(bound_engine)
+
+    added = sorted(set(MEMBER_V4) - {"teams:superagent:run"})
+    assert store.get_role_scopes(slug) == sorted({*edited, *added})
+    assert _role_lines(caplog) == [
+        "Role member: applied template version 4, added " + ", ".join(added)
+    ]
+    reconcile_templates(bound_engine)
+    assert "teams:superagent:run" not in store.get_role_scopes(slug)
+
+
 def test_a_template_bump_adds_only_its_new_scopes(
     bound_engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

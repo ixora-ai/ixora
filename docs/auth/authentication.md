@@ -113,7 +113,10 @@ The shipped roles:
     `teams:superagent:read` and `:run` (Ixora Assistant),
     `agents:platform-builder:read` and `:run`, `agents:miniagent:read` and
     `:run`. Since agno 3.3 `agents:run` and `teams:run` do not reach a
-    built-in component. A custom role is not changed at upgrade: the boot
+    built-in component. At upgrade the boot adds each of these only while
+    the role holds the scope for the whole type: a `member` role an admin
+    took `teams:run` from does not get `teams:superagent:run`.
+    A custom role is not changed at upgrade: the boot
     log names each role without these scopes, and
     `ixora roles edit <role> --add <scope>` adds them.
 

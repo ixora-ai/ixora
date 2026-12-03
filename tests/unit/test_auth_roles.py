@@ -306,6 +306,33 @@ def test_members_reach_agnos_built_in_components_by_name() -> None:
     assert missing(TEMPLATES["member"].scopes, list(MEMBER_V4)) == []
 
 
+def test_a_built_in_component_is_added_only_while_its_type_is_held() -> None:
+    """The upgrade to template version 4 keeps what a member role reached on
+    agno 3.2, and no more: a role an admin took ``teams:run`` (or
+    ``agents:read``) from does not get that action on a built-in component."""
+    member = TEMPLATES["member"]
+    earlier = sorted({*MEMBER, *MEMBER_V2, *MEMBER_V3})
+    assert member.additions(3, earlier) == sorted(MEMBER_V4)
+    assert member.additions(1, list(MEMBER)) == sorted(
+        {*MEMBER_V2, *MEMBER_V3, *MEMBER_V4}
+    )
+    assert member.additions(4, earlier) == []
+
+    no_team_runs = [s for s in earlier if s != "teams:run"]
+    assert member.additions(3, no_team_runs) == sorted(
+        s for s in MEMBER_V4 if s != "teams:superagent:run"
+    )
+    no_agents = [s for s in earlier if not s.startswith("agents:")]
+    assert member.additions(3, no_agents) == [
+        "teams:superagent:read",
+        "teams:superagent:run",
+    ]
+    # A scope that names no component is added whatever the role holds.
+    assert member.additions(2, ["agents:read"]) == sorted(
+        {*MEMBER_V3, "agents:miniagent:read", "agents:platform-builder:read"}
+    )
+
+
 def test_members_write_the_company_records_that_have_an_owner() -> None:
     """Template version 3: a member reads every Company resource and writes
     and archives Goals, Projects, Tasks, Routines and Sources, whose owner

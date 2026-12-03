@@ -395,6 +395,18 @@ class Template:
     def scopes(self) -> list[str]:
         return sorted({scope for added in self.added for scope in added})
 
+    def additions(self, version: int, held: Sequence[str]) -> list[str]:
+        """The scopes the versions after ``version`` add to a role that holds
+        ``held``. A scope that names one component (``teams:superagent:run``)
+        is added only while the role holds the scope for the whole type
+        (``teams:run``): it gives back what that scope reached before agno
+        3.3, and an admin who removed ``teams:run`` removed that reach too."""
+        return sorted(
+            scope
+            for scope in {s for added in self.added[version:] for s in added}
+            if scope.count(":") != 2 or holds(held, ":".join(scope.split(":")[::2]))
+        )
+
 
 TEMPLATES: dict[str, Template] = {
     "admin": Template(
@@ -417,9 +429,10 @@ def reconcile_templates(engine: Engine) -> None:
 
     A template never applied creates its role (unless a role of that name
     already holds scopes: a boot that stopped between the two writes). One
-    applied at an earlier version adds only the scopes its later versions add,
-    to a role that still exists: an admin's removals stick, and a deleted role
-    stays deleted. ``ixora.role_templates`` records each version applied.
+    applied at an earlier version adds only the scopes its later versions add
+    (:meth:`Template.additions`), to a role that still exists: an admin's
+    removals stick, and a deleted role stays deleted.
+    ``ixora.role_templates`` records each version applied.
     Each role it changes logs one line at INFO.
     """
     store = role_store()
@@ -450,7 +463,7 @@ def reconcile_templates(engine: Engine) -> None:
                     )
                     _log_applied(template, template.scopes)
             elif store.get_role(slug) is not None:
-                new = {s for added in template.added[version:] for s in added}
+                new = set(template.additions(version, current))
                 if missing(current, sorted(new)):
                     widened: list[ScopeInput] = [*sorted(set(current) | new)]
                     store.set_role_scopes(slug, widened, actor=BOOT)
