@@ -81,6 +81,7 @@ CUSTOM = {
     "ramp": "RAMP_ROUTER_API_KEY",
     "requesty": "REQUESTY_API_KEY",
     "sambanova": "SAMBANOVA_API_KEY",
+    "sarvam": "SARVAM_API_KEY",
     "siliconflow": "SILICONFLOW_API_KEY",
     "synthorai": "SYNTHORAI_API_KEY",
     "together": "TOGETHER_API_KEY",
