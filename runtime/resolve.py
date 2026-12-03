@@ -230,7 +230,12 @@ def tool_slot(agent: Any, tool_name: str | None) -> str | None:
 
 
 def is_scheduled() -> bool:
-    """Whether this call runs inside a request from the scheduler loopback."""
+    """Whether this call runs inside a request from agno's loopback: one
+    AgentOS sends itself with its internal token, for a person who is not
+    there. A schedule or a Company Routine firing, a Company Task's run, and
+    since agno 3.3 a background run Ixora Assistant started
+    (``start_background_run``) all enter this way, and all run on the
+    agent's bindings only."""
     principal = current_principal.get()
     return principal is not None and principal.via == INTERNAL_SCHEDULER_USER_ID
 
@@ -312,9 +317,10 @@ def run_caller(user_id: str | None) -> Principal | None:
     """The principal whose default connection a call may run on: the
     request's caller when the run's ``user_id`` names them or what acts for
     them (``sa:<name>``); ``local`` under ``IXORA_AUTH=none``. ``None`` for a
-    scheduled run, and for a run with no request principal or one whose
-    ``user_id`` names someone else: a default is never lent to a run its
-    owner did not start.
+    scheduled run (:func:`is_scheduled`, which includes a background run
+    Ixora Assistant started), and for a run with no request principal or one
+    whose ``user_id`` names someone else: a default is never lent to a run
+    its owner did not start.
 
     A run outside any request (agno's durable queue worker, or a run nested
     in a queued run) has the caller who submitted the queued run, when the

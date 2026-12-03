@@ -113,17 +113,36 @@ Redaction is a safety net, not a guarantee: a password in free text, with no syn
 
 `db/migrate.py:migrate_databases()` runs from `app/main.py` before the first `create_agent_os()`. AgentOS creates its tables on construction, and an agno 3.0 `PostgresDb` refuses to open a table still in the 2.x shape. It covers what agno does not:
 
-1. agno's `MigrationManager` over the main database.
+1. agno's `MigrationManager` over the main database. Since agno 3.3 it also covers Company OS: it renames the Products tables to Goals (`ai.agno_company_goals_details`, `ai.agno_company_goals`), renames `product_id` to `goal_id` and `purpose` to `objective`, rewrites the stored Routine schedules, and moves the Company files into one `company` namespace in `fs.agno_fs` ([below](#the-agno-33-company-migration)).
 2. The same manager, with `table_type="knowledge"`, over each knowledge base's `*_contents` database (`security_knowledge_contents`, `user_knowledge_contents`, `ibmi_learned_knowledge_contents`). agno's `POST /databases/all/migrate` walks only the session databases, so it never reaches these.
 3. A `user_id` column and index on each PgVector table (`security_knowledge`, `user_knowledge`, `ibmi_learned_knowledge`). agno leaves vector tables to the operator.
 4. agno's six authorization tables in the main database (`db/migrate.py:ensure_authz_tables()`): `ai.agno_authz_policy`, `_grouping`, `_roles`, `_users`, `_audit` and `_decisions`. agno creates them on first use, not with its other tables, and the `ixora` sync below writes to two of them. The same call runs first when instance secrets are exported (`vault/env.py`), because that export is the boot's first `ixora` sync; it runs before the boot lock, so it holds the `ixora` sync lock while it creates tables. It also creates `ai.agno_service_accounts`, which ixora's mint inserts into.
 5. agno 3.2's three metrics tables in the main database (`db/migrate.py:ensure_metrics_tables()`): `ai.agno_component_metrics`, `ai.agno_aggregate_metrics` and `ai.agno_metrics_refreshes`. AgentOS refreshes metrics into them at startup and every 60 seconds. No agno migration covers them; agno creates them in its lifespan, without a lock, so the boot creates them first, under the `ixora` sync lock.
-6. agno 3.2's Company OS, durable queue and file-store tables (`db/migrate.py:ensure_company_tables()`): `ai.agno_company_products_details`, `ai.agno_company_products`, `_sources`, `_projects` and `_tasks`, the job queue `ai.agno_jobs`, and `fs.agno_fs`, the files of the Company wiki, each Task and Ixora Assistant's `notes/`, in a schema of its own (the database role must be able to create schema `fs`). agno creates them on first use, or the jobs table when the queue worker starts, and no agno migration covers them; the boot creates them under the `ixora` sync lock.
+6. agno's Company OS, durable queue and file-store tables (`db/migrate.py:ensure_company_tables()`): `ai.agno_company_goals_details`, `ai.agno_company_goals`, `_sources`, `_projects` and `_tasks`, the job queue `ai.agno_jobs`, and `fs.agno_fs`, the files of the Company wiki, each Goal, each Task and Ixora Assistant's `notes/`, in a schema of its own (the database role must be able to create schema `fs`). It runs after step 1 and creates only what is missing: on a new database, all of them. agno creates them on first use, or the jobs table when the queue worker starts; the boot creates them under the `ixora` sync lock.
 7. ixora's own tables: `ixora_skills` (`skills/store.py:migrate_skills_table()`) and the `ixora` schema (`db/tables.py:ensure_ixora_tables()`), which syncs only when its definitions changed ([below](#the-ixora-schema)). Skills and toolkits from before scopes move to them ([skills.md](skills.md#storage), [toolkits.md](toolkits.md#storage)).
 
 Migrated metadata tables are stamped in `ai.agno_schema_versions`, and steps 3 to 7 read the catalog first and run DDL only for what is missing, so the call runs no DDL on a migrated database. A failed migration stays unstamped and re-runs on the next boot. Exceptions stop the boot rather than serve 500s behind a green `/health`.
 
 The full boot order is: export instance secrets → migrate → check the vault key file (then warn when there is no `openai` model provider, and about each stored component, live or archived, whose id agno reserves for its managers) → bring the shipped roles into agno's role store (`auth.roles.reconcile_templates`), resync role-bound service accounts, and register the bootstrap admin → seed `.skills/` into the skills store → build the app. `app.main` runs the middle four steps through `app/_boot.py`, under a Postgres advisory lock, so API containers that share one database boot one at a time.
+
+#### The agno 3.3 Company migration
+
+The first boot on agno 3.3 migrates a database that agno 3.2 wrote. It runs once and has no way back.
+
+- Back up the database first. A 3.2 image on a migrated database finds no Company records: it creates empty Products tables, and 3.3 never reads them.
+- Stop every API process that runs agno 3.2 before the first 3.3 boot. Each table is renamed with a 10 second lock timeout, so a 3.2 process with an open transaction makes the boot fail. A 3.2 process that starts after the rename writes into the empty Products tables.
+- An error stops the boot, as for every other step. Fix the cause and start again: each table type migrates in its own transaction, and an unfinished one runs again.
+- A stored component whose `db` block names `products_table` loads as it is. Ixora reads the block with the Goals table name when it decides which database the component uses (`runtime/agents.py:db_divergence`).
+- `python -m db.migrate` does not run agno's migration. On a database that agno 3.2 wrote and 3.3 has not booted on, it fails with `MigrationRequiredError`. Boot the API once first.
+
+agno cannot place the files of a Goal or Task when two ids differ only by letter case or a slash, or when the record is gone. It leaves them, and logs a warning at boot that names each namespace, its paths and the ids that could own it. A request for such a folder then answers `500` with `error_id` `migration_required_error`; the instruction is in the server log only. List them and give each namespace its owner in the API container:
+
+```bash
+python -c "from agno.db.migrations.versions.v3_3_0 import company_files_left; from db import get_postgres_db; print(company_files_left(get_postgres_db()))"
+python -c "from agno.db.migrations.versions.v3_3_0 import move_company_files; from db import get_postgres_db; move_company_files(get_postgres_db(), owners={'<namespace>': '<goal or task id>'})"
+```
+
+agno 3.3 does not let a type-wide scope such as `agents:run` reach its built-in components (Ixora Assistant, Platform Builder, Mini Agent). The shipped roles name them. A custom role is not changed: the boot logs a warning for each custom role that holds the type-wide scope without the built-in's own, with the command that adds it, for example `ixora roles edit <role> --add teams:superagent:run`.
 
 agno 3.2 reserves the ids of its built-in managers even with the managers off (`superagent`, `platform-builder`, `miniagent`, and the former `*-internal` ids): a stored component under one no longer loads, runs or lists. The boot warning names each one. Re-create it under another id and move its sessions, then remove the row for good: `DELETE /components/{id}` only archives it, and agno refuses to enable its managers while even an archived row holds the id. In the API container:
 

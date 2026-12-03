@@ -111,6 +111,8 @@ def test_company_serves_ixora_assistant_and_hides_mini_agent(company: FastAPI) -
     # Ixora Assistant has no documentation server: the API makes no outbound call.
     assert agent_os._manager is not None
     assert agent_os._manager.config.access_docs is False
+    # No run of Ixora Assistant starts on its own when background work ends.
+    assert agent_os._manager.config.report_finished_work is False
 
 
 def test_the_manager_team_is_served_as_ixora_assistant(
