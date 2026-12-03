@@ -63,7 +63,8 @@ returns its ``PAUSED`` state in the runner's shape, and its session is the
 one the checks above expect. With the durable queue on (the default) the run
 rode the queue, which owns its continue, so the answered calls go to the
 run's ticket (``acontinue_via_queue``, as the continue route does with
-``background=true``), with Ixora Assistant's authority, which the worker
+``background=true``), with the person's authority as that route stamps it
+(tool permissions not enforced, as for an HTTP request), which the worker
 continues the run under. The tool then returns ``status`` ``PENDING``, and
 ``check_background_run`` shows how the run ends. A run with no paused ticket
 continues inline, as above.
@@ -273,13 +274,18 @@ async def _continue_queued(
     )
     if not payload_is_queueable(payload):
         return {"error": "The answered calls cannot be stored on the run's queue."}
-    continued = await acontinue_via_queue(
-        worker,
-        run_id,
-        payload,
-        component_type=component_type,
-        component_id=str(component.id),
-    )
+    # The authority the continue route stamps: the person's, as an HTTP
+    # request carries it (a chat turn's tool calls enforce tool permissions).
+    authority = current_authorization()
+    stamped = authority and replace(authority, enforce_tools=False)
+    with authorization_scope(lambda: stamped):
+        continued = await acontinue_via_queue(
+            worker,
+            run_id,
+            payload,
+            component_type=component_type,
+            component_id=str(component.id),
+        )
     if continued is None:
         return None
     outcome = continued.get("outcome")

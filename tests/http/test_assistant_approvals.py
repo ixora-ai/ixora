@@ -941,6 +941,7 @@ def test_a_background_run_uses_bindings_only_and_is_approved_in_the_chat(
         assert callers_seen[seen:] == [(False, MEMBER, MEMBER)]
 
 
+@pytest.mark.parametrize("confirmed", [True, False])
 def test_a_background_agent_run_is_approved_in_the_chat(
     build: Callable[..., FastAPI],
     callers: Callers,
@@ -948,9 +949,12 @@ def test_a_background_agent_run_is_approved_in_the_chat(
     ran: list[str],
     continued: list[str],
     monkeypatch: pytest.MonkeyPatch,
+    confirmed: bool,
 ) -> None:
-    """An agent's background run takes the approval in the agent route's
-    ticket shape (``updated_tools``): the worker runs the approved call."""
+    """An agent's background run takes the answer in the agent route's ticket
+    shape (``updated_tools``): the worker runs an approved call, and not a
+    rejected one. The ticket carries the person's authority, as the HTTP
+    continue's does."""
     import time
 
     import app.factory as factory
@@ -966,6 +970,14 @@ def test_a_background_agent_run_is_approved_in_the_chat(
     # The child declares no profile slot, so its scheduled run needs no binding.
     monkeypatch.setattr(guard_mod, "get_bindings_service", _NoBindings)
     store = InMemoryQueueStore()
+    stamped: list[dict[str, Any]] = []
+    continue_job = store.continue_job
+
+    async def kept(run_id: str, payload: dict[str, Any]) -> Any:
+        stamped.append(payload["_agno_authorization"])
+        return await continue_job(run_id, payload)
+
+    monkeypatch.setattr(store, "continue_job", kept)
     monkeypatch.setattr(
         factory, "QueueConfig", lambda **kwargs: QueueConfig(**kwargs, db=store)
     )
@@ -1006,8 +1018,19 @@ def test_a_background_agent_run_is_approved_in_the_chat(
         ]
         paused = _run(app, member, first["session_id"])
         assert ran == []
-        done = _decide(app, member, paused, confirmed=True)
+        done = _decide(app, member, paused, confirmed=confirmed, note="ok")
         assert done["status"] == "COMPLETED"
-        assert model.last("continue_paused_run")["status"] == "PENDING"
         wait(client, "COMPLETED")
-    assert ran == [DELETE] and continued == []
+    assert continued == []
+    [authority] = stamped
+    assert authority["context"]["principal_id"] == MEMBER.name
+    assert authority["service_account"] is False
+    # The continue route's stamp: a chat turn's tool calls enforce tool
+    # permissions, an HTTP request's do not.
+    assert authority["enforce_tools"] is False
+    if confirmed:
+        assert model.last("continue_paused_run")["status"] == "PENDING"
+        assert ran == [DELETE]
+        return
+    assert "background" in _assert_rejected(model, "ok")["outcome"]
+    assert ran == []

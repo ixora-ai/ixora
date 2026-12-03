@@ -12,12 +12,22 @@ Company on, and a recording sink where AgentOS puts the decision sink.
   refused by the tool before any handler.
 - A member who deletes their own plain schedule, after confirming: one
   allowed row for ``DELETE /schedules/<id>``.
+- A member who deletes their own Routine: one denied row, at the
+  confirmation step, before the person is asked (deleting a Routine is an
+  admin's).
+- With the app running: turning a Routine's auto-accept off records the
+  Routine's ``PATCH`` route, allowed for the member's own Routine and
+  ``not_owner`` for another person's.
 - The same change over REST gets no row with the mark.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+
+import pytest
+from agno.agent import Agent
 
 from agno.scheduler import ScheduleManager
 from fastapi import FastAPI
@@ -25,10 +35,11 @@ from fastapi.testclient import TestClient
 
 from app.assistant_decisions import ASSISTANT
 from tests.fakes.audit_sink import RecordingSink
-from tests.http.conftest import Callers
+from tests.http.conftest import INTERNAL_TOKEN, Callers
 from tests.http.test_company import _os, _Scripted
 from tests.http.test_company_access import (
     ADMIN,
+    COMPANY,
     MEMBER,
     OTHER,
     _Company,
@@ -205,4 +216,110 @@ def test_the_same_change_over_rest_gets_no_assistant_row(
     assert _marked(sink) == []
     assert any(
         target.startswith("POST /schedules/") for _, _, target, *_ in sink.decisions()
+    )
+
+
+def test_a_member_deleting_their_own_routine_is_recorded_as_refused(
+    company: FastAPI,  # noqa: F811
+    callers: Callers,
+) -> None:
+    """Deleting a Routine is an admin's: the tool refuses it at the
+    confirmation step, so the person is never asked."""
+    routine = _records(_Company(company, callers, MEMBER), "Mine")["routine"]
+    sink = _sink(company)
+
+    [result] = _tool_results(
+        company,
+        callers.headers(MEMBER),
+        [("delete_schedule", {"schedule_id": routine["id"], "name": "daily"})],
+    )
+
+    assert result.startswith("Not done"), result
+    assert _marked(sink) == [
+        (
+            "access.denied",
+            "devuser",
+            f"DELETE /company/routines/{routine['id']} {ASSISTANT}",
+            None,
+        )
+    ]
+
+
+def test_with_the_app_running_auto_accept_and_pause_are_recorded(
+    build: Callable[..., FastAPI],
+    callers: Callers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the lifespan running, the tools reach the handlers through the
+    served app agno keeps (``_manager_app``, ``_company_app``), and the rows
+    reach that app's sink. Turning a Routine's auto-accept off goes through
+    the Routine's ``PATCH`` handler."""
+    import app.factory as factory
+    from agno.job_queue.store import InMemoryQueueStore
+    from agno.os import AgentOS, QueueConfig
+
+    import auth.principals
+    import runtime.models as models_mod
+
+    store = InMemoryQueueStore()
+    monkeypatch.setattr(
+        factory, "QueueConfig", lambda **kwargs: QueueConfig(**kwargs, db=store)
+    )
+    monkeypatch.setattr(
+        AgentOS, "_get_service_account_verifier", lambda self: callers.verifier
+    )
+    monkeypatch.setattr(models_mod, "_followers", [])
+    monkeypatch.setattr(auth.principals, "get_principal_service", lambda: callers.store)
+    app = build(
+        agents=[Agent(id="ibmi-agent", name="ibmi-agent")],
+        **{**COMPANY, "scheduler": False},
+    )
+    app.state.internal_service_token = INTERNAL_TOKEN
+    for principal in (MEMBER, OTHER):
+        callers.headers(principal)
+    member = callers.headers(MEMBER)
+
+    with TestClient(app):
+        mine = _records(_Company(app, callers, MEMBER), "Mine")["routine"]
+        theirs = _records(_Company(app, callers, OTHER), "Theirs")["routine"]
+        sink = _sink(app)
+        results = _tool_results(
+            app,
+            member,
+            [
+                (
+                    "turn_off_routine_auto_accept",
+                    {"routine_name": "daily", "routine_id": mine["id"]},
+                ),
+                (
+                    "turn_off_routine_auto_accept",
+                    {"routine_name": "daily", "routine_id": theirs["id"]},
+                ),
+                ("pause_schedule", {"schedule": mine["id"]}),
+            ],
+        )
+
+    assert results[0].startswith("Auto-accept is off"), results
+    # Ixora Assistant runs the three calls together.
+    assert sorted(_marked(sink)) == sorted(
+        [
+            (
+                "access.allowed",
+                "devuser",
+                f"PATCH /company/routines/{mine['id']} {ASSISTANT}",
+                None,
+            ),
+            (
+                "access.denied",
+                "devuser",
+                f"PATCH /company/routines/{theirs['id']} {ASSISTANT}",
+                "not_owner",
+            ),
+            (
+                "access.allowed",
+                "devuser",
+                f"POST /company/routines/{mine['id']}/pause {ASSISTANT}",
+                None,
+            ),
+        ]
     )

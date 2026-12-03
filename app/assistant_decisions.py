@@ -138,11 +138,16 @@ def _recorded_schedule_router(function: Callable[..., Any]) -> Callable[..., Any
     def get_schedule_router(*args: Any, **kwargs: Any) -> Any:
         router = function(*args, **kwargs)
         agent_os = kwargs.get("agent_os")
+        if agent_os is None or kwargs.get("managed_by") is not None:
+            return router  # agno publishes no handler from this build
         for name in _SCHEDULE_HANDLERS:
             handler = getattr(agent_os, name, None)
-            if inspect.iscoroutinefunction(handler) and not getattr(
-                handler, _RECORDED, False
-            ):
+            if not inspect.iscoroutinefunction(handler):
+                raise RuntimeError(
+                    f"agno's schedule router no longer sets AgentOS.{name}, so "
+                    "Ixora Assistant's schedule changes would not be recorded."
+                )
+            if not getattr(handler, _RECORDED, False):
                 setattr(agent_os, name, recorded(handler))
         return router
 
@@ -157,7 +162,9 @@ def _found(function: Callable[..., Any]) -> Callable[..., Any]:
     async def find(self: Any, caller: Any, *args: Any, **kwargs: Any) -> Any:
         found = await function(self, caller, *args, **kwargs)
         if (seen := _tool_call.get()) is not None:
-            seen["found"] = (caller, found)
+            # The first is the schedule the call acts on; a delete's
+            # confirmation step can look up its confirmed name after it.
+            seen.setdefault("found", (caller, found))
         return found
 
     return find
@@ -166,21 +173,20 @@ def _found(function: Callable[..., Any]) -> Callable[..., Any]:
 def _refusals_recorded(function: Callable[..., Any]) -> Callable[..., Any]:
     """``ScheduleControlTools._change``, recording a change it refuses before
     any handler because the person lacks a scope, or because only an admin
-    changes a Company schedule. The confirmation step of a delete
-    (``prepare``) changes nothing and records nothing."""
+    changes a Company schedule. A delete's confirmation step (``prepare``)
+    refuses these before the person is asked, so its refusal is recorded;
+    the details it hands the confirmation are not."""
     from agno.os.manager.schedule_control import _kind
 
     @functools.wraps(function)
     async def change(self: Any, action: str, *args: Any, **kwargs: Any) -> Any:
-        if kwargs.get("prepare"):
-            return await function(self, action, *args, **kwargs)
         seen: dict[str, Any] = {}
         token = _tool_call.set(seen)
         try:
             result = await function(self, action, *args, **kwargs)
         finally:
             _tool_call.reset(token)
-        if "found" not in seen or seen.get("reached"):
+        if "found" not in seen or seen.get("reached") or not isinstance(result, str):
             return result
         caller, (schedule, route, _, denied) = seen["found"]
         kind = _kind(schedule)
