@@ -16,7 +16,7 @@ Each bot has its own bot token and signing secret, stored in the vault as instan
 |---|---|---|
 | Add or replace a bot | `PUT /interfaces/slack/{agent\|team}/{id}` with `{token, signing_secret, default_role?}` | `ixora interfaces add slack --agent <id>` |
 | List bots and their status | `GET /interfaces` | `ixora interfaces list` |
-| Remove a bot | `DELETE /interfaces/slack/{agent\|team}/{id}` | `ixora interfaces remove slack <id>` |
+| Remove a bot | `DELETE /interfaces/slack/{agent\|team}/{id}` | `ixora interfaces remove slack --agent <id>` |
 
 The routes need `vault:read`, `vault:write` and `vault:delete`, which only admins hold.
 
@@ -46,13 +46,13 @@ A Slack run starts inside the API process, not through the run routes. `interfac
 
 ## Set up a Slack app
 
-1. Create a Slack app in your workspace. Give it the bot scopes `app_mentions:read`, `assistant:write`, `channels:history`, `channels:read`, `chat:write`, `im:history` and `users:read`.
+1. Create a Slack app in your workspace. Turn on **Agents & AI Apps**. In **App Home**, turn on the Messages Tab and allow users to send messages. Give it the bot scopes `app_mentions:read`, `assistant:write`, `channels:read`, `chat:write` and `im:history`. Add `channels:history` for thread context in public channels and `users:read` for member names.
 2. Install it, then copy the Bot User OAuth Token and the Signing Secret.
 3. Bind the agent, add the bot, and restart the API:
 
    ```bash
    ixora agents bind ibmi-agent svc@ACMEDEV
-   ixora interfaces add slack --agent ibmi-agent --token-stdin --signing-secret-stdin
+   ixora interfaces add slack --agent ibmi-agent    # asks for the bot token and the signing secret
    ```
 
 4. In the Slack app, set the Event Subscriptions Request URL to `https://<your-host>/slack/ibmi-agent/events` and subscribe to the bot events `app_mention`, `assistant_thread_started` and `message.im`. Set the Interactivity Request URL to `https://<your-host>/slack/ibmi-agent/interactions`.
