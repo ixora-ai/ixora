@@ -27,7 +27,9 @@ RELEASE_VERSION="__IXORA_VERSION__"
 
 REPO_URL="https://github.com/ixora-ai/ixora"
 DOCS_URL="https://github.com/ixora-ai/ixora/blob/main/docs/config.md#release-compose"
-CLI_PACKAGE="@ibm/ixora@>=1.0.0-0"
+# Every 1.x CLI, prereleases of 1.0.0 included. The Windows script uses the
+# same range: it has no character that cmd.exe reads as a redirection.
+CLI_PACKAGE="@ibm/ixora@1.0.0-0 - 1"
 INSTANCE_ID="local"
 MIN_FREE_KB=5242880
 
@@ -339,6 +341,7 @@ install_cli() {
     bin_dir="$HOME/.local/bin"
   fi
   [ -x "$bin_dir/ixora" ] || die "npm finished, but $bin_dir/ixora is missing."
+  [ "$(cli_major "$bin_dir/ixora")" -ge 1 ] || die "npm installed an ixora CLI older than 1.0 at $bin_dir/ixora."
   IXORA_BIN="$bin_dir/ixora"
   say "Installed the ixora CLI: $IXORA_BIN"
   case ":$PATH:" in
@@ -483,9 +486,12 @@ print_manual_register() {
   say "  ixora instances add --id $INSTANCE_ID --agentos-url $API_URL --invite"
 }
 
-cli_has_instance() {
+# Prints the URL the CLI holds for the instance, or nothing.
+cli_instance_url() {
   "$IXORA_BIN" instances list --json 2>/dev/null </dev/null |
-    grep -Eq "\"id\": *\"$INSTANCE_ID\""
+    awk -v id="$INSTANCE_ID" -F'"' '
+      $2 == "id" { found = ($4 == id) }
+      found && $2 == "url" { print $4; exit }'
 }
 
 register() {
@@ -499,15 +505,22 @@ register() {
     return 0
   fi
 
-  # An invite for an existing admin resets its password. A registered CLI on
-  # an install that already ran means the admin exists, so leave it alone.
+  # An invite for an existing admin resets its password, so a CLI whose
+  # sign-in works is left alone. A sign-in that no longer works (the data was
+  # deleted and made again) gets a new code.
   action="add"
-  if cli_has_instance; then
-    if [ "$FRESH" != "1" ]; then
-      say "The CLI already has the instance '$INSTANCE_ID'. The admin was left as it is."
+  known_url="$(cli_instance_url)"
+  if [ -n "$known_url" ] && [ "$known_url" != "$API_URL" ]; then
+    warn "The CLI already has an instance '$INSTANCE_ID' at $known_url, not $API_URL. It was left as it is. To replace it, run 'ixora instances remove $INSTANCE_ID', then this script again."
+    return 0
+  fi
+  if [ -n "$known_url" ]; then
+    if "$IXORA_BIN" status -i "$INSTANCE_ID" >/dev/null 2>&1 </dev/null; then
+      say "The CLI is already signed in to '$INSTANCE_ID'. The admin was left as it is."
       REGISTERED=1
       return 0
     fi
+    say "The CLI knows '$INSTANCE_ID', but its sign-in no longer works. Signing in again with a new admin password."
     action="login"
   fi
 

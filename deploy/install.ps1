@@ -58,7 +58,10 @@ function Install-Ixora {
     $releaseVersion = '__IXORA_VERSION__'
     $repoUrl = 'https://github.com/ixora-ai/ixora'
     $docsUrl = 'https://github.com/ixora-ai/ixora/blob/main/docs/config.md#release-compose'
-    $cliPackage = '@ibm/ixora@>=1.0.0-0'
+    # Every 1.x CLI, prereleases of 1.0.0 included. npm.cmd is a batch file, so
+    # the range must hold no character that cmd.exe reads as a redirection
+    # ('>' or '^'). This hyphen range means >=1.0.0-0 <2.0.0-0.
+    $cliPackage = '@ibm/ixora@1.0.0-0 - 1'
     $instanceId = 'local'
 
     function Test-Truthy([string]$Value) { return $Value -match '^(1|true|yes|y)$' }
@@ -244,6 +247,7 @@ Docker or Podman is required, and neither is installed.
         $prefix = (Invoke-Native npm.cmd @('prefix', '-g') -Capture | Select-Object -First 1)
         $candidate = Join-Path "$prefix" 'ixora.cmd'
         if (-not (Test-Path $candidate)) { Stop-Install "npm finished, but $candidate is missing." }
+        if ((Get-CliMajor $candidate) -lt 1) { Stop-Install "npm installed an ixora CLI older than 1.0 at $candidate." }
         $state.IxoraBin = $candidate
         Write-Host "Installed the ixora CLI: $candidate"
     }
@@ -359,21 +363,32 @@ To create the admin and sign the CLI in, run:
 "@
     }
 
-    function Register-Instance([bool]$Fresh) {
+    function Register-Instance {
         $state.Registered = $false
         if ($NoRegister) { Write-Host 'Skipping the admin and the CLI sign-in (-NoRegister).'; return }
         if (-not $state.IxoraBin) { Write-Host 'The ixora CLI is not installed, so the instance is not registered.'; return }
 
-        # An invite for an existing admin resets its password. A registered CLI
-        # on an install that already ran means the admin exists, so leave it alone.
+        # An invite for an existing admin resets its password, so a CLI whose
+        # sign-in works is left alone. A sign-in that no longer works (the data
+        # was deleted and made again) gets a new code.
         $action = 'add'
-        $list = (Invoke-Native $state.IxoraBin @('instances', 'list', '--json') -Capture) -join "`n"
-        if ($list -match "`"id`":\s*`"$instanceId`"") {
-            if (-not $Fresh) {
-                Write-Host "The CLI already has the instance '$instanceId'. The admin was left as it is."
+        $knownUrl = ''
+        try {
+            $list = (Invoke-Native $state.IxoraBin @('instances', 'list', '--json') -Capture) -join "`n"
+            $knownUrl = (ConvertFrom-Json $list | Where-Object { $_.id -eq $instanceId } | Select-Object -First 1).url
+        }
+        catch { Write-Verbose "Could not read the CLI's instances: $_" }
+        if ($knownUrl -and $knownUrl -ne $state.ApiUrl) {
+            Write-Warning "The CLI already has an instance '$instanceId' at $knownUrl, not $($state.ApiUrl). It was left as it is. To replace it, run 'ixora instances remove $instanceId', then this script again."
+            return
+        }
+        if ($knownUrl) {
+            if ((Invoke-Native $state.IxoraBin @('status', '-i', $instanceId) -Quiet) -eq 0) {
+                Write-Host "The CLI is already signed in to '$instanceId'. The admin was left as it is."
                 $state.Registered = $true
                 return
             }
+            Write-Host "The CLI knows '$instanceId', but its sign-in no longer works. Signing in again with a new admin password."
             $action = 'login'
         }
         if (-not $PasswordStdin -and [Console]::IsInputRedirected) {
@@ -532,7 +547,7 @@ The data volume '${project}_db-data' of an earlier install exists, but $Dir has 
     Start-Stack -Pull:$pull
 
     Write-Step 'Creating the admin'
-    Register-Instance $fresh
+    Register-Instance
     Write-HandOver
 }
 
