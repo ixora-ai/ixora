@@ -225,7 +225,8 @@ def _run_refusal(
     kind: str, component_id: str, principal: Principal | None, request: Request
 ) -> ApiError | None:
     if _scheduled(principal):
-        # Schedules, Routines and Company Task starts all arrive here.
+        # Schedules, Routines, Company Task starts, and the background runs
+        # and finished-work reports Ixora Assistant starts all arrive here.
         return _bindings_required(kind, component_id, "Run refused")
     if kind != "agents":
         return None

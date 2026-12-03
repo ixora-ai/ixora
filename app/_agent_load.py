@@ -63,7 +63,7 @@ After the original builds the agent:
   only after ``from_dict`` returns.
 - **Company.** While ``IXORA_COMPANY`` is on, a manifest agent gets a fresh
   :class:`app.company_tools.IxoraCompanyTools` appended to ``agent.tools``
-  (read Products, Projects and Tasks; propose a Project or Task), unless its
+  (read Goals, Projects and Tasks; propose a Project or Task), unless its
   ``dependencies.company`` is ``false`` (the manifest's ``company: false``).
   Only manifest-managed configs get it here; pack agents get theirs at boot
   (``app.factory``), and Ixora Assistant and Mini Agent never load through
