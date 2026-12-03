@@ -638,6 +638,7 @@ class MapepireBackend(IBMiBackend):
                 server_tool if label in _YAML_TOOL_LABELS else None,
                 run_id=getattr(run_context, "run_id", None),
                 user_id=getattr(run_context, "user_id", None),
+                metadata=getattr(run_context, "metadata", None),
             )
         except NoProfile as exc:
             return _error_envelope(

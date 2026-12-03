@@ -288,7 +288,6 @@ def stack(
     sign-in key is ``admin_key``; ``db`` is agno's database, whose
     service-account, schedule and learnings rows go afterwards."""
     from agno.db.postgres import PostgresDb
-    from agno.os.authz._composite import CompositeAuthorizationProvider
     from agno.os.middleware.jwt import AuthMiddleware, build_jwt_middleware_kwargs
     from agno.os.routers.learnings import get_learnings_router
     from agno.os.routers.service_accounts import get_service_accounts_router
@@ -339,7 +338,7 @@ def stack(
     authz = authorization()
     # What AgentOS seeds from the Authorization object: the token-scope plane
     # OR the role store.
-    app.state.authorization_provider = CompositeAuthorizationProvider(authz.provider)
+    app.state.authorization_provider = authz.provider
     app.dependency_overrides[router_mod.get_principal_service] = lambda: service
     app.add_middleware(caller.CallerMiddleware)
     app.add_middleware(

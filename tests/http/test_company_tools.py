@@ -6,9 +6,9 @@ Company tables in SQLite.
 - A proposal is a ``proposed`` Project or a ``backlog`` Task owned by the
   run's principal, under the run's scopes (a member without ``projects:write``
   is refused).
-- In a Task or Routine run the tools are pinned to the run's Product; agno
+- In a Task or Routine run the tools are pinned to the run's Goal; agno
   refuses a Task proposal under Routine authority. A plain schedule reaches
-  every Product.
+  every Goal.
 - Loading: a manifest agent gets the toolkit unless its manifest says
   ``company: false`` or Company is off; a Studio agent never does.
 - Boot: each pack agent gets one toolkit while Company is on, and none while
@@ -51,13 +51,13 @@ from tests.http.conftest import Callers
 from tests.http.test_company import ADMIN, COMPANY, MEMBER, _os, _Scripted
 
 WRITE = [
-    "products:read",
+    "goals:read",
     "projects:read",
     "tasks:read",
     "projects:write",
     "tasks:write",
 ]
-READ = ["products:read", "projects:read", "tasks:read"]
+READ = ["goals:read", "projects:read", "tasks:read"]
 
 
 @pytest.fixture
@@ -71,16 +71,16 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SqliteDb:
 
 
 @pytest.fixture
-def products(db: SqliteDb) -> dict[str, dict[str, Any]]:
-    """Two Products with a Project each, owned by the admin."""
+def goals(db: SqliteDb) -> dict[str, dict[str, Any]]:
+    """Two Goals with a Project each, owned by the admin."""
     manager = CompanyManager(db)
     out: dict[str, dict[str, Any]] = {}
     for name in ("ACMEDEV orders", "ACMEDEV billing"):
-        product = manager.create(name=name, user_id="admin")
+        goal = manager.create(name=name, user_id="admin")
         project = manager.create_project(
-            product_id=product["id"], name=f"{name} upkeep", user_id="admin"
+            goal_id=goal["id"], name=f"{name} upkeep", user_id="admin"
         )
-        out[name] = {"id": product["id"], "project": project["id"]}
+        out[name] = {"id": goal["id"], "project": project["id"]}
     return out
 
 
@@ -98,14 +98,14 @@ def _run(authority: RunAuthorization) -> SimpleNamespace:
     )
 
 
-def _task_run(product_id: str, scopes: list[str] = WRITE) -> SimpleNamespace:
+def _task_run(goal_id: str, scopes: list[str] = WRITE) -> SimpleNamespace:
     authority = _ExecutorAuthorization(_authority(scopes), task_id="t1")
-    authority.product_id = product_id
+    authority.goal_id = goal_id
     return _run(authority)
 
 
-def _routine_run(product_id: str) -> SimpleNamespace:
-    return _run(_RoutineAuthorization(_authority(WRITE), "r1", product_id))
+def _routine_run(goal_id: str) -> SimpleNamespace:
+    return _run(_RoutineAuthorization(_authority(WRITE), "r1", goal_id))
 
 
 def _ids(result: str) -> list[str]:
@@ -134,10 +134,10 @@ def test_the_toolkit_has_six_tools_and_none_that_decides(db: SqliteDb) -> None:
 
 
 def test_a_proposal_is_owned_by_the_runs_principal(
-    db: SqliteDb, products: dict[str, dict[str, Any]]
+    db: SqliteDb, goals: dict[str, dict[str, Any]]
 ) -> None:
     toolkit = IxoraCompanyTools()
-    orders = products["ACMEDEV orders"]
+    orders = goals["ACMEDEV orders"]
     chat = _run(_authority(WRITE))
 
     project = json.loads(
@@ -157,10 +157,10 @@ def test_a_proposal_is_owned_by_the_runs_principal(
 
 
 def test_a_member_without_write_scopes_is_refused(
-    db: SqliteDb, products: dict[str, dict[str, Any]]
+    db: SqliteDb, goals: dict[str, dict[str, Any]]
 ) -> None:
     toolkit = IxoraCompanyTools()
-    orders = products["ACMEDEV orders"]
+    orders = goals["ACMEDEV orders"]
     chat = _run(_authority(READ))
 
     with pytest.raises(PermissionError, match="projects:write"):
@@ -169,24 +169,24 @@ def test_a_member_without_write_scopes_is_refused(
         toolkit.propose_company_task(
             orders["id"], orders["project"], "x", _agno_run_context=chat
         )
-    assert len(_ids(toolkit.list_company_products(_agno_run_context=chat))) == 2
+    assert len(_ids(toolkit.list_company_goals(_agno_run_context=chat))) == 2
 
 
-def test_a_chat_and_a_plain_schedule_reach_every_product(
-    db: SqliteDb, products: dict[str, dict[str, Any]]
+def test_a_chat_and_a_plain_schedule_reach_every_goal(
+    db: SqliteDb, goals: dict[str, dict[str, Any]]
 ) -> None:
     toolkit = IxoraCompanyTools()
-    billing = products["ACMEDEV billing"]
+    billing = goals["ACMEDEV billing"]
     scheduled = _authority(WRITE)
     scheduled.scheduled = True
 
     for run in (_run(_authority(WRITE)), _run(scheduled)):
-        assert len(_ids(toolkit.list_company_products(_agno_run_context=run))) == 2
+        assert len(_ids(toolkit.list_company_goals(_agno_run_context=run))) == 2
         assert len(_ids(toolkit.list_company_projects(_agno_run_context=run))) == 2
         assert (
-            json.loads(
-                toolkit.get_company_product(billing["id"], _agno_run_context=run)
-            )["id"]
+            json.loads(toolkit.get_company_goal(billing["id"], _agno_run_context=run))[
+                "id"
+            ]
             == (billing["id"])
         )
     task = json.loads(
@@ -197,14 +197,14 @@ def test_a_chat_and_a_plain_schedule_reach_every_product(
     assert task["status"] == "backlog"
 
 
-def test_a_task_run_is_pinned_to_its_product(
-    db: SqliteDb, products: dict[str, dict[str, Any]]
+def test_a_task_run_is_pinned_to_its_goal(
+    db: SqliteDb, goals: dict[str, dict[str, Any]]
 ) -> None:
     toolkit = IxoraCompanyTools()
-    orders, billing = products["ACMEDEV orders"], products["ACMEDEV billing"]
+    orders, billing = goals["ACMEDEV orders"], goals["ACMEDEV billing"]
     run = _task_run(orders["id"])
 
-    assert _ids(toolkit.list_company_products(_agno_run_context=run)) == [orders["id"]]
+    assert _ids(toolkit.list_company_goals(_agno_run_context=run)) == [orders["id"]]
     assert _ids(
         toolkit.list_company_projects(billing["id"], _agno_run_context=run)
     ) == [orders["project"]]
@@ -217,7 +217,7 @@ def test_a_task_run_is_pinned_to_its_product(
     assert [t["title"] for t in listed["data"]] == ["Recheck holds"]
 
     for call in (
-        lambda: toolkit.get_company_product(billing["id"], _agno_run_context=run),
+        lambda: toolkit.get_company_goal(billing["id"], _agno_run_context=run),
         lambda: toolkit.propose_company_project(
             billing["id"], "x", _agno_run_context=run
         ),
@@ -225,15 +225,52 @@ def test_a_task_run_is_pinned_to_its_product(
             billing["id"], billing["project"], "x", _agno_run_context=run
         ),
     ):
-        with pytest.raises(PermissionError, match="restricted to its Task's Product"):
+        with pytest.raises(PermissionError, match="restricted to its Task's Goal"):
             call()
 
 
-def test_a_routine_run_proposes_projects_in_its_product_and_no_task(
-    db: SqliteDb, products: dict[str, dict[str, Any]]
+def test_a_task_run_with_no_goal_reaches_only_records_with_no_goal(
+    db: SqliteDb, goals: dict[str, dict[str, Any]]
+) -> None:
+    """agno 3.3 lets a Task have no Goal; its run is bound to the records
+    with no Goal (agno's own rule for writes), not left unbound."""
+    toolkit = IxoraCompanyTools()
+    orders = goals["ACMEDEV orders"]
+    manager = CompanyManager(db)
+    manager.create_task(
+        goal_id=orders["id"],
+        project_id=orders["project"],
+        title="In a Goal",
+        user_id="admin",
+    )
+    loose = manager.create_task(title="No Goal", user_id="admin")
+    run = _run(_ExecutorAuthorization(_authority(WRITE), task_id=loose["id"]))
+
+    assert _ids(toolkit.list_company_goals(_agno_run_context=run)) == []
+    assert _ids(toolkit.list_company_tasks(orders["id"], _agno_run_context=run)) == [
+        loose["id"]
+    ]
+    assert _ids(toolkit.list_company_projects(orders["id"], _agno_run_context=run)) == [
+        loose["project_id"]  # the Default Project
+    ]
+    for call in (
+        lambda: toolkit.get_company_goal(orders["id"], _agno_run_context=run),
+        lambda: toolkit.propose_company_project(
+            orders["id"], "x", _agno_run_context=run
+        ),
+        lambda: toolkit.propose_company_task(
+            orders["id"], orders["project"], "x", _agno_run_context=run
+        ),
+    ):
+        with pytest.raises(PermissionError, match="restricted to its Task's Goal"):
+            call()
+
+
+def test_a_routine_run_proposes_projects_in_its_goal_and_no_task(
+    db: SqliteDb, goals: dict[str, dict[str, Any]]
 ) -> None:
     toolkit = IxoraCompanyTools()
-    orders, billing = products["ACMEDEV orders"], products["ACMEDEV billing"]
+    orders, billing = goals["ACMEDEV orders"], goals["ACMEDEV billing"]
     run = _routine_run(orders["id"])
 
     first = json.loads(
@@ -251,11 +288,11 @@ def test_a_routine_run_proposes_projects_in_its_product_and_no_task(
 
     with pytest.raises(PermissionError, match="Routine authority is restricted"):
         toolkit.propose_company_project(billing["id"], "x", _agno_run_context=run)
-    with pytest.raises(PermissionError, match="intake_product_source"):
+    with pytest.raises(PermissionError, match="intake_goal_source"):
         toolkit.propose_company_task(
             orders["id"], orders["project"], "x", _agno_run_context=run
         )
-    assert _ids(toolkit.list_company_products(_agno_run_context=run)) == [orders["id"]]
+    assert _ids(toolkit.list_company_goals(_agno_run_context=run)) == [orders["id"]]
 
 
 # --------------------------------------------------------------------------
@@ -416,12 +453,12 @@ def test_a_members_chat_proposes_a_backlog_task_they_own(
     client = TestClient(app)
     admin, member = callers.headers(ADMIN), callers.headers(MEMBER)
 
-    product = client.post(
-        "/company/products", json={"name": "ACMEDEV orders"}, headers=admin
+    goal = client.post(
+        "/company/goals", json={"name": "ACMEDEV orders"}, headers=admin
     ).json()
     project = client.post(
         "/company/projects",
-        json={"product_id": product["id"], "name": "Hold release"},
+        json={"goal_id": goal["id"], "name": "Hold release"},
         headers=admin,
     )
     assert project.status_code in (200, 201), project.text
@@ -432,7 +469,7 @@ def test_a_members_chat_proposes_a_backlog_task_they_own(
                 (
                     "propose_company_task",
                     {
-                        "product_id": product["id"],
+                        "goal_id": goal["id"],
                         "project_id": project.json()["id"],
                         "title": "Release held orders",
                     },

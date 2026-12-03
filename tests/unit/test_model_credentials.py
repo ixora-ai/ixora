@@ -14,6 +14,7 @@ from agno.knowledge.embedder.openai import OpenAIEmbedder
 from agno.models.anthropic import Claude
 from agno.models.google import Gemini
 from agno.models.openai import OpenAIChat, OpenAIResponses
+from agno.os.manager.linked_work import _delivers
 
 import agents.base  # noqa: F401 — installs the getter wrappers
 import providers.service as service_mod
@@ -160,8 +161,28 @@ def test_openai_responses_gets_the_openai_url(service: _Service) -> None:
 
     client = model.get_client()
 
-    assert (model.api_key, model.base_url) == ("sk-oa", "https://api.openai.com/v1")
     assert client.api_key == "sk-oa"
+    assert str(client.base_url) == "https://api.openai.com/v1/"
+    # Left unset: agno reads a set base_url as another endpoint, and then
+    # sends Ixora Assistant no linked-work block and no finished-work report.
+    assert (model.api_key, model.base_url) == ("sk-oa", None)
+    assert _delivers(model)
+
+
+@pytest.mark.parametrize("value", ["http://elsewhere.acmedev/v1", ""])
+def test_openai_keeps_its_url_when_the_environment_would_move_it(
+    service: _Service, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """With OPENAI_BASE_URL present, even empty, the OpenAI client would read
+    it for an unset base_url: the built-in URL stays explicit."""
+    service.put("openai", "openai", "https://api.openai.com/v1", "sk-oa")
+    model = tag(OpenAIResponses(id="gpt-x"), "openai")
+    monkeypatch.setenv("OPENAI_BASE_URL", value)
+
+    client = model.get_client()
+
+    assert model.base_url == "https://api.openai.com/v1"
+    assert str(client.base_url) == "https://api.openai.com/v1/"
 
 
 @pytest.mark.parametrize(

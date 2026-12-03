@@ -455,7 +455,7 @@ class AgentManifest(_Strict):
     company: bool = Field(
         default=True,
         description=(
-            "Company tools: read Products, Projects and Tasks and propose a "
+            "Company tools: read Goals, Projects and Tasks and propose a "
             "Project or Task. false leaves them off."
         ),
     )

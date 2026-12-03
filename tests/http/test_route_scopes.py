@@ -131,7 +131,38 @@ def test_company_and_queue_routes_have_their_own_policies(
     assert {route_policy(m, p).scopes for m, p in queue} == {("agent_os:admin",)}
     assert not any(p.startswith("/manager") for _, p in routes)
     # agno's gate reads the same /company entries.
-    assert app.state.scope_mappings["POST /company/products"] == ["products:write"]
+    assert app.state.scope_mappings["POST /company/goals"] == ["goals:write"]
+
+
+def test_the_routes_served_without_sign_in(build: Callable[..., FastAPI]) -> None:
+    """The whole set, with everything on: an agno bump that serves a new
+    route without a credential fails here. ``/filesystem`` is refused for
+    every caller, its 3.3 ``namespaces`` route included."""
+    routes = _http_routes(
+        build(
+            scheduler=True,
+            scheduler_base_url="http://127.0.0.1:8000",
+            company=True,
+            durable_queue=True,
+        )
+    )
+
+    public = {p for m, p in routes if route_policy(m, p).kind == "public"}
+    assert public == {
+        "/",
+        "/health",
+        "/info",
+        "/docs",
+        "/docs/oauth2-redirect",
+        "/redoc",
+        "/openapi.json",
+        "/auth/login",
+        "/auth/logout",
+        "/auth/token",
+    }
+    filesystem = {p for _, p in routes if p.startswith("/filesystem")}
+    assert "/filesystem/namespaces" in filesystem
+    assert {route_policy("GET", p).kind for p in filesystem} == {"disabled"}
 
 
 def test_token_mode_wires_agnos_auth_outside_ixoras(

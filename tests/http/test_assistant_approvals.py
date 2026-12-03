@@ -44,6 +44,7 @@ from fastapi.testclient import TestClient
 import app.assistant_approvals as approvals
 import runtime.models as models_mod
 from app.assistant_approvals import _NOT_HERE, rejected_call_note
+from app.company import _RUNNER_PAUSED
 from auth.principals import Principal
 from auth.roles import TEMPLATES, role_slug
 from tests.http.conftest import INTERNAL_TOKEN, Callers
@@ -773,3 +774,263 @@ def test_a_queued_background_run_pauses_and_continues_in_the_worker(
     assert ran == []
     assert "status" not in _assert_rejected(model, "ok")
     assert _rejected_calls(_child_run(app, child_run)) == [(DELETE, False, "ok")]
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_a_background_run_uses_bindings_only_and_is_approved_in_the_chat(
+    build: Callable[..., FastAPI],
+    callers: Callers,
+    continued: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    confirmed: bool,
+) -> None:
+    """Ixora Assistant starts a team in the background (``start_background_run``)
+    and agno's worker runs it with the person's own authority. Its member has
+    no caller whose default connection it could use, before and after the
+    pause. ``check_background_run`` shows the pause; ``continue_paused_run``
+    hands the person's answer to the run's queue ticket, returns ``PENDING``,
+    and the worker continues the run with the same authority."""
+    import time
+
+    import app.factory as factory
+    import auth.principals as principals_mod
+    from agno.db.schemas.scheduler import REQUESTED_FROM_METADATA_KEY
+    from agno.job_queue.store import InMemoryQueueStore
+    from agno.run import RunContext
+
+    from runtime.resolve import run_caller
+
+    # (agno marked the run, its caller without the mark, its caller)
+    callers_seen: list[tuple[bool, Any, Any]] = []
+
+    def record(run_context: Any) -> None:
+        metadata = run_context.metadata or {}
+        callers_seen.append(
+            (
+                REQUESTED_FROM_METADATA_KEY in metadata,
+                # The person, as for a background run they submit themselves.
+                run_caller(run_context.user_id),
+                run_caller(run_context.user_id, metadata),
+            )
+        )
+
+    @tool(requires_confirmation=True)
+    def run_sql(statement: str, run_context: RunContext) -> str:
+        """Run one SQL statement."""
+        record(run_context)
+        return f"ran: {statement}"
+
+    # The worker rebuilds a queued run's caller outside the caller middleware.
+    monkeypatch.setattr(principals_mod, "get_principal_service", lambda: callers.store)
+    store = InMemoryQueueStore()
+    monkeypatch.setattr(
+        factory,
+        "QueueConfig",
+        lambda **kwargs: QueueConfig(**kwargs, db=store),
+    )
+    monkeypatch.setattr(models_mod, "_followers", [])
+    member_agent = Agent(
+        id="sql-runner",
+        name="sql-runner",
+        tools=[run_sql],
+        pre_hooks=[lambda run_context: record(run_context)],
+        model=_Driven([[("run_sql", {"statement": DELETE})]]),
+    )
+    team = Team(
+        id="order-desk",
+        name="order-desk",
+        members=[member_agent],
+        model=_Driven(
+            [
+                [
+                    (
+                        "delegate_task_to_member",
+                        {"member_id": "sql-runner", "task": "clean up"},
+                    )
+                ]
+            ]
+        ),
+    )
+    app = build(teams=[team], **{**COMPANY, "scheduler": False})
+    app.state.internal_service_token = INTERNAL_TOKEN
+    manager = _os(app)._manager
+    assert manager is not None
+    start: Call = (
+        "start_background_run",
+        {"component_type": "team", "component_id": "order-desk", "message": "go"},
+    )
+    manager.team.model = model = _Driven([[start]])
+    member = callers.headers(MEMBER)
+    person = callers.store.get(MEMBER.name)
+
+    def chat(client: TestClient, session_id: str | None = None) -> dict[str, Any]:
+        form = {"message": "go", "stream": "false"}
+        if session_id:
+            form["session_id"] = session_id
+        ran = client.post("/teams/superagent/runs", data=form, headers=member)
+        assert ran.status_code == 200, ran.text
+        return ran.json()  # type: ignore[no-any-return]
+
+    def wait(client: TestClient, status: str) -> None:
+        for _ in range(200):
+            got = client.get(
+                f"/teams/order-desk/runs/{receipt['run_id']}",
+                params={"session_id": receipt["session_id"]},
+                headers=member,
+            )
+            if got.status_code == 200 and got.json().get("status") == status:
+                return
+            time.sleep(0.05)
+        raise AssertionError(f"the run never reached {status}: {got.text}")
+
+    with TestClient(app) as client:
+        assert app.state.queue_worker is not None
+        first = chat(client)
+        receipt = model.last("start_background_run")
+        assert receipt["started"] is True, receipt
+        wait(client, "PAUSED")
+        assert callers_seen == [(True, person, None)]
+
+        model.script = [
+            [("check_background_run", {"run_id": receipt["run_id"]})],
+            _approve_last("check_background_run"),
+        ]
+        paused = chat(client, first["session_id"])
+        shown = model.last("check_background_run")
+        assert shown["status"] == "PAUSED"
+        assert "start_background_run is approved the same way" in model.system
+        assert _RUNNER_PAUSED not in model.system
+        _pending_call(paused)
+        done = _decide(app, member, paused, confirmed=confirmed, note="ok")
+        assert done["status"] == "COMPLETED"
+        # Continued through the queue, never inline.
+        assert continued == []
+        wait(client, "COMPLETED")
+        if confirmed:
+            assert model.last("continue_paused_run") == {
+                "team_id": "order-desk",
+                "run_id": receipt["run_id"],
+                "session_id": receipt["session_id"],
+                "status": "PENDING",
+            }
+            # The call the person approved ran in the worker, on bindings only.
+            assert callers_seen[1:] == [(True, person, None)]
+        else:
+            shown = _assert_rejected(model, "ok")
+            assert "background" in shown["outcome"] and "status" not in shown
+            assert len(callers_seen) == 1
+
+        # A later run of the team in the turn, in the same session, is the
+        # person's own: the mark does not stay on the session.
+        [served] = [t for t in _os(app).teams or [] if t.id == "order-desk"]
+        served.model = _Driven(  # type: ignore[union-attr]
+            [
+                [
+                    (
+                        "delegate_task_to_member",
+                        {"member_id": "sql-runner", "task": "list"},
+                    )
+                ]
+            ]
+        )
+        served.members[0].model = _Driven([])  # type: ignore[union-attr]
+        model.script = [[("run_team", {"team_id": "order-desk", "message": "go"})]]
+        seen = len(callers_seen)
+        chat(client, first["session_id"])
+        assert model.last("run_team")["session_id"] == receipt["session_id"]
+        assert callers_seen[seen:] == [(False, MEMBER, MEMBER)]
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_a_background_agent_run_is_approved_in_the_chat(
+    build: Callable[..., FastAPI],
+    callers: Callers,
+    child: Agent,
+    ran: list[str],
+    continued: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    confirmed: bool,
+) -> None:
+    """An agent's background run takes the answer in the agent route's ticket
+    shape (``updated_tools``): the worker runs an approved call, and not a
+    rejected one. The ticket carries the person's authority, as the HTTP
+    continue's does."""
+    import time
+
+    import app.factory as factory
+    import auth.principals as principals_mod
+    import runtime.guard as guard_mod
+    from agno.job_queue.store import InMemoryQueueStore
+
+    class _NoBindings:
+        def bindings(self, agent_id: str, user_id: Any) -> dict[str, Any]:
+            return {}
+
+    monkeypatch.setattr(principals_mod, "get_principal_service", lambda: callers.store)
+    # The child declares no profile slot, so its scheduled run needs no binding.
+    monkeypatch.setattr(guard_mod, "get_bindings_service", _NoBindings)
+    store = InMemoryQueueStore()
+    stamped: list[dict[str, Any]] = []
+    continue_job = store.continue_job
+
+    async def kept(run_id: str, payload: dict[str, Any]) -> Any:
+        stamped.append(payload["_agno_authorization"])
+        return await continue_job(run_id, payload)
+
+    monkeypatch.setattr(store, "continue_job", kept)
+    monkeypatch.setattr(
+        factory, "QueueConfig", lambda **kwargs: QueueConfig(**kwargs, db=store)
+    )
+    monkeypatch.setattr(models_mod, "_followers", [])
+    app = build(agents=[child], **{**COMPANY, "scheduler": False})
+    app.state.internal_service_token = INTERNAL_TOKEN
+    start: Call = (
+        "start_background_run",
+        {"component_type": "agent", "component_id": "ibmi-agent", "message": "go"},
+    )
+    model = _script(
+        app,
+        assistant=[[start]],
+        child=[[("run_sql", {"statement": DELETE})]],
+    )
+    member = callers.headers(MEMBER)
+
+    def wait(client: TestClient, status: str) -> None:
+        for _ in range(200):
+            got = client.get(
+                f"/agents/ibmi-agent/runs/{receipt['run_id']}",
+                params={"session_id": receipt["session_id"]},
+                headers=member,
+            )
+            if got.status_code == 200 and got.json().get("status") == status:
+                return
+            time.sleep(0.05)
+        raise AssertionError(f"the run never reached {status}: {got.text}")
+
+    with TestClient(app) as client:
+        first = _run(app, member)
+        receipt = model.last("start_background_run")
+        assert receipt.get("started") is True, receipt
+        wait(client, "PAUSED")
+        model.script = [
+            [("check_background_run", {"run_id": receipt["run_id"]})],
+            _approve_last("check_background_run"),
+        ]
+        paused = _run(app, member, first["session_id"])
+        assert ran == []
+        done = _decide(app, member, paused, confirmed=confirmed, note="ok")
+        assert done["status"] == "COMPLETED"
+        wait(client, "COMPLETED")
+    assert continued == []
+    [authority] = stamped
+    assert authority["context"]["principal_id"] == MEMBER.name
+    assert authority["service_account"] is False
+    # The continue route's stamp: a chat turn's tool calls enforce tool
+    # permissions, an HTTP request's do not.
+    assert authority["enforce_tools"] is False
+    if confirmed:
+        assert model.last("continue_paused_run")["status"] == "PENDING"
+        assert ran == [DELETE]
+        return
+    assert "background" in _assert_rejected(model, "ok")["outcome"]
+    assert ran == []

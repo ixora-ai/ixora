@@ -21,6 +21,9 @@ next (:func:`ensure_authz_tables`): agno creates them lazily or in its
 lifespan, and ixora writes to them first. agno 3.2's three metrics tables
 follow (:func:`ensure_metrics_tables`): agno creates them in its lifespan, or
 on first use where no lifespan runs, and its migrations do not cover them.
+The Company tables come last (:func:`ensure_company_tables`), after the
+manager: agno 3.3's migration renames the 3.2 Products tables to Goals, and
+agno refuses to create a Goals table while that rename is pending.
 Ixora's own tables are brought current here too: the ``ixora_skills`` store
 (``skills.store.migrate_skills_table``) and the ``ixora`` schema, which syncs
 only when its stored fingerprint is stale (``db.tables.ensure_ixora_tables``).
@@ -152,9 +155,9 @@ def ensure_metrics_tables(db: PostgresDb | None = None) -> None:
 
 
 def ensure_company_tables(db: PostgresDb | None = None) -> None:
-    """Create the tables agno 3.2's Company OS, its durable run queue and its
+    """Create the tables agno's Company OS, its durable run queue and its
     file store use in ``db`` (default: the main database) when they are
-    missing: the Company details, Products, Sources, Projects and Tasks
+    missing: the Company details, Goals, Sources, Projects and Tasks
     (``ai.agno_company_*``), the job queue (``ai.agno_jobs``), and the files
     of the wiki, each Task and Ixora Assistant's ``notes/`` (``fs.agno_fs``, in a
     schema of its own, which the database role must be able to create).
@@ -165,13 +168,20 @@ def ensure_company_tables(db: PostgresDb | None = None) -> None:
     :data:`~db.tables.SYNC_LOCK_KEY` as in :func:`ensure_authz_tables`, so a
     replica's first request never races the DDL. They have no foreign keys
     between them.
+
+    Runs after ``MigrationManager``. On a database last booted on agno 3.2,
+    agno 3.3's migration renames ``agno_company_products*`` to
+    ``agno_company_goals*`` and reshapes the other Company tables; until it
+    has, agno refuses to create a Goals table (``MigrationRequiredError``),
+    which is also what ``python -m db.migrate`` answers on such a database:
+    boot the API once first.
     """
     from agno.fs.db import DbFileSystem
 
     db = db or get_postgres_db()
     with db.db_engine.begin() as conn:
         conn.execute(select(func.pg_advisory_xact_lock(SYNC_LOCK_KEY)))
-        for table_type in ("company", "products", "sources", "projects", "tasks"):
+        for table_type in ("company", "goals", "sources", "projects", "tasks"):
             db._get_table(table_type=table_type, create_table_if_not_found=True)
         db.ensure_jobs_table()
         DbFileSystem(db=db)._ensure_table()

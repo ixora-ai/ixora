@@ -179,8 +179,8 @@ def test_ensure_company_tables_creates_company_queue_and_file_tables(
         ensure_company_tables(db)  # idempotent
         tables = set(inspect(test_engine).get_table_names(schema=schema))
         assert tables == {
-            "agno_company_products_details",
-            "agno_company_products",
+            "agno_company_goals_details",
+            "agno_company_goals",
             "agno_company_sources",
             "agno_company_projects",
             "agno_company_tasks",

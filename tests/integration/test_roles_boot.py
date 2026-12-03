@@ -28,6 +28,7 @@ from auth.roles import (
     MEMBER_V1,
     MEMBER_V2,
     MEMBER_V3,
+    MEMBER_V4,
     TEMPLATES,
     Template,
     grouping,
@@ -298,12 +299,12 @@ def _bump_member(monkeypatch: pytest.MonkeyPatch, *scopes: str) -> None:
     )
 
 
-def test_a_member_role_at_version_1_gains_the_company_scopes(
+def test_a_member_role_at_version_1_gains_the_later_scopes(
     bound_engine: Engine, caplog: pytest.LogCaptureFixture
 ) -> None:
     """An instance whose member role is template version 1 boots into
-    version 3: the Company reads and the owner-checked Company writes, and
-    nothing else."""
+    version 4: the Company reads, the owner-checked Company writes and
+    agno's built-in components, and nothing else."""
     caplog.set_level("INFO", logger="auth.roles")
     store = role_store()
     slug = role_slug("member")
@@ -317,19 +318,19 @@ def test_a_member_role_at_version_1_gains_the_company_scopes(
 
     reconcile_templates(bound_engine)
 
-    assert store.get_role_scopes(slug) == sorted({*MEMBER_V1, *MEMBER_V2, *MEMBER_V3})
+    assert store.get_role_scopes(slug) == TEMPLATES["member"].scopes
     assert _role_lines(caplog) == [
-        "Role member: applied template version 3, added "
-        + ", ".join(sorted({*MEMBER_V2, *MEMBER_V3}))
+        "Role member: applied template version 4, added "
+        + ", ".join(sorted({*MEMBER_V2, *MEMBER_V3, *MEMBER_V4}))
     ]
 
 
 def test_a_member_role_at_version_2_gains_the_company_writes(
     bound_engine: Engine, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Version 2 to 3 adds the Company writes and deletes whose owner
-    app.company_access checks, and wiki:write; an admin's earlier removal
-    stays removed."""
+    """Version 2 to 4 adds the Company writes and deletes whose owner
+    app.company_access checks, wiki:write and agno's built-in components; an
+    admin's earlier removal stays removed."""
     caplog.set_level("INFO", logger="auth.roles")
     store = role_store()
     slug = role_slug("member")
@@ -344,10 +345,66 @@ def test_a_member_role_at_version_2_gains_the_company_writes(
 
     reconcile_templates(bound_engine)
 
-    assert store.get_role_scopes(slug) == sorted({*edited, *MEMBER_V3})
+    assert store.get_role_scopes(slug) == sorted({*edited, *MEMBER_V3, *MEMBER_V4})
     assert _role_lines(caplog) == [
-        "Role member: applied template version 3, added " + ", ".join(sorted(MEMBER_V3))
+        "Role member: applied template version 4, added "
+        + ", ".join(sorted({*MEMBER_V3, *MEMBER_V4}))
     ]
+
+
+def test_a_member_role_at_version_3_gains_agnos_built_in_components(
+    bound_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The agno 3.3 upgrade: version 3 to 4 names Ixora Assistant, Platform
+    Builder and Mini Agent, which ``agents:run`` and ``teams:run`` no longer
+    reach."""
+    caplog.set_level("INFO", logger="auth.roles")
+    store = role_store()
+    slug = role_slug("member")
+    earlier = sorted({*MEMBER_V1, *MEMBER_V2, *MEMBER_V3})
+    store.set_role_scopes(slug, earlier, actor="admin")
+    with bound_engine.begin() as conn:
+        conn.execute(
+            role_templates.update()
+            .where(role_templates.c.role == "member")
+            .values(version=3)
+        )
+
+    reconcile_templates(bound_engine)
+
+    assert store.get_role_scopes(slug) == TEMPLATES["member"].scopes
+    assert _role_lines(caplog) == [
+        "Role member: applied template version 4, added " + ", ".join(sorted(MEMBER_V4))
+    ]
+
+
+def test_a_member_role_without_teams_run_gains_no_run_of_ixora_assistant(
+    bound_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An admin took ``teams:run`` from the member role on agno 3.2: version 4
+    adds the built-in components only for the type-wide scopes the role still
+    holds, and the removal stays at the next boot."""
+    caplog.set_level("INFO", logger="auth.roles")
+    store = role_store()
+    slug = role_slug("member")
+    edited = sorted({*MEMBER_V1, *MEMBER_V2, *MEMBER_V3} - {"teams:run"})
+    store.set_role_scopes(slug, edited, actor="admin")
+    with bound_engine.begin() as conn:
+        conn.execute(
+            role_templates.update()
+            .where(role_templates.c.role == "member")
+            .values(version=3)
+        )
+
+    reconcile_templates(bound_engine)
+
+    added = sorted(set(MEMBER_V4) - {"teams:superagent:run"})
+    assert store.get_role_scopes(slug) == sorted({*edited, *added})
+    assert _role_lines(caplog) == [
+        "Role member: applied template version 4, added " + ", ".join(added)
+    ]
+    reconcile_templates(bound_engine)
+    assert "teams:superagent:run" not in store.get_role_scopes(slug)
 
 
 def test_a_template_bump_adds_only_its_new_scopes(
@@ -367,14 +424,9 @@ def test_a_template_bump_adds_only_its_new_scopes(
 
     assert store.get_role_scopes(slug) == sorted([*edited, "filesystem:read"])
     with bound_engine.connect() as conn:
-        assert (
-            conn.scalar(
-                select(role_templates.c.version).where(
-                    role_templates.c.role == "member"
-                )
-            )
-            == 4
-        )
+        assert conn.scalar(
+            select(role_templates.c.version).where(role_templates.c.role == "member")
+        ) == len(roles.TEMPLATES["member"].added)
     # One new row, written by boot. The admin's edit above can share its
     # created_at second, and rows within one second have no stable order, so
     # compare by content, not position.
@@ -396,14 +448,9 @@ def test_a_deleted_member_stays_deleted(
 
     assert store.get_role(role_slug("member")) is None
     with bound_engine.connect() as conn:
-        assert (
-            conn.scalar(
-                select(role_templates.c.version).where(
-                    role_templates.c.role == "member"
-                )
-            )
-            == 4
-        )
+        assert conn.scalar(
+            select(role_templates.c.version).where(role_templates.c.role == "member")
+        ) == len(roles.TEMPLATES["member"].added)
 
 
 def test_a_boot_that_stopped_between_its_writes_records_the_version(
@@ -435,7 +482,7 @@ def test_the_first_boot_logs_each_role_it_creates(
 
     assert _role_lines(caplog) == [
         "Role admin: applied template version 1, added agent_os:admin",
-        "Role member: applied template version 3, added "
+        "Role member: applied template version 4, added "
         + ", ".join(TEMPLATES["member"].scopes),
     ]
     assert all(r.levelname == "INFO" for r in caplog.records if r.name == "auth.roles")
@@ -457,7 +504,7 @@ def test_a_template_bump_logs_the_scopes_it_adds(
     _bump_member(monkeypatch, "registry:read", "agents:read")
     reconcile_templates(bound_engine)
     assert _role_lines(caplog) == [
-        "Role member: applied template version 4, added registry:read"
+        "Role member: applied template version 5, added registry:read"
     ]
 
     caplog.clear()

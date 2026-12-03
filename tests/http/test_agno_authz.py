@@ -129,6 +129,7 @@ def test_agnos_role_api_reads_for_admins_and_refuses_writes(
 # --------------------------------------------------------------------------
 
 FILESYSTEM_ROUTES = [
+    "/filesystem/namespaces",
     "/filesystem/files",
     f"/filesystem/files?agent_id={ORDERS}",
     "/filesystem/entries?namespace=x",
@@ -185,7 +186,7 @@ def test_every_caller_is_refused_the_filesystem(
 
     assert response.status_code == 403
     assert response.json() == {
-        "detail": "Agent filesystems are not enabled on this instance.",
+        "detail": "agno's filesystem routes are not enabled on this instance.",
         "error_id": "filesystem_disabled",
     }
     assert handlers == []

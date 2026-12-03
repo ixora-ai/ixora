@@ -244,13 +244,11 @@ def test_a_company_tasks_run_is_charged_to_the_tasks_owner(
     served = app_with_tools
     client: TestClient = served.client
     admin = served.admin
-    product = client.post(
-        "/company/products", json={"name": "Order desk"}, headers=admin
-    )
-    assert product.status_code == 201, product.text
+    goal = client.post("/company/goals", json={"name": "Order desk"}, headers=admin)
+    assert goal.status_code == 201, goal.text
     project = client.post(
         "/company/projects",
-        json={"product_id": product.json()["id"], "name": "Holds cleanup"},
+        json={"goal_id": goal.json()["id"], "name": "Holds cleanup"},
         headers=admin,
     )
     assert project.status_code == 201, project.text
@@ -263,7 +261,7 @@ def test_a_company_tasks_run_is_charged_to_the_tasks_owner(
     task = client.post(
         "/company/tasks",
         json={
-            "product_id": product.json()["id"],
+            "goal_id": goal.json()["id"],
             "project_id": project.json()["id"],
             "title": "List the schemas",
             "brief": "List the schemas.",

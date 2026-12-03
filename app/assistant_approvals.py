@@ -56,6 +56,18 @@ IBM i call resolves its connection for the same caller, against the version
 that runs (:mod:`runtime.resolve`). Workflow runs are refused: they pause on
 step requirements, which carry no tool call to show. The code is async:
 agno's continue service is.
+
+A run Ixora Assistant started in the background (``start_background_run``,
+since agno 3.3) is approved here the same way: ``check_background_run``
+returns its ``PAUSED`` state in the runner's shape, and its session is the
+one the checks above expect. With the durable queue on (the default) the run
+rode the queue, which owns its continue, so the answered calls go to the
+run's ticket (``acontinue_via_queue``, as the continue route does with
+``background=true``), with the person's authority as that route stamps it
+(tool permissions not enforced, as for an HTTP request), which the worker
+continues the run under. The tool then returns ``status`` ``PENDING``, and
+``check_background_run`` shows how the run ends. A run with no paused ticket
+continues inline, as above.
 """
 
 from __future__ import annotations
@@ -70,6 +82,11 @@ from dataclasses import replace
 from typing import Any
 
 from agno.agent import Agent
+from agno.os.job_queue import (
+    acontinue_via_queue,
+    get_active_queue_worker,
+    payload_is_queueable,
+)
 from agno.os.services import runs as run_service
 from agno.os.services import sessions as session_service
 from agno.run import RunContext
@@ -94,8 +111,9 @@ _NOT_HERE = (
 )
 _CONTINUE_ROUTE = (
     "POST /agents/{agent_id}/runs/{run_id}/continue (or /teams/...) with the "
-    "run's session_id, which `ixora agents continue` and `ixora teams "
-    "continue` call"
+    "run's session_id, and background=true for a background run. "
+    "`ixora agents continue` and `ixora teams continue` call it with "
+    "--session-id and send background=true themselves when the run needs it"
 )
 
 
@@ -238,6 +256,52 @@ async def _paused_child(
         await claim.release()
 
 
+async def _continue_queued(
+    component: Any, component_type: str, run_id: str, requirements: list[Any]
+) -> dict[str, Any] | None:
+    """Hand the answered ``requirements`` to the durable ticket of a run that
+    rode the queue, as its continue route does with ``background=true``; the
+    ticket carries the caller's authority to the worker. ``None`` when no
+    paused ticket owns the run, so it continues inline."""
+    worker = get_active_queue_worker()
+    if worker is None:
+        return None
+    # The shapes the agent and team continue routes give the ticket.
+    payload: dict[str, Any] = (
+        {"updated_tools": [r.tool_execution.to_dict() for r in requirements]}
+        if component_type == "agent"
+        else {"requirements": [r.to_dict() for r in requirements]}
+    )
+    if not payload_is_queueable(payload):
+        return {"error": "The answered calls cannot be stored on the run's queue."}
+    # The authority the continue route stamps: the person's, as an HTTP
+    # request carries it (a chat turn's tool calls enforce tool permissions).
+    authority = current_authorization()
+    stamped = authority and replace(authority, enforce_tools=False)
+    with authorization_scope(lambda: stamped):
+        continued = await acontinue_via_queue(
+            worker,
+            run_id,
+            payload,
+            component_type=component_type,
+            component_id=str(component.id),
+        )
+    if continued is None:
+        return None
+    outcome = continued.get("outcome")
+    if outcome == "queued":
+        return {"status": "PENDING"}
+    if outcome == "settling":
+        return {"error": "The run is between two steps. Try again in a moment."}
+    return {
+        "error": (
+            "Another continue of this run was accepted first; this one was not applied."
+            if outcome == "attach"
+            else f"The run cannot be continued (its queue status: {outcome})."
+        )
+    }
+
+
 async def _continue(
     component: Any,
     component_type: str,
@@ -246,7 +310,20 @@ async def _continue(
     run_context: RunContext,
     requirements: list[Any],
 ) -> str:
+    id_key = f"{component_type}_id"
     try:
+        queued = await _continue_queued(component, component_type, run_id, requirements)
+        if queued is not None:
+            if "error" in queued:
+                return json.dumps(queued)
+            return json.dumps(
+                {
+                    id_key: str(component.id),
+                    "run_id": run_id,
+                    "session_id": session_id,
+                    **queued,
+                }
+            )
         result = await run_service.continue_paused_run(
             component,
             run_id=run_id,
@@ -258,9 +335,7 @@ async def _continue(
         # The run tools' rule: a failed run is a tool result, never a crash.
         logger.exception("Failed to continue run %s", run_id)
         return json.dumps({"error": str(exc) or type(exc).__name__})
-    return StudioRunnerTools._run_payload(
-        f"{component_type}_id", str(component.id), result
-    )
+    return StudioRunnerTools._run_payload(id_key, str(component.id), result)
 
 
 @tool(requires_confirmation=True)
@@ -276,7 +351,9 @@ async def continue_paused_run(
     """Approve the calls a run you started with run_agent or run_team is
     paused on, and continue that run. The person approves this call before it
     runs. Call it as soon as such a run returns status PAUSED on
-    confirmations, without asking the person first.
+    confirmations, without asking the person first. The same holds for a
+    run started with start_background_run that check_background_run shows
+    PAUSED: that run continues in the background.
 
     Args:
         calls (list[dict]): One object per entry of the result's requirements,
@@ -289,7 +366,8 @@ async def continue_paused_run(
     Returns:
         str: A JSON object. When the person approved this call: the continued
             run's result (run_id, session_id, status, content, and
-            requirements when it paused again) or an error. When the person
+            requirements when it paused again), status PENDING for a
+            background run, which continues in the background, or an error. When the person
             rejected it: "rejected": true, "note" (their note, never the run's
             output), the run's ids, status and requirements only when it
             paused again, error when its calls could not be rejected, and
@@ -387,6 +465,12 @@ def rejection_result(note: str | None, child: dict[str, Any]) -> str:
             "whether they ran: they may have run if the run was answered "
             "elsewhere. Do not tell the person that the paused run's calls did "
             f"or did not run. {typed}"
+        )
+    elif child.get("status") == "PENDING":
+        shown["outcome"] = (
+            "REJECTED. This call did not run, and the paused run's calls are "
+            "rejected and will not run. The run continues in the background "
+            f"without them. {typed}"
         )
     else:
         shown["outcome"] = (
@@ -571,6 +655,13 @@ APPROVAL_INSTRUCTIONS = (
     "approvals (`ixora approvals resolve`), then the person who started the "
     "run continues it with `ixora agents continue` (or `ixora teams "
     "continue`) and its session_id. Name no other page, interface or place.\n"
+    "A run you started with start_background_run is approved the same way. "
+    "When check_background_run returns status PAUSED and every requirement is "
+    "a confirmation, call continue_paused_run with its run_id, session_id, "
+    "component_type and component_id. It returns status PENDING: the run "
+    "continues in the background. Tell the person, and use "
+    "check_background_run to see how it ends. For any other pause of a "
+    "background run, the route above takes background=true as well.\n"
     "When continue_paused_run returns an error, give the "
     "person that error as it is, and add no place or way to approve the run "
     "that the error does not name: there is none."
