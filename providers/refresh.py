@@ -20,7 +20,9 @@ wrappers serve it. On a tagged object, each call:
    :class:`~agno.exceptions.ModelAuthenticationError`;
 2. when the credential's ``(id, version, name, URL)`` differs from the one the
    object was last given, sets the key and URL explicitly and drops the cached
-   clients without closing them (an in-flight call finishes on the old one);
+   clients without closing them (an in-flight call finishes on the old one).
+   An OpenAI model on OpenAI's own URL keeps ``base_url`` unset: agno reads
+   only that as OpenAI's default endpoint;
 3. for an OpenAI-compatible provider, builds the client itself with redirects
    off.
 
@@ -30,6 +32,7 @@ from ``db`` or ``vault`` at import time.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -60,7 +63,12 @@ def _set_anthropic(model: Any, key: str | None, url: str) -> None:
 
 def _set_openai(model: Any, key: str | None, url: str) -> None:
     model.api_key = key
-    model.base_url = url
+    # agno sends Ixora Assistant's linked-work block, and so its finished-work
+    # reports, to an OpenAI model only on its default endpoint: no base_url.
+    # The built-in URL is that endpoint while OPENAI_BASE_URL is absent: the
+    # OpenAI client reads the variable when it is present, even when empty.
+    default = url == BUILTIN_URLS["openai"] and "OPENAI_BASE_URL" not in os.environ
+    model.base_url = None if default else url
 
 
 def _set_google(model: Any, key: str | None, url: str) -> None:

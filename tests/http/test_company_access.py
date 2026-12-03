@@ -2,12 +2,14 @@
 bindings a member's Company run uses (``runtime.guard``), on the app
 ``app.factory.create_agent_os`` builds in token mode with Company on.
 
-- A member creates Products, Projects, Tasks and Routines and changes their
+- A member creates Goals, Projects, Tasks and Routines and changes their
   own; another member's or an admin's are refused ``403 not_owner``, over REST
   and through Ixora Assistant's tools alike. An admin changes any. Only an
   admin writes the company wiki.
 - A Task run starts, and a Task's run is cancelled, only by the Task's owner
   or an admin.
+- A new Routine keeps auto-accept off unless the request that creates it
+  sets it.
 - A member's Company run uses the agent's bindings, whoever owns the bound
   connection; an unbound slot is ``409 bindings_required``. An admin's
   Company run, and a plain schedule, use the same bindings.
@@ -98,18 +100,18 @@ class _Company:
 
 
 def _records(company: _Company, name: str) -> dict[str, dict[str, Any]]:
-    """A Product with a Project, a Task, a Routine and a Source, all
+    """A Goal with a Project, a Task, a Routine and a Source, all
     ``company``'s."""
-    product = company.made("/products", {"name": name})
-    project = company.made("/projects", {"product_id": product["id"], "name": "Holds"})
+    goal = company.made("/goals", {"name": name})
+    project = company.made("/projects", {"goal_id": goal["id"], "name": "Holds"})
     task = company.made(
         "/tasks",
-        {"product_id": product["id"], "project_id": project["id"], "title": "Release"},
+        {"goal_id": goal["id"], "project_id": project["id"], "title": "Release"},
     )
     routine = company.made(
         "/routines",
         {
-            "product_id": product["id"],
+            "goal_id": goal["id"],
             "name": "daily",
             "template": "summary",
             "cron_expr": "0 9 * * *",
@@ -118,13 +120,13 @@ def _records(company: _Company, name: str) -> dict[str, dict[str, Any]]:
     source = company.made(
         "/sources",
         {
-            "product_id": product["id"],
+            "goal_id": goal["id"],
             "type": "website",
             "reference": "https://www.ibm.com/docs/en/i/7.5",
         },
     )
     return {
-        "product": product,
+        "goal": goal,
         "project": project,
         "task": task,
         "routine": routine,
@@ -140,20 +142,20 @@ def _not_owner(response: Any) -> bool:
 
 def _writes(records: dict[str, dict[str, Any]]) -> list[tuple[str, str, Any]]:
     """Every owner-checked REST write on ``records``."""
-    product, project = records["product"]["id"], records["project"]["id"]
+    goal, project = records["goal"]["id"], records["project"]["id"]
     task, routine = records["task"]["id"], records["routine"]["id"]
     return [
-        ("PATCH", f"/products/{product}", {"name": "Renamed"}),
+        ("PATCH", f"/goals/{goal}", {"name": "Renamed"}),
         (
             "PUT",
-            f"/products/{product}/wiki/handover.md",
+            f"/goals/{goal}/wiki/handover.md",
             {"content": "x", "expected_version": 0},
         ),
         (
             "POST",
             "/sources",
             {
-                "product_id": product,
+                "goal_id": goal,
                 "type": "website",
                 "reference": "https://www.ibm.com/docs/en/i",
             },
@@ -161,7 +163,7 @@ def _writes(records: dict[str, dict[str, Any]]) -> list[tuple[str, str, Any]]:
         (
             "POST",
             "/routines",
-            {"product_id": product, "name": "weekly", "template": "summary"},
+            {"goal_id": goal, "name": "weekly", "template": "summary"},
         ),
         ("PATCH", f"/projects/{project}", {"name": "Renamed"}),
         (
@@ -170,6 +172,8 @@ def _writes(records: dict[str, dict[str, Any]]) -> list[tuple[str, str, Any]]:
             {"target": "active", "reason": "go"},
         ),
         ("PATCH", f"/tasks/{task}", {"title": "Renamed"}),
+        ("POST", f"/tasks/{task}/context", {"kind": "task", "ref": task}),
+        ("DELETE", f"/tasks/{task}/context/c1", None),
         ("POST", f"/tasks/{task}/transitions", {"target": "ready", "reason": "go"}),
         ("PATCH", f"/routines/{routine}", {"name": "renamed"}),
         ("POST", f"/routines/{routine}/pause", None),
@@ -178,7 +182,7 @@ def _writes(records: dict[str, dict[str, Any]]) -> list[tuple[str, str, Any]]:
         ("DELETE", f"/sources/{records['source']['id']}", None),
         ("DELETE", f"/tasks/{task}", None),
         ("DELETE", f"/projects/{project}", None),
-        ("DELETE", f"/products/{product}", None),
+        ("DELETE", f"/goals/{goal}", None),
     ]
 
 
@@ -192,7 +196,7 @@ def test_a_member_creates_company_records_and_owns_them(
 ) -> None:
     records = _records(_Company(company, callers, MEMBER), "Order desk")
 
-    for kind in ("product", "project", "task", "routine", "source"):
+    for kind in ("goal", "project", "task", "routine", "source"):
         assert records[kind]["user_id"] == "devuser", kind
 
 
@@ -200,13 +204,13 @@ def test_a_member_changes_their_own_records(company: FastAPI, callers: Callers) 
     member = _Company(company, callers, MEMBER)
     records = _records(member, "Order desk")
     project, task = records["project"]["id"], records["task"]["id"]
-    product, routine = records["product"]["id"], records["routine"]["id"]
+    goal, routine = records["goal"]["id"], records["routine"]["id"]
 
     for method, path, body in (
-        ("PATCH", f"/products/{product}", {"purpose": "Holds"}),
+        ("PATCH", f"/goals/{goal}", {"objective": "Holds"}),
         (
             "PUT",
-            f"/products/{product}/wiki/handover.md",
+            f"/goals/{goal}/wiki/handover.md",
             {"content": "x", "expected_version": 0},
         ),
         ("PATCH", f"/projects/{project}", {"name": "Holds 2"}),
@@ -216,6 +220,7 @@ def test_a_member_changes_their_own_records(company: FastAPI, callers: Callers) 
             {"target": "active", "reason": "go"},
         ),
         ("PATCH", f"/tasks/{task}", {"title": "Release 2"}),
+        ("POST", f"/tasks/{task}/context", {"kind": "task", "ref": task}),
         ("PATCH", f"/routines/{routine}", {"name": "nightly"}),
         ("POST", f"/routines/{routine}/pause", None),
         ("POST", f"/routines/{routine}/archive", None),
@@ -240,25 +245,25 @@ def test_a_member_cannot_change_someone_elses_records(
         assert "owner or an admin" in response.json()["detail"]
 
     # Nothing changed, and reads stay open.
-    product = member.call("GET", f"/products/{records['product']['id']}")
-    assert product.status_code == 200 and product.json()["name"] == "Order desk"
+    goal = member.call("GET", f"/goals/{records['goal']['id']}")
+    assert goal.status_code == 200 and goal.json()["name"] == "Order desk"
 
 
-def test_a_member_archives_a_product_or_project_only_when_all_in_it_is_theirs(
+def test_a_member_archives_a_goal_or_project_only_when_all_in_it_is_theirs(
     company: FastAPI, callers: Callers
 ) -> None:
-    """Archiving a Product or Project archives the live Projects and Tasks in
+    """Archiving a Goal or Project archives the live Projects and Tasks in
     it: a member does so only when each is theirs; an admin always."""
     member = _Company(company, callers, MEMBER)
     other = _Company(company, callers, OTHER)
     admin = _Company(company, callers, ADMIN)
-    product = member.made("/products", {"name": "Shared"})["id"]
-    project = member.made("/projects", {"product_id": product, "name": "Holds"})["id"]
+    goal = member.made("/goals", {"name": "Shared"})["id"]
+    project = member.made("/projects", {"goal_id": goal, "name": "Holds"})["id"]
     theirs = other.made(
-        "/tasks", {"product_id": product, "project_id": project, "title": "Theirs"}
+        "/tasks", {"goal_id": goal, "project_id": project, "title": "Theirs"}
     )["id"]
 
-    for path in (f"/projects/{project}", f"/products/{product}"):
+    for path in (f"/projects/{project}", f"/goals/{goal}"):
         refused = member.call("DELETE", path)
         assert _not_owner(refused), (path, refused.text)
         assert (
@@ -269,12 +274,12 @@ def test_a_member_archives_a_product_or_project_only_when_all_in_it_is_theirs(
 
     # Once the other member's Task is gone, the member archives their own.
     assert other.call("DELETE", f"/tasks/{theirs}").status_code == 204
-    assert member.call("DELETE", f"/products/{product}").status_code == 204
+    assert member.call("DELETE", f"/goals/{goal}").status_code == 204
 
-    # An admin archives a Product holding anyone's records.
-    mine = member.made("/products", {"name": "Mine"})["id"]
-    other.made("/projects", {"product_id": mine, "name": "Theirs"})
-    assert admin.call("DELETE", f"/products/{mine}").status_code == 204
+    # An admin archives a Goal holding anyone's records.
+    mine = member.made("/goals", {"name": "Mine"})["id"]
+    other.made("/projects", {"goal_id": mine, "name": "Theirs"})
+    assert admin.call("DELETE", f"/goals/{mine}").status_code == 204
 
 
 def test_the_archive_checks_the_children_it_takes_down_in_its_own_transaction(
@@ -285,16 +290,16 @@ def test_the_archive_checks_the_children_it_takes_down_in_its_own_transaction(
     pages, after it ran) still refuses, and nothing is archived."""
     member = _Company(company, callers, MEMBER)
     other = _Company(company, callers, OTHER)
-    product = member.made("/products", {"name": "Shared"})["id"]
-    project = member.made("/projects", {"product_id": product, "name": "Holds"})["id"]
+    goal = member.made("/goals", {"name": "Shared"})["id"]
+    project = member.made("/projects", {"goal_id": goal, "name": "Holds"})["id"]
     theirs = other.made(
-        "/tasks", {"product_id": product, "project_id": project, "title": "Theirs"}
+        "/tasks", {"goal_id": goal, "project_id": project, "title": "Theirs"}
     )["id"]
     db = _os(company)._company_db
     for lister in ("get_tasks", "get_projects"):
         monkeypatch.setattr(db, lister, lambda **_: ([], 0))
 
-    for path in (f"/projects/{project}", f"/products/{product}"):
+    for path in (f"/projects/{project}", f"/goals/{goal}"):
         refused = member.call("DELETE", path)
         assert _not_owner(refused), (path, refused.text)
         assert "only an admin may archive it" in refused.json()["detail"]
@@ -302,22 +307,22 @@ def test_the_archive_checks_the_children_it_takes_down_in_its_own_transaction(
         assert member.call("GET", path).status_code == 200
 
 
-def test_a_member_restores_a_product_or_project_only_when_its_archive_took_only_theirs(
+def test_a_member_restores_a_goal_or_project_only_when_its_archive_took_only_theirs(
     company: FastAPI, callers: Callers
 ) -> None:
-    """Restoring a Product or Project restores what its archive took down: a
+    """Restoring a Goal or Project restores what its archive took down: a
     member is refused 409 when that holds someone else's record, and nothing
     is restored; an admin restores it."""
     member = _Company(company, callers, MEMBER)
     other = _Company(company, callers, OTHER)
     admin = _Company(company, callers, ADMIN)
-    product = member.made("/products", {"name": "Shared"})["id"]
-    project = member.made("/projects", {"product_id": product, "name": "Holds"})["id"]
+    goal = member.made("/goals", {"name": "Shared"})["id"]
+    project = member.made("/projects", {"goal_id": goal, "name": "Holds"})["id"]
     theirs = other.made(
-        "/tasks", {"product_id": product, "project_id": project, "title": "Theirs"}
+        "/tasks", {"goal_id": goal, "project_id": project, "title": "Theirs"}
     )["id"]
 
-    for path in (f"/projects/{project}", f"/products/{product}"):
+    for path in (f"/projects/{project}", f"/goals/{goal}"):
         assert admin.call("DELETE", path).status_code == 204
         refused = member.call("POST", f"{path}/restore")
         assert refused.status_code == 409, (path, refused.text)
@@ -330,8 +335,8 @@ def test_a_member_restores_a_product_or_project_only_when_its_archive_took_only_
 
     # Once the other member's Task is gone, the member restores their own.
     assert other.call("DELETE", f"/tasks/{theirs}").status_code == 204
-    assert admin.call("DELETE", f"/products/{product}").status_code == 204
-    assert member.call("POST", f"/products/{product}/restore").status_code == 200
+    assert admin.call("DELETE", f"/goals/{goal}").status_code == 204
+    assert member.call("POST", f"/goals/{goal}/restore").status_code == 200
 
 
 _SETUP = {
@@ -344,12 +349,12 @@ _SETUP = {
 
 
 @pytest.mark.parametrize("owner", [ADMIN, OTHER], ids=["admin", "other-member"])
-def test_a_member_cannot_apply_setup_into_someone_elses_product(
+def test_a_member_cannot_apply_setup_into_someone_elses_goal(
     company: FastAPI, callers: Callers, owner: Principal
 ) -> None:
     """``POST /company/setup`` (``ixora company apply``) writes the
-    ``company-setup`` Product's Sources and Routines outside the manager: once
-    that Product exists, only its owner or an admin applies again."""
+    ``company-setup`` Goal's Sources and Routines outside the manager: once
+    that Goal exists, only its owner or an admin applies again."""
     first = _Company(company, callers, owner).call("POST", "/setup", {"name": "Ops"})
     assert first.status_code == 201, first.text
     member = _Company(company, callers, MEMBER)
@@ -357,11 +362,11 @@ def test_a_member_cannot_apply_setup_into_someone_elses_product(
     refused = member.call("POST", "/setup", _SETUP)
     assert _not_owner(refused), refused.text
     assert refused.json()["detail"] == (
-        "Only this Product's owner or an admin may change it."
+        "Only this Goal's owner or an admin may change it."
     )
     assert member.call("GET", "/sources").json()["data"] == []
-    product = member.call("GET", "/products/company-setup").json()
-    assert not product.get("metadata", {}).get("routine_ids")
+    goal = member.call("GET", "/goals/company-setup").json()
+    assert not goal.get("metadata", {}).get("routine_ids")
 
 
 def test_setup_is_open_to_the_first_member_then_to_its_owner_and_admins(
@@ -397,14 +402,14 @@ def test_only_an_admin_adds_a_source_read_from_the_servers_disk(
 ) -> None:
     """A member's Source is one agno fetches over the network: a website or
     a git https:// URL. A Source read from the server's disk would let Ixora
-    Assistant's ``read_product_source`` read any file the API can."""
+    Assistant's ``read_goal_source`` read any file the API can."""
     (tmp_path / "secret.md").write_text("DB_PASS=planted\n")
     member = _Company(company, callers, MEMBER)
     admin = _Company(company, callers, ADMIN)
-    product = member.made("/products", {"name": "Mine"})["id"]
+    goal = member.made("/goals", {"name": "Mine"})["id"]
 
     for source in _disk_sources(tmp_path):
-        refused = member.call("POST", "/sources", {"product_id": product, **source})
+        refused = member.call("POST", "/sources", {"goal_id": goal, **source})
         assert _not_owner(refused), (source, refused.text)
         assert refused.json()["detail"].startswith("Only an admin may add or restore")
     assert member.call("GET", "/sources").json()["data"] == []
@@ -413,9 +418,9 @@ def test_only_an_admin_adds_a_source_read_from_the_servers_disk(
         {"type": "website", "reference": "https://www.ibm.com/docs/en/i"},
         {"type": "git", "reference": "https://github.com/ixora-ai/ixora"},
     ):
-        member.made("/sources", {"product_id": product, **source})
+        member.made("/sources", {"goal_id": goal, **source})
     for source in _disk_sources(tmp_path):
-        admin.made("/sources", {"product_id": product, **source})
+        admin.made("/sources", {"goal_id": goal, **source})
 
 
 def test_setup_adds_a_source_read_from_the_servers_disk_only_for_an_admin(
@@ -428,7 +433,7 @@ def test_setup_adds_a_source_read_from_the_servers_disk_only_for_an_admin(
 
     refused = member.call("POST", "/setup", body)
     assert _not_owner(refused), refused.text
-    assert member.call("GET", "/products/company-setup").status_code == 404
+    assert member.call("GET", "/goals/company-setup").status_code == 404
 
     done = _Company(company, callers, ADMIN).call("POST", "/setup", body)
     assert done.status_code == 201, done.text
@@ -439,9 +444,9 @@ def test_only_an_admin_restores_a_source_read_from_the_servers_disk(
 ) -> None:
     member = _Company(company, callers, MEMBER)
     admin = _Company(company, callers, ADMIN)
-    product = member.made("/products", {"name": "Mine"})["id"]
+    goal = member.made("/goals", {"name": "Mine"})["id"]
     source = admin.made(
-        "/sources", {"product_id": product, "type": "git", "reference": str(tmp_path)}
+        "/sources", {"goal_id": goal, "type": "git", "reference": str(tmp_path)}
     )["id"]
     assert member.call("DELETE", f"/sources/{source}").status_code == 204
 
@@ -502,28 +507,33 @@ def test_a_task_run_starts_only_for_the_tasks_owner(
 
 
 def test_a_task_run_is_cancelled_only_by_the_tasks_owner(
-    company: FastAPI, callers: Callers
+    company: FastAPI, callers: Callers, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """agno cancels a Task's run by entering the run's cancel route in the
-    Task's session: the owner check is there."""
+    """The owner check of a cancel reads the Task agno resolves for the run.
+    Here the run sits in an older session of the Task (a Task has one session
+    per executor), which a lookup by the Task's current session misses."""
     from agno.os.routers.company import runs
 
-    records = _records(_Company(company, callers, MEMBER), "Order desk")
-    session_id = records["task"]["session_id"]
-    source = SimpleNamespace(app=company)
+    task = _records(_Company(company, callers, MEMBER), "Order desk")["task"]
+    stored = _os(company)._company_db.get_task(task["id"])
+    job = {
+        "id": "r1",
+        "session_id": f"{stored['session_id']}-earlier",
+        "component_type": "agent",
+        "component_id": "ibmi-agent",
+        "status": "running",
+    }
+
+    async def run_task(self: Any, run_id: str, app: Any) -> Any:
+        return job, stored
+
+    monkeypatch.setattr(runs._TaskStarter, "run_task", run_task)
+    starter = runs._TaskStarter(_os(company))
 
     def cancel(principal: Principal) -> BaseException | None:
         token = current_principal.set(principal)
         try:
-            asyncio.run(
-                runs._run_route(
-                    source,
-                    "/agents/ibmi-agent/runs/r1/cancel",
-                    "POST",
-                    owner=None,
-                    session_id=session_id,
-                )
-            )
+            asyncio.run(starter.cancel("r1", SimpleNamespace(app=company)))
         except BaseException as exc:  # the cancel itself has no run to reach
             return exc
         finally:
@@ -533,6 +543,116 @@ def test_a_task_run_is_cancelled_only_by_the_tasks_owner(
     assert isinstance(cancel(OTHER), NotOwner)
     assert not isinstance(cancel(MEMBER), NotOwner)
     assert not isinstance(cancel(ADMIN), NotOwner)
+
+
+def test_a_member_changes_another_members_routine_on_no_plain_schedule_route(
+    company: FastAPI, callers: Callers
+) -> None:
+    """agno's ``/schedules`` routes show a member only their own schedules,
+    and change a Company Routine only for an admin."""
+    theirs = _records(_Company(company, callers, OTHER), "Theirs")["routine"]["id"]
+    mine = _records(_Company(company, callers, MEMBER), "Mine")["routine"]["id"]
+    client = TestClient(company)
+    member = callers.headers(MEMBER)
+
+    for method, action in (
+        ("POST", "/disable"),
+        ("POST", "/enable"),
+        ("POST", "/trigger"),
+        ("PATCH", ""),
+        ("DELETE", ""),
+    ):
+        body = {"name": "renamed"} if method == "PATCH" else None
+        for routine, refused in ((theirs, {403, 404}), (mine, {403, 409})):
+            response = client.request(
+                method, f"/schedules/{routine}{action}", json=body, headers=member
+            )
+            assert response.status_code in refused, (method, action, response.text)
+    other = _Company(company, callers, OTHER)
+    assert other.call("GET", f"/routines/{theirs}").json()["enabled"] is True
+
+
+# --------------------------------------------------------------------------
+# Routine auto-accept
+# --------------------------------------------------------------------------
+
+_ROUTINE = {"name": "intake", "template": "intake", "cron_expr": "0 9 * * *"}
+
+
+def _auto_accept(routine: dict[str, Any]) -> Any:
+    return routine["payload"]["metadata"].get("auto_accept")
+
+
+def test_a_new_routine_keeps_auto_accept_off_unless_the_request_sets_it(
+    company: FastAPI, callers: Callers
+) -> None:
+    """agno 3.3 gives a Routine created with no ``auto_accept`` the default
+    policy when its creator may authorize it (an admin may). Ixora sends agno
+    ``auto_accept: false`` in its place; a policy the request names is agno's
+    to authorize."""
+    admin = _Company(company, callers, ADMIN)
+    goal = admin.made("/goals", {"name": "Order desk"})["id"]
+
+    silent = admin.made("/routines", {"goal_id": goal, **_ROUTINE})
+    assert _auto_accept(silent) is False
+    assert silent["auto_accept_note"].startswith("Auto-accept is off")
+
+    asked = admin.made(
+        "/routines", {"goal_id": goal, **_ROUTINE, "name": "on", "auto_accept": True}
+    )
+    assert _auto_accept(asked)["default_executor"] == "miniagent"
+    assert asked["auto_accept_note"].startswith("Auto-accept is on")
+
+    # A person turns it on afterwards.
+    turned_on = admin.call("PATCH", f"/routines/{silent['id']}", {"auto_accept": True})
+    assert turned_on.status_code == 200, turned_on.text
+    assert _auto_accept(turned_on.json())["default_executor"] == "miniagent"
+
+
+def test_setup_keeps_auto_accept_off_on_the_routines_it_creates(
+    company: FastAPI, callers: Callers
+) -> None:
+    admin = _Company(company, callers, ADMIN)
+
+    done = admin.call("POST", "/setup", _SETUP)
+    assert done.status_code == 201, done.text
+    assert "routines_auto_accept" not in done.json()
+    [routine] = admin.call("GET", "/routines").json()["data"]
+    assert _auto_accept(routine) is False
+
+
+def test_a_routine_created_in_chat_keeps_auto_accept_off(
+    company: FastAPI, callers: Callers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """agno's chat tools give a new Routine the default policy through the
+    Routine API's handler unless the person asked for it off; here they are
+    told the person did."""
+    from agno.run.authorization import RunAuthorization
+    from agno.tools import company as company_tools
+
+    admin = _Company(company, callers, ADMIN)
+    goal = admin.made("/goals", {"name": "Order desk"})["id"]
+    routine = admin.made("/routines", {"goal_id": goal, **_ROUTINE})
+    agent_os = _os(company)
+    monkeypatch.setattr(agent_os, "_company_app", company, raising=False)
+    authority = RunAuthorization(
+        company.state.authorization_provider,
+        AuthorizationContext(principal_id="admin", scopes=["agent_os:admin"]),
+    )
+    run_context = SimpleNamespace(authorization=authority, user_id="admin")
+
+    token = current_principal.set(ADMIN)
+    try:
+        note = asyncio.run(
+            company_tools._adefault_auto_accept(
+                agent_os, dict(routine), False, run_context
+            )
+        )
+    finally:
+        current_principal.reset(token)
+
+    assert note.startswith("Auto-accept is off. "), note
+    assert _auto_accept(admin.call("GET", f"/routines/{routine['id']}").json()) is False
 
 
 # devuser's service account, a member's scopes.
@@ -719,33 +839,46 @@ def test_ixora_assistant_approves_only_the_members_own_project(
 def test_ixora_assistant_changes_only_the_members_own_routine(
     company: FastAPI, callers: Callers
 ) -> None:
-    """Ixora Assistant turns a Routine's auto-accept on or off through the
-    Routine API's handler, not over HTTP: the owner check is on that path
-    too (``CompanyTaskTools._patch_routine``). The handler itself is wired by
-    AgentOS's lifespan, which this app does not run."""
-    from agno.os.manager.company_tasks import CompanyTaskTools
+    """Ixora Assistant turns a Routine's auto-accept on or off, and pauses,
+    resumes and deletes a schedule, through the Routine API handlers agno
+    publishes on the AgentOS, not over HTTP: the owner check is on each of
+    them, and stays on them when agno builds the Routine router again."""
+    from agno.os.routers.company import heartbeat
 
     mine = _records(_Company(company, callers, MEMBER), "Mine")["routine"]
     theirs = _records(_Company(company, callers, OTHER), "Theirs")["routine"]
     agent_os = _os(company)
-    tools = CompanyTaskTools(agent_os)
+    request = SimpleNamespace(
+        app=company, state=SimpleNamespace(user_id="devuser"), headers={}
+    )
 
-    def turn_off(routine: dict[str, Any]) -> BaseException:
+    def call(name: str, routine: dict[str, Any]) -> BaseException | None:
+        handler = getattr(agent_os, f"_routine_api_{name}")
+        arguments = (routine["id"], MagicMock(), request)
         token = current_principal.set(MEMBER)
         try:
-            asyncio.run(
-                tools._patch_routine(agent_os, None, "devuser", routine["id"], False)
-            )
+            asyncio.run(handler(*(arguments if name == "update" else arguments[::2])))
         except BaseException as exc:
             return exc
         finally:
             current_principal.reset(token)
-        raise AssertionError("the Routine API handler is not wired here")
+        return None
 
-    refused = turn_off(theirs)
-    assert isinstance(refused, NotOwner)
-    assert str(refused) == "Only this Routine's owner or an admin may change it."
-    assert isinstance(turn_off(mine), LookupError)  # past the owner check
+    def check() -> None:
+        for name in ("update", "pause", "resume", "delete"):
+            refused = call(name, theirs)
+            assert isinstance(refused, NotOwner), (name, refused)
+            assert (
+                str(refused) == "Only this Routine's owner or an admin may change it."
+            )
+        # Past the owner check: whatever agno answers this bare request.
+        assert not isinstance(call("pause", mine), NotOwner)
+
+    check()
+    heartbeat.get_heartbeat_router(agent_os)  # agno's re-provision
+    check()
+    other = _Company(company, callers, OTHER)
+    assert other.call("GET", f"/routines/{theirs['id']}").json()["enabled"] is True
 
 
 def test_ixora_assistant_writes_only_in_the_members_own_task_folder(
@@ -830,7 +963,7 @@ def _routine_authority(person: str) -> dict[str, Any]:
         "enforce_tools": True,
         "company_executor": True,
         "company_task_id": None,
-        "company_product_id": "p1",
+        "company_goal_id": "p1",
         "company_routine": True,
         "company_routine_unscoped": False,
         "company_routine_id": "r1",
@@ -911,6 +1044,8 @@ def test_the_boot_stops_when_company_records_cannot_be_held_to_owners(
     from agno.company.manager import CompanyManager
     from agno.db.base import AsyncBaseDb
     from agno.db.sql import company as sql_company
+    from agno.os.routers.company import heartbeat, runs
+    from agno.tools import company as company_tools
 
     import app.company_access as access
 
@@ -922,13 +1057,18 @@ def test_the_boot_stops_when_company_records_cannot_be_held_to_owners(
         with pytest.raises(RuntimeError, match="IXORA_COMPANY=false"):
             access.install_company_access(broken)
 
-    def create_source(self: Any, *, product_id: str, type: str) -> None:
+    def create_source(self: Any, *, goal_id: str, type: str) -> None:
         """agno's create_source without the reference the check reads."""
 
     for owner, name, value in (
         (CompanyManager, "transition_task", None),
         (CompanyManager, "create_source", create_source),
-        (bootstrap, "arehydrate_product", None),
+        (CompanyManager, "change_task_context", None),
+        (bootstrap, "arehydrate_goal", None),
+        (heartbeat, "get_heartbeat_router", None),
+        (runs._TaskStarter, "cancel", None),
+        (runs._TaskStarter, "run_task", None),
+        (company_tools, "_adefault_auto_accept", None),
         (sources, "is_remote_git", None),
         (files.CompanyFiles, "awrite", None),
         (files, "_locate", None),
@@ -943,6 +1083,11 @@ def test_the_boot_stops_when_company_records_cannot_be_held_to_owners(
         with pytest.raises(RuntimeError, match=f"[.]{name}"):
             access.install_company_access(agent_os)
         monkeypatch.undo()
+
+    # A Routine router that no longer publishes its handlers on the AgentOS.
+    build = access._checked_heartbeat_router(lambda agent_os: None)
+    with pytest.raises(RuntimeError, match="AgentOS._routine_api_update"):
+        build(SimpleNamespace())
 
     access.install_company_access(agent_os)  # as wired: nothing more
     assert [m.cls for m in company.user_middleware].count(

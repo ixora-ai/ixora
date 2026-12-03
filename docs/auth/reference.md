@@ -56,7 +56,7 @@ Both take `limit` (1 to 1000, default 100), `page` (from 1), `search` (case-inse
 
 ### agno's filesystem routes (`/filesystem`)
 
-agno mounts `GET /filesystem/files`, `/entries`, `/content` and `/search` on every instance. No agent here has a filesystem, so `CallerMiddleware` refuses `/filesystem` and every path under it, on every method and under any mount prefix, for every caller, admins and service accounts included: `403 filesystem_disabled`. A request without a valid credential gets `401` from agno first. agno's handlers never run.
+agno mounts `GET /filesystem/namespaces`, `/files`, `/entries`, `/content` and `/search` on every instance. They browse agent files and, since agno 3.3, the Company files (wiki, Goal, Task and notes folders). No stored agent has a filesystem, and Company files are reached through the `/company` routes, where each record is held to its owner, so `CallerMiddleware` refuses `/filesystem` and every path under it, on every method and under any mount prefix, for every caller, admins and service accounts included: `403 filesystem_disabled`. A request without a valid credential gets `401` from agno first. agno's handlers never run.
 
 ### Service accounts (`auth/sa_router.py`, and agno routes)
 

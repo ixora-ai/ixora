@@ -2,7 +2,7 @@
 
 :func:`company_options` gives ``AgentOS`` its ``company=`` and ``manager=``:
 Company with the instance's display name (``IXORA_SYSTEM_NAME``, else
-``Ixora``) and no declared Products, and Ixora Assistant (agno's OS Manager,
+``Ixora``) and no declared Goals, and Ixora Assistant (agno's OS Manager,
 team ``superagent``) without the agno documentation server. Both models come
 from the platform default (:func:`agents.base.get_model`), which always
 resolves to a model, so the instance boots with no provider configured; the
@@ -55,6 +55,7 @@ from app.assistant_approvals import (
     APPROVAL_TOOLS,
     AssistantTeam,
 )
+from app.assistant_decisions import install_assistant_decisions
 from app.company_access import install_company_access
 from config import settings
 from runtime.agents import is_manifest_managed
@@ -62,6 +63,13 @@ from runtime.models import follow_default
 
 
 MANAGER_NAME = "Ixora Assistant"
+
+# Ixora Assistant's background runs (``start_background_run``) run on the
+# agent's bindings only, never on the caller's default connection. Each enters
+# as a scheduled loopback request (``runtime.resolve.is_scheduled``, which the
+# run guard checks). The durable queue worker then runs it with the person's
+# own authority, so there the mark is the one agno puts in the run's metadata
+# (``runtime.resolve.started_in_background``).
 
 
 def company_options() -> dict[str, Any]:
@@ -246,3 +254,4 @@ def wire_company(agent_os: Any) -> None:
     _pass_paused_runs_through(getattr(manager, "team", None))
     _reject_on_the_server(getattr(manager, "team", None))
     install_company_access(agent_os)
+    install_assistant_decisions()

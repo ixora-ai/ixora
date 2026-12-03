@@ -1,6 +1,6 @@
-# How agno 3.1 lays out its code
+# How agno 3.3 lays out its code
 
-Paths are relative to the installed package (`$AGNO` in SKILL.md). Checked against agno 3.1.0; re-check a path with `rg` before relying on it after an upgrade.
+Paths are relative to the installed package (`$AGNO` in SKILL.md). Checked against agno 3.3.0; re-check a path with `rg` before relying on it after an upgrade.
 
 | Subsystem | Where | Shape |
 |---|---|---|
@@ -16,7 +16,9 @@ Paths are relative to the installed package (`$AGNO` in SKILL.md). Checked again
 | Auth | `os/middleware/jwt.py`, `os/scopes.py`, `os/auth.py` | `AuthMiddleware` verifies JWTs and service-account tokens and checks route scopes; `middleware/user_scope.py:get_scoped_user_id` reads the isolated user. |
 | Roles and audit | `os/authz/authorization.py`, `os/authz/_role_store.py`, `os/authz/audit.py`, `os/authz/admin_router.py` | `Authorization(db=, trust_token_scopes=, audit=)` plus `define_role(...)` builds the role store, the `/authz` routes and the audit sink; `DbAuditSink` (in `audit.py`) persists the change trail and the decision trail, and `GET /authz/audit` and `/authz/decisions` read them. |
 | MCP server | `os/mcp.py` | Built-in run and session tools (`MCPConfig(default_tools=True)`); custom tools come from `MCPConfig(tools=...)`; the server name and instructions are `MCPConfig` fields. |
-| Registry | `registry/registry.py` | `@dataclass class Registry` of tools, models, dbs, vector dbs, knowledge and learning, used to rehydrate stored components. |
+| Registry | `registry/registry.py`, `registry/_reserved.py` | `@dataclass class Registry` of tools, models, dbs, vector dbs, knowledge and learning, used to rehydrate stored components. `_reserved.py` holds the ids of agno's built-in components (`MANAGER_RESOURCES`). |
+| Company OS | `company/manager.py`, `company/files.py`, `db/sql/company.py`, `os/routers/company/`, `tools/company.py` | `CompanyManager` holds most writes to Goals, Sources, Projects and Tasks; the routers and `CompanyTools` call it. Files (`company/files.py`), Routine schedules, setup Sources and archive cascades (`db/sql/company.py`) are written outside it. Routines are schedules (`os/routers/company/heartbeat.py`), and Task runs start in `os/routers/company/runs.py`. Started by `AgentOS(company=...)`. |
+| OS Manager | `os/manager/config.py`, `os/manager/manager.py`, `os/manager/schedule_control.py`, `os/manager/background_runs.py` | `OSManager` (in `config.py`) is the options object passed as `AgentOS(manager=...)`; `manager.py` builds the built-in manager team (`superagent`, Ixora Assistant) and its tools from it. |
 | Workflows | `workflow/workflow.py`, `workflow/step.py`, `workflow/condition.py` | `Workflow`, `Step`, `Condition` (and `Loop`, `Parallel`, `Router`) are dataclasses that compose into a steps list. |
 | Runs | `run/base.py`, `run/agent.py` | `RunContext` is a dataclass; `RunStatus` is a `str` Enum; events are `*Event` classes. |
 | Skills | `skills/agent_skills.py`, `skills/loaders/` | `Skills` aggregates loaders such as `LocalSkills`. |

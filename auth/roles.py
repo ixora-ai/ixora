@@ -33,6 +33,7 @@ from typing import Any
 
 from agno.os.authz import Authorization
 from agno.os.authz.authorization import ScopeInput
+from agno.registry._reserved import MANAGER_RESOURCES
 from sqlalchemy import Column, ColumnElement, MetaData, Table, Text, case, literal
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
@@ -208,8 +209,8 @@ def missing(held: Sequence[str], wanted: Sequence[str]) -> list[str]:
 def _grants_itself(scope: str) -> bool:
     """Whether agno grants ``scope`` to a caller holding only ``scope``: the
     admin scope, or two or three parts, none empty. agno parses one part, or
-    four or more, as an unknown scope that matches nothing, and an empty part
-    (``:agents:read``) can fail to match itself."""
+    four or more, as an unknown scope that matches nothing; a scope with an
+    empty part (``:agents:read``) is left to agno."""
     parts = scope.split(":")
     return scope == ADMIN_SCOPE or (len(parts) in (2, 3) and all(parts))
 
@@ -327,10 +328,13 @@ MEMBER_V1: tuple[str, ...] = (
 # Template version 2: read-only Company OS. Company records are instance-wide
 # (agno ignores user isolation for them), and tasks:write alone is enough to
 # accept and start agent work, so in version 2 every write and delete stayed
-# with admins and custom roles.
+# with admins and custom roles. ``goals`` was ``products`` until agno 3.3
+# renamed the resource; here and in version 3 the name follows agno, the one
+# edit of a shipped tuple: it is the same stored permission, and agno reads a
+# stored ``products`` scope back as ``goals``.
 MEMBER_V2: tuple[str, ...] = (
     "company:read",
-    "products:read",
+    "goals:read",
     "sources:read",
     "routines:read",
     "projects:read",
@@ -345,8 +349,8 @@ MEMBER_V2: tuple[str, ...] = (
 # writes and deletes with an owner to check are safe to grant. company:write
 # and decisions:write stay out: those records have no owner.
 MEMBER_V3: tuple[str, ...] = (
-    "products:write",
-    "products:delete",
+    "goals:write",
+    "goals:delete",
     "projects:write",
     "projects:delete",
     "tasks:write",
@@ -356,6 +360,19 @@ MEMBER_V3: tuple[str, ...] = (
     "sources:write",
     "sources:delete",
     "wiki:write",
+)
+
+
+# Template version 4: agno's built-in components (Ixora Assistant, Platform
+# Builder, Mini Agent). Since agno 3.3 a scope for a whole type
+# (``agents:run``) no longer reaches a built-in, so each is named: members
+# keep chatting with Ixora Assistant, and their Routines and Tasks keep
+# running on Mini Agent. The ids are agno's (``MANAGER_RESOURCES``);
+# tests/unit/test_auth_roles.py pins the scopes they give.
+MEMBER_V4: tuple[str, ...] = tuple(
+    f"{resource.replace('/', ':')}:{action}"
+    for resource in MANAGER_RESOURCES.values()
+    for action in ("read", "run")
 )
 
 
@@ -378,6 +395,18 @@ class Template:
     def scopes(self) -> list[str]:
         return sorted({scope for added in self.added for scope in added})
 
+    def additions(self, version: int, held: Sequence[str]) -> list[str]:
+        """The scopes the versions after ``version`` add to a role that holds
+        ``held``. A scope that names one component (``teams:superagent:run``)
+        is added only while the role holds the scope for the whole type
+        (``teams:run``): it gives back what that scope reached before agno
+        3.3, and an admin who removed ``teams:run`` removed that reach too."""
+        return sorted(
+            scope
+            for scope in {s for added in self.added[version:] for s in added}
+            if scope.count(":") != 2 or holds(held, ":".join(scope.split(":")[::2]))
+        )
+
 
 TEMPLATES: dict[str, Template] = {
     "admin": Template(
@@ -389,7 +418,7 @@ TEMPLATES: dict[str, Template] = {
     "member": Template(
         "member",
         "Builds and runs agents on their own connections.",
-        (MEMBER_V1, MEMBER_V2, MEMBER_V3),
+        (MEMBER_V1, MEMBER_V2, MEMBER_V3, MEMBER_V4),
         default=True,
     ),
 }
@@ -400,9 +429,10 @@ def reconcile_templates(engine: Engine) -> None:
 
     A template never applied creates its role (unless a role of that name
     already holds scopes: a boot that stopped between the two writes). One
-    applied at an earlier version adds only the scopes its later versions add,
-    to a role that still exists: an admin's removals stick, and a deleted role
-    stays deleted. ``ixora.role_templates`` records each version applied.
+    applied at an earlier version adds only the scopes its later versions add
+    (:meth:`Template.additions`), to a role that still exists: an admin's
+    removals stick, and a deleted role stays deleted.
+    ``ixora.role_templates`` records each version applied.
     Each role it changes logs one line at INFO.
     """
     store = role_store()
@@ -433,7 +463,7 @@ def reconcile_templates(engine: Engine) -> None:
                     )
                     _log_applied(template, template.scopes)
             elif store.get_role(slug) is not None:
-                new = {s for added in template.added[version:] for s in added}
+                new = set(template.additions(version, current))
                 if missing(current, sorted(new)):
                     widened: list[ScopeInput] = [*sorted(set(current) | new)]
                     store.set_role_scopes(slug, widened, actor=BOOT)

@@ -47,7 +47,10 @@ agno saved on the job, which nested runs inherit, and still active
 loopback's principal is visible here through
 :data:`auth.context.current_principal`, and the run guard refuses a scheduled
 agent run with unbound slots before it starts; in the worker, agno's saved
-authority marks the run as scheduled. Under ``IXORA_AUTH=none`` agno saves no
+authority marks the run as scheduled. A run Ixora Assistant started in the
+background (``start_background_run``) uses bindings only too, in a request
+and in the worker, in both modes: agno marks the run's metadata
+(:func:`started_in_background`). Under ``IXORA_AUTH=none`` agno saves no
 authority for a schedule's run, so in the worker it runs as ``local``, whose
 default connection fills a slot that has none, or replaces a binding that
 allows override. A Company Task or Routine run, and the runs nested in it,
@@ -230,9 +233,34 @@ def tool_slot(agent: Any, tool_name: str | None) -> str | None:
 
 
 def is_scheduled() -> bool:
-    """Whether this call runs inside a request from the scheduler loopback."""
+    """Whether this call runs inside a request from agno's loopback: one
+    AgentOS sends itself with its internal token, for a person who is not
+    there. A schedule or a Company Routine firing, a Company Task's run, and
+    since agno 3.3 a background run Ixora Assistant started
+    (``start_background_run``) all enter this way, and all run on the
+    agent's bindings only. The durable queue worker runs such a run outside
+    the request: there agno's authority marks a schedule's, a Task's and a
+    Routine's (:func:`unattended`), and the run's metadata marks Ixora
+    Assistant's background run (:func:`started_in_background`)."""
     principal = current_principal.get()
     return principal is not None and principal.via == INTERNAL_SCHEDULER_USER_ID
+
+
+def started_in_background(metadata: Any) -> bool:
+    """Whether Ixora Assistant started the run with ``metadata`` in the
+    background (``start_background_run``), or the run is nested in one (a
+    team's member, a workflow step). agno writes the conversation that asked
+    for the run under a metadata key only the runtime sets: a request's own
+    value is dropped, a continue restores it from the stored run, and a
+    team's members and a workflow's steps get the run's metadata. The
+    authority agno saves for such a run is the person's own, as for a run
+    they submit themselves with ``background=true``, so this key is the one
+    mark that tells the two apart in the queue worker. The key counts
+    whatever its value: agno merges a component's own metadata over the
+    run's."""
+    from agno.db.schemas.scheduler import REQUESTED_FROM_METADATA_KEY
+
+    return isinstance(metadata, dict) and REQUESTED_FROM_METADATA_KEY in metadata
 
 
 def unattended(authority: Any) -> bool:
@@ -308,19 +336,23 @@ def acting_principal() -> Principal | None:
     return _out_of_request()[1]
 
 
-def run_caller(user_id: str | None) -> Principal | None:
+def run_caller(
+    user_id: str | None, metadata: dict[str, Any] | None = None
+) -> Principal | None:
     """The principal whose default connection a call may run on: the
     request's caller when the run's ``user_id`` names them or what acts for
     them (``sa:<name>``); ``local`` under ``IXORA_AUTH=none``. ``None`` for a
-    scheduled run, and for a run with no request principal or one whose
-    ``user_id`` names someone else: a default is never lent to a run its
-    owner did not start.
+    scheduled run (:func:`is_scheduled`), for a background run Ixora
+    Assistant started (:func:`started_in_background`, from the run's
+    ``metadata``), in both modes, and for a run with no request principal or
+    one whose ``user_id`` names someone else: a default is never lent to a
+    run its owner did not start.
 
     A run outside any request (agno's durable queue worker, or a run nested
     in a queued run) has the caller who submitted the queued run, when the
     run's ``user_id`` names them (:func:`_out_of_request`), and ``None`` when
     a schedule fired it or it runs a Company Task or Routine."""
-    if is_scheduled():
+    if is_scheduled() or started_in_background(metadata):
         return None
     principal = current_principal.get()
     if principal is None:
@@ -345,10 +377,12 @@ def resolve_target(
     *,
     run_id: str | None = None,
     user_id: str | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> Resolved:
     """The connection the slot ``tool_name`` runs under on ``agent`` resolves
-    to for the run's caller (``user_id``): its binding (their default when it
-    allows override), else their default.
+    to for the run's caller (``user_id``, and ``metadata``: the run's, see
+    :func:`run_caller`): its binding (their default when it allows override),
+    else their default.
 
     Raises :class:`NoProfile` when the tool has no slot on the agent,
     :class:`ShadowedAgent` when a stored component shares a code component's
@@ -378,7 +412,7 @@ def resolve_target(
         if binding.allow_override and not personal_toolkits(
             getattr(agent, "dependencies", None)
         ):
-            caller = run_caller(user_id)
+            caller = run_caller(user_id, metadata)
             default = (
                 get_connections_service().default(caller)
                 if caller is not None and caller.via is None
@@ -387,7 +421,7 @@ def resolve_target(
             if default is not None:
                 connection_id, via = default.id, "default"
     else:
-        caller = run_caller(user_id)
+        caller = run_caller(user_id, metadata)
         default = None if caller is None else get_connections_service().default(caller)
         is_covered = covered(
             code,
@@ -402,7 +436,7 @@ def resolve_target(
                 slot,
                 bind_command(agent_id, names, [slot]),
                 stale=stale,
-                scheduled=is_scheduled(),
+                scheduled=is_scheduled() or started_in_background(metadata),
                 covered=is_covered,
                 has_default=default is not None,
             )

@@ -21,8 +21,9 @@ middleware then:
   also admits a caller who may read only some, :data:`auth.scopes.LISTINGS`),
   and default-deny for anything no policy covers;
 - refuses agno's ``/filesystem`` routes (:data:`auth.scopes.DISABLED_PATHS`)
-  for every caller, admins included (``403 filesystem_disabled``): no agent
-  here has a filesystem. agno's gate asks no scope there
+  for every caller, admins included (``403 filesystem_disabled``): the files
+  they would list, Company's among them, are reached through ``/company``
+  only. agno's gate asks no scope there
   (:data:`auth.scopes.AGNO_SCOPE_OVERRIDES`), so every caller reaches this
   refusal;
 - refuses every write to agno's ``/authz`` role API (``403
@@ -231,7 +232,7 @@ class CallerMiddleware:
                 raise ApiError(
                     403,
                     "filesystem_disabled",
-                    "Agent filesystems are not enabled on this instance.",
+                    "agno's filesystem routes are not enabled on this instance.",
                 )
             if _authz_write(method, path):
                 raise ApiError(
@@ -438,8 +439,10 @@ class CallerMiddleware:
         """agno's scheduler firing a schedule: the owner (``X-Schedule-Owner``)
         must still be active and hold the route's scopes (a person through
         their role, an account through its stored scopes, within its roles);
-        an unowned schedule runs as ``__scheduler__``. agno skips its own
-        owner re-check while token scopes are trusted, so this is the one.
+        an unowned schedule runs as ``__scheduler__``. agno re-checks only
+        an owner who holds a stored role, on a schedule that saved no
+        authority; this is the check for service-account owners, ixora's
+        routes and the owner's active state.
         ``route`` is ``"METHOD /path"``."""
         if raw_owner is None:
             return SCHEDULER_PRINCIPAL

@@ -135,6 +135,7 @@ class _Resolver:
         self.via: Via = "binding"
         self.raises: Exception | None = None
         self.calls: list[tuple[Any, str | None, str | None, str | None]] = []
+        self.metadata: list[dict[str, Any] | None] = []
 
     def __call__(
         self,
@@ -143,8 +144,10 @@ class _Resolver:
         *,
         run_id: str | None = None,
         user_id: str | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> Resolved:
         self.calls.append((agent, tool_name, run_id, user_id))
+        self.metadata.append(metadata)
         if self.raises is not None:
             raise self.raises
         return Resolved(self.target, self.via)
@@ -574,13 +577,19 @@ async def test_builtins_resolve_the_default_slot_yaml_tools_their_own(
     pool: _FakePool, resolver: _Resolver
 ) -> None:
     await _toolkit().list_schemas()
+    # The run's metadata goes along: it marks a background run Ixora Assistant
+    # started, which uses bindings only.
+    asked = {"agno_requested_from": {"session_id": "chat"}}
     await _toolkit(toolsets=["application_services"]).run_tool(
-        "list_commands", {}, run_context=SimpleNamespace(run_id="r-1", user_id="adam")
+        "list_commands",
+        {},
+        run_context=SimpleNamespace(run_id="r-1", user_id="adam", metadata=asked),
     )
     assert resolver.calls == [
         (AGENT, None, None, None),
         (AGENT, "list_commands", "r-1", "adam"),
     ]
+    assert resolver.metadata == [None, asked]
 
 
 @pytest.mark.parametrize(

@@ -7,6 +7,7 @@ import pytest
 from agno.os.routers.service_accounts.router import _caller_holds_scope
 from agno.os.scopes import (
     AgentOSScope,
+    built_in_ids,
     get_default_scope_mappings,
     get_required_scopes_for_route,
     get_resource_context_from_path,
@@ -198,7 +199,8 @@ def test_the_runtime_listing_lists_agents() -> None:
         (["agents:a:read", "agents:b:run"], {"a"}),
         (["agents:*:read"], {"*"}),
         (["agents:read"], {"*"}),
-        ([ADMIN_SCOPE], {"*"}),
+        # "*" is every agent that is not built in; an admin reads those too.
+        ([ADMIN_SCOPE], {"*", *built_in_ids("agents")}),
         (["agents:run", "teams:read", "sessions:read"], set()),
         ([], set()),
     ],

@@ -125,7 +125,7 @@ def test_out_of_a_request_agnos_authority_names_the_actor() -> None:
     # A schedule's, a Routine's or a Task's run: its principal, never an admin.
     for unattended in (
         _saved("admin", scheduled=True),
-        _RoutineAuthorization(_saved("admin"), routine_id="r1", product_id="p1"),
+        _RoutineAuthorization(_saved("admin"), routine_id="r1", goal_id="p1"),
         _ExecutorAuthorization(_saved("admin"), task_id="t1"),
     ):
         with _authority(unattended):
@@ -166,23 +166,23 @@ def test_require_owner() -> None:
 
 class _Db:
     """Company records by id, owned by ``opsuser``; ``s1`` is a Source of
-    Product ``p1``."""
+    Goal ``p1``."""
 
-    def get_product(self, record_id: str, include_deleted: bool = False) -> Any:
+    def get_goal(self, record_id: str, include_deleted: bool = False) -> Any:
         return {"id": record_id, "user_id": "opsuser"}
 
     def get_source(self, record_id: str, include_deleted: bool = False) -> Any:
-        return {"id": record_id, "product_id": "p1", "user_id": "devuser"}
+        return {"id": record_id, "goal_id": "p1", "user_id": "devuser"}
 
 
-def test_a_routine_run_writes_its_own_products_wiki() -> None:
-    """Mini Agent's status page: a Routine's run writes its Product's wiki
-    whoever owns the Product, and no other Product's."""
+def test_a_routine_run_writes_its_own_goals_wiki() -> None:
+    """Mini Agent's status page: a Routine's run writes its Goal's wiki
+    whoever owns the Goal, and no other Goal's."""
     from agno.company.routines import _RoutineAuthorization
 
     from app.company_access import _check_manager_call
 
-    routine = _RoutineAuthorization(_saved("devuser"), routine_id="r1", product_id="p1")
+    routine = _RoutineAuthorization(_saved("devuser"), routine_id="r1", goal_id="p1")
     with _authority(routine):
         _check_manager_call(_Db(), "write_wiki", "p1")
         with pytest.raises(NotOwner):
@@ -191,10 +191,10 @@ def test_a_routine_run_writes_its_own_products_wiki() -> None:
             _check_manager_call(_Db(), "update", "p1")
 
 
-def test_a_source_is_its_products_owners() -> None:
+def test_a_source_is_its_goals_owners() -> None:
     from app.company_access import _check_manager_call
 
-    with _as(DEVUSER), pytest.raises(NotOwner, match="this Product's owner"):
+    with _as(DEVUSER), pytest.raises(NotOwner, match="this Goal's owner"):
         _check_manager_call(_Db(), "delete_source", "s1")
     with _as(replace(DEVUSER, name="opsuser")):
         _check_manager_call(_Db(), "delete_source", "s1")

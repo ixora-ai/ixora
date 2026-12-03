@@ -14,7 +14,7 @@ would resolve its connection for (:func:`runtime.resolve.run_caller`).
   member agent a queued team run delegates to.
 - A job carries the instance id (``IXORA_SYSTEM_ID``), which a worker of
   another instance on the same database does not claim.
-- ``POST /company/setup`` creates the Product with its Routine, which lists
+- ``POST /company/setup`` creates the Goal with its Routine, which lists
   as a Company Routine and as a schedule on Mini Agent.
 - A ready Task started through ``POST /company/tasks/{id}/runs`` is a job on
   Mini Agent that the worker runs to ``in_review``, in token mode (an
@@ -49,8 +49,8 @@ _AGNO_TABLES = (
     "agno_jobs",
     "agno_schedules",
     "agno_schedule_runs",
-    "agno_company_products",
-    "agno_company_products_details",
+    "agno_company_goals",
+    "agno_company_goals_details",
     "agno_company_sources",
     "agno_company_projects",
     "agno_company_tasks",
@@ -327,7 +327,7 @@ def test_setup_creates_a_routine_on_mini_agent(served: SimpleNamespace) -> None:
     devuser = _join(client, served.admin, "devuser")
     body = {
         "name": "ACMEDEV operations",
-        "purpose": "Watch the ACMEDEV system.",
+        "objective": "Watch the ACMEDEV system.",
         "sources": [{"type": "website", "reference": "https://www.ibm.com/docs/en/i"}],
         "routines": [
             {"name": "daily-summary", "template": "summary", "cron_expr": "0 9 * * *"}
@@ -437,15 +437,13 @@ def test_a_job_carries_its_instance_and_other_instances_leave_it(
 
 
 def _ready_task(client: TestClient, headers: dict[str, str]) -> str:
-    """A ready Task in an active Project of a new Product."""
-    product = client.post(
-        "/company/products", json={"name": "Order desk"}, headers=headers
-    )
-    assert product.status_code == 201, product.text
-    product_id = product.json()["id"]
+    """A ready Task in an active Project of a new Goal."""
+    goal = client.post("/company/goals", json={"name": "Order desk"}, headers=headers)
+    assert goal.status_code == 201, goal.text
+    goal_id = goal.json()["id"]
     project = client.post(
         "/company/projects",
-        json={"product_id": product_id, "name": "Holds cleanup"},
+        json={"goal_id": goal_id, "name": "Holds cleanup"},
         headers=headers,
     )
     assert project.status_code == 201, project.text
@@ -459,7 +457,7 @@ def _ready_task(client: TestClient, headers: dict[str, str]) -> str:
     task = client.post(
         "/company/tasks",
         json={
-            "product_id": product_id,
+            "goal_id": goal_id,
             "project_id": project_id,
             "title": "List held orders",
             "brief": "List the held orders.",

@@ -14,6 +14,9 @@ ixora's fill that in, so every authenticated request has a row:
   records the 401 and 403 that agno answers itself for a service account it
   verified or the scheduler, which never reach the caller middleware.
 
+Ixora Assistant's schedule tools change schedules and Routines without a
+request; :mod:`app.assistant_decisions` writes their rows.
+
 Not recorded: a request with no credential, a JWT that does not verify, and a
 service-account token agno does not verify (unknown, revoked or expired), so
 that nobody without a valid credential can grow the trail.

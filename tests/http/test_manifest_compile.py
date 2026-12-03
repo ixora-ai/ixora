@@ -353,6 +353,14 @@ def test_options_knowledge_learning_and_metadata() -> None:
     assert compiled.definition["metadata"] == {"owner": "ops"}
 
 
+def test_search_chat_history_is_an_option() -> None:
+    """agno 3.3's tool over the run's own session, set like read_chat_history
+    (``tests/integration/test_search_chat_history.py`` runs it)."""
+    compiled = compile_manifest(options={"search_chat_history": True})
+    assert compiled.config["search_chat_history"] is True
+    assert compiled.definition["options"] == {"search_chat_history": True}
+
+
 # --------------------------------------------------------------------------
 # skills
 # --------------------------------------------------------------------------
