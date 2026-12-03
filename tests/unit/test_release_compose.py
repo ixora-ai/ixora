@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_TEXT = (ROOT / "deploy/compose.yaml").read_text()
 COMPOSE = yaml.safe_load(COMPOSE_TEXT)
 EXAMPLE_ENV = (ROOT / "deploy/example.env").read_text()
+INSTALL_SH = (ROOT / "deploy/install.sh").read_text()
+INSTALL_PS1 = (ROOT / "deploy/install.ps1").read_text()
 
 
 def test_project_services_and_volumes() -> None:
@@ -87,3 +89,49 @@ def test_example_env_names_only_keys_compose_reads() -> None:
     # compose variable.
     for key in keys - {"IXORA_SCHEDULER"}:
         assert f"${{{key}" in COMPOSE_TEXT, key
+
+
+def test_install_scripts_carry_one_release_tag_placeholder() -> None:
+    # docker-images.yml replaces every placeholder with the release tag, so a
+    # second one (in a comparison, say) would be rewritten too.
+    assert INSTALL_SH.count("__IXORA_VERSION__") == 1
+    assert 'RELEASE_VERSION="__IXORA_VERSION__"' in INSTALL_SH
+    assert INSTALL_PS1.count("__IXORA_VERSION__") == 1
+    assert "$releaseVersion = '__IXORA_VERSION__'" in INSTALL_PS1
+
+
+def test_install_scripts_run_nothing_when_cut_off() -> None:
+    # All code is in functions and the last line starts it, so a download that
+    # stops partway (`curl | sh`, `irm | iex`) runs nothing.
+    assert INSTALL_SH.rstrip().splitlines()[-1] == 'main "$@"'
+    assert INSTALL_PS1.rstrip().splitlines()[-1] == "Install-Ixora @args"
+
+
+def test_install_scripts_match_the_compose_file() -> None:
+    # The scripts read the installed tag back from the image line, write into
+    # the empty DB_PASS line, and name the default ports and the admin command.
+    for script in (INSTALL_SH, INSTALL_PS1):
+        for port in ("18000", "13000", "15432"):
+            assert port in script
+        assert "python -m auth invite admin --role admin" in script.replace("', '", " ")
+        assert "--wait" in script
+    assert r"ixora-api:\${IXORA_VERSION:-" in INSTALL_SH
+    assert 'sed "s/^DB_PASS=\\$/' in INSTALL_SH
+    assert "$_ -eq 'DB_PASS='" in INSTALL_PS1
+
+
+def test_install_scripts_never_poll_a_port() -> None:
+    # Readiness comes from `compose up --wait`. A host health poll of a local
+    # port can look like a port scan to endpoint security tools.
+    for script in (INSTALL_SH, INSTALL_PS1):
+        for probe in ("/health", "nc -z", "Test-NetConnection", "/dev/tcp"):
+            assert probe not in script
+
+
+def test_release_workflow_publishes_the_install_assets() -> None:
+    workflow = (ROOT / ".github/workflows/docker-images.yml").read_text()
+    assert "for file in compose.yaml install.sh install.ps1; do" in workflow
+    assert (
+        "sha256sum compose.yaml example.env install.sh install.ps1 > SHA256SUMS"
+        in workflow
+    )

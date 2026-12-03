@@ -38,19 +38,73 @@ flowchart LR
 
 ## Quickstart
 
-Run a released version of Ixora on your machine with Docker or Podman. At the end you have a running instance and an agent that answers a question about your IBM i.
+Run a released version of Ixora on your machine with one command. At the end you have a running instance and an agent that answers a question about your IBM i.
 
 ### What you need
 
-- Docker, or Podman with the `docker-compose` binary as its compose provider ([Podman setup](docs/docker-guide.md#podman))
-- The GitHub CLI (`gh`), to download the release files
-- Node.js 22 or later, to install the `ixora` CLI
+- **Docker Desktop or Podman Desktop**, installed and running. On Linux, Docker Engine with the compose plugin also works, and so does Podman with the `docker-compose` binary ([Podman setup](docs/docker-guide.md#podman)). The install script does not install either one.
+- **Node.js 22 or later**, for the `ixora` CLI. Without it, the install script starts the instance and tells you how to add the CLI.
 - An [Anthropic API key](https://console.anthropic.com/settings/keys)
 - An IBM i with the Mapepire server running (default port 8076), and a user profile to sign on with
 
-With Podman, replace `docker` with `podman` in each command below.
+### Install
 
-### Steps
+1. Run the install script of a release. Replace `<tag>` with a tag from the [releases page](https://github.com/ixora-ai/ixora/releases).
+
+   macOS and Linux:
+
+   ```bash
+   curl -fsSL https://github.com/ixora-ai/ixora/releases/download/<tag>/install.sh | sh
+   ```
+
+   Windows (PowerShell):
+
+   ```powershell
+   irm https://github.com/ixora-ai/ixora/releases/download/<tag>/install.ps1 | iex
+   ```
+
+   The script asks for one thing: a password for the admin user, of at least 12 characters. It does the rest:
+
+   - checks the container tool and that ports 18000, 13000 and 15432 are free
+   - installs the `ixora` CLI with npm
+   - downloads the release's `compose.yaml` and `example.env` into `~/ixora` and checks them against the release checksums
+   - writes `.env` with a random database password
+   - starts the instance and waits until it is healthy
+   - creates the admin user and signs the CLI in
+
+2. Add a model provider. The command prompts for the API key:
+
+   ```bash
+   ixora models providers add anthropic
+   ```
+
+3. Store an IBM i connection. Replace the host and user with your own:
+
+   ```bash
+   ixora connections add --host acmedev.example.com --user DEVUSER
+   ```
+
+4. Run an agent:
+
+   ```bash
+   ixora agents run ibmi-agent 'What tables are in ACMEDEV?'
+   ```
+
+   The agent answers with a list of tables from your IBM i.
+
+5. Open the web UI, already signed in:
+
+   ```bash
+   ixora ui
+   ```
+
+   The UI is at <http://localhost:13000>.
+
+Run the script again at any time: it keeps `.env` and your data. The same script upgrades (`--upgrade`) and removes (`--uninstall`) the instance. Its flags are in [docs/config.md](docs/config.md#install-script).
+
+### Manual setup
+
+The install script runs these steps for you. Use them when you want to run each one yourself. You also need the GitHub CLI (`gh`) to download the release files. With Podman, replace `docker` with `podman` in each command.
 
 1. Install the `ixora` CLI and check it:
 
@@ -84,33 +138,7 @@ With Podman, replace `docker` with `podman` in each command below.
 
    The first command prints an invite code. The second command prompts for it.
 
-6. Add a model provider. The command prompts for the API key:
-
-   ```bash
-   ixora models providers add anthropic
-   ```
-
-7. Store an IBM i connection. Replace the host and user with your own:
-
-   ```bash
-   ixora connections add --host acmedev.example.com --user DEVUSER
-   ```
-
-8. Run an agent:
-
-   ```bash
-   ixora agents run ibmi-agent 'What tables are in ACMEDEV?'
-   ```
-
-   The agent answers with a list of tables from your IBM i.
-
-9. Open the web UI, already signed in:
-
-   ```bash
-   ixora ui
-   ```
-
-   The UI is at <http://localhost:13000>.
+Then continue with step 2 of [Install](#install).
 
 The instance listens on `127.0.0.1` only. To change a port, set `IXORA_API_PORT`, `IXORA_UI_PORT` or `IXORA_DB_PORT` in `.env`. Settings, volumes and upgrades are in [docs/config.md](docs/config.md#release-compose). To move from the 0.x preview, follow [docs/release-notes/v1.md](docs/release-notes/v1.md).
 

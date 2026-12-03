@@ -333,6 +333,45 @@ Models, provider keys, IBM i connections and integration secrets are not environ
 
 Data lives in two volumes: `db-data` (the database) and `ixora-data` (the vault key the API generates on first boot). As Docker volumes they are named `ixora_db-data` and `ixora_ixora-data`. Back them up together. To upgrade, replace `compose.yaml` with the next release's copy, then run `docker compose pull && docker compose up -d`; migrations run at boot.
 
+### Install script
+
+Each release also attaches `install.sh` (macOS and Linux) and `install.ps1` (Windows), with `SHA256SUMS` for the release files. The script runs the steps above: it checks the machine, installs the `ixora` CLI with npm, downloads `compose.yaml` and `example.env` and checks them against `SHA256SUMS`, writes `.env` with a random `DB_PASS`, starts the instance with `compose up -d --wait`, creates the admin and signs the CLI in.
+
+```bash
+curl -fsSL https://github.com/ixora-ai/ixora/releases/download/<tag>/install.sh | sh
+```
+
+```powershell
+irm https://github.com/ixora-ai/ixora/releases/download/<tag>/install.ps1 | iex
+```
+
+The script needs Docker or Podman with compose, already installed and running. It never uses `sudo` or administrator rights, never overwrites an existing `.env`, and asks for no provider key or IBM i credential. Run it again on an installed machine and it starts the instance with the same `.env` and data, and leaves the admin as it is.
+
+| Flag (`install.sh`) | Flag (`install.ps1`) | Environment variable | Does |
+|---|---|---|---|
+| `--dir <path>` | `-Dir` | `IXORA_DIR` | Folder for `compose.yaml` and `.env`. Default `~/ixora` |
+| `--version <tag>` | `-Version` | `IXORA_VERSION` | Release to install. Default: the release the script came from |
+| `--runtime docker\|podman` | `-Runtime` | `IXORA_RUNTIME` | Container tool. Default: Docker if it runs, else Podman |
+| `--api-port`, `--ui-port`, `--db-port` | `-ApiPort`, `-UiPort`, `-DbPort` | `IXORA_API_PORT`, `IXORA_UI_PORT`, `IXORA_DB_PORT` | Host ports, written to a new `.env` |
+| `--no-cli` | `-NoCli` | `IXORA_NO_CLI` | Do not install the CLI |
+| `--no-register` | `-NoRegister` | `IXORA_NO_REGISTER` | Do not create the admin or sign the CLI in |
+| `--password-stdin` | `-PasswordStdin` | `IXORA_PASSWORD_STDIN` | Read the admin password from standard input |
+| `--yes` | `-Yes` | `IXORA_YES` | Answer yes to every question |
+| `--upgrade` | `-Upgrade` | | Download the `compose.yaml` of the script's release (or `--version`), pull, and start. Keeps `.env` |
+| `--uninstall` | `-Uninstall` | | `compose down`. Keeps the data volumes |
+| `--purge` | `-Purge` | | With `--uninstall`: also delete the data volumes, after a confirmation |
+
+Pass flags to a piped script after `sh -s --`, for example `curl -fsSL <url> | sh -s -- --api-port 28000`. `irm | iex` takes no flags: set the environment variable first, or download `install.ps1` and run it with flags.
+
+To install without a terminal, download the script first, because `curl | sh` uses standard input for the script itself:
+
+```bash
+curl -fsSLO https://github.com/ixora-ai/ixora/releases/download/<tag>/install.sh
+sh install.sh --yes --password-stdin < password.txt
+```
+
+`IXORA_DOWNLOAD_URL` names another place to download `compose.yaml`, `example.env` and `SHA256SUMS` from, such as an internal mirror.
+
 ## Troubleshooting
 
 - **A variable has no effect (repo stack).** `docker compose restart` reuses the old environment. Run `docker compose up -d agentos-api`.
