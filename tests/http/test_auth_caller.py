@@ -31,7 +31,7 @@ from auth import issuer
 from auth.bootstrap import bootstrap_auth
 from auth.context import current_principal
 from auth.principals import Principal
-from auth.roles import MEMBER_V1, MEMBER_V4, TEMPLATES
+from auth.roles import MEMBER_V1, MEMBER_V4, TEMPLATES, missing
 from auth.scopes import ADMIN_SCOPE
 from auth.service_accounts import Owner
 from tests.http.conftest import INTERNAL_TOKEN as INTERNAL
@@ -110,6 +110,7 @@ def _routes(app: FastAPI) -> None:
         ("PATCH", "/teams/{team_id}/model"),
         ("GET", "/agents"),
         ("POST", "/agents/{agent_id}/runs"),
+        ("POST", "/teams/{team_id}/runs"),
         ("POST", "/agents/{agent_id}/runs/{run_id}/resume"),
         ("POST", "/a2a/agents/{agent_id}"),
         ("GET", "/connections"),
@@ -804,13 +805,20 @@ def _saved(owner: str, scopes: list[str], **marks: Any) -> dict[str, str]:
     [{"scheduled": True}, {"company_routine": True, "company_routine_id": "r1"}],
     ids=["schedule", "routine"],
 )
-@pytest.mark.parametrize("target", ["miniagent", "platform-builder"])
-def test_a_members_work_saved_on_a_built_in_agent_keeps_running(
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/agents/miniagent/runs",
+        "/agents/platform-builder/runs",
+        "/teams/superagent/runs",
+    ],
+)
+def test_a_members_work_saved_on_a_built_in_component_keeps_running(
     client: TestClient,
     store: FakeStore,
     roles: Authorization,
     marks: dict[str, Any],
-    target: str,
+    path: str,
 ) -> None:
     """A member's Routine or schedule saved before agno 3.3 targets Mini Agent
     with the scopes the member held then (``agents:run``). agno lets that
@@ -818,8 +826,7 @@ def test_a_members_work_saved_on_a_built_in_agent_keeps_running(
     role as it is now, which names each built-in since template version 4.
     Without those scopes the firing is refused."""
     store.person("bob")
-    saved = _saved("bob", ["agents:run"], **marks)
-    path = f"/agents/{target}/runs"
+    saved = _saved("bob", ["agents:run", "teams:run"], **marks)
 
     assert client.post(path, headers=saved).status_code == 200
 
@@ -828,7 +835,7 @@ def test_a_members_work_saved_on_a_built_in_agent_keeps_running(
     )
     response = client.post(path, headers=saved)
     assert response.status_code == 403
-    if target == "miniagent":
+    if path == "/agents/miniagent/runs":
         # agno passes Mini Agent on the saved scopes; ixora's check refuses.
         assert response.json() == {
             "error_id": "schedule_owner_denied",
@@ -836,6 +843,34 @@ def test_a_members_work_saved_on_a_built_in_agent_keeps_running(
             "POST /agents/miniagent/runs.",
         }
     assert client.post("/agents/a/runs", headers=saved).status_code == 200
+
+
+def test_a_member_role_stored_by_agno_3_2_upgrades_to_template_version_4(
+    roles: Authorization,
+) -> None:
+    """The first boot on agno 3.3 (``auth.roles.reconcile_templates``): the
+    role's rows still name ``products``. agno reads them back as ``goals``,
+    the boot adds only version 4's scopes, and the role is the template."""
+    import auth.roles
+
+    db = auth.roles.get_postgres_db()  # the fixture's SQLite database
+    slug = "role:member"
+    earlier = sorted(set(TEMPLATES["member"].scopes) - set(MEMBER_V4))
+    roles.set_role_scopes(slug, earlier)
+    for action in ("read", "write", "delete"):
+        db.delete_authz_policy(role=slug, resource="goals/*", action=action)
+        db.upsert_authz_policy(
+            role=slug, resource="products/*", action=action, effect="allow"
+        )
+
+    current = roles.get_role_scopes(slug)
+    assert sorted(current) == earlier
+    assert missing(current, sorted(MEMBER_V4)) == sorted(MEMBER_V4)
+
+    roles.set_role_scopes(slug, sorted({*current, *MEMBER_V4}))
+
+    assert sorted(roles.get_role_scopes(slug)) == TEMPLATES["member"].scopes
+    assert not [row for row in db.get_authz_policies([slug]) if "products" in row[1]]
 
 
 def test_a_schedule_on_a_built_in_agent_needs_a_saved_authority(
