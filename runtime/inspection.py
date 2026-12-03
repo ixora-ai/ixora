@@ -70,6 +70,7 @@ SECTIONS: dict[str, tuple[str, ...]] = {
         "num_history_messages",
         "max_tool_calls_from_history",
         "read_chat_history",
+        "search_chat_history",
         "read_tool_call_history",
         "search_past_sessions",
         "enable_session_summaries",

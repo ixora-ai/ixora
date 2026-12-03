@@ -1245,6 +1245,7 @@ def test_inspect_a_manifest_agent(
             "instructions": "Report held orders.",
             "add_history_to_context": True,
             "num_history_runs": 5,
+            "search_chat_history": True,
         },
     )
 
@@ -1265,6 +1266,13 @@ def test_inspect_a_manifest_agent(
         "source": "manifest",
     }
     assert settings["num_history_runs"]["value"] == 5
+    assert settings["search_chat_history"] == {
+        "name": "search_chat_history",
+        "section": "history",
+        "value": True,
+        "default": False,
+        "source": "manifest",
+    }
     assert settings["instructions"]["source"] == "manifest"
     assert (settings["markdown"]["value"], settings["markdown"]["source"]) == (
         False,

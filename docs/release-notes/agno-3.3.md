@@ -79,6 +79,11 @@ agno 3.3 turns automatic acceptance on for a new Routine that does not set it. I
 - An admin can pause, resume and delete any schedule on the `/schedules` routes, a member's Routine included, and pause and resume Company automation.
 - A schedule or Routine that targets a built-in component fires only when it was saved with its owner's authority. Schedules saved under token sign-in carry it. One saved without it answers `403 Insufficient permissions for scheduled target` at each firing: save it again.
 
+### Agent manifests
+
+- **`search_chat_history`.** A manifest sets it under `options`, as it sets `read_chat_history`: `options: { search_chat_history: true }`. The agent gets a `search_chat_history` tool that finds literal text in the earlier turns of the current session. It reads only that session, never the person's other sessions or another person's. `ixora agents inspect` shows it in the history section. See [agent-builder.md](../agent-builder.md).
+- **`compaction`.** agno 3.3 adds `compaction` to Team. Teams have no manifest, and the built-in team is unchanged. On an agent, `options.compaction` is stored but has no effect: agno does not restore `compaction` when it loads a stored agent or team.
+
 ### Other
 
 - **Task context.** A Task carries context entries (`POST /company/tasks/{id}/context`, `DELETE /company/tasks/{id}/context/{entry_id}`). Only the Task's owner or an admin attaches or removes one.
