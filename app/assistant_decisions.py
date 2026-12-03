@@ -16,6 +16,9 @@ call would have:
   is already recorded, so those are left alone;
 - a change the tool refuses before any handler, for a scope the person lacks
   or a Company schedule only an admin may change, records ``access.denied``.
+  The Routine auto-accept tools check the person's scopes before they read
+  the Routine (``CompanyTaskTools._named_routine``); that refusal records
+  ``access.denied`` (``insufficient_scope``) for the Routine's ``PATCH``.
 
 A row's actor is the person in the chat, its target the route the call
 stands for with :data:`ASSISTANT` after it, for example
@@ -214,11 +217,53 @@ def _refusals_recorded(function: Callable[..., Any]) -> Callable[..., Any]:
     return change
 
 
+def _scope_refusals_recorded(function: Callable[..., Any]) -> Callable[..., Any]:
+    """``CompanyTaskTools._named_routine``, which the Routine auto-accept
+    tools call first. It raises ``PermissionError`` only for a scope the
+    person lacks, checked before it reads the Routine: that refusal records
+    ``access.denied`` for the Routine's ``PATCH``, as the REST call's 403
+    would be."""
+
+    @functools.wraps(function)
+    async def named_routine(
+        self: Any,
+        agent_os: Any,
+        authority: Any,
+        user_id: Any,
+        routine_id: str,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        try:
+            return await function(
+                self, agent_os, authority, user_id, routine_id, *args, **kwargs
+            )
+        except PermissionError:
+            request = self._routine_request(
+                agent_os, authority, user_id, "PATCH", routine_id
+            )
+            state = request.scope["state"]
+            await _record(
+                request.app,
+                request.method,
+                request.url.path,
+                allowed=False,
+                principal=state.get("user_id"),
+                scopes=state.get("scopes"),
+                claims=state.get("claims"),
+                reason="insufficient_scope",
+            )
+            raise
+
+    return named_routine
+
+
 def install_assistant_decisions() -> None:
     """Record Ixora Assistant's schedule changes (see the module docs), once
     per process. Raises ``RuntimeError`` when agno moved a patched symbol."""
     import agno.os.app as os_app
     from agno.os.manager import schedule_control
+    from agno.os.manager.company_tasks import CompanyTaskTools
     from agno.os.manager.schedule_control import ScheduleControlTools
 
     if getattr(ScheduleControlTools, _RECORDED, False):
@@ -228,6 +273,12 @@ def install_assistant_decisions() -> None:
         for name in ("_find", "_change")
         if not inspect.iscoroutinefunction(getattr(ScheduleControlTools, name, None))
     ]
+    if not inspect.iscoroutinefunction(
+        getattr(CompanyTaskTools, "_named_routine", None)
+    ):
+        missing.append("CompanyTaskTools._named_routine")
+    if not callable(getattr(CompanyTaskTools, "_routine_request", None)):
+        missing.append("CompanyTaskTools._routine_request")
     if not callable(getattr(os_app, "get_schedule_router", None)):
         missing.append("agno.os.app.get_schedule_router")
     if not callable(getattr(schedule_control, "_kind", None)):
@@ -240,4 +291,7 @@ def install_assistant_decisions() -> None:
     os_app.get_schedule_router = _recorded_schedule_router(os_app.get_schedule_router)  # type: ignore[attr-defined]
     ScheduleControlTools._find = _found(ScheduleControlTools._find)  # type: ignore[method-assign]
     ScheduleControlTools._change = _refusals_recorded(ScheduleControlTools._change)  # type: ignore[method-assign]
+    CompanyTaskTools._named_routine = _scope_refusals_recorded(  # type: ignore[method-assign]
+        CompanyTaskTools._named_routine
+    )
     setattr(ScheduleControlTools, _RECORDED, True)

@@ -18,6 +18,9 @@ Company on, and a recording sink where AgentOS puts the decision sink.
 - With the app running: turning a Routine's auto-accept off records the
   Routine's ``PATCH`` route, allowed for the member's own Routine and
   ``not_owner`` for another person's.
+- A role that runs Ixora Assistant but lacks ``routines:write``: turning
+  auto-accept on or off is refused before any handler, with one denied row
+  (``insufficient_scope``) for the Routine's ``PATCH``.
 - The same change over REST gets no row with the mark.
 """
 
@@ -30,10 +33,12 @@ import pytest
 from agno.agent import Agent
 
 from agno.scheduler import ScheduleManager
+from agno.os.authz import Authorization
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.assistant_decisions import ASSISTANT
+from auth.roles import TEMPLATES, role_slug
 from tests.fakes.audit_sink import RecordingSink
 from tests.http.conftest import INTERNAL_TOKEN, Callers
 from tests.http.test_company import _os, _Scripted
@@ -245,15 +250,14 @@ def test_a_member_deleting_their_own_routine_is_recorded_as_refused(
     ]
 
 
-def test_with_the_app_running_auto_accept_and_pause_are_recorded(
+def _running_company(
     build: Callable[..., FastAPI],
     callers: Callers,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """With the lifespan running, the tools reach the handlers through the
-    served app agno keeps (``_manager_app``, ``_company_app``), and the rows
-    reach that app's sink. Turning a Routine's auto-accept off goes through
-    the Routine's ``PATCH`` handler."""
+) -> FastAPI:
+    """The Company app, to run with its lifespan: the tools then reach the
+    handlers through the served app agno keeps (``_manager_app``,
+    ``_company_app``), and the rows reach that app's sink."""
     import app.factory as factory
     from agno.job_queue.store import InMemoryQueueStore
     from agno.os import AgentOS, QueueConfig
@@ -277,6 +281,17 @@ def test_with_the_app_running_auto_accept_and_pause_are_recorded(
     app.state.internal_service_token = INTERNAL_TOKEN
     for principal in (MEMBER, OTHER):
         callers.headers(principal)
+    return app
+
+
+def test_with_the_app_running_auto_accept_and_pause_are_recorded(
+    build: Callable[..., FastAPI],
+    callers: Callers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Turning a Routine's auto-accept off goes through the Routine's
+    ``PATCH`` handler."""
+    app = _running_company(build, callers, monkeypatch)
     member = callers.headers(MEMBER)
 
     with TestClient(app):
@@ -323,3 +338,64 @@ def test_with_the_app_running_auto_accept_and_pause_are_recorded(
             ),
         ]
     )
+
+
+@pytest.mark.parametrize(
+    "tool", ["turn_off_routine_auto_accept", "turn_on_routine_auto_accept"]
+)
+def test_auto_accept_refused_for_a_missing_scope_is_recorded(
+    build: Callable[..., FastAPI],
+    callers: Callers,
+    roles: Authorization,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+) -> None:
+    """A role that runs Ixora Assistant but lacks ``routines:write``: the tool
+    refuses before any handler, and the refusal has its row. Turning
+    auto-accept on asks the person first; the refusal comes after the
+    confirmation."""
+    app = _running_company(build, callers, monkeypatch)
+    member = callers.headers(MEMBER)
+
+    with TestClient(app) as client:
+        mine = _records(_Company(app, callers, MEMBER), "Mine")["routine"]
+        template = TEMPLATES["member"]
+        roles.set_role_scopes(
+            role_slug(template.name),
+            [s for s in template.scopes if s != "routines:write"],
+            name=template.name,
+        )
+        sink = _sink(app)
+        arguments = {"routine_name": "daily", "routine_id": mine["id"]}
+        on = {"goal_name": "Mine", "default_executor": None, "kept_policy": None}
+        manager = _os(app)._manager
+        assert manager is not None
+        manager.team.model = model = _Scripted(
+            [[(tool, {**arguments, **on} if "_on_" in tool else arguments)]]
+        )
+        ran = client.post(
+            "/teams/superagent/runs",
+            data={"message": "go", "stream": "false"},
+            headers=member,
+        ).json()
+        if ran["status"] == "PAUSED":
+            assert _marked(sink) == []
+            ran = client.post(
+                f"/teams/superagent/runs/{ran['run_id']}/continue",
+                data={
+                    "requirements": json.dumps(
+                        [{**r, "confirmation": True} for r in ran["requirements"]]
+                    ),
+                    "session_id": ran["session_id"],
+                    "stream": "false",
+                },
+                headers=member,
+            ).json()
+        assert ran["status"] == "COMPLETED", ran
+
+    [(_, result)] = model.results
+    assert result == "Not done: Permission required: routines:write", result
+    target = f"PATCH /company/routines/{mine['id']} {ASSISTANT}"
+    assert _marked(sink) == [("access.denied", "devuser", target, "insufficient_scope")]
+    [event] = [e for e in sink.events if e.target == target]
+    assert event.metadata["required"] == ["routines:write", "schedules:write"]
