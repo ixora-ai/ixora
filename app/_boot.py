@@ -127,7 +127,7 @@ def warn_roles_without_built_ins() -> None:
     a built-in component; each needs its own scope (``agents:miniagent:run``).
     Until a role holds it, its members cannot chat with Ixora Assistant, and
     their Routines and Tasks on Mini Agent, the default executor, are refused
-    (``403 schedule_owner_denied``). The shipped ``member`` role gets the
+    (``403``, recorded by agno as ``schedule_owner_denied``). The shipped ``member`` role gets the
     scopes from its template; a role an admin wrote is left as written, so
     the boot names it and the command that adds them.
     """

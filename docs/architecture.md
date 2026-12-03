@@ -142,7 +142,7 @@ python -c "from agno.db.migrations.versions.v3_3_0 import company_files_left; fr
 python -c "from agno.db.migrations.versions.v3_3_0 import move_company_files; from db import get_postgres_db; move_company_files(get_postgres_db(), owners={'<namespace>': '<goal or task id>'})"
 ```
 
-agno 3.3 does not let a type-wide scope such as `agents:run` reach its built-in components (Ixora Assistant, Platform Builder, Mini Agent). The shipped roles name them. A custom role is not changed: the boot logs a warning for each custom role that holds the type-wide scope without the built-in's own, with the command that adds it, for example `ixora roles edit <role> --add teams:superagent:run`.
+agno 3.3 does not let a type-wide scope such as `agents:run` reach its built-in components (Ixora Assistant, Platform Builder, Mini Agent). The shipped `member` role names them in its template. A role that an admin wrote is not changed. The boot logs a warning for each role that holds the type-wide scope without the built-in's own, with the command that adds it, for example `ixora roles edit <role> --add teams:superagent:run`.
 
 agno 3.2 reserves the ids of its built-in managers even with the managers off (`superagent`, `platform-builder`, `miniagent`, and the former `*-internal` ids): a stored component under one no longer loads, runs or lists. The boot warning names each one. Re-create it under another id and move its sessions, then remove the row for good: `DELETE /components/{id}` only archives it, and agno refuses to enable its managers while even an archived row holds the id. In the API container:
 
