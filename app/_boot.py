@@ -7,7 +7,8 @@ First, outside ``RUNTIME_ENV=dev``, it refuses the database password ``ai``
 After the vault check, the embedders: a warning when the stored provider the
 knowledge embedder needs is missing, and one per knowledge base built with
 another embedder (:mod:`knowledge.embedding_guard`). Then one warning naming
-each stored component whose id agno reserves for its built-in managers.
+each stored component whose id agno reserves for its built-in managers, and,
+after auth, one per role that lost agno's built-in components with agno 3.3.
 
 It must precede ``create_agent_os``: AgentOS creates its tables on construction
 and a 3.0 PostgresDb refuses to open a table still in the 2.x shape. The schema
@@ -23,12 +24,14 @@ from __future__ import annotations
 import logging
 
 from agno.knowledge import Knowledge
-from agno.registry._reserved import RESERVED_MANAGER_IDS
+from agno.registry._reserved import MANAGER_RESOURCES, RESERVED_MANAGER_IDS
 from agno.utils.log import log_warning
 from sqlalchemy import text
 
 from agents.config import SKILLS_DIR
 from auth.bootstrap import bootstrap_auth
+from auth.roles import ordered, role_meta, role_scopes
+from auth.scopes import holds
 from db import get_postgres_db
 from db.engine import get_engine
 from db.url import refuse_default_db_password
@@ -115,6 +118,42 @@ def warn_reserved_component_ids() -> None:
         )
 
 
+def warn_roles_without_built_ins() -> None:
+    """Warn about each role that reads or runs every agent or team but not
+    agno's built-in ones (``MANAGER_RESOURCES``: Ixora Assistant, Platform
+    Builder, Mini Agent).
+
+    Since agno 3.3 a scope for a whole type (``agents:run``) no longer reaches
+    a built-in component; each needs its own scope (``agents:miniagent:run``).
+    Until a role holds it, its members cannot chat with Ixora Assistant, and
+    their Routines and Tasks on Mini Agent, the default executor, are refused
+    (``403 schedule_owner_denied``). The shipped ``member`` role gets the
+    scopes from its template; a role an admin wrote is left as written, so
+    the boot names it and the command that adds them.
+    """
+    for name in ordered(role_meta()):
+        held = role_scopes(name)
+        lost = [
+            f"{kind}:{component_id}:{action}"
+            for kind, component_id in sorted(
+                resource.split("/", 1) for resource in MANAGER_RESOURCES.values()
+            )
+            for action in ("read", "run")
+            if holds(held, f"{kind}:{action}")
+            and not holds(held, f"{kind}:{component_id}:{action}")
+        ]
+        if lost:
+            logger.warning(
+                "Role %s reads or runs every agent or team but not agno's "
+                "built-in ones (Ixora Assistant, Platform Builder, Mini Agent): "
+                "since agno 3.3 each needs its own scope. To give them back: "
+                "ixora roles edit %s %s",
+                name,
+                name,
+                " ".join(f"--add {scope}" for scope in lost),
+            )
+
+
 def warn_pinned_jobs(deployment_id: str | None) -> None:
     """Warn about queued or paused jobs stamped for another instance id.
 
@@ -162,4 +201,5 @@ def boot() -> None:
         check_embedders()
         warn_reserved_component_ids()
         bootstrap_auth()
+        warn_roles_without_built_ins()
         get_skills_store().seed_builtin(SKILLS_DIR)
