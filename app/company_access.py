@@ -71,7 +71,8 @@ is an admin's (the Default Project is one). Reads are not checked.
   ``resume_schedule`` and ``delete_schedule`` tools. They are wrapped each
   time agno builds the Routine router
   (``agno.os.routers.company.heartbeat.get_heartbeat_router``), which is when
-  it publishes them;
+  it publishes them. The decision log records these calls
+  (:mod:`app.assistant_decisions`);
 - ``agno.db.sql.company._archive_children`` and ``_restore_children``: the
   Projects and Tasks a Goal's or Project's archive takes down or restore
   brings back, in its own transaction;
@@ -117,6 +118,7 @@ from starlette.middleware import Middleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.asgi import buffered, json_object
+from app.assistant_decisions import recorded
 from app.errors import ApiError
 from auth.context import current_principal
 from auth.principals import LOCAL_PRINCIPAL, Principal
@@ -485,7 +487,10 @@ def _checked_heartbeat_router(function: Callable[..., Any]) -> Callable[..., Any
             handler = getattr(agent_os, name, None)
             if not inspect.iscoroutinefunction(handler):
                 raise _moved(f"agno's Routine router no longer sets AgentOS.{name}")
-            setattr(agent_os, name, _checked_routine_handler(agent_os, handler))
+            # Recorded outermost, so an owner refusal is in the decision log.
+            setattr(
+                agent_os, name, recorded(_checked_routine_handler(agent_os, handler))
+            )
         return router
 
     return get_heartbeat_router

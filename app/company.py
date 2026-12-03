@@ -55,6 +55,7 @@ from app.assistant_approvals import (
     APPROVAL_TOOLS,
     AssistantTeam,
 )
+from app.assistant_decisions import install_assistant_decisions
 from app.company_access import install_company_access
 from config import settings
 from runtime.agents import is_manifest_managed
@@ -253,3 +254,4 @@ def wire_company(agent_os: Any) -> None:
     _pass_paused_runs_through(getattr(manager, "team", None))
     _reject_on_the_server(getattr(manager, "team", None))
     install_company_access(agent_os)
+    install_assistant_decisions()
