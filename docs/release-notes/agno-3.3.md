@@ -69,7 +69,7 @@ agno 3.3 turns automatic acceptance on for a new Routine that does not set it. I
 
 ### Ixora Assistant
 
-- **Finished-work reports are off.** agno 3.3 can start a model run in a person's conversation when a Task run or a background run ends. Ixora turns this off (`REPORT_FINISHED_WORK` in `app/company.py`).
+- **Finished-work reports.** When a Task run or a background run that Ixora Assistant started ends, AgentOS starts a run of Ixora Assistant in the person's conversation that reports the result.
 - **Background runs.** Ixora Assistant can start an agent, team or workflow run in the background. Such a run uses the agent's bindings only, as a schedule does. It never uses the person's default connection, so an agent with an unbound profile slot is refused with `409 bindings_required`. A background run that pauses for a confirmation is not approved in the chat: the person continues it through its continue route (`POST /agents/{agent_id}/runs/{run_id}/continue` or `/teams/...`) with its `session_id`, the requirements answered and `background=true`.
 - **Schedule tools.** Ixora Assistant pauses, resumes and deletes schedules from the chat. A person changes their own schedules and pauses and resumes their own Routines. Deleting a Routine needs an admin. A delete asks for confirmation. These calls are recorded in the session and the trace, not in the decision log.
 - **Tool-call limit.** A run of Ixora Assistant can make 96 tool calls, up from 24 (agno's default).

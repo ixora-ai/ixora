@@ -3,8 +3,7 @@
 :func:`company_options` gives ``AgentOS`` its ``company=`` and ``manager=``:
 Company with the instance's display name (``IXORA_SYSTEM_NAME``, else
 ``Ixora``) and no declared Goals, and Ixora Assistant (agno's OS Manager,
-team ``superagent``) without the agno documentation server and without
-finished-work reports (:data:`REPORT_FINISHED_WORK`). Both models come
+team ``superagent``) without the agno documentation server. Both models come
 from the platform default (:func:`agents.base.get_model`), which always
 resolves to a model, so the instance boots with no provider configured; the
 first Ixora Assistant or Mini Agent run then fails at the provider. Ixora
@@ -64,17 +63,12 @@ from runtime.models import follow_default
 
 MANAGER_NAME = "Ixora Assistant"
 
-# agno 3.3 starts a run of Ixora Assistant, which nobody asked for, when a Task
-# run or a background run it started ends, to report the result in the
-# conversation (``OSManager.report_finished_work``, on by default). Off here:
-# the one value that differs from agno's default. Ixora Assistant's background
-# runs stay (``start_background_run``) and run on the agent's bindings only,
-# never on the caller's default connection. Each enters as a scheduled
-# loopback request (``runtime.resolve.is_scheduled``, which the run guard
-# checks). The durable queue worker then runs it with the person's own
-# authority, so there the mark is the one agno puts in the run's metadata
+# Ixora Assistant's background runs (``start_background_run``) run on the
+# agent's bindings only, never on the caller's default connection. Each enters
+# as a scheduled loopback request (``runtime.resolve.is_scheduled``, which the
+# run guard checks). The durable queue worker then runs it with the person's
+# own authority, so there the mark is the one agno puts in the run's metadata
 # (``runtime.resolve.started_in_background``).
-REPORT_FINISHED_WORK = False
 
 
 def company_options() -> dict[str, Any]:
@@ -91,7 +85,6 @@ def company_options() -> dict[str, Any]:
             name=MANAGER_NAME,
             model=get_model(),
             access_docs=False,
-            report_finished_work=REPORT_FINISHED_WORK,
             tools=list(APPROVAL_TOOLS),
             # agno's manager prompt names itself "Super Agent"; extra
             # instructions are appended after it.
