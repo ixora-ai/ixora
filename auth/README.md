@@ -504,8 +504,10 @@ in-process ASGI transport whose `Host` is `company`.
 Company runs take the same path:
 
 - A **Routine** fires like any schedule, as its owner, at its executor's run
-  route (by default `/agents/miniagent/runs`). The owner needs `agents:run`
-  (or the team or workflow run scope) on the executor.
+  route (by default `/agents/miniagent/runs`). The owner needs the run scope
+  on the executor: `agents:miniagent:run` for Mini Agent, which `agents:run`
+  does not cover since agno 3.3, or `agents:run`, `teams:run` or
+  `workflows:run` for any other.
 - **Company's automation tick** runs in-process. It starts each accepted
   Task with `POST /company/tasks/{id}/runs`, as the person who accepted it,
   who must still hold `tasks:write` and `wiki:read` (else `403
@@ -523,7 +525,8 @@ Company runs take the same path:
 A background run on the durable queue runs in agno's worker, outside any
 request. Its IBM i calls resolve their connection for the person or service
 account that submitted it, rebuilt from the authority agno saved on the job;
-a schedule's run and a Company run have none ([docs/config.md](../docs/config.md#background-runs)).
+a schedule's run, a Company run and a run Ixora Assistant started in the
+background (`start_background_run`) have none and use bindings only ([docs/config.md](../docs/config.md#background-runs)).
 
 ## Company OS and Ixora Assistant
 
@@ -549,14 +552,14 @@ caller middleware checks a schedule owner against them. `DELETE
 
   | Action | A member may when |
   |---|---|
-  | Create a Goal; create a Project or Task in any Goal | always |
+  | Create a Goal; create a Project or Task in any Goal or in none | always |
   | Update, archive or restore a Goal; write its wiki; add, archive or restore its Sources; create a Routine in it | they own the Goal |
   | Archive a Goal or Project | they own it and every live Project and Task in it (archiving takes those down too) |
   | Restore a Goal or Project | they own it and every Project and Task its archive took down (restoring brings those back too); otherwise `409 not_owner`, and an admin restores it |
   | Apply company setup (`POST /company/setup`, `ixora company apply`) | no Goal exists yet, or they own the `company-setup` Goal |
   | Update, pause, resume, cancel, trigger, archive or restore a Routine | they own the Routine |
   | Update, archive, restore or transition (approve, complete, cancel) a Project | they own the Project |
-  | Update, archive, restore or transition (accept, review, cancel) a Task; start or cancel its run; write a file in its folder (`tasks/<task-id>/`) | they own the Task |
+  | Update, archive, restore or transition (accept, review, cancel) a Task; attach or remove its context; start or cancel its run; write a file in its folder (`tasks/<task-id>/`) | they own the Task |
   | Write the company wiki; `DELETE /company/routines/{id}` | never (admin) |
   | Add or restore a Source read from the API server's disk (any markdown Source, or a git Source that is not an `https://` URL), also through `POST /company/setup` | never (admin) |
 

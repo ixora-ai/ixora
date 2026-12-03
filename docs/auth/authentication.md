@@ -126,11 +126,8 @@ Members do not hold:
 - `registry:read`, `metrics:write`;
 - `approvals:delete`, `teams:delete`, `workflows:delete`;
 - agent, team and workflow writes through agno's own routes;
-- any Company `:write` or `:delete`. Company records are instance-wide, and
-  `tasks:write` alone is enough to accept and start agent work. The Company
-  tools of Ixora Assistant (the team `superagent`) check the chatting
-  caller's scopes too, so a member cannot create a Goal or a Routine
-  through it
+- `company:write` and `decisions:write`. These Company records have no
+  owner to check
   ([auth/README.md](../../auth/README.md#company-os-and-ixora-assistant)).
 
 Per-resource scopes such as `agents:order-status:run` are honoured. A scope
