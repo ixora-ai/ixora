@@ -51,7 +51,7 @@ A scope for a whole type, such as `agents:run` or `teams:run`, no longer reaches
 | Platform Builder | `agents:platform-builder:read`, `agents:platform-builder:run` |
 | Mini Agent | `agents:miniagent:read`, `agents:miniagent:run` |
 
-- The `member` role gets the six scopes at boot (template version 4).
+- The `member` role gets the six scopes at boot (template version 4). Each is added only while the role holds the scope for the whole type: if an admin removed `teams:run` from `member`, the boot does not add `teams:superagent:run`.
 - A custom role is not changed. Until an admin adds the scopes, its members cannot chat with Ixora Assistant, and their Routines and Tasks on Mini Agent are refused with `403`.
 - A service account holds only what both its own role and its owner's role hold. It reaches a built-in component only when both roles hold the scope.
 
@@ -70,7 +70,7 @@ agno 3.3 turns automatic acceptance on for a new Routine that does not set it. I
 ### Ixora Assistant
 
 - **Finished-work reports are off.** agno 3.3 can start a model run in a person's conversation when a Task run or a background run ends. Ixora turns this off (`REPORT_FINISHED_WORK` in `app/company.py`).
-- **Background runs.** Ixora Assistant can start an agent, team or workflow run in the background. Such a run uses the agent's bindings only, as a schedule does. It never uses the person's default connection, so an agent with an unbound profile slot is refused with `409 bindings_required`.
+- **Background runs.** Ixora Assistant can start an agent, team or workflow run in the background. Such a run uses the agent's bindings only, as a schedule does. It never uses the person's default connection, so an agent with an unbound profile slot is refused with `409 bindings_required`. A background run that pauses for a confirmation is not approved in the chat: the person continues it through its continue route (`POST /agents/{agent_id}/runs/{run_id}/continue` or `/teams/...`) with its `session_id`, the requirements answered and `background=true`.
 - **Schedule tools.** Ixora Assistant pauses, resumes and deletes schedules from the chat. A person changes their own schedules and pauses and resumes their own Routines. Deleting a Routine needs an admin. A delete asks for confirmation. These calls are recorded in the session and the trace, not in the decision log.
 - **Tool-call limit.** A run of Ixora Assistant can make 96 tool calls, up from 24 (agno's default).
 

@@ -527,6 +527,9 @@ request. Its IBM i calls resolve their connection for the person or service
 account that submitted it, rebuilt from the authority agno saved on the job;
 a schedule's run, a Company run and a run Ixora Assistant started in the
 background (`start_background_run`) have none and use bindings only ([docs/config.md](../docs/config.md#background-runs)).
+agno saves the person's own authority for the run Ixora Assistant started, so
+its mark is the key agno writes in the run's metadata (`agno_requested_from`),
+which a request cannot set or remove; a continue of the run keeps it.
 
 ## Company OS and Ixora Assistant
 
@@ -628,7 +631,11 @@ caller middleware checks a schedule owner against them. `DELETE
   `continue_paused_run`, the server rejects the paused run's calls, with the
   person's note, through the same checks, and resumes it without them; the
   model does not decide this step. A rejection that names a run outside this
-  caller's chat rejects nothing, and Ixora Assistant's run continues.
+  caller's chat rejects nothing, and Ixora Assistant's run continues. A run
+  started in the background (`start_background_run`) that pauses is not
+  approved here: agno refuses to continue a run the durable queue ran from
+  inside a chat turn, so the person continues it through its continue route
+  with `background=true`, and it still runs on bindings only.
 - **`notes/` is shared and writable by every caller.** Ixora Assistant keeps
   one `notes/` folder for everyone who chats with it. Anyone who can run it,
   members included, can read, write and delete files there (`wiki/` and
