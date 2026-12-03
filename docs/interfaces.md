@@ -42,6 +42,7 @@ A Slack run starts inside the API process, not through the run routes. `interfac
 
 - Each run and each continue is logged (`slack.run`, `slack.continue`) with the agent, the run id and the Slack member. The run itself is stored as any run is. There is no row in the decision trail.
 - Each continue of a paused run (an Approve or Deny click, or a cancel) holds the same claim as a REST continue ([architecture.md](architecture.md)), so a click and `ixora agents continue` on one run cannot both execute its confirmed calls.
+- A Slack run never runs under the `bypass` approval mode. Its confirmation-required tools pause, whatever the agent's mode or the instance default (`app/_approval_mode.py`). Only the member who sent the message can approve, deny or stop the run.
 - The run guard does not run, so an unbound slot is refused at the tool call, not before the run starts.
 
 ## Set up a Slack app

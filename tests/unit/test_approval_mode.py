@@ -45,6 +45,7 @@ from agno.tools import Toolkit, tool
 import app._approval_mode as approval_mode
 import runtime.agents as agents_mod
 from app._approval_mode import METADATA_KEY
+from auth.context import interface_run
 from runtime.agents import STORED_TEAM_KEY, SURFACE_KEY
 from tests.fakes.approvals import FakeApprovals
 
@@ -195,6 +196,25 @@ def test_bypass_runs_the_tool_and_marks_the_run(
     assert not execution.requires_confirmation and execution.confirmed is None
     # The shared toolkit keeps its confirmation.
     assert toolkit.functions["run_sql"].requires_confirmation is True
+
+
+@pytest.mark.parametrize("how", HOW)
+def test_an_interface_run_pauses_under_bypass(
+    how: str, toolkit: _Sql, ran: list[str], approval_modes: FakeApprovals
+) -> None:
+    """A Slack bot's run pauses even when the agent and the instance default
+    are ``bypass``."""
+    approval_modes.modes["order-holds"] = "bypass"
+    approval_modes.stored_default = "bypass"
+    token = interface_run.set("slack")
+    try:
+        out = _run(_stored("order-holds", [toolkit], _call()), how)
+    finally:
+        interface_run.reset(token)
+
+    assert out.status == RunStatus.paused
+    assert ran == []
+    assert METADATA_KEY not in (out.metadata or {})
 
 
 def test_the_instance_default_applies_without_an_agent_setting(

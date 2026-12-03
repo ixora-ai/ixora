@@ -133,6 +133,7 @@ _IXORA_LOGGERS = (
     "auth",
     "app._approval_mode",
     "runtime.approvals",
+    "interfaces",
 )
 # A LogRecord's own attributes; any other attribute came from ``extra=``.
 _RECORD_ATTRIBUTES = frozenset(vars(logging.makeLogRecord({}))) | {

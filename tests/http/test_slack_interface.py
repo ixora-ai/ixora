@@ -280,6 +280,24 @@ def test_mount_passes_the_stored_credentials_not_the_environment(
     assert interface.ctx.signing_secret == SIGNING_SECRET
 
 
+def test_only_the_sender_decides_a_paused_call(vault: FakeVault) -> None:
+    """A mounted bot names no approvers and maps no users, so agno lets only
+    the member who started a run approve, deny or stop it."""
+    from types import SimpleNamespace
+
+    from agno.os.interfaces.slack.security import can_act
+
+    _add(vault)
+    agent_os = AgentOS(agents=[Agent(id="ibmi-agent", name="IBM i Agent")])
+    slack.mount(agent_os)
+    (interface,) = agent_os.interfaces
+    run = SimpleNamespace(owner="U0SENDER", user_id="U0SENDER")
+
+    assert asyncio.run(can_act(interface.ctx, "U0SENDER", run)) is True
+    assert asyncio.run(can_act(interface.ctx, "U0OTHER", run)) is False
+    assert asyncio.run(can_act(interface.ctx, "", run)) is False
+
+
 def test_nothing_is_mounted_in_none_mode(
     vault: FakeVault, monkeypatch: pytest.MonkeyPatch
 ) -> None:
