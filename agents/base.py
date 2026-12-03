@@ -41,6 +41,17 @@ _FALLBACK_MODEL_ID = "anthropic:claude-sonnet-4-6"
 # a change of the default (``runtime.models.sync_default_model``).
 ON_DEFAULT = "_ixora_on_default"
 
+# The roles an OpenAI-compatible server gets. agno's ``OpenAIChat`` sends the
+# system message as ``developer``, which only OpenAI's own API is sure to
+# accept; other servers validate against the original role list.
+_COMPATIBLE_ROLE_MAP = {
+    "system": "system",
+    "user": "user",
+    "assistant": "assistant",
+    "tool": "tool",
+    "model": "assistant",
+}
+
 # The default model an admin stored (``PUT /models/default``), as
 # ``runtime.models`` last applied it to this process; ``None`` = the
 # environment default.
@@ -96,7 +107,12 @@ def _endpoint_model(prefix: str, model_id: str, endpoint: EndpointConfig) -> Any
                 prefix,
                 endpoint.api_key_var,
             )
-    model = OpenAIChat(id=model_id, base_url=endpoint.base_url, api_key=api_key)
+    model = OpenAIChat(
+        id=model_id,
+        base_url=endpoint.base_url,
+        api_key=api_key,
+        role_map=_COMPATIBLE_ROLE_MAP,
+    )
     model.name = prefix
     model.provider = prefix
     return model
@@ -134,7 +150,11 @@ def _resolve_model_id(mid: str) -> Any:
         if kinds.NAME_RE.match(prefix) and not kinds.is_agno_provider(prefix):
             from agno.models.openai import OpenAIChat
 
-            model = OpenAIChat(id=rest, api_key=refresh.PLACEHOLDER_KEY)
+            model = OpenAIChat(
+                id=rest,
+                api_key=refresh.PLACEHOLDER_KEY,
+                role_map=_COMPATIBLE_ROLE_MAP,
+            )
             model.name = prefix
             model.provider = prefix
             return refresh.tag(model, prefix)
