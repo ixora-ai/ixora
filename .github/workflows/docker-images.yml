@@ -13,8 +13,8 @@
 #   3. Re-tag unchanged images with new version (zero rebuild)
 #   4. Create multiplatform manifests (never moves `latest`: it stays at the
 #      last preview tag, v0.0.42; each release's compose.yaml names its own tag)
-#   5. Publish versions.json, compose.yaml (tag filled in) and example.env as
-#      release assets and append service info to release notes (on a v* tag)
+#   5. Publish versions.json, compose.yaml (tag filled in), install.sh,
+#      install.ps1, setup.md, example.env and SHA256SUMS as release assets and append service info to release notes (on a v* tag)
 #
 # release.yml dispatches this workflow on the new tag (workflow_dispatch with
 # --ref <tag>); a tag pushed with GITHUB_TOKEN triggers no push event.
@@ -580,17 +580,21 @@ jobs:
           # Upload versions.json
           gh release upload "$TAG" versions.json --clobber --repo "$REPO"
 
-          # Upload the release compose file with this tag filled in, and its
-          # example.env. Runs only after the images exist, so the assets never
-          # name an image that is missing.
+          # Upload the release compose file with this tag filled in, the
+          # install scripts, example.env, and the checksums the install scripts
+          # verify. Runs only after the images exist, so the assets never name
+          # an image that is missing.
           mkdir -p release-assets
           sed "s/__IXORA_VERSION__/${TAG}/g" deploy/compose.yaml > release-assets/compose.yaml
           if grep -q "__IXORA_VERSION__" release-assets/compose.yaml; then
-            echo "ERROR: compose.yaml still has an unfilled image tag" >&2
+            echo "ERROR: compose.yaml still has an unfilled release tag" >&2
             exit 1
           fi
-          cp deploy/example.env release-assets/example.env
+          cp deploy/example.env deploy/install.sh deploy/install.ps1 deploy/setup.md release-assets/
+          (cd release-assets && sha256sum compose.yaml example.env install.sh install.ps1 setup.md > SHA256SUMS)
           gh release upload "$TAG" release-assets/compose.yaml release-assets/example.env \
+            release-assets/install.sh release-assets/install.ps1 release-assets/setup.md \
+            release-assets/SHA256SUMS \
             --clobber --repo "$REPO"
 
           # Append manifest info to existing release notes (preserve changelog)

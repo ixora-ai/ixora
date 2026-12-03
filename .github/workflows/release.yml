@@ -15,7 +15,8 @@
 #   - Selective builds (only changed services)
 #   - Re-tagging unchanged images
 #   - Multiplatform manifest creation
-#   - versions.json, compose.yaml and example.env asset upload to the release
+#   - versions.json, compose.yaml, example.env, install.sh, install.ps1, setup.md
+#     and SHA256SUMS asset upload to the release
 #
 # ===============================================================
 
