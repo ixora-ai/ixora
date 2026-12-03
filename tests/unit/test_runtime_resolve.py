@@ -552,6 +552,48 @@ def test_a_queued_scheduled_or_company_run_has_no_caller(
             assert acting_principal() == LOCAL_PRINCIPAL
 
 
+@pytest.mark.parametrize("mode", ["token", "none"])
+def test_a_background_run_ixora_assistant_started_has_no_caller(
+    wired: tuple[UUID, _Connections, _Engine],
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+) -> None:
+    """agno saves the person's own authority for a run Ixora Assistant started
+    in the background, and marks the run's metadata: the run, the runs nested
+    in it and its continue use bindings only, in the worker and in a request,
+    while the password reveal is still audited to the person."""
+    from agno.db.schemas.scheduler import REQUESTED_FROM_METADATA_KEY
+
+    bound, connections, _ = wired
+    monkeypatch.setenv("IXORA_AUTH", mode)
+    monkeypatch.setattr(PrincipalService, "get", lambda self, name: ADAM)
+    connections.defaults["adam"] = connections.defaults["local"] = uuid4()
+    asked = {REQUESTED_FROM_METADATA_KEY: {"session_id": "chat", "run_id": "turn"}}
+    person = LOCAL_PRINCIPAL if mode == "none" else ADAM
+
+    token = current_principal.set(None)
+    try:
+        with _queued(_saved("adam")):
+            assert run_caller("adam", {}) == person  # their own background run
+            assert run_caller("adam", asked) is None
+            # A component's metadata that overwrites the value keeps the mark.
+            assert run_caller("adam", {REQUESTED_FROM_METADATA_KEY: None}) is None
+            assert acting_principal() == person
+            # list_holds has no binding: the default is not lent.
+            with pytest.raises(UnboundProfile, match="use bindings only"):
+                resolve_target(AGENT, "list_holds", user_id="adam", metadata=asked)
+            resolved = resolve_target(
+                AGENT, "release_hold", user_id="adam", metadata=asked
+            )
+    finally:
+        current_principal.reset(token)
+    assert (resolved.target.connection_id, resolved.via) == (bound, "binding")
+    # The person continues the paused run themselves: still bindings only.
+    with _as(person):
+        assert run_caller(person.name, {}) == person
+        assert run_caller(person.name, asked) is None
+
+
 def test_a_binding_covers_only_the_surface_it_was_bound_to(
     wired: tuple[UUID, _Connections, _Engine],
 ) -> None:

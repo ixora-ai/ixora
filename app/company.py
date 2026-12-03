@@ -68,9 +68,12 @@ MANAGER_NAME = "Ixora Assistant"
 # run or a background run it started ends, to report the result in the
 # conversation (``OSManager.report_finished_work``, on by default). Off here:
 # the one value that differs from agno's default. Ixora Assistant's background
-# runs stay (``start_background_run``): each enters as a scheduled loopback
-# request, so it runs on the agent's bindings only, never on the caller's
-# default connection (``runtime.resolve.is_scheduled``).
+# runs stay (``start_background_run``) and run on the agent's bindings only,
+# never on the caller's default connection. Each enters as a scheduled
+# loopback request (``runtime.resolve.is_scheduled``, which the run guard
+# checks). The durable queue worker then runs it with the person's own
+# authority, so there the mark is the one agno puts in the run's metadata
+# (``runtime.resolve.started_in_background``).
 REPORT_FINISHED_WORK = False
 
 
