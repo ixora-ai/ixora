@@ -60,9 +60,10 @@ agno's continue service is.
 A run Ixora Assistant started in the background (``start_background_run``,
 since agno 3.3) is not approved here. ``check_background_run`` returns its
 ``PAUSED`` state in the runner's shape, and its session is the one the checks
-above expect, but the run rode the durable queue, which owns its continue:
-agno's continue service refuses it (409) unless it is sent with
-``background=true``, which answers before the run ends. So
+above expect, but with the durable queue on (the default) the run rode the
+queue, which owns its continue: agno's continue service refuses it (409)
+unless it is sent with ``background=true``, which answers before the run
+ends. So
 :data:`APPROVAL_INSTRUCTIONS` tells Ixora Assistant not to call
 ``continue_paused_run`` for it and to name the run's continue route with
 ``background=true``; a call made anyway returns agno's refusal as its error,

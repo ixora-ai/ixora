@@ -44,6 +44,7 @@ from fastapi.testclient import TestClient
 import app.assistant_approvals as approvals
 import runtime.models as models_mod
 from app.assistant_approvals import _NOT_HERE, rejected_call_note
+from app.company import _RUNNER_PAUSED
 from auth.principals import Principal
 from auth.roles import TEMPLATES, role_slug
 from tests.http.conftest import INTERNAL_TOKEN, Callers
@@ -797,15 +798,17 @@ def test_a_background_run_uses_bindings_only_and_is_not_approved_in_the_chat(
 
     from runtime.resolve import run_caller
 
-    callers_seen: list[tuple[Any, Any]] = []
+    # (agno marked the run, its caller without the mark, its caller)
+    callers_seen: list[tuple[bool, Any, Any]] = []
 
     def record(run_context: Any) -> None:
-        assert REQUESTED_FROM_METADATA_KEY in run_context.metadata
+        metadata = run_context.metadata or {}
         callers_seen.append(
             (
+                REQUESTED_FROM_METADATA_KEY in metadata,
                 # The person, as for a background run they submit themselves.
                 run_caller(run_context.user_id),
-                run_caller(run_context.user_id, run_context.metadata),
+                run_caller(run_context.user_id, metadata),
             )
         )
 
@@ -866,25 +869,25 @@ def test_a_background_run_uses_bindings_only_and_is_not_approved_in_the_chat(
         assert ran.status_code == 200, ran.text
         return ran.json()  # type: ignore[no-any-return]
 
-    def wait(done: Callable[[], bool]) -> None:
+    def wait(client: TestClient, status: str) -> None:
         for _ in range(200):
-            if done():
+            got = client.get(
+                f"/teams/order-desk/runs/{receipt['run_id']}",
+                params={"session_id": receipt["session_id"]},
+                headers=member,
+            )
+            if got.status_code == 200 and got.json().get("status") == status:
                 return
             time.sleep(0.05)
-        raise AssertionError(f"never reached: {callers_seen}, {model.results}")
-
-    def check(client: TestClient, session_id: str) -> dict[str, Any]:
-        model.script = [[("check_background_run", {"run_id": receipt["run_id"]})]]
-        chat(client, session_id)
-        return model.last("check_background_run")
+        raise AssertionError(f"the run never reached {status}: {got.text}")
 
     with TestClient(app) as client:
         assert app.state.queue_worker is not None
         first = chat(client)
         receipt = model.last("start_background_run")
         assert receipt["started"] is True, receipt
-        wait(lambda: len(callers_seen) == 1)
-        assert callers_seen == [(person, None)]
+        wait(client, "PAUSED")
+        assert callers_seen == [(True, person, None)]
 
         model.script = [
             [("check_background_run", {"run_id": receipt["run_id"]})],
@@ -894,6 +897,7 @@ def test_a_background_run_uses_bindings_only_and_is_not_approved_in_the_chat(
         shown = model.last("check_background_run")
         assert shown["status"] == "PAUSED"
         assert "do not call continue_paused_run" in model.system
+        assert _RUNNER_PAUSED not in model.system
         _pending_call(paused)
         done = _decide(app, member, paused, confirmed=True)
         assert done["status"] == "COMPLETED"
@@ -913,7 +917,25 @@ def test_a_background_run_uses_bindings_only_and_is_not_approved_in_the_chat(
             headers=member,
         )
         assert answered.status_code == 202, answered.text
-        wait(lambda: len(callers_seen) > 1)
-        assert check(client, first["session_id"])["status"] == "COMPLETED"
-    # The call the person approved ran in the worker, still on bindings only.
-    assert callers_seen[1:] == [(person, None)]
+        wait(client, "COMPLETED")
+        # The call the person approved ran in the worker, still on bindings only.
+        assert callers_seen[1:] == [(True, person, None)]
+
+        # A later run of the team in the turn, in the same session, is the
+        # person's own: the mark does not stay on the session.
+        [served] = [t for t in _os(app).teams or [] if t.id == "order-desk"]
+        served.model = _Driven(  # type: ignore[union-attr]
+            [
+                [
+                    (
+                        "delegate_task_to_member",
+                        {"member_id": "sql-runner", "task": "list"},
+                    )
+                ]
+            ]
+        )
+        served.members[0].model = _Driven([])  # type: ignore[union-attr]
+        model.script = [[("run_team", {"team_id": "order-desk", "message": "go"})]]
+        chat(client, first["session_id"])
+        assert model.last("run_team")["session_id"] == receipt["session_id"]
+        assert callers_seen[2:] == [(False, MEMBER, MEMBER)]
