@@ -20,7 +20,9 @@ wrappers serve it. On a tagged object, each call:
    :class:`~agno.exceptions.ModelAuthenticationError`;
 2. when the credential's ``(id, version, name, URL)`` differs from the one the
    object was last given, sets the key and URL explicitly and drops the cached
-   clients without closing them (an in-flight call finishes on the old one);
+   clients without closing them (an in-flight call finishes on the old one).
+   An OpenAI model on OpenAI's own URL keeps ``base_url`` unset: agno reads
+   only that as OpenAI's default endpoint;
 3. for an OpenAI-compatible provider, builds the client itself with redirects
    off.
 
