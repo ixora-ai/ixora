@@ -1,87 +1,82 @@
 # Teams
 
-## Architecture
+A team is a leader model plus member agents. Ixora's teams use agno's `TeamMode.coordinate`: the leader reads the request, delegates to one or more members, and combines their answers.
 
-Teams use Agno's `TeamMode.coordinate` — a leader model triages requests to specialist agents and synthesizes cross-domain responses.
+## Inventory
 
+<!-- When adding a team, add a row here and a section below. -->
+
+| Team ID | Name | Object | Members | Pack |
+|---|---|---|---|---|
+| `ibmi-team` | IBM i Team | `teams.ibmi_team:ibmi_team` | IBM i Agent, Security, Sys Admin, Knowledge | `ibmi-core` |
+
+With `IXORA_SYSTEM_ID` set, the id gets the suffix `--<id>` (for example `ibmi-team--prod`), as agent ids do.
+
+## IBM i Team
+
+```text
+                 IBM i Team (leader)
+       /           |            |            \
+ IBM i Agent   Security     Sys Admin     Knowledge
+               Agent        Agent         Agent
 ```
-                        +---------------------+
-                        |     IBM i Team      |
-                        |    (Coordinator)    |
-                        | Inherits base model |
-                        +---------------------+
-                       /       |         |     \
-        +-----------+ +----------+ +-----------+ +-----------+
-        |  IBM i    | | Security | | Sys Admin | | Knowledge |
-        |  Agent    | | Agent    | | Agent     | | Agent     |
-        +-----------+ +----------+ +-----------+ +-----------+
-```
-
-## Team Inventory
-
-<!-- When adding a new team, add a row here and a detail section below. -->
-
-| Team ID | Name | File | Members | Deployed |
-|---------|------|------|---------|----------|
-| `ibmi-team` | IBM i Team | `teams/ibmi_team.py` | IBM i Agent, Security, Sys Admin, Knowledge | Yes (`ibmi-core` pack) |
-| `multi-system-security` | Multi-System Security | `teams/multi_system_security.py` | Dynamic (one Security Agent per connected system) | No (commented out of the `ibmi-core` catalog) |
-
-### IBM i Team
-
-The primary team. Routes requests to the right specialist based on domain.
 
 | Setting | Value |
-|---------|-------|
+|---|---|
 | File | `teams/ibmi_team.py` |
-| Leader Model | Inherits the base model by default, resolved via `get_model(agent_id=TEAM_ID, leader=True)`. Override with `IXORA_LEADER_MODEL` or a per-agent `leader_model` key in `agent_models.yaml`. |
-| Member Model | Inherits the base model by default. Override with `IXORA_TEAM_MODEL` or a per-agent `team_model` key in `agent_models.yaml`. |
 | Mode | `TeamMode.coordinate` |
-| Storage | PostgreSQL |
-| Learning | Full team learning suite |
+| Leader model | `get_model(agent_id=TEAM_ID, leader=True)`: `agents.ibmi-team.leader_model` in `agent_models.yaml`, else `IXORA_LEADER_MODEL` or `defaults.leader_model`, else the default model |
+| Member model | The member's own `team_model` in `agent_models.yaml`, else `IXORA_TEAM_MODEL` or `defaults.team_model`, else the default model |
+| Leader tools | An unscoped `IBMiToolkit`, plus Slack tools when `SLACK_TOKEN` is set |
+| Storage | Postgres (`agent_db`) |
+| Learning | The shared learning machine, `get_learning()` |
+| `show_members_responses` | `True` |
 
-**Routing rules** (mirrors the leader instructions in `teams/ibmi_team.py`):
-- Security posture / authorities / compliance / attack vectors → Security Agent
+`ixora teams set-model <team_id> <provider:model-id>` switches the leader's model, and `--member <member_id>` one member's. The change lasts until the instance restarts. It needs `teams:write`, which only admins hold.
+
+### Routing
+
+The leader's instructions in `teams/ibmi_team.py` route by domain:
+
+- Security posture, authorities, compliance, attack vectors → Security Agent
 - Jobs, job logs, performance, PTFs, CVE assessment → Sys Admin Agent
-- Pure documentation lookups ("what is X?" with no SQL needed) → Knowledge Agent
-- Everything else IBM i (SQL, CL, schema, mixed docs+queries) → IBM i Agent
-- Cross-domain requests → multiple specialists, synthesized response
+- Documentation lookups with no SQL, and questions about uploaded documents → Knowledge Agent
+- Other IBM i work (SQL, CL, schema exploration) → IBM i Agent
+- Cross-domain requests → several members, one combined answer
 
-### Multi-System Security Team
+The leader has IBM i tools of its own but uses them only for trivial single-step lookups. Its instructions also include `GUARDRAILS` and `SQL_POLICY`.
 
-**Not currently deployed** — its catalog entry in `app/packs/catalog/ibmi_core.py` is commented out; the module is kept in-tree for `ibmi`-auth-mode deployments. Fans out security investigations across ALL connected IBM i systems in parallel. Uses a callable member factory (`_build_members`) that creates one Security Agent per registered connection at invocation time.
+### IBM i connections in a team run
 
-| Setting | Value |
-|---------|-------|
-| File | `teams/multi_system_security.py` |
-| Mode | `TeamMode.coordinate` |
-| Auth | Requires `MCP_AUTH_MODE=ibmi` and registered connections |
+Every IBM i tool call runs on a connection chosen for whoever makes the call. The leader and each member have their own `default` profile slot:
 
-**How it works:**
-1. At invocation, reads `current_api_key_id` from auth context
-2. Queries registered IBM i connections for that API key
-3. Acquires per-system MCP Bearer tokens via RSA+AES encrypted exchange
-4. Creates one Security Agent per system with isolated MCP tools
-5. Leader coordinates parallel investigation and synthesizes findings
+- **Leader:** the slot of the team id (`ibmi-team`).
+- **Member:** the slot of the id agno derives from the member's name, for example `ibm-i-sys-admin-agent`. `ixora teams get <team_id>` lists them in its Members row. Binding `ibmi-sysadmin-agent` does not bind the team's copy.
 
-## The `deep_copy` Pattern
+Each slot runs on its binding (`ixora agents bind <id> <connection>`, admin only for code-defined teams and agents), else on the caller's default connection. A scheduled team run uses bindings only: the schedule is refused with `409 bindings_required` until every slot is bound, and the error carries the `ixora agents bind` commands to run.
 
-Each agent module builds its team-member variant from the main agent using `Agent.deep_copy()` (see `docs/agents.md` for the two-variant pattern):
+To work with several IBM i systems from one instance, store a connection for each system (`ixora connections add`) and bind each agent or member to the one it should use.
+
+## Team members are deep copies
+
+Each agent module builds its team-member variant from the main agent (see [agents.md](agents.md#how-an-agent-module-is-built)):
 
 ```python
 sysadmin_team_member = sysadmin_agent.deep_copy(
     update={
-        "model": team_model,   # inherits the base model unless overridden
-        "role": DESCRIPTION,   # role shown to the leader for routing
-        "id": None,            # prevents registration conflicts
+        "model": team_model,  # the team-member model
+        "role": DESCRIPTION,  # what the leader routes on
+        "id": None,           # not registered as a separate agent
     }
 )
 ```
 
-This ensures team members inherit all tools, instructions, and configuration while swapping the model. Changes to the main agent automatically propagate. Tool confirmations (HITL) are enforced at the IBM i toolkit layer, so the copies keep the same confirmation behavior as the main agents.
+The copy keeps the main agent's tools, instructions, skills, and knowledge. Confirmation gates live in the IBM i toolkit, so members pause for the same tool calls as the main agents.
 
-## Adding a New Team
+## Add a team
 
-1. Create `teams/new_team.py` with `TEAM_ID`, `NAME`, `DESCRIPTION` constants
-2. Define members using `deep_copy()` from existing agents
-3. Register in the component registry under `app/packs/` — add a team entry to the appropriate catalog module (`app/packs/catalog/`), copying the shape of an existing team entry
-4. Add a row to the inventory table above and a detail section
+1. Create `teams/<name>.py` with `TEAM_ID`, `NAME`, `DESCRIPTION`, and a `Team` whose members are team-member copies of existing agents.
+2. Add a `team(...)` entry to a pack in `app/packs/catalog/`, copying the `ibmi-team` entry.
+3. Run `make manifest`.
+4. Add a row to the inventory above and to the artifact index in [deployment.md](deployment.md).
+5. Restart the API (`docker compose restart agentos-api`) and verify with `ixora teams list` and `ixora teams run <team_id> '<message>'`.

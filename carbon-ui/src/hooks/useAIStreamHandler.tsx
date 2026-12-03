@@ -5,7 +5,7 @@ import { cancelAgentRunAPI, cancelTeamRunAPI } from '@/api/os'
 
 import useChatActions from '@/hooks/useChatActions'
 import { useStore } from '../store'
-import { RunEvent, RunResponseContent, type RunResponse } from '@/types/os'
+import { RunEvent, type RunResponse } from '@/types/os'
 import { constructEndpointUrl } from '@/lib/constructEndpointUrl'
 import useAIResponseStream from './useAIResponseStream'
 import { ToolCall } from '@/types/os'
@@ -29,7 +29,6 @@ const useAIChatStreamHandler = () => {
   const { streamResponse } = useAIResponseStream()
 
   // Streaming tool call state
-  const setStreamingToolCalls = useStore((state) => state.setStreamingToolCalls)
   const setInProgressToolCallIds = useStore(
     (state) => state.setInProgressToolCallIds
   )
@@ -90,7 +89,7 @@ const useAIChatStreamHandler = () => {
    */
   const processChunkToolCalls = useCallback(
     (
-      chunk: RunResponseContent | RunResponse,
+      chunk: RunResponse,
       existingToolCalls: ToolCall[] = []
     ) => {
       let updatedToolCalls = [...existingToolCalls]
@@ -115,7 +114,6 @@ const useAIChatStreamHandler = () => {
       setIsStreaming(true)
       setIsPaused(false)
       // Clear streaming tool call state at start
-      setStreamingToolCalls([])
       setInProgressToolCallIds(new Set<string>())
 
       // Create AbortController for this run
@@ -257,8 +255,6 @@ const useAIChatStreamHandler = () => {
                     chunk,
                     lastMessage.tool_calls
                   )
-                  // Always sync to streaming tool calls store for live updates
-                  setStreamingToolCalls([...(lastMessage.tool_calls || [])])
                 }
                 return newMessages
               })
@@ -383,7 +379,6 @@ const useAIChatStreamHandler = () => {
                     chunk,
                     lastMessage.tool_calls
                   )
-                  setStreamingToolCalls([...(lastMessage.tool_calls || [])])
                 }
                 return newMessages
               })
@@ -413,12 +408,6 @@ const useAIChatStreamHandler = () => {
                     ) ?? null
                 )
               }
-            } else if (
-              chunk.event === RunEvent.UpdatingMemory ||
-              chunk.event === RunEvent.TeamMemoryUpdateStarted ||
-              chunk.event === RunEvent.TeamMemoryUpdateCompleted
-            ) {
-              // No-op for now; could surface a lightweight UI indicator in the future
             } else if (
               chunk.event === RunEvent.RunCompleted ||
               chunk.event === RunEvent.TeamRunCompleted
@@ -522,7 +511,6 @@ const useAIChatStreamHandler = () => {
       sessionId,
       setSessionId,
       processChunkToolCalls,
-      setStreamingToolCalls,
       setInProgressToolCallIds,
       setIsPaused,
       setPausedRequirements
@@ -655,7 +643,6 @@ const useAIChatStreamHandler = () => {
                     chunk,
                     lastMessage.tool_calls
                   )
-                  setStreamingToolCalls([...(lastMessage.tool_calls || [])])
                 }
                 return newMessages
               })
@@ -699,7 +686,6 @@ const useAIChatStreamHandler = () => {
                     chunk,
                     lastMessage.tool_calls
                   )
-                  setStreamingToolCalls([...(lastMessage.tool_calls || [])])
                 }
                 return newMessages
               })
@@ -788,7 +774,6 @@ const useAIChatStreamHandler = () => {
       setIsStreaming,
       setIsPaused,
       processChunkToolCalls,
-      setStreamingToolCalls,
       setInProgressToolCallIds,
       setPausedRequirements,
       setStreamingErrorMessage,
@@ -798,8 +783,6 @@ const useAIChatStreamHandler = () => {
 
   const cancelRun = useCallback(async () => {
     const { abortController, currentRunId, mode } = useStore.getState()
-    const [agentIdValue] = [agentId]
-    const [teamIdValue] = [teamId]
 
     // 1. Abort the client-side stream
     if (abortController) {
@@ -809,18 +792,20 @@ const useAIChatStreamHandler = () => {
     // 2. Notify backend to cancel server-side processing
     if (currentRunId) {
       try {
-        if (mode === 'agent' && agentIdValue) {
+        if (mode === 'agent' && agentId) {
           await cancelAgentRunAPI(
             constructEndpointUrl(selectedEndpoint),
-            agentIdValue,
+            agentId,
             currentRunId,
+            sessionId,
             authToken
           )
-        } else if (mode === 'team' && teamIdValue) {
+        } else if (mode === 'team' && teamId) {
           await cancelTeamRunAPI(
             constructEndpointUrl(selectedEndpoint),
-            teamIdValue,
+            teamId,
             currentRunId,
+            sessionId,
             authToken
           )
         }
@@ -852,6 +837,7 @@ const useAIChatStreamHandler = () => {
   }, [
     agentId,
     teamId,
+    sessionId,
     selectedEndpoint,
     authToken,
     setIsStreaming,

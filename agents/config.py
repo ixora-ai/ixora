@@ -13,7 +13,6 @@ by agent modules.
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +33,8 @@ if _CONFIG_PATH.is_file():
 _DEFAULTS = _MODEL_CONFIG.get("defaults", {})
 AGENT_OVERRIDES: dict[str, dict[str, str]] = _MODEL_CONFIG.get("agents", {}) or {}
 
+# The environment default. A default model an admin stores through the API
+# (``PUT /models/default``) wins over it: ``runtime.models.default_model_id``.
 DEFAULT_MODEL_ID = (
     settings.models.agent_model
     or _DEFAULTS.get("model")
@@ -43,12 +44,15 @@ DEFAULT_MODEL_ID = (
 # overridden — one configured model flows to everything by default. A cheaper
 # team-member model or a heavier leader model is opt-in (IXORA_TEAM_MODEL /
 # IXORA_LEADER_MODEL, or the per-agent team_model / leader_model YAML keys).
-DEFAULT_TEAM_MODEL_ID = (
-    settings.models.team_model or _DEFAULTS.get("team_model") or DEFAULT_MODEL_ID
+# A pinned variant keeps its model when the platform default changes.
+PINNED_TEAM_MODEL_ID: str | None = (
+    settings.models.team_model or _DEFAULTS.get("team_model") or None
 )
-DEFAULT_LEADER_MODEL_ID = (
-    settings.models.leader_model or _DEFAULTS.get("leader_model") or DEFAULT_MODEL_ID
+PINNED_LEADER_MODEL_ID: str | None = (
+    settings.models.leader_model or _DEFAULTS.get("leader_model") or None
 )
+DEFAULT_TEAM_MODEL_ID = PINNED_TEAM_MODEL_ID or DEFAULT_MODEL_ID
+DEFAULT_LEADER_MODEL_ID = PINNED_LEADER_MODEL_ID or DEFAULT_MODEL_ID
 # Model used by ContextProvider sub-agents. When None (the default), each
 # provider inherits the calling agent's model. Set IXORA_CONTEXT_PROVIDER_MODEL
 # to pin every provider's sub-agent to a single model (e.g. Haiku for cost).
@@ -64,23 +68,21 @@ DEFAULT_LEARNING_MODEL_ID: str | None = (
 )
 
 
-def resolve_context_provider_model_id(agent_model_id: str) -> str:
+def resolve_context_provider_model_id(agent_model_id: str | None) -> str | None:
     """Model ID for a ContextProvider's internal sub-agent.
 
     Precedence: IXORA_CONTEXT_PROVIDER_MODEL > caller-supplied (inherit).
+    ``None`` means the platform default model.
     """
     return CONTEXT_PROVIDER_MODEL_ID or agent_model_id
 
 
+# The embedder of every built-in knowledge base, as ``provider:model``
+# (``agents.base.get_embedder``).
 EMBEDDING_MODEL = (
     settings.models.embedding_model
     or _DEFAULTS.get("embedding_model")
-    or "text-embedding-3-small"
-)
-EMBEDDING_PROVIDER = (
-    settings.models.embedding_provider
-    or _DEFAULTS.get("embedding_provider")
-    or "openai"
+    or "openai:text-embedding-3-small"
 )
 
 # ---------------------------------------------------------------------------
@@ -106,21 +108,6 @@ def system_agent_id(base_id: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Service URLs (re-exported for backward compatibility)
-# ---------------------------------------------------------------------------
-
-MCP_URL = settings.mcp.url
-MCP_UPSTREAM_URL = settings.mcp.upstream_url
-
-# Surface the Parallel.ai key here so startup logging can warn when unset.
-# The actual consumer (ParallelMCPBackend) reads the env var directly.
-PARALLEL_API_KEY = (
-    settings.tools.parallel_api_key.get_secret_value()
-    if settings.tools.parallel_api_key
-    else ""
-)
-
-# ---------------------------------------------------------------------------
 # Agent skills directory
 # ---------------------------------------------------------------------------
 
@@ -133,19 +120,6 @@ SKILLS_DIR = Path(__file__).resolve().parents[1] / ".skills"
 ENABLE_BUILDER = settings.features.enable_builder
 USER_TOOLS_DIR = settings.tools.user_tools_dir
 PROJECT_TOOLS_DIR = Path(__file__).resolve().parents[1] / "tools"
-# RAM-backed dir where DB-stored custom tool YAML is materialized just-in-time
-# for the ``ibmi`` CLI (which reads tools only from a filesystem path). Prefer
-# tmpfs (``/dev/shm``) on Linux/containers; fall back to the OS temp dir on
-# hosts without it (e.g. macOS dev).
-_SHM_DIR = Path("/dev/shm")
-IBMI_TOOLS_RAMDIR = (
-    _SHM_DIR / "ixora-ibmi-tools"
-    if _SHM_DIR.is_dir()
-    else Path(tempfile.gettempdir()) / "ixora-ibmi-tools"
-)
-# Bundled ``ibmi`` CLI — the execution backend for Agent-Builder agents.
-IBMI_CLI = settings.tools.ibmi_cli
-IBMI_CLI_TIMEOUT = settings.tools.ibmi_cli_timeout
 
 
 def _ensure_user_tools_dir() -> None:

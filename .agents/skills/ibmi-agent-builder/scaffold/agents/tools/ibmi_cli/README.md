@@ -53,12 +53,13 @@ Error-code prefixes let the LLM branch without string-matching:
 ## Exposed Tools
 
 Constructed via `IBMiCLITools(system=..., toolsets=[...], enable_pase=False)`.
-All tools are registered on the Agno `Toolkit`; `run_sql`, `run_cl`, and
-`run_pase` (when enabled) additionally require user confirmation.
+`validate_and_run_sql`, `run_cl`, and `run_pase` (when enabled) require user
+confirmation. `run_sql` is defined on the class for internal callers but is
+not registered, so the model cannot skip validation and confirmation.
 
 | Tool | Purpose |
 |---|---|
-| `run_sql(statement)` | Execute SQL in read-only mode |
+| `validate_and_run_sql(statement)` | Validate SQL, then execute it in read-only mode |
 | `validate_sql(statement)` | Parse/validate SQL without executing |
 | `run_cl(command, read_only=True)` | Execute a CL command via `QSYS2.QCMDEXC`; read-only mode enforces the inquiry-verb allowlist (`DSP`/`RTV`/`PRT`/`CHK`) |
 | `run_pase(pase_command)` | Execute a PASE shell command via `sample.pase_call` (opt-in, absolute paths only) |
@@ -67,7 +68,7 @@ All tools are registered on the Agno `Toolkit`; `run_sql`, `run_cl`, and
 | `list_columns(schema, table)` | List columns for a table |
 | `describe(object_name, object_type="TABLE")` | Generate DDL for a database object |
 | `discover_services(service_name_filter="")` | Enumerate IBM i SQL Services via `QSYS2.SERVICES_INFO` — agent-facing grep of system capabilities |
-| `list_tools()` | List YAML-defined tools curated by this toolkit (zero-arg; see *Curating the tool surface* below) |
+| `list_tools(tool_path=None, toolsets=None)` | List YAML-defined tools from one file or named toolsets; with no argument it needs a toolset scope (see *Curating the tool surface* below) |
 | `describe_tool(tool_name)` | Return parameter schema for a YAML-defined tool |
 | `run_tool(tool_name, parameters="")` | Execute a named YAML-defined tool (requires prior `describe_tool`) |
 
@@ -199,5 +200,4 @@ runtime).
 
 ## Related
 
-- [`docs/agent-builder.md`](../../../docs/agent-builder.md) — agent builder, IBM i CLI toolkit, YAML tools
 - [`tools/*.yaml`](../../../tools/) — YAML tool definitions consumed by `run_tool` / `describe_tool`

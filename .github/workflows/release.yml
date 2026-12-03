@@ -7,17 +7,15 @@
 #
 # Steps:
 #   1. Determine next version from latest git tag
-#   2. Bump version string in carbon-ui/package.json
-#   3. Commit the version bump to main
-#   4. Create and push a version tag (vX.Y.Z)
-#   5. Create a GitHub Release with auto-generated changelog
-#   6. Trigger docker-images.yml for selective builds
+#   2. Create and push a version tag (vX.Y.Z); no file is bumped or committed
+#   3. Create a GitHub Release with auto-generated changelog
+#   4. Trigger docker-images.yml on the tag for selective builds
 #
 # docker-images.yml handles:
 #   - Selective builds (only changed services)
 #   - Re-tagging unchanged images
 #   - Multiplatform manifest creation
-#   - versions.json asset upload to the release
+#   - versions.json, compose.yaml and example.env asset upload to the release
 #
 # ===============================================================
 

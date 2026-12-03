@@ -3,14 +3,17 @@
 ``IBMiStudioTools`` subclasses agno's ``StudioTools`` to reuse its registry-backed
 component discovery, per-request rebuild, and draft/published versioning, while
 overriding ``create_agent`` / ``edit_agent`` so every built agent carries the IBM
-i CLI toolkit, its per-agent tool scope, and (optionally) custom Db2-for-i SQL
+i toolkit, its per-agent tool scope, and (optionally) custom Db2-for-i SQL
 tools authored as YAML and stored **in the component config** — version-
 snapshotted and portable across hosts.
 
 The overrides build the component ``config`` through the same
 ``agents.tools.ibmi_studio_shared`` helpers the manifest compiler
-(``POST /components:compile``) uses, so the LLM path and the manifest path
-produce byte-identical configs.
+(``app.manifest.compile``) uses. Studio agents declare no profiles: their IBM
+i tools run on the connection bound to the implicit ``default`` slot
+(``ixora agents bind <id> <connection>``). An agent a manifest defines is not
+edited here: it changes only through ``ixora agents apply``, as the HTTP
+definition guard (``app.manifest.guard``) keeps it.
 """
 
 from __future__ import annotations
@@ -23,11 +26,10 @@ from agno.db.base import ComponentType
 from agno.os.routers.components.components import _resolve_db_in_config
 from agno.tools.studio import StudioTools
 
-from agents.config import DEFAULT_MODEL_ID
 from agents.tools.ibmi_studio_shared import (
     _COMMON_YAML_MISTAKES,
     _CURATED_MODELS,
-    _IBMI_CLI_TOOLS,
+    _IBMI_TOOLS,
     _SCHEMA_PATH,
     _TOOLS_SCHEMA,
     _YAML_TOOL_EXAMPLE,
@@ -38,6 +40,8 @@ from agents.tools.ibmi_studio_shared import (
     _render_schema_props,
     _resolve_model_dict,
 )
+from runtime.agents import is_manifest_managed
+from runtime.models import default_model_id
 
 logger = logging.getLogger(__name__)
 
@@ -171,7 +175,7 @@ class IBMiStudioTools(StudioTools):
                     {"ok": False, "error": f"Db not found: {db_id or 'default'}"}
                 )
 
-            model_dict, model_err = _resolve_model_dict(model_id or DEFAULT_MODEL_ID)
+            model_dict, model_err = _resolve_model_dict(model_id or default_model_id())
             if model_dict is None:
                 return json.dumps({"ok": False, "error": model_err})
 
@@ -282,6 +286,14 @@ class IBMiStudioTools(StudioTools):
                     {"ok": False, "error": f"Agent not found: {agent_id}"}
                 )
             cfg: dict[str, Any] = dict(current.get("config") or {})
+            if is_manifest_managed(cfg.get("metadata")):
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": f"{agent_id} is defined by a manifest; change "
+                        "it with `ixora agents apply`.",
+                    }
+                )
             changed: list[str] = []
 
             learning_err = self._check_learning_name(learning_name)
@@ -325,11 +337,11 @@ class IBMiStudioTools(StudioTools):
                 )
                 changed.append("dependencies")
 
-            # The fixed IBM i CLI toolkit is not user-editable, so it is
+            # The fixed IBM i toolkit is not user-editable, so it is
             # re-stamped rather than carried over — that is what heals a
             # pre-agno-3.0 agent whose stored config still holds unresolvable
             # name-only tool dicts.
-            cfg["tools"] = [dict(t) for t in _IBMI_CLI_TOOLS]
+            cfg["tools"] = [dict(t) for t in _IBMI_TOOLS]
 
             stage = "draft" if self.enable_versions else "published"
             version = (
@@ -518,8 +530,10 @@ class IBMiStudioTools(StudioTools):
             JSON ``{ok, default, team_default, models: [{id, available,
             source}, ...]}``. Pass an ``id`` as ``model_id``.
         """
-        from agents.config import DEFAULT_TEAM_MODEL_ID
+        from agents.config import PINNED_TEAM_MODEL_ID
 
+        default = default_model_id()
+        team_default = PINNED_TEAM_MODEL_ID or default
         candidates: dict[str, str] = {}
 
         def _add(model_id: str | None, source: str) -> None:
@@ -536,8 +550,8 @@ class IBMiStudioTools(StudioTools):
                     _add(f"{provider}:{ident}", "registry")
         except Exception as exc:  # pragma: no cover — best-effort registry read
             logger.warning("Could not enumerate registry models: %s", exc)
-        _add(DEFAULT_MODEL_ID, "default")
-        _add(DEFAULT_TEAM_MODEL_ID, "team_default")
+        _add(default, "default")
+        _add(team_default, "team_default")
         for mid in _CURATED_MODELS:
             _add(mid, "curated")
 
@@ -548,8 +562,8 @@ class IBMiStudioTools(StudioTools):
         return json.dumps(
             {
                 "ok": True,
-                "default": DEFAULT_MODEL_ID,
-                "team_default": DEFAULT_TEAM_MODEL_ID,
+                "default": default,
+                "team_default": team_default,
                 "models": models,
             }
         )

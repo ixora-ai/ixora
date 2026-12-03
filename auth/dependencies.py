@@ -1,41 +1,28 @@
-"""
-Auth Dependencies
-=================
-
-FastAPI dependencies for scope-based authorization on specific routes.
-"""
+"""FastAPI dependencies for routes that need a caller."""
 
 from __future__ import annotations
 
-from fastapi import HTTPException, Request
+from fastapi import Request
+
+from app.errors import ApiError
+from auth.principals import Principal
 
 
-def require_scope(scope: str):
-    """FastAPI dependency that requires the authenticated key to have a specific scope.
-
-    Usage::
-
-        @router.post("/auth/keys")
-        async def create_key(request: Request, _=Depends(require_scope("admin"))):
-            ...
-    """
-
-    async def _check(request: Request) -> None:
-        scopes: list[str] = getattr(request.state, "scopes", [])
-        if "admin" in scopes:
-            return  # Admin bypasses all scope checks
-        if scope not in scopes:
-            raise HTTPException(status_code=403, detail=f"Scope '{scope}' required")
-
-    return _check
+def current_principal(request: Request) -> Principal:
+    """The principal the caller middleware resolved; 401 when there is none."""
+    principal = getattr(request.state, "principal", None)
+    if not isinstance(principal, Principal):
+        raise ApiError(
+            401,
+            "authentication_required",
+            "Authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return principal
 
 
-def require_auth(request: Request) -> None:
-    """FastAPI dependency that requires the request to be authenticated.
-
-    Always rejects unauthenticated requests, even when AUTH_ENABLED is false.
-    This protects sensitive endpoints (like connection management) that should
-    never be accessible without authentication.
-    """
-    if not getattr(request.state, "authenticated", False):
-        raise HTTPException(status_code=401, detail="Authentication required")
+def require_person(principal: Principal, refusal: str) -> None:
+    """``403 people_only`` (``refusal`` its detail) for a service account or a
+    scheduled run: only a person may make the change."""
+    if principal.via is not None:
+        raise ApiError(403, "people_only", refusal)

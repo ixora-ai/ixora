@@ -1,204 +1,178 @@
 # Knowledge Bases
 
-Ixora has two distinct knowledge systems that serve different purposes. This document covers the **curated knowledge bases** — static, file-based domain knowledge that agents use for context — plus the **User Documents** base, a general-purpose destination for user uploads. For the dynamic learning system where agents accumulate insights over time, see [`docs/learning.md`](learning.md).
+Ixora serves three built-in knowledge bases, plus the ones people create at run time ([Created knowledge bases](#created-knowledge-bases)). This page covers both, the curated security base, and the User Documents base. The learned-knowledge base belongs to the learning system; see [learning.md](learning.md).
 
-Ixora ships **three knowledge bases**:
+| Display name | Pack id | Vector table | Contents | Searched by |
+|---|---|---|---|---|
+| IBM i Learned Knowledge | `ibmi-knowledge` | `ibmi_learned_knowledge` | Insights agents save | every agent, through `search_learnings` |
+| IBM i Security Knowledge | `security-knowledge` | `security_knowledge` | Curated security JSON once loaded, plus findings from `save_finding` | Security Agent |
+| User Documents | `user-knowledge` | `user_knowledge` | Uploaded documents; ships empty | Knowledge Agent |
 
-| Display name | Registry key | Vector table | Source |
-|---|---|---|---|
-| IBM i Learned Knowledge | `ibmi-knowledge` | `ibmi_learned_knowledge` | Agent self-learning store (see [`docs/learning.md`](learning.md)) |
-| IBM i Security Knowledge | `security-knowledge` | `security_knowledge` | Curated security RAG (this doc) |
-| User Documents | `user-knowledge` | `user_knowledge` | User-uploaded documents (ships empty) |
+All three are declared in the `ibmi-core` pack and built by `knowledge/factory.py:create_knowledge()`:
 
-## Overview
+- PgVector with hybrid search (semantic plus keyword).
+- A contents table named `<vector table>_contents`.
+- Embeddings from `agents.base.get_embedder()`, set by `IXORA_EMBEDDING_MODEL` (see [Embedding model](#embedding-model)).
 
-```
-Curated Knowledge (this doc)           Dynamic Learning (docs/learning.md)
-├── Security Knowledge Base            ├── Shared ibmi_knowledge (PgVector)
-│   ├── attack_vectors/ (12 JSON)      │   └── Agent-written learnings
-│   ├── rules/ (3 JSON)                └── Agent Learning Machines
-│   └── services/ (3 JSON)                └── Domain-namespaced stores
-├── User Documents (ships empty)
-│   └── populated by uploads
-└── (extensible to other domains)
-```
+A manifest attaches a base by its display name or its id, the pack id here (`knowledge: User Documents` or `knowledge: user-knowledge`). `ixora knowledge bases` prints both.
 
-| Aspect | Curated Knowledge | Dynamic Learning |
-|--------|-------------------|------------------|
-| **Source** | JSON files checked into the repo | Agents write during conversations |
-| **Loading** | Manual CLI command (see below) | Automatic via agent tools |
-| **Content** | Attack vectors, compliance rules, SQL service metadata | Investigation insights, environment-specific findings |
-| **Tables** | `security_knowledge` + `security_knowledge_contents` | `ibmi_learned_knowledge` + `ibmi_learned_knowledge_contents` |
-| **Search** | Agent-called `search_knowledge_base` tool (registered by `search_knowledge=True`) | Searched via `search_learnings` / `search_all_learnings` tools |
+## Created knowledge bases
 
-## Security Knowledge Base
+Anyone signed in creates a knowledge base, with its own embedder, through `POST /knowledge-bases` (`ixora knowledge create`). It is usable at once: no restart.
 
-**Instance:** `knowledge/security/knowledge_base.py` → `security_knowledge`
+| Route | Scope | Does |
+|---|---|---|
+| `GET /knowledge-bases` | `knowledge:read` | Lists built-in and created knowledge bases with embedder, dimensions, creator and document count |
+| `GET /knowledge-bases/{id}` | `knowledge:read` | One, plus the agents and teams that use it |
+| `POST /knowledge-bases` | `knowledge:write` | `{name, description?, embedder?}`. Embeds one test string to check the embedder and find its dimensions |
+| `PATCH /knowledge-bases/{id}` | `knowledge:write` | `{name?, description?}`. The id stays |
+| `POST /knowledge-bases/{id}/embedder` | `knowledge:write` | `{embedder}`. Re-embeds every chunk, answers with `reembedded` |
+| `DELETE /knowledge-bases/{id}` | `knowledge:delete` | Drops both tables, answers with the agents that used it |
 
-The security knowledge base provides agents with curated IBM i security domain knowledge — attack vector definitions, severity rules, compliance mappings, and SQL service metadata. It is backed by PgVector with hybrid search (semantic + keyword).
+`{id}` takes the id, the display name in any case, or agno's `knowledge_id`. The service is `knowledge/bases.py`; the routes are `knowledge/router.py`. Refusals: `invalid_knowledge_base` and `invalid_embedder` (422), `embedder_unreachable` (400), `knowledge_base_not_found` (404), and `knowledge_base_name_taken`, `knowledge_base_limit`, `knowledge_base_builtin` and `knowledge_base_busy` (409).
 
-### Directory Structure
+**Storage.** `ixora.knowledge_bases` holds one row per created base: id, display name, description, creator, embedder, dimensions, and its vector table, `ai.kb_<12 hex>`. The contents table is `kb_<12 hex>_contents`. The embedder is also recorded in `ixora.knowledge_embedders`, so the [boot guard](#switching-embedders) covers created bases too.
 
-```
+**Names.** The id is a slug of the first display name (`Field Notes` becomes `field-notes`) and never changes. agno knows the base by that id: agno's `knowledge_id` hash and its content `linked_to` filter both come from the name, so a rename changes only the display name ixora keeps. Display names and ids are unique, ignoring case, across built-in and created bases.
+
+**Registration.** At boot, `registry/databases.py:knowledge_entries()` adds the created bases to the registry, the boot guard and the AgentOS. A create appends the new `Knowledge` to the running AgentOS's `knowledge_instances` list in place, and adds it to the registry, so agno's `/knowledge/*` routes, `/config` and manifest `knowledge:` see it at once. `remove` takes it out the same way. agno's `resync()` would also work, but it rebinds the list and leaves the knowledge URL guard on the old one. The live state is kept per process, which matches the single uvicorn worker. A row whose embedder cannot be built at boot (its provider was removed) is logged, listed as `available: false`, and skipped until `set-embedder` or a restart fixes it.
+
+**Sharing.** Every created base is shared. Search and the content list ignore the caller's user id (`SharedKnowledge`), so everyone finds every upload. Reading one content row by id, changing it and deleting it stay scoped to the caller, as in the built-in bases. Uploads go through agno's `/knowledge/content` with the base's `knowledge_id`, so the knowledge URL guard and its limits apply unchanged. Removing the person who created a base keeps the base and clears its `created_by`; their uploads in it are removed with their other data.
+
+**Change the embedder.** `set-embedder` checks the new embedder with one test string, then embeds every stored chunk again from its `content` column. Nothing is uploaded again. It computes every vector first. Then, in one transaction, it locks the vector table, embeds any chunk added meanwhile, changes the column to the new dimensions, and writes the vectors. Any failure changes nothing. A second change of the same base while one runs is refused (`knowledge_base_busy`).
+
+**Remove.** `remove` takes the base out of the AgentOS and the registry, drops its vector and contents tables, and deletes its rows. Agents whose stored config names it fail on their next run with agno's `references knowledge '<id>' which was not found in the registry`. The response lists them.
+
+**Built-ins.** The three built-in bases are listed with their embedder (`IXORA_EMBEDDING_MODEL`), but `PATCH`, `set-embedder` and `DELETE` refuse them (`knowledge_base_builtin`). They are built when their pack module is imported, before the schema sync, so an override stored in the database could not reach them reliably.
+
+**Limits.** Module constants in `knowledge/bases.py`: 50 created bases per instance (`MAX_KNOWLEDGE_BASES`), 10 per person (`MAX_PER_PERSON`), 64 characters for a name, 500 for a description.
+
+## Embedding model
+
+Each knowledge base has its own `PgVector` and its own embedder, and a table is always searched with the embedder that built it. The built-in bases all use `IXORA_EMBEDDING_MODEL` (`provider:model`, default `openai:text-embedding-3-small`). The providers and their credentials are listed in [config.md](config.md#embedding-model).
+
+`create_knowledge(name, table_name, embedder=...)` takes an embedder or a `provider:model` string, so knowledge bases with different embedders work side by side. `get_embedder(model)` builds one embedder from a model string and gives it the model's real dimensions.
+
+### Switching embedders
+
+Vectors from one model are useless to another, and a table of other dimensions refuses every insert. `ixora.knowledge_embedders` records the embedder (`provider:model`) and dimensions that built each vector table. At boot (`knowledge/embedding_guard.py`), for each knowledge base:
+
+- No table yet: the current embedder is recorded; it builds the table on the first upload.
+- An empty table: when its dimensions differ, it is dropped and created again; the current embedder is recorded.
+- A table with rows: when the recorded embedder or the table's dimensions differ, the boot logs `Knowledge base 'X' was built with Y, and the embedder is now Z: re-ingest it.` Nothing is re-embedded.
+
+For a created knowledge base, run `ixora knowledge set-embedder <id> <provider:model>` instead: it re-embeds the stored chunks. To re-ingest a built-in knowledge base, delete its content (`ixora knowledge delete-all --knowledge-id <id>`), restart, and upload it again. Delete the content before you change the setting to need one restart only.
+
+## How agents search
+
+`search_knowledge=True` gives an agent a `search_knowledge_base` tool. The model calls it during a run; nothing is added to the prompt automatically.
+
+With `IXORA_AUTH=token`, user isolation is on. A search carries the caller's user id and matches the caller's own rows plus shared rows (`user_id IS NULL`). Content from the security loader and uploads by an admin are shared. A finding from `save_finding` is stored under the id of the user whose run saved it, so only that user's searches find it.
+
+## IBM i Security Knowledge
+
+Instance: `knowledge/security/knowledge_base.py` → `security_knowledge`.
+
+```text
 knowledge/security/
-├── knowledge_base.py       # security_knowledge instance
-├── scripts/                # CLI loader
-├── knowledge/              # Source files (loaded into DB)
-│   ├── attack_vectors/     # 12 JSON — one per attack vector
-│   ├── rules/              # Severity criteria, compliance mappings, IBM i concepts
-│   └── services/           # QSYS2/SYSTOOLS SQL service metadata
-├── context/                # Prompt injection (not loaded into DB)
-└── tools/                  # introspect_security, save_finding
+├── knowledge_base.py     # security_knowledge
+├── paths.py              # KNOWLEDGE_DIR and subdirectories
+├── scripts/
+│   └── load_knowledge.py # loader CLI
+├── knowledge/            # source JSON, loaded into the vector table
+│   ├── attack_vectors/   # 12 files, one per attack vector
+│   ├── rules/            # compliance, IBM i security concepts, severity
+│   └── services/         # audit journal, security, and supporting SQL services
+├── context/              # the same JSON as prompt strings (not loaded)
+└── tools/                # introspect_security, save_finding
 ```
 
-### How It Works
+The source JSON reaches agents two ways:
 
-The knowledge base serves agents through **two channels**:
+1. **Vector search.** After the loader runs, the Security Agent retrieves entries with `search_knowledge_base`. Without the loader, the base holds only saved findings. The agent still works: its severity criteria are in its mission file and skills.
+2. **Prompt string.** `context/security_model.py` builds `SECURITY_MODEL_STR`. Only the undeployed Security Assessment workflow uses it.
 
-1. **Vector search** — `search_knowledge=True` registers a `search_knowledge_base` tool on the agent (agentic RAG): the model calls it during a run to retrieve relevant entries. Nothing is injected automatically before a response, and the curated content only exists in the DB after the loader script below has run — the security agent still works without it, since its severity criteria are inlined in its skills and instruction file.
+## User Documents
 
-2. **Prompt injection** — `security_model.py` and `security_rules.py` convert the same JSON files into structured prompt strings (`SECURITY_MODEL_STR`, `SECURITY_RULES_CONTEXT`). Today only the (undeployed) security-assessment workflow consumes `SECURITY_MODEL_STR`; the interactive security agent's instructions include neither string.
+Instance: `knowledge/user/knowledge_base.py` → `user_knowledge`.
 
-Both channels use the same source JSON files but serve different purposes: vector search provides relevant retrieval for specific questions, while prompt injection hands a workflow a complete domain model without a DB query.
+The base ships empty. There is no seed script; its tables are created on the first upload. The IBM i Knowledge Agent searches it. To give a manifest agent access, set `knowledge: User Documents`.
 
-### Agents Using This Knowledge Base
+Uploading needs the `knowledge:write` scope, which members and admins hold. A member's upload is theirs: their searches, and their agents' runs, find it along with the shared content, and only they or an admin change or delete it. An admin's upload is shared, so every user's search finds it.
 
-Configured in the agent modules:
+The API fetches a URL upload (the `url` field, one URL or a JSON list) itself, and fetches it again on `POST /knowledge/content/{id}/refresh`. For a member, every such URL must be `https` and resolve only to public addresses, never this stack's services; otherwise the request is refused with `400 knowledge_url_refused` (`knowledge/guard.py`). Admins are not restricted. Under `IXORA_AUTH=none` every caller is the local admin, scheduled runs included. In token mode agno refuses a scheduled upload or refresh before this check runs: the scheduler's token holds no `knowledge:write`.
 
-| Agent/Team | Usage |
-|------------|-------|
-| `security_assistant` | `knowledge=security_knowledge, search_knowledge=True` |
-| `ibmi_team` (triage) | Receives via component registry |
-| `multi-system-security` | Security-focused team variant |
+For a member, the API reads that one URL through agno's pinned fetch: it resolves the name once, connects only to a public address it found, and follows a redirect only on the same scheme, host and port, checking each hop again. A web page is read alone, never crawled, and a sitemap's or an `llms.txt`'s links are not followed. The row fails on a port other than 443, a compressed response, a file over 32 MiB or a page over 4 MiB, or after 30 seconds. For a URL, a member's `reader_id` can only name a parser (`pdf`, `csv`, `excel`, `field_labeled_csv`, `docx`, `pptx`, `json`, `markdown`, `text`), and a member cannot refresh a URL row: agno refreshes one by running the crawl, sitemap or `llms.txt` reader that built it again. Both are refused with `400 knowledge_url_refused`.
 
-## User Documents Base
-
-**Instance:** `knowledge/user/knowledge_base.py` → `user_knowledge`
-
-A general-purpose destination for arbitrary documents a user uploads to an agent. Unlike the security base (curated JSON) or the learned-knowledge base (agent-written), it **ships empty** — there is no seed script, and the `user_knowledge` + `user_knowledge_contents` tables are created on the first upload. It is backed by PgVector via the same `create_knowledge()` factory.
-
-The **IBM i Knowledge Agent searches it by default** (`knowledge=user_knowledge, search_knowledge=True`) — upload a document, then ask the Knowledge Agent. To make any other agent search it, attach it by display name when creating or updating the agent (see [`docs/agents.md`](agents.md)); the CLI flag is `--knowledge "User Documents"` and the manifest key is `knowledge: "User Documents"`.
-
-### Discovering and uploading
+agno keeps where a row came from under the reserved `_agno` metadata key, and a refresh reads it again. A member cannot write that key: an upload or `PATCH /knowledge/content/{id}` whose `metadata` holds an `_agno` object is refused with `400 knowledge_metadata_refused`. A member also cannot refresh a row whose source is a path on the server (`400 knowledge_url_refused`).
 
 ```bash
-# List available knowledge bases (id, name, db, table) — reads the AgentOS /config endpoint
-ixora knowledge bases               # add -o json for machine output
-
-# Upload a file to a base by its knowledge_id (the UUID shown by `ixora knowledge bases`).
-# On a multi-KB system --knowledge-id (or --db-id) is REQUIRED.
-ixora knowledge upload --name "Onboarding Guide" --knowledge-id <id> ./onboarding.pdf
+ixora knowledge bases                                   # ID, NAME, DB, TABLE
+ixora knowledge upload ./onboarding.pdf --name 'Onboarding Guide' --knowledge-id <id>
+ixora knowledge status <content_id>                     # processing status
 ```
 
-## Loading Knowledge
+With more than one knowledge base, `upload` needs `--knowledge-id` (the `ID` from `ixora knowledge bases`) or `--db-id`. Without one, the API answers 400 and lists the available ids.
 
-Knowledge files are **not auto-loaded** on application startup. The app creates empty PgVector tables on first access, but you must explicitly load the JSON content.
+## Load the security knowledge
 
-> **Upgrading from an agno 2.x volume:** PgVector only declares agno 3.0's `user_id` column on a table it creates from scratch, and a search carrying a user id against a table without it raises `ValueError` instead of returning unscoped results — which is every knowledge search on an `AUTH_ENABLED=true` stack, and any `ixora agents run --user-id ...` with auth off. `db/migrate.py:migrate_databases()` adds the column and its index at boot (see [architecture.md](architecture.md#boot-migration)); existing rows keep `user_id IS NULL`, the shared bucket every scoped search matches. Reloading knowledge is *not* the fix — `--recreate` only rebuilds `security_knowledge`.
+The API never loads the JSON on startup. Run the loader yourself.
 
-### Local Development
+Local development (Postgres running):
 
 ```bash
-# Prerequisites: PostgreSQL must be running
-docker compose up -d agentos-db
-
-# Upsert — adds new content, updates existing (safe to re-run)
-uv run python -m knowledge.security.scripts.load_knowledge
-
-# Recreate — drops tables and reloads everything from scratch
-uv run python -m knowledge.security.scripts.load_knowledge --recreate
+uv run python -m knowledge.security.scripts.load_knowledge             # upsert
+uv run python -m knowledge.security.scripts.load_knowledge --recreate  # drop the vector table, then reload
 ```
 
-### Docker Compose
+Docker Compose (stack running):
 
 ```bash
-# Prerequisites: services must be running
-docker compose up -d
-
-# Run inside the API container (has code + DB access)
 docker compose exec agentos-api python -m knowledge.security.scripts.load_knowledge --recreate
 ```
 
-### Railway
+Railway (internal testing only): `railway run -s ixora python -m knowledge.security.scripts.load_knowledge --recreate`. See [railway.md](railway.md).
 
-Railway services don't have persistent local storage, so knowledge must be loaded via `railway run` (executes a command in the service's environment) or by shelling into the service.
+Reload after:
 
-```bash
-# Option 1: railway run (recommended)
-# Runs the command with the service's env vars (DB_HOST, etc.)
-railway run -s ixora python -m knowledge.security.scripts.load_knowledge --recreate
+- Changing files in `knowledge/security/knowledge/`.
+- Changing the embedding model (the vector dimensions change).
+- Recreating the Postgres database, or first deploying to a new one.
 
-# Option 2: railway shell (interactive)
-railway shell -s ixora
-python -m knowledge.security.scripts.load_knowledge --recreate
-exit
-```
+You do not need to reload after restarting the API or changing agent instructions.
 
-**Notes:**
-- The `ixora` service name matches your Railway API service. Use `railway service list` to verify.
-- `railway run` inherits the service's environment variables, so `DB_HOST`, `DB_PORT`, etc. are already set.
-- Knowledge persists in the Railway PostgreSQL instance — you only need to reload after changing the JSON source files or redeploying the database.
-- If you redeploy the database (`railway service restart` on the DB), you must reload knowledge.
+`--recreate` drops `security_knowledge` and with it every finding `save_finding` stored.
 
-### When to Reload
+### How the loader works
 
-Reload knowledge after:
-- Adding or modifying files in `knowledge/security/knowledge/`
-- Changing the embedder model (rare — would change vector dimensions)
-- Recreating or migrating the PostgreSQL database
-- First deployment to a new environment
+`knowledge/loader.py:load_knowledge_dir(knowledge, knowledge_dir, recreate=False, prefix="")`:
 
-You do **not** need to reload after:
-- Restarting the API service (knowledge is in the DB, not in memory)
-- Changing agent instructions (those use prompt injection, not the DB)
-- Agent-saved findings (those write to the DB automatically via `save_finding`)
+1. With `recreate`, drop and recreate the vector table.
+2. For each subdirectory of `knowledge_dir`, call `knowledge.insert(name=f"{prefix}{subdir}", path=subdir)`.
 
-## How the Loader Works
+The security loader passes `prefix="security-"`, so the batches are `security-attack_vectors`, `security-rules`, and `security-services`.
 
-**File:** `knowledge/loader.py` → `load_knowledge_dir()`
+## Upgrading a database from agno 2.x
 
-```
-load_knowledge_dir(knowledge, knowledge_dir, recreate=False, prefix="")
-    │
-    ├── If recreate: drop + create vector DB tables
-    │
-    └── For each subdirectory in knowledge_dir:
-        └── knowledge.insert(name="security-{subdir}", path=subdir)
-            │
-            ├── Reads all files in the subdirectory
-            ├── Generates embeddings via text-embedding-3-small
-            └── Upserts into PgVector (security_knowledge table)
-```
+agno 3.0's per-user isolation needs a `user_id` column on each vector table. PgVector adds it only to a table it creates, and a search that carries a user id against a table without it raises `ValueError`. `db/migrate.py:migrate_databases()` adds the column and its index to every knowledge base's vector table at boot (see [architecture.md](architecture.md#boot-migration)). Existing rows keep `user_id IS NULL`, so they stay shared. Reloading is not the fix: `--recreate` rebuilds only `security_knowledge`.
 
-Batch names follow the pattern `{prefix}{subdir_name}`:
-- `security-attack_vectors` — 12 attack vector definitions
-- `security-rules` — severity, compliance, IBM i security concepts
-- `security-services` — QSYS2/SYSTOOLS service metadata
+## Add a built-in knowledge base
 
-## Adding a New Knowledge Domain
+A knowledge base that people fill at run time needs no code: create it with `ixora knowledge create` ([Created knowledge bases](#created-knowledge-bases)). Add one in code only when it ships with curated content and a loader.
 
-The loader is generic. To add knowledge for a new domain:
+1. Create the domain:
 
-1. Create a directory structure:
-   ```
-   knowledge/{domain}/
-   ├── knowledge_base.py    # create_knowledge(name=..., table_name=...)
-   ├── paths.py             # KNOWLEDGE_DIR constant
+   ```text
+   knowledge/<domain>/
+   ├── knowledge_base.py      # create_knowledge(name=..., table_name=...)
+   ├── paths.py               # KNOWLEDGE_DIR
    ├── scripts/
-   │   └── load_knowledge.py  # CLI wrapper (copy from security)
+   │   └── load_knowledge.py  # copy from knowledge/security/scripts/
    └── knowledge/
-       └── {category}/      # Subdirectories of JSON/text files
+       └── <category>/        # JSON or text files
    ```
 
-2. Register in the component registry under `app/packs/catalog/` — add a `knowledge(...)` entry, copying the shape of an existing one.
-
-3. Wire into agents: `Agent(..., knowledge=my_knowledge, search_knowledge=True)`.
-
-4. Load: `uv run python -m knowledge.{domain}.scripts.load_knowledge --recreate`.
-
-## Related Documentation
-
-- [`docs/learning.md`](learning.md) — Dynamic learning system (agent-written knowledge)
-- [`docs/architecture.md`](architecture.md) — System architecture, storage, model config
-- [`docs/agents.md`](agents.md) — Agent pattern and how agents use knowledge
-- [`auth/README.md`](../auth/README.md) — Authentication (relevant for Railway deployments)
+2. Add a `knowledge(...)` entry to a pack in `app/packs/catalog/`, copying an existing one, and run `make manifest`.
+3. Add the instance to `registry/databases.py:create_knowledge_entries()`. The registry resolves manifest `knowledge:` names from that list, and the boot migration walks it.
+4. Attach it to agents: `Agent(..., knowledge=my_knowledge, search_knowledge=True)`, or `knowledge: <display name or id>` in a manifest.
+5. Load it: `uv run python -m knowledge.<domain>.scripts.load_knowledge --recreate`.

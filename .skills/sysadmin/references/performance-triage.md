@@ -1,79 +1,67 @@
-# Performance Triage
+# Performance triage
 
-Systematic assessment of IBM i system health: CPU, memory, storage,
-workload. Produces a severity-rated summary.
+A severity-rated read of CPU, memory, disk, workload and temporary
+storage. Cover the areas the question needs; a general "is it healthy?"
+covers all of them.
 
-## Capabilities you'll use
+## Sources
 
-- **System snapshot** — overall picture: CPU (total, interactive, batch,
-  database), main storage, active job counts, system ASP, temp storage.
-  Always the starting point.
-- **Memory pool inspection** — pool sizes (current vs defined), thread
-  counts, page fault rates.
-- **Top consumers** — heaviest jobs by CPU / temp storage.
-- **Temp storage breakdown** — bucket-level usage.
-- **System value lookup** — e.g., `QMAXACTLVL`, max-jobs limits.
+| Area | Tool | Notes |
+|---|---|---|
+| CPU, jobs, system ASP, temporary storage | `system_status` | `AVERAGE_CPU_UTILIZATION`, `SYSTEM_ASP_USED`, `CURRENT_TEMPORARY_STORAGE`, `TOTAL_JOBS_IN_SYSTEM` against `MAXIMUM_JOBS_IN_SYSTEM` |
+| System CPU averages | `system_activity` | One row: average, minimum and maximum utilization |
+| Memory pools | `memory_pools` for sizes; `QSYS2.MEMORY_POOL_INFO` for `ELAPSED_TOTAL_FAULTS` and `CURRENT_INELIGIBLE_THREADS` | |
+| Workload | `list_active_jobs`, `list_subsystems` | |
+| Temporary storage by job | `get_temp_storage` | `temp_storage_buckets` for system buckets |
+| Every ASP | `QSYS2.ASP_INFO` | Compute percent used; see below |
+| Activity limits | `system_values` (`QMAXACTLVL`, `QBASACTLVL`) | |
 
-## Procedure
+```sql
+SELECT ASP_NUMBER, ASP_TYPE, ASP_STATE, STORAGE_THRESHOLD_PERCENTAGE,
+       DECIMAL((TOTAL_CAPACITY - TOTAL_CAPACITY_AVAILABLE) * 100.0
+               / NULLIF(TOTAL_CAPACITY, 0), 5, 2) AS USED_PERCENT
+FROM QSYS2.ASP_INFO
+```
 
-### 1. Overall picture
+ASP 1 has `ASP_TYPE = 'SYSTEM'`; independent ASPs (33 and up) report no
+usage while varied off.
 
-Call the system snapshot capability first. Record:
-- CPU utilization (overall)
-- Main storage consumption
-- System ASP % used
-- Active job count
-- Temp storage totals
+## Reading the numbers
 
-### 2. Assess memory (if warranted)
+- Pressure on activity levels shows as `CURRENT_INELIGIBLE_THREADS` above
+  zero. `CURRENT_THREADS` can exceed `MAXIMUM_ACTIVE_THREADS` on a healthy
+  `*BASE` pool.
+- Faulting has no universal threshold. Compare pools with each other and
+  across readings; a burst when a large job starts is normal.
+- Temporary storage needs a baseline. Peak far above current means a past
+  spike; current rising across readings means an active leak or a large
+  query. Ask the user what is normal when nothing else says.
 
-Inspect memory pools if any of:
-- System snapshot shows high storage consumption
-- User specifically asks about memory
-- You suspect memory pressure from step 1
+## Severity
 
-Look at pool current vs defined size, thread counts vs maximum-active
-threads, and reserved size.
+| Area | Critical | Warning |
+|---|---|---|
+| CPU, over two readings | 90% or more | 70% to 90% |
+| ASP use | At or above `STORAGE_THRESHOLD_PERCENTAGE` (90 by default) | Within 10 points of it |
+| Jobs | `TOTAL_JOBS_IN_SYSTEM` near `MAXIMUM_JOBS_IN_SYSTEM`; lock waits blocking user work | One job above 50% CPU; jobs in `MSGW` |
+| Memory | Ineligible threads that persist | Faulting rising across readings |
+| Temporary storage | Growth continuing across readings | Peak far above current, or well above the user's baseline |
 
-### 3. Identify top consumers
-
-List top consumers (default 10, or more if user wants breadth). Look for:
-- Single jobs consuming disproportionate CPU
-- Unexpected jobs in the top list
-- Jobs with high temp storage
-
-### 4. Synthesize severity
-
-| Metric | Critical | Warning | Normal |
-|---|---|---|---|
-| CPU sustained | > 90% | 70–90% | < 70% |
-| System ASP | > 90% used | 75–90% | < 75% |
-| Temp storage | Growing unchecked / > 50% ASP | Elevated vs baseline | Stable |
-| Page faults in `*BASE` | > 10/sec | 2–10/sec | < 2/sec |
-| Job counts | Near `QMAXACTLVL` | Unusually high | Within range |
-
-### 5. Present
-
-Structure the response as:
-1. **Overall status** — one-line summary with highest severity.
-2. **Metrics table** — key numbers with severity per area.
-3. **Top consumers** — jobs using the most CPU / temp storage.
-4. **Recommendations** — specific follow-ups for any Warning / Critical area.
-
-## Gotchas
-
-- System snapshot uses `RESET_STATISTICS=>'YES'` — values reflect a
-  snapshot from the reset point, not cumulative since IPL.
-- Active-job listing often covers only `QUSRWRK` and `QSYSWRK` by default.
-  If the workload runs in other subsystems (`QBATCH`, custom), note the
-  limit and follow up with a targeted query.
-- Page fault rates are instantaneous. A single high reading may be
-  transient — look for a pattern across multiple checks before declaring
-  Critical.
-- Temp storage numbers need context. Ask about baseline / normal values
-  if the user hasn't provided them.
+The overall status is the worst area, raised to Critical when related
+areas are all at Warning (CPU, faulting and temporary storage together).
 
 ## Output
 
-Lead with: "System is <Normal/Warning/Critical> — <one-line reason>."
-Then the metrics table, top consumers, and recommendations.
+```text
+System is Warning: *BASE faulting is rising and one batch job holds 62% CPU.
+
+| Area         | Status   | Reading                               |
+|--------------|----------|---------------------------------------|
+| CPU          | Warning  | 78% and 81% over two readings         |
+| System ASP   | Normal   | 67% used, threshold 90%               |
+| Memory       | Warning  | *BASE faults up 40% between readings  |
+| Temp storage | Normal   | 3.1 GB, stable                        |
+
+Top consumers: 123456/DEVUSER/ORDUPD (62%), ...
+Recommendations: ...
+```

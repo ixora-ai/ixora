@@ -16,6 +16,7 @@ pass threshold for the rubric.
 
 from __future__ import annotations
 
+import importlib
 from dataclasses import dataclass, field
 
 # Agent registry: eval key -> (module, attribute).
@@ -25,6 +26,11 @@ AGENTS: dict[str, tuple[str, str]] = {
     "security": ("agents.ibmi_security_agent", "security_assistant"),
     "knowledge": ("agents.ibmi_knowledge_agent", "knowledge_agent"),
 }
+
+
+def build_agent(key: str):
+    module, attr = AGENTS[key]
+    return getattr(importlib.import_module(module), attr)
 
 
 @dataclass(frozen=True)

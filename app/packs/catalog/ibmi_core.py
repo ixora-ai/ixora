@@ -2,8 +2,8 @@
 
 This pack is the pack-model expression of Ixora's original registry: the four
 IBM i agents, the coordinating team, and the three knowledge bases. The
-multi-system security team and the security-assessment workflow are kept
-in-tree but commented out below — uncomment their entries to deploy them.
+security-assessment workflow is kept in-tree but not deployed; its entry is
+commented out below.
 """
 
 from __future__ import annotations
@@ -49,12 +49,6 @@ IBMI_CORE = Pack(
             label="IBM i Team",
             description="Coordinates the four IBM i specialists into one surface.",
         ),
-        # team(
-        #     "multi-system-security",
-        #     "teams.multi_system_security:multi_system_security_team",
-        #     label="Multi-System Security Team",
-        #     description="Fans security scans across all connected IBM i systems.",
-        # ),
     ),
     workflows=(
         # workflow(
@@ -68,7 +62,7 @@ IBMI_CORE = Pack(
         knowledge(
             "ibmi-knowledge",
             "learning:ibmi_knowledge",
-            label="IBM i Knowledge Base",
+            label="IBM i Learned Knowledge",
             description="Accumulated agent learnings (learned-knowledge store).",
         ),
         knowledge(

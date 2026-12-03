@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   list_commands:
-    source: ibmi-system
     description: "List CL commands on the IBM i system with library, type, and proxy information. Use this to discover available commands and their attributes in a specific library."
     parameters:
       - name: library_filter
@@ -36,7 +27,6 @@ tools:
       category: "commands"
 
   list_data_areas:
-    source: ibmi-system
     description: "List data areas on the IBM i system showing their library, name, type, length, and current value. Use this for a broad search across libraries."
     parameters:
       - name: library_filter
@@ -63,7 +53,6 @@ tools:
       category: "data-areas"
 
   get_data_area_value:
-    source: ibmi-system
     description: "Get the value of a specific data area by name using the library list or a specific library. Use this for targeted data area lookups when you know the name."
     parameters:
       - name: data_area_name
@@ -93,7 +82,6 @@ tools:
       category: "data-areas"
 
   list_data_queues:
-    source: ibmi-system
     description: "List data queues on the IBM i system showing their library, name, type, current message count, and maximum message length. Use this to find data queues and their status."
     parameters:
       - name: library_filter
@@ -121,7 +109,6 @@ tools:
       category: "data-queues"
 
   list_environment_variables:
-    source: ibmi-system
     description: "List environment variables on the IBM i system. Can filter by type (SYSTEM or JOB) to show system-level or job-level environment variables."
     parameters:
       - name: env_type_filter
@@ -148,7 +135,6 @@ tools:
       category: "environment"
 
   list_programs:
-    source: ibmi-system
     description: "List ILE and OPM programs on the IBM i system showing type, creation date, activation group, and attributes. Use this to inventory programs in a library."
     parameters:
       - name: library_filter
@@ -181,7 +167,6 @@ tools:
       category: "programs"
 
   list_exit_programs:
-    source: ibmi-system
     description: "List registered exit programs on the IBM i system. Shows exit point names and their associated exit programs. Useful for auditing what custom exit programs are registered on the system."
     parameters:
       - name: exit_point_filter
@@ -209,7 +194,6 @@ tools:
       category: "exit-programs"
 
   list_watches:
-    source: ibmi-system
     description: "List watch sessions on the IBM i system showing their status, type, user, and configuration. Use this to monitor active watches and service monitors."
     parameters:
       - name: status_filter

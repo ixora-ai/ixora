@@ -1,146 +1,87 @@
 # Schema exploration
 
-Systematic discovery of an unfamiliar library or schema. Use this when
-the user asks "what's in `<library>`?", "show me the tables in `<schema>`",
-"explore `<library>`", or wants to understand a system they haven't seen
-before. Tool names vary by runtime; this procedure describes the
-**capabilities** to invoke and the **SQL targets** to query — bind them
-to whichever tools your runtime exposes.
+Discovering a library the user has not described. Match the depth to the
+request: "what's in MYLIB" wants an inventory, while "how do orders relate
+to customers" wants columns, keys and a sample.
 
-## Procedure
+## Where each answer lives
 
-### 1. List what exists
+| Need | Default | Alternative |
+|---|---|---|
+| Tables, views, physical files | `list_tables('MYLIB')` | `QSYS2.SYSTABLES` for aliases, logical files or more than 100 rows |
+| Every object type (programs, data areas, queues) | `TABLE(QSYS2.OBJECT_STATISTICS('MYLIB', '*ALL'))` | The `object_statistics` catalog tool, when it is in scope |
+| Row counts, size, last use | `QSYS2.SYSTABLESTAT` | |
+| Columns, types, nullability | `list_columns('MYLIB', 'CUSTMAST')` | `QSYS2.SYSCOLUMNS2` |
+| Full definition | `describe('MYLIB.CUSTMAST', 'TABLE')` | |
+| What depends on a table (indexes, views, triggers, foreign keys that reference it) | `list_related('MYLIB', 'CUSTMAST')` | `QSYS2.SYSINDEXES` joined to `QSYS2.SYSKEYS` |
+| A table's own foreign keys | The query below | |
+| Members of a file | `QSYS2.SYSPARTITIONSTAT` (one row per member) | |
 
-Use your catalog-listing capability for the schema's tables, views, and
-aliases. (Most runtimes expose a dedicated tool; otherwise query
-`QSYS2.SYSTABLES WHERE TABLE_SCHEMA = '<schema>'` directly.) Look for:
+## Ranking what matters
 
-- Naming patterns suggesting a domain (e.g., `CUSTMAST`, `ORDHDR`, `INVDTL`)
-- Views — often pre-joined or filtered perspectives worth preferring over
-  raw tables
-- Aliases — references to tables in other schemas
-
-If the user mentioned a *library* (not just SQL tables), also call object
-discovery to see programs, data areas, output queues, etc.:
-
-```sql
-SELECT OBJNAME, OBJTYPE, OBJOWNER, OBJCREATED, LAST_USED_TIMESTAMP, DAYS_USED_COUNT
-FROM TABLE(QSYS2.OBJECT_STATISTICS('MYLIB', '*ALL'))
-ORDER BY LAST_USED_TIMESTAMP DESC;
-```
-
-### 2. Prioritize by size and activity
-
-For tables that look interesting, get the activity and size signal:
+Size and activity separate core data from leftovers:
 
 ```sql
 SELECT TABLE_NAME, NUMBER_ROWS, DATA_SIZE, LAST_USED_TIMESTAMP, DAYS_USED_COUNT
 FROM QSYS2.SYSTABLESTAT
 WHERE TABLE_SCHEMA = 'MYLIB'
-ORDER BY DATA_SIZE DESC;
+ORDER BY DATA_SIZE DESC
+FETCH FIRST 20 ROWS ONLY
 ```
 
-Prioritization rules of thumb:
-- Large + frequently used → likely core business data
-- Large + not used recently → historical or obsolete
-- Very small + frequently used → configuration / code tables
-- Zero rows → structure-only template or new table
+Large and in daily use is usually core business data. Small and heavily
+used is usually a code or configuration table. Large and unused for months
+is usually history. Zero rows is a template or a new table.
 
-### 3. Describe structure
+## Relationships
 
-For tables that look relevant, use your object-description capability to
-see columns, types, nullability, and constraints. (If your runtime exposes
-catalog-browsing tools for columns, use those; otherwise query
-`QSYS2.SYSCOLUMNS WHERE TABLE_SCHEMA = '<schema>' AND TABLE_NAME = '<table>'`.)
-Look for:
-
-- Primary key columns (often `*_ID`, `*_KEY`, or matching the table name prefix)
-- Foreign-key naming patterns (`<other_table>_ID`)
-- Timestamp columns suggesting audit/created/modified tracking
-- Decimal precision and scale on monetary columns
-- CHAR columns — may be padded with spaces; trim when comparing
-
-### 4. Preview data
-
-Read a small bounded sample to see what the data actually looks like:
-
-```sql
-SELECT *
-FROM MYLIB.CUSTMAST
-FETCH FIRST 10 ROWS ONLY;
-```
-
-Always use `FETCH FIRST N ROWS ONLY` — never a bare `SELECT *`. Preview
-matters for:
-
-- How nullability is used in practice (literal NULL vs sentinel values
-  like `' '` or `0`)
-- Date / timestamp formats (some old files use packed decimal dates)
-- Code-column meanings (`STATUS = 'A'` — what does 'A' mean?)
-- Whether character columns are space-padded
-
-### 5. Discover relationships
-
-For tables you'll join, find indexes via the catalog:
-
-```sql
--- index summary + key columns (joined for per-column detail)
-SELECT I.INDEX_NAME, I.IS_UNIQUE, I.COLUMN_COUNT, I.INDEX_TEXT,
-       K.ORDINAL_POSITION, K.COLUMN_NAME, K.ORDERING
-FROM QSYS2.SYSINDEXES I
-JOIN QSYS2.SYSKEYS K
-  ON  K.INDEX_SCHEMA = I.INDEX_SCHEMA
-  AND K.INDEX_NAME   = I.INDEX_NAME
-WHERE I.TABLE_SCHEMA = 'MYLIB' AND I.TABLE_NAME = 'CUSTMAST'
-ORDER BY I.INDEX_NAME, K.ORDINAL_POSITION;
-```
-
-For foreign keys (the parent-table info lives on `SYSCST`, joined via the
-unique-constraint side):
+`list_related` answers "what uses this table". For the tables a table
+points at, read its declared foreign keys:
 
 ```sql
 SELECT R.CONSTRAINT_NAME,
-       R.UNIQUE_CONSTRAINT_SCHEMA AS REFERENCED_TABLE_SCHEMA,
-       UC.TABLE_NAME              AS REFERENCED_TABLE_NAME,
+       P.TABLE_SCHEMA AS PARENT_SCHEMA,
+       P.TABLE_NAME   AS PARENT_TABLE,
        K.COLUMN_NAME, K.ORDINAL_POSITION
-FROM QSYS2.SYSREFCST R
-JOIN QSYS2.SYSCST    C  USING (CONSTRAINT_SCHEMA, CONSTRAINT_NAME)
-JOIN QSYS2.SYSCST    UC ON  UC.CONSTRAINT_SCHEMA = R.UNIQUE_CONSTRAINT_SCHEMA
-                        AND UC.CONSTRAINT_NAME   = R.UNIQUE_CONSTRAINT_NAME
-JOIN QSYS2.SYSKEYCST K  USING (CONSTRAINT_SCHEMA, CONSTRAINT_NAME)
+FROM QSYS2.SYSCST C
+JOIN QSYS2.SYSREFCST R ON R.CONSTRAINT_SCHEMA = C.CONSTRAINT_SCHEMA
+                      AND R.CONSTRAINT_NAME   = C.CONSTRAINT_NAME
+JOIN QSYS2.SYSCST P    ON P.CONSTRAINT_SCHEMA = R.UNIQUE_CONSTRAINT_SCHEMA
+                      AND P.CONSTRAINT_NAME   = R.UNIQUE_CONSTRAINT_NAME
+JOIN QSYS2.SYSKEYCST K ON K.CONSTRAINT_SCHEMA = C.CONSTRAINT_SCHEMA
+                      AND K.CONSTRAINT_NAME   = C.CONSTRAINT_NAME
 WHERE C.TABLE_SCHEMA = 'MYLIB' AND C.TABLE_NAME = 'ORDHDR'
-ORDER BY R.CONSTRAINT_NAME, K.ORDINAL_POSITION;
+ORDER BY R.CONSTRAINT_NAME, K.ORDINAL_POSITION
 ```
 
-Many older RPG-era systems have *no declared foreign keys*. The
-relationships exist in code, not metadata. Infer them from column-name
-patterns and confirm with the user.
+Most RPG-era applications declare no foreign keys; the relationships live
+in program code. Infer candidates from matching column names and types,
+state them as inferences, and confirm with the user before relying on them.
+
+## Previewing data
+
+A bounded sample shows what the catalog does not: sentinel values in
+place of NULL (`' '`, `0`, `99999999`), dates stored as numbers
+(`YYYYMMDD`, or `CYYMMDD` where `C` is 0 for 19xx and 1 for 20xx), and
+what codes like `STATUS = 'A'` mean. Preview only the tables the question
+needs.
 
 ## Gotchas
 
-- **Stale catalog stats.** `LAST_USED_TIMESTAMP` and `DAYS_USED_COUNT` can
-  lag — running `RGZPFM` or other maintenance resets them. Don't treat
-  "not used in 30 days" as authoritative.
-- **Long names vs system names.** A query for `CUSTOMER_MASTER` may miss
-  the table if it was created with the short name `CUSTMAST` only.
-  Search both `TABLE_NAME` and `SYSTEM_TABLE_NAME` in `QSYS2.SYSTABLES`.
-- **Case-sensitive lookups.** If a table was created with quoted
-  identifiers (`"Customer"`), unquoted lookups won't find it.
-- **Views with stale data.** A view's stats reflect the view, not the
-  underlying tables. Drill into the underlying tables for true size.
-- **Empty multi-member files.** A preview may return nothing on a
-  multi-member file if the first member is empty. Check
-  `QSYS2.SYSPARTITIONSTAT`.
-- **Authority can block listing.** If a catalog-listing call returns
-  fewer rows than `QSYS2.SYSTABLES` shows, the calling user may lack
-  authority on some objects. Check via `QSYS2.OBJECT_PRIVILEGES`.
+- **`describe` needs the right `object_type`.** A view described as
+  `TABLE` returns "No DDL generated". Check `TABLE_TYPE` in `list_tables`
+  (`T` table, `V` view, `P` physical file) first.
+- **Usage statistics lag and reset.** `LAST_USED_TIMESTAMP` and
+  `DAYS_USED_COUNT` are reset by some maintenance operations, so "unused
+  for 30 days" is a hint, not proof.
+- **Quoted names are case-sensitive.** A table created as `"Customer"` is
+  not found as `CUSTOMER`.
+- **A file can look empty** when its first member is empty and data sits
+  in another member. `SYSPARTITIONSTAT` shows the row count per member.
 
 ## Output
 
-Present findings as a brief inventory:
-
-1. **Schema summary**: count of tables, views, total data size
-2. **Notable tables** (3-5): name, row count, last-used, one-line purpose guess
-3. **Relationships observed**: PK/FK candidates inferred from naming
-4. **Suggested next step**: which table to drill into, or a specific
-   join the user might want
+Keep the inventory short: the object counts and total size, the three to
+five tables that matter with a one-line purpose guess each, the
+relationships found (declared or inferred, labeled as such), and the next
+table or join worth looking at.

@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   get_hardware_resources:
-    source: ibmi-system
     description: |
       Broad inventory of configured hardware resources (processors,
       storage, communication adapters, crypto, optical, tape, and
@@ -43,7 +34,6 @@ tools:
       category: "hardware"
 
   get_hardware_resource_detail:
-    source: ibmi-system
     description: |
       Deep-dive into a single hardware resource category (PROCESSOR,
       STORAGE, TAPE, COMMUNICATION, CRYPTO, or OPTICAL). Returns
@@ -84,7 +74,6 @@ tools:
       category: "hardware"
 
   get_configuration_status:
-    source: ibmi-system
     description: |
       Status of every configuration description on the system:
       controllers (*CTLD), devices (*DEVD), lines (*LIND), and
@@ -120,7 +109,6 @@ tools:
       category: "configuration"
 
   get_service_tools_server:
-    source: ibmi-system
     description: |
       Service Tools Server (STS) network configuration for HMC
       and DST connectivity. Returns enabled/start-on-IPL flags,
@@ -152,7 +140,6 @@ tools:
       category: "service-tools"
 
   get_license_info:
-    source: ibmi-system
     description: |
       Software license compliance data from QSYS2.LICENSE_INFO.
       Returns product ID, usage type (concurrent/registered/
@@ -190,7 +177,6 @@ tools:
       category: "licensing"
 
   get_software_products:
-    source: ibmi-system
     description: |
       Installed software product inventory from
       QSYS2.SOFTWARE_PRODUCT_INFO. Returns product ID, option,
@@ -233,7 +219,6 @@ tools:
       category: "software"
 
   check_product_options:
-    source: ibmi-system
     description: |
       Validates every installed product option by running
       CHKPRDOPT under the covers (SYSTOOLS.CHECK_PRODUCT_OPTIONS).
@@ -262,7 +247,6 @@ tools:
       category: "software"
 
   get_jvm_info:
-    source: ibmi-system
     description: |
       Quick snapshot of all active JVMs from QSYS2.JVM_INFO view.
       Returns job name/user, thread count, cumulative GC time,
@@ -294,7 +278,6 @@ tools:
       category: "java"
 
   get_jvm_detail:
-    source: ibmi-system
     description: |
       Extended JVM diagnostics via the QSYS2.JVM_INFO() table
       function with configurable wait time. Returns everything

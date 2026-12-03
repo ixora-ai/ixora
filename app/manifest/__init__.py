@@ -1,15 +1,8 @@
-"""Manifest v1: schema, compiler and routes for declarative agent definitions."""
+"""Manifest v2: schema, bundle compiler, apply/diff, versions, and the
+definition guard for declarative agents."""
 
-from app.manifest.compile import CompileResult, ManifestError, compile_manifest
+from app.manifest.compile import compile_bundle
 from app.manifest.router import manifest_router
-from app.manifest.schema import API_VERSION, AgentManifest, manifest_json_schema
+from app.manifest.schema import Bundle, ManifestError
 
-__all__ = [
-    "API_VERSION",
-    "AgentManifest",
-    "CompileResult",
-    "ManifestError",
-    "compile_manifest",
-    "manifest_json_schema",
-    "manifest_router",
-]
+__all__ = ["Bundle", "ManifestError", "compile_bundle", "manifest_router"]

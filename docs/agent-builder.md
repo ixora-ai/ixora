@@ -1,222 +1,228 @@
-# IBM i Studio Agent
+# Building Agents
 
-The IBM i Studio Agent is a conversational agent that helps users create custom IBM i **database** agents without writing code — every agent it builds is SQL-driven. It introspects the target system, authors validated Db2-for-i SQL tools, and creates/edits/versions runnable agent components on agno's `StudioTools`. Built agents are DB-backed and runnable immediately — no restart.
+A custom agent is a **manifest**: an `agent.yaml` file, plus the instruction and tool files it references. `ixora agents apply` sends the manifest to an instance, which compiles it to an agno agent config and stores it as a new component version. The agent runs at once; no restart.
 
-> The module is `agents/ibmi_studio_agent.py`; its `AGENT_ID` stays `ibmi-agent-builder` (the stable registry key / chat target / instruction filename). Earlier versions shipped a hand-rolled "Agent Builder"; this is the same surface rebuilt on `StudioTools`.
+This page covers the platform side: the manifest format, what apply stores, versions and ownership, and the SQL tool YAML format. The command reference is `docs/runtime/agents.md` in the ixora-cli repo. The server code is in `app/manifest/`. Design decisions are in [agent-runtime/DECISIONS.md](agent-runtime/DECISIONS.md).
 
-**Enabled by default** — `IXORA_ENABLE_BUILDER` defaults to `true` in `config/features.py`. Set to `false` to opt out.
+## Build an agent
 
-## Architecture
+1. Create a starter folder. The folder name is the agent id.
 
-```
-User ──► IBM i Studio Agent ──► create_agent(...) ──► agno component (DB):
-  • config.tools         = the fixed IBM i CLI toolkit (10 tools)
-  • config.dependencies  = per-agent scope + custom SQL tools (ibmi_tools, a YAML string)
+   ```bash
+   ixora agents init agents/order-holds
+   ```
 
-Created agents run with IBMiToolkit:
-  run_tool("active_jobs")                ← prefers named YAML tools
-  validate_and_run_sql("SELECT ...")     ← guardrailed, requires confirmation
-  list_schemas / list_tables             ← introspection
-  describe("SCHEMA.TABLE")               ← DDL generation
-  validate_sql("SELECT ...")             ← dry-run validation
-```
+   This writes `agent.yaml` (one slot, `default`), `instructions.md`, and `tools/system.yaml` (one read-only tool, `system_status`).
 
-Custom SQL tools travel **inside the component config** (`dependencies.ibmi_tools`), so they are version-snapshotted with the config and portable across hosts. At run time the CLI backend materializes that YAML string to a RAM-backed, content-addressed path (`/dev/shm/ixora-ibmi-tools/<hash>`) just-in-time — the `ibmi` CLI reads tools only from a filesystem path, and the default `${DB2i_*}` source block is injected there (never stored in the DB row).
+2. Edit the manifest and tools. Run one SQL tool read-only against your own connection:
 
-## Builder Workflow
+   ```bash
+   ixora explore -c <connection> tool system_status agents/order-holds
+   ```
 
-The agent follows a two-phase, human-in-the-loop workflow (defined in `agents/instructions/ibmi-agent-builder.md`). It discovers live names first (never guesses), confirms at every milestone, and pauses for approval before any create/edit/delete.
+3. Preview what apply would change:
 
-**Phase 1 — design the agent's SQL tools**
+   ```bash
+   ixora agents diff agents/order-holds
+   ```
 
-1. **Understand the goal** — what the agent should do and which data it needs
-2. **Introspect the system** — explore schemas, tables, columns via the MCP-backed `IBMiToolkit`
-3. **Craft SQL tools** — write statements and validate each with `validate_sql`
-4. **Read the schema** — `get_tool_yaml_schema` for the live YAML reference
-5. **Validate the YAML** — `create_tool_yaml` validates against the schema and returns the canonical YAML (it does **not** persist — the YAML is attached to the agent in Phase 2)
+4. Apply it:
 
-(Skip 2–5 if the agent needs no custom SQL tools — it will be toolset-only.)
+   ```bash
+   ixora agents apply agents/order-holds
+   ```
 
-**Phase 2 — create the agent**
+5. Run it. You applied it, so your default connection (`ixora connections default <name>`) fills any unbound slot:
 
-6. **Synthesize** name, description, and instructions from the goal and tools
-7. **Choose** `model_id` (`list_available_models`), curated `toolsets` (`list_available_toolsets`), and `db_id` (`list_available_databases` — needed so paused confirmation runs persist)
-8. **Preview** the full configuration and wait for explicit confirmation
-9. **Create** — `create_agent(..., ibmi_tools_yaml=<validated YAML>)` publishes the agent live immediately
+   ```bash
+   ixora agents run order-holds 'Which orders are on credit hold?'
+   ```
 
-**Editing & versioning** — `edit_agent(agent_id, ...)` applies only the fields you pass (instructions, model, toolsets, or a full replacement `ibmi_tools_yaml`). With versioning on, edits save as a **draft**; `publish_component` promotes it, and `list_versions` / `get_component(version=)` / `set_current_version` inspect or roll back. `get_agent_tools` returns an agent's stored SQL tools so they can be read before editing. `archive_component` retires an agent (there is no hard delete; `restore_component` brings it back).
+6. Bind its slots so other users and schedules can run it. Name one connection for a single-slot agent, or `<slot>=<connection>` for each slot:
 
-**Human-in-the-loop** — `create_agent`, `edit_agent`, `create_tool_yaml`, `archive_component`, and `delete_version` are confirmation-gated; the run pauses with the concrete change for the user to approve. `UserFeedbackTools` (`ask_user`, multiple-choice) and `UserControlFlowTools` (`get_user_input`, free-text) let the agent collect a missing toolset/model choice or instruction text before acting. `run_agent` is **not** gated — it reads through to the built agent's own HITL.
+   ```bash
+   ixora agents bind order-holds <connection>
+   ixora agents bind order-holds inspect=<connection> release=<connection>
+   ```
 
-## Components
-
-### IBM i Toolkit (`agents/tools/ibmi/`)
-
-`IBMiToolkit` — Agno toolkit that runs IBM i tools (progressive disclosure: `list_tools` → `describe_tool` → `run_tool`). The runtime engine is **unchanged** by the Studio rebuild. See the package [`README`](../agents/tools/ibmi/README.md) for the full tool list and security invariants; the tools most relevant to the builder flow:
-
-| Tool | Description | Notes |
-|------|-------------|-------|
-| `validate_and_run_sql` | Validate then execute SQL | Requires confirmation |
-| `list_tools` | List YAML-defined tools in scope for this component | Falls back to the instance's construction-time `toolsets` scope when called with no args |
-| `describe_tool` | Show parameter schema for a YAML tool | Must be called before `run_tool` |
-| `run_tool` | Run a named YAML tool | Gated by per-component scope (curated toolsets + the agent's own YAML tool names) |
-| `list_schemas` / `list_tables` / `list_columns` | Database introspection | |
-| `describe` | Generate DDL for an object | |
-| `validate_sql` | Dry-run SQL validation | |
-
-Per-component scope lives in `config.dependencies` on the agent component. `create_agent(..., toolsets=[...], ibmi_tools_yaml=...)` writes:
-
-```json
-"dependencies": {
-  "ibmi_toolsets": [...],
-  "ibmi_extra_tools": [...],
-  "ibmi_extra_inventory": [...],
-  "ibmi_tools": "tools:\n  active_jobs:\n    ..."
-}
-```
-
-Agno deep-copies `config.dependencies` into `run_context.dependencies` fresh on every run. The shared CLI-backed `IBMiToolkit` singleton resolves its scope from `run_context.dependencies` at call time, and the CLI backend materializes `ibmi_tools` to a RAM path for `run_tool`. A toolset-only agent has no `ibmi_tools` key (and no on-disk path) — its scope is just the curated toolsets.
-
-**No restart required**: new agents appear in `GET /agents` immediately (live DB query), their first run resolves scope fresh from `config.dependencies`, and a new config version takes effect on the next run.
-
-### Studio Tools (`agents/tools/ibmi_studio.py`)
-
-`IBMiStudioTools(StudioTools)` — an agno `StudioTools` subclass. It inherits component discovery, per-request rebuild, and draft/published versioning, and overrides create/edit to wire IBM i scope:
-
-| Tool | Description |
-|------|-------------|
-| `list_components` / `get_component` / `run_agent` | Discover, inspect, and run DB-backed agents (inherited; `get_component(version=)` reads a specific version) |
-| `create_agent` | Build + publish an agent: the fixed IBM i CLI toolkit, curated `toolsets`, optional `ibmi_tools_yaml` stored in the config, and optional learning (`enable_learning=True` / `learning_name`) — the shared `ixora` machine, stored as `learning: {"name": "ixora"}`. Confirmation-gated |
-| `edit_agent` | Sparse-merge edit (instructions / model / toolsets / `ibmi_tools_yaml` / learning knobs; `learning_name=""` or `enable_learning=False` detaches) → a new **draft**. Confirmation-gated |
-| `archive_component` / `restore_component` | Retire a component and bring it back — no hard delete (inherited). Archiving is confirmation-gated |
-| `list_versions` / `publish_component` / `set_current_version` / `delete_version` | Versioning lifecycle (inherited). `delete_version` is confirmation-gated |
-| `validate_component` / `list_learning` | Dry-run a stored config; list registry learning machines (inherited) |
-| `get_tool_yaml_schema` | Live SQL-tool YAML reference (fields, example, common mistakes) from `tools/sql-tools-config.schema.json` |
-| `create_tool_yaml` | Validate authored tool YAML and return its canonical form — **does not persist**. Confirmation-gated |
-| `get_agent_tools` | Return a built agent's stored custom SQL-tool YAML |
-| `list_available_toolsets` / `list_available_databases` / `list_available_models` | Discovery for `toolsets` / `db_id` / `model_id` |
-
-The class-free config assembly and SQL-tool validation helpers live in `agents/tools/ibmi_studio_shared.py`, shared with the declarative router so both paths produce **byte-identical** configs.
-
-### Agent Module (`agents/ibmi_studio_agent.py`)
-
-Standard agent pattern combining the runtime engine, the Studio tools, the two HITL toolkits, and web research. `AGENT_ID = "ibmi-agent-builder"`, declared in the component registry under `app/packs/` (copy the shape of an existing catalog entry) and env-gated by `IXORA_ENABLE_BUILDER`.
-
-## Manifest v1 — `POST /components:compile`
-
-Agents are defined declaratively in a git-committable `*.agent.yaml` **manifest**. The manifest is an **input format, never a storage format**: `POST /components:compile` (mounted from `app/manifest/router.py`) turns it into the exact `ComponentCreate` body agno's native `POST /components` route takes, and the `ixora` CLI then writes through agno's `/components` routes — which own identity, `user_id` ownership, member/step link resolution and compare-and-set guards. Only the compiled agno config is persisted, so a manifest schema change is a compiler change, never a data migration. Tracking: ixora#275.
+## The manifest
 
 ```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ibmi-agi/ixora/main/docs/schemas/agent-manifest.v1.schema.json
-apiVersion: ixora/v1                        # optional; only ixora/v1 today
-kind: Agent                                 # discriminator; only Agent compiles in v1
-id: active-jobs-monitor                     # optional — omit to let AgentOS mint one from the name
-name: Active Jobs Monitor
-description: Monitors active jobs on IBM i
-model: anthropic:claude-sonnet-4-6          # provider:model-id
-instructions: |                             # or {file: ./instructions.md}, resolved by the CLI
-  You are an IBM i operations assistant. Prefer named SQL tools.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ixora-ai/ixora/main/docs/schemas/agent-manifest.v2.schema.json
+apiVersion: ixora/v2                        # optional
+kind: Agent                                 # required
+id: order-holds                             # required; stable
+name: Order Holds                           # required
+description: Reports orders stuck on hold and releases credit holds that qualify.
+instructions: { file: instructions.md }     # or an inline string
+model: anthropic:claude-sonnet-4-6          # a preference; used only if the instance catalog has it
+reasoning_model: openai:o3                  # plans before answering; off unless the catalog has it
+followup_model: anthropic:claude-haiku-4-5  # suggests follow-up prompts; off unless the catalog has it
+profiles:                                   # slots; none declared means one slot, `default`
+  inspect:
+    description: Read orders and hold history in ORDLIB
+    requires:                               # guidance: reported with the grant that fixes it, never enforced
+      objects: [{ object: ORDLIB/ORDHDR, type: "*FILE", authority: "*USE" }]
+  release:
+    requires:
+      sql_privileges: [{ privilege: EXECUTE, on: PROCEDURE ORDLIB.RELEASE_HOLD }]
+      special_authorities: ["*JOBCTL"]
+      function_usage: [QIBM_DB_SQLADM]
 tools:
-  toolsets: [daily_health, db_performance]  # curated names (GET /toolsets)
-  ibmi:                                     # the `tools:` block of a sql-tools-config file, keyed by tool name
-    long_running_sql:
-      source: default
-      description: SQL running longer than :seconds seconds
-      statement: |
-        SELECT JOB_NAME FROM TABLE(QSYS2.ACTIVE_JOB_INFO()) x
-        WHERE V_ELAPSED_TIME > :seconds FETCH FIRST :limit ROWS ONLY
-      parameters:
-        - { name: seconds, type: integer, default: 5,  min: 1 }
-        - { name: limit,   type: integer, default: 25, min: 1, max: 200 }
-      security: { readOnly: true }
-  ibmi_files: [./tools/jobs.yaml]           # merged into `ibmi` by the CLI before compiling
-skills: [ibmi, {name: ops-runbook, version: 3}, {path: ./skills/my-skill}]  # platform skills, see skills.md
-knowledge: User Documents                   # knowledge base display name
-learning: true                              # true | false | "<machine name>" ("" detaches)
-stage: published                            # published | draft (default published)
-options:                                    # raw agno Agent fields under agno's own names
-  num_history_runs: 3
-  markdown: true
-metadata: { owner: ops-team }
+  profile: inspect                          # slot for the built-in tools, toolsets, and tools without `profile:`
+  toolsets: [daily_health]                  # curated toolsets (ixora agents toolsets list)
+  ibmi: { <name>: <tool> }                  # inline SQL tools
+  ibmi_files: [tools/holds.yaml]            # tool files, relative to the manifest
+  toolkits:                                 # external MCP servers (ixora toolkits list); calls leave the instance
+    - web
+    - { name: github, include_tools: [search_issues, create_issue], confirm: [create_issue] }
+    - { name: jira, scope: instance }       # scope picks one; default: personal, then instance, then builtin
+skills: [ibmi, {name: ops-runbook, version: 3}, {name: ibmi-shop, scope: instance}, {path: ./skills/my-skill}]
+knowledge: User Documents                   # knowledge base name or id
+learning: true                              # the shared learning machine
+company: false                              # leave the Company tools off (default: on)
+options: { num_history_runs: 3 }            # raw agno Agent fields under agno's names
+metadata: { team: ops }
 ```
 
 Rules:
 
-- **snake_case everywhere; `extra: forbid`** on every level — an unknown key is a 422, never a silently dropped field. The JSON Schema at `docs/schemas/agent-manifest.v1.schema.json` (regenerated by `make manifest-schema`, CI-checked by `make manifest-schema-check`, served live at `GET /manifests/schema`) gives editors completion and inline errors.
-- **agno fields are never renamed.** Anything that maps one-to-one onto an agno `Agent` field goes under `options` with agno's name; only fields with Ixora semantics (`model`, `instructions`, `tools`, `knowledge`, `learning`) are top-level. `options.tools`, `options.dependencies` and `options.db` are protected: ignored and reported in `warnings`.
-- **`mode` is not in the file** — create / apply / update are CLI verbs.
-- **Client-side forms** (`instructions: {file: …}`, `tools.ibmi_files`) are in the schema so editors validate them, but the compiler refuses them unresolved (400): the CLI reads the files and ships their contents, so the same manifest works against a remote `--url` target.
-- **`skills`** references [platform skills](skills.md) by name (latest visible version, pinned at compile time), `{name, version}` to pin explicitly, or `{path}` — a client-side form the CLI pushes with `ixora agents skills push` before compiling. The compiled config carries `dependencies.skills: [{id, name, version}]`, and `app/_skills_attach.py` attaches them when the agent loads.
-- **`learning`** replaces the old `options.enable_learning` / `learning_name` pair, which the compiler now rejects. Wiring learning drops the legacy `enable_agentic_memory` / `update_memory_on_run` flags a config carried (the agno Studio rule); adding a legacy flag to a learning agent is refused.
+- **Unknown keys are refused** at every level. The JSON Schema is `docs/schemas/agent-manifest.v2.schema.json`: `make manifest-schema` regenerates it, CI runs `make manifest-schema-check`, and every instance serves it at `GET /manifests/schema`.
+- **`id`** must not contain whitespace, control characters, or any of `/ \ ? # %`, and must not be `.` or `..`. It must not be an id agno reserves for its built-in managers (`superagent`, `platform-builder`, `miniagent`, `product-manager-internal`, `os-manager-internal`, `platform-builder-internal`, `platform-manager-internal`, `company-manager-internal`): apply answers 422 `invalid_request`.
+- **Slots.** Every `profile:` must name a declared slot. With several slots, a tool without `profile:` uses `tools.profile`. Without `tools.profile`, the built-in IBM i tools belong to no slot and `tools.toolsets` is refused.
+- **`requires`** is guidance. Apply checks it against the bound user profile and reports what is missing. It never blocks a run.
+- **Writes.** A tool with `security.readOnly: false` runs only through `run_write_tool`, which asks the user to confirm.
+- **Tool files** hold a `tools:` mapping and carry no host or credentials: no `sources:` block and no `source:` key. They use no YAML anchors or aliases (`&name`, `*name`, `<<: *name`), and each appears once in `tools.ibmi_files`.
+- **Size.** A referenced file may hold 256 KiB, and the bundle's files 1 MiB in all. The request that carries the bundle may hold 4 MiB of JSON, which leaves room for escaping; a larger one is refused with `413 request_too_large`. Every list, map and free-form field has a maximum: see [Limits](#limits).
+- **No secrets in `instructions` or `description`.** Every reader of the agent sees them and every run sends them to the model, so apply refuses a line the secret scan flags ([skills.md](skills.md#secret-scan): token shapes, and CL or SQL password syntax such as `PASSWORD(x)`) with 400 `manifest_invalid`. Special values such as `PASSWORD(*NONE)` pass.
+- **`tools.toolsets` and `tools.toolkits`** are different things. `toolsets` are curated IBM i SQL bundles that run on the IBM i through the slot's connection. `toolkits` are external MCP servers stored on the instance (`ixora toolkits add`): every call sends data to the toolkit's host, outside the instance, with the toolkit's stored credentials. A toolkit reference only narrows (`include_tools` within the toolkit's, extra `exclude_tools` and `confirm`). See [toolkits.md](toolkits.md).
+- **Scopes.** Skills and toolkits live in a scope: `builtin`, `instance` (shared, written by admins), or `personal` (one person's). A name resolves for the person who applies: their personal item, then the instance one, then the builtin one. `scope:` on a reference picks one. A bare name never reaches anyone else's personal item, admins included. See [skills.md](skills.md#scopes) and [toolkits.md](toolkits.md#scopes).
+- **`skills`**: a name pins its latest version in the scope it resolves to; `{name, version}` pins a version there; `owner/name` or `{name, owner}` names another member's personal skill (every member can read every skill); `{path}` folders are pushed by the CLI first, to your personal scope. See [skills.md](skills.md).
+- **Model roles.** `model` answers and calls tools. `reasoning_model` plans before each answer, and `followup_model` suggests follow-up prompts after it (agno's fields of those names). Each takes `provider:model-id`. A role runs its model only while the instance catalog has it. Otherwise the role is off: the agent runs with no reasoning step or no follow-ups, never on another model. `agents diff` and `agents apply` warn about each role that is off. The catalog is read again each time the agent loads, so adding the model later turns the role on without a new apply. `ixora agents set-model` and `--model` on a run change only `model`. agno 3.2 runs a reasoning step only on a model it knows as a reasoning model (for example OpenAI `o3`, DeepSeek-R1, or an Ollama model with the `thinking` capability through the `ollama` provider; a Claude model built from `anthropic:<id>` has thinking off and is skipped); with any other model the role is set but agno skips the step.
+- **`knowledge`** is a knowledge base's name (any case) or id from `ixora knowledge bases`. The compiled config stores agno's name for it, so a created base keeps working after a rename. An unknown name is a 400 that lists the available ones. See [knowledge.md](knowledge.md).
+- **`options`** refuses keys that have a top-level field of their own (`name`, `description`, `instructions`, `model`, `reasoning_model`, `followup_model`, `knowledge`, `metadata`), the learning keys (`learning`, `learning_name`, `enable_learning`), the keys the compiler sets (`tools`, `dependencies`, `db`, `ixora_definition`), and the keys no stored agent carries (`filesystem`, `offload_tool_results`, `save_response_to_file`). With `learning: true`, it also refuses `enable_agentic_memory` and `update_memory_on_run`. A `followups` mapping (agno's `FollowupConfig`) is refused when it names a model or sits beside `followup_model`; `followups: true` and `num_followups` are allowed.
+- **`company`** defaults to `true`: the agent loads with the Company tools while `IXORA_COMPANY` is on (read Products, Projects and Tasks; propose a Project or a Task). `company: false` leaves them off. Changing it is a surface change in `agents diff`. See [agents.md](agents.md#company-tools).
+- **`metadata.ixora`** is reserved for the apply stamp.
 
-### Request / response
+### Limits
 
-```jsonc
-// POST /components:compile
-{ "manifest": { ...the YAML above as JSON... },
-  "base": { ...current config... } }     // optional: sparse merge for `update`
+Every list, map and free-form field of the manifest has a maximum, far above real use, and so does every string a response repeats. Each entry costs memory to compile, and many cost the checks; the diff, apply and bind responses repeat a tool's name for each object its statement names, and a requirement's strings in each finding. A body past a limit is refused before the server builds its entries or compiles it, with 422 `invalid_request` that names the field and the limit (tools from `tools.ibmi_files`: 400 `manifest_invalid`). A body with more keys than its model declares is one error that counts them, and a 422 lists at most 20 errors. The largest real value is the largest found in this repository's manifests and curated tools, the sandboxes, and the CLI's reference manifest (an `ixora/v1` manifest; in its v2 form it passes every limit).
+
+| Field | Limit | Largest real value | Why the limit holds |
+|---|---|---|---|
+| `profiles` | 32 | 2 | 16 times the largest |
+| `requires`, all four kinds over all profiles together | 2,000 (and 2,000 per list) | 9 (4 in one list) | over 200 times the largest |
+| SQL tools: `tools.ibmi` and the tools of `tools.ibmi_files` together | 1,000 | 6 | over 160 times the largest; all 176 curated tools would fit |
+| one tool in `tools.ibmi` | 64 KiB as JSON | 1.7 KB | 37 times the largest |
+| JSON values of all SQL tools together (each mapping, list and scalar, at any depth) | 32,768 | 109 | 300 times the largest; 11 times all 176 curated tools (2,927) |
+| `tools.ibmi_files` | 256 | 3 | 85 times the largest |
+| `tools.toolsets` | 256 | 2 (the CLI's reference manifest) | each named once and a known toolset: the catalogue (40) bounds it; 256 is a backstop |
+| `tools.toolkits` | 256 | none used (2 built in) | each named once and in the toolkit store: the store bounds it; 256 is a backstop |
+| `skills` | 256 | 3 (the CLI's reference manifest) | each in the skill store and listed once: the store bounds it (6 built in); 256 is a backstop |
+| a toolkit's `include_tools`, `exclude_tools` and `confirm` | 1,024 each | none used | they name the toolkit's own tools: 13 times the 74 tools the IBM i MCP server ships (Slack offers 6) |
+| `metadata` and `options` | 64 KiB each, as JSON | 20 and 52 bytes (the CLI's reference manifest) | over 1,000 times the largest; `options` holds agno settings such as `num_history_runs` and `session_state` |
+| bundle files | 256 files, 256 KiB each, 1 MiB in all | 4 files | 64 times the largest |
+| `ixora explore` tool request: `tools` and `files`, and `parameters` | as a manifest and its bundle; `parameters` 64 KiB as JSON | | |
+| `ixora agents bind`: slots | 32 | 2 | as `profiles` |
+| a tool's name (`tools.ibmi`, a tool file's `tools:`, a toolkit's tool lists) | 1,024 characters | 52 (a curated tool) | 19 times the largest |
+| toolset, toolkit and skill names, and a skill's `owner` | 1,024 characters | 33 (a toolset) | 31 times the largest |
+| a requirement's `object`, `type`, `authority`, `privilege`, `on` and `function_usage` | 1,024 characters each | 29 (`PROCEDURE ORDLIB.RELEASE_HOLD`) | 35 times the largest |
+| `ixora agents bind`: slot and connection names | 1,024 characters | | a slot name holds at most 32 characters and a connection name 64 (`owner/name`: 129), so 1,024 is a backstop |
+| `description` (the agent's and a profile's) | 2,048 characters | 149 | 13 times the largest |
+| `instructions` written inline | 256 KiB, as a referenced file | 1,277 bytes (from a file; 435 inline) | 200 times the largest |
+| `id`, `name`, `model`, `reasoning_model`, `followup_model`, `knowledge`, `source` | no limit of its own | | each appears once in a response; the 4 MiB body bounds it |
+
+A tool file is parsed whole before its tools are counted: up to about 100 MiB for 256 KiB of dense YAML (nested flow lists), one file at a time. A tool that fails the SQL tools schema reports its first 20 errors, each cut to 512 characters, and says there are more. A check note keeps at most 512 characters of the IBM i's own text, with control characters escaped. A diff compares at most 5,000 lines in all line by line (both sides of `description`, `instructions` and each tool's statement); past that, a field says `changed (too large to show line by line)`, so its worst order costs 0.32 s, off the event loop.
+
+Requests over 4 MiB are refused by the API's body limit (N6). A 4 MiB manifest at these limits is compiled and checked in about 35 MiB. Reading and refusing a body comes before any of this, whatever it holds: up to about 100 MiB traced (110 MiB of RSS growth) and 1.9 s for the worst measured (64 tools of 20,000 empty parameters, 3.7 MiB; or 1 MiB of dense YAML tool files), and the event loop lags at most 0.17 s meanwhile. The body limit bounds each request, not how many arrive at once (N6's residual, for manifests).
+
+## What apply stores
+
+Apply compiles the manifest into an agno agent config:
+
+- **Tools:** the fixed IBM i toolkit surface as serialized functions of the `ibmi` toolkit: `validate_and_run_sql`, `run_cl`, `run_tool`, `run_write_tool`, `describe_tool`, `list_tools`, `list_schemas`, `list_tables`, `list_columns`, `describe`, `validate_sql`. See [registry.md](registry.md#tool-rehydration).
+- **`dependencies`:** what the toolkit reads at call time.
+
+  | Key | Holds |
+  |---|---|
+  | `ibmi_toolsets` | Curated toolset names |
+  | `ibmi_tools` | The agent's own SQL tools as canonical YAML |
+  | `ibmi_extra_tools`, `ibmi_extra_inventory` | Scope derived from `ibmi_tools` |
+  | `ibmi_profiles` | Declared slots, in manifest order |
+  | `ibmi_tool_profiles` | Each tool's slot |
+  | `ibmi_default_profile` | `tools.profile`, when set |
+  | `skills` | Pinned skills: `[{id, name, version}]` |
+  | `toolkits` | Toolkits and the manifest's narrowing: `[{id, name, scope, owner?, include_tools, exclude_tools, confirm}]` (`owner` for a personal toolkit); never a URL or credential |
+
+- **`metadata.ixora`:** the stamp: `managed_by: manifest`, the definition digest, the git source, the model preference, and `applied_by`.
+- **Model roles** are not in the config. The definition records them, and the load hook builds each one while the catalog has it.
+- **`ixora_definition`:** the normalized manifest, stored beside the config. The next apply compares against it. Each skill and toolkit in it carries the scope its name resolved to (and the person, for a personal one), so the same manifest applied by someone who resolves a name differently is a new version.
+- **`id`:** the agent's id, so the load hook knows it before agno sets it on the loaded agent.
+
+The shared `IBMiToolkit` resolves scope, slot, and SQL tools from the calling agent's stored `dependencies`, never from the run's `dependencies`, which a caller can override.
+
+## Apply and diff
+
+`POST /manifests:apply` and `POST /manifests:diff` take the same body, `{manifest, files, source: {ref, commit, dirty}, expected_version?}`. Diff writes nothing. Both answer:
+
+```text
+{agent_id, action, version, previous_version, source, previous_source, changes,
+ warnings, unbound, default_connection, defaulted, covered, bind_command,
+ findings, checks, suggested_requires, references, toolkits, skills}
 ```
 
-```jsonc
-{
-  "component": {                          // exactly agno's ComponentCreate body
-    "component_id": "active-jobs-monitor", // null when the manifest has no id → agno mints one
-    "component_type": "agent",
-    "name": "Active Jobs Monitor",
-    "description": "Monitors active jobs on IBM i",
-    "metadata": { "owner": "ops-team", "ixora": { "manifest_version": "ixora/v1" } },
-    "config": { "name": …, "model": …, "tools": [...], "dependencies": {...}, "db": {...}, ... },
-    "stage": "published"
-  },
-  "warnings": ["options.tools ignored: protected key"],
-  "resolved": { "model": "anthropic:claude-sonnet-4-6", "toolsets": ["daily_health"], "ibmi_tools": 1 }
-}
-```
+- `action` is `created`, `updated`, or `unchanged`. A definition with the same digest as the current version is `unchanged` and writes nothing. A new version records its git source in the stamp and its commit as the version notes.
+- `changes` are classed `content` (skills, named with their scope: `+ skill ibmi (builtin) v1`), `surface` (tools, parameters, `readOnly`, toolsets, the slot of each tool, toolkits, the scope each resolved to, and their filters: `toolkit github (personal: alice) → (instance)`), or `authority` (profiles, `requires`).
+- `toolkits` lists each toolkit of the definition that runs (diff: the would-be one) as `{name, scope, owner, host, builtin}`: every call through it sends data to `host`, outside the instance. `owner` is the person for a personal toolkit, `null` otherwise.
+- `skills` lists each skill the same way, as `{name, scope, owner, version}`.
+- `unbound` lists slots with no binding, and `bind_command` the command that binds them. `default_connection` is your default connection, `defaulted` the unbound slots it runs for you, and `covered` whether it may run them: only the person who applied the version that runs is covered.
+- `findings` check each bound slot's user profile against its `requires` (on the first apply and when `requires` changed) and carry the grant that fixes a gap. `checks` compare each tool's SQL (parsed with `QSYS2.PARSE_STATEMENT`) with its slot's `requires`. A statement whose parse result is over 128 KiB, which is about 45 objects (each table, view and routine, and each use of a function, counts as one), is not checked; its note says so, and the apply is not affected. All 176 curated tool statements name 313 objects together, and at most 7 each. A diff runs its check queries 8 at a time. A tool or table lookup that waits more than 30 s for its turn is not checked, with one note for its profile (`not checked: timed out ...`). One run of the checks (a diff, apply or bind) checks at most 2,000 declared requirements, tools and objects together: first what each profile declares, in profile and list order; then the free-form tools; then the other tools, in tool-name order, each counting the objects its statement names, and at least one. The authority checks (`findings`) check at most 2,000 requirements of their own. Past either cap the rest are not checked, with one note per profile that says how many of its tools and declared requirements were left, and none of that profile's declarations is reported as unused. A person's diffs, applies and binds run their checks two at a time, and each keeps its place until its response has been read; a third goes ahead unchecked, with a note (`not checked: 2 other diffs, applies or binds of yours are running their checks ...`). Requests over 4 MiB are refused by the API's body limit (N6). A manifest at the real limits fits: its bundle files hold 1 MiB in all, which JSON escaping makes about twice as long for ordinary text (at most three times for printable text a client escapes to ASCII; a control character takes six bytes), and skills are not in the request (the CLI pushes them to the skill store first, and the manifest names them). So what one person's checks can hold is 2 × (2,000 declared requirements, tools or objects × about 4.5 KiB each with short names, up to about 11 KiB with names and requirement strings at their 1,024-character [limits](#limits), each with its row, table names, reference and part of the response, + 2,000 authority requirements × about 340 bytes) + 2 × 8 × 128 KiB of replies being read: about 21 MiB, and up to about 45 MiB at the string limits. Reading and compiling a request comes on top, and each request pays for its own: about 35 MiB for a 4 MiB manifest at the [limits](#limits), and up to about 100 MiB to read and refuse any 4 MiB body (N6's residual). Measured through the route: one diff at the cap, 9 MiB; with 37 tools of 1,020-character names, a 4.8 MiB response in 12.5 MiB (16 MiB with every object in its own schema); with 2,000 declared objects of 1,020-character names, a 4.3 MiB response in 22 MiB; two diffs at the cap and one 4 MiB diff at the limits at once, 38 MiB. Many people's checks add up with the number of people. `suggested_requires` and `references` say what each slot's tools use. All four are warnings only; diff returns them for an unchanged definition too.
 
-With `base`, only the manifest fields present are applied onto the current config (a `tools` block rebuilds the IBM i scope, keeping the stored custom tools unless `tools.ibmi` is given; `knowledge: null` detaches). The fixed IBM i CLI toolkit list is always re-stamped, which is what heals a pre-agno-3.0 agent's stale stored tool list.
+Refusals:
 
-Platform validation errors (unknown toolset, model, database, knowledge base or learning machine; conflicting memory knobs; an id with whitespace or path characters) are 400 with a `field: reason` detail. The route is read-only and stateless: it never touches components. Write path from the CLI:
+| Status | Error | When |
+|---|---|---|
+| 400 | `manifest_invalid` | The bundle is invalid; the message names the path |
+| 403 | `not_agent_owner` | The agent exists and you are neither its owner nor an admin, even when nothing changed |
+| 409 | `version_conflict` | `expected_version` is not current; the body carries `current_version` |
+| 409 | `agent_id_taken` | The id belongs to a code-defined agent or a stored agent no manifest defines |
+| 409 | `agent_archived` | The id belongs to an archived agent you can see: yours, one with no owner, or (for an admin) anyone's |
+| 409 | `agent_id_taken` (`'<id>' is not available`) | The id belongs to another member's draft or archived component, which you cannot see |
 
-1. `GET /components/{id}/configs/current` — 404 means create.
-2. create → `POST /components` with `component`.
-3. apply → compare `config` bytes and `stage`; on a diff `POST /components/{id}/configs` with `guard.latest_version` set to the version just read — a 409 means someone else wrote first.
-4. update → compile with `base` = the current config, then step 3.
+## Ownership, versions, and wiring
 
-### CLI (`@ibm/ixora`)
+The first apply makes the caller the agent's **owner** (agno's `components.user_id`: the person, or `sa:<name>` for a service account). Only the owner or an admin can apply to it, roll it back, bind its slots, set its model, or delete (archive) it; anyone else gets 403 `not_agent_owner`. Only the owner or an admin can restore it. Apply writes published versions, so every member can see and run the agent. These routes read the agent as agno's do: a draft is its owner's, and anyone else gets 404 `agent_not_found` for it. `GET /agents/{id}/versions` lists a published agent's draft versions only to its owner and admins; other callers see its published versions.
 
-```bash
-ixora agents init > active-jobs-monitor.agent.yaml         # scaffold a v1 manifest
-ixora agents create -f active-jobs-monitor.agent.yaml      # compile → POST /components (409 if the id exists)
-ixora agents apply  -f ./agents/                           # directory of *.agent.yaml: compile → diff → new version only on a change
-ixora agents update active-jobs-monitor --stage draft      # sparse edit: compile with base = current config
-ixora agents delete active-jobs-monitor                    # DELETE /agents/{id}: archive + disable schedules
-ixora agents skills push ./skills/my-skill                 # upload a platform skill the manifest can name
-```
+| Action | Route | CLI |
+|---|---|---|
+| List versions with stage, git source and model preferences (`model`, `reasoning_model`, `followup_model`) | `GET /agents/{id}/versions` | `ixora agents versions <id>` |
+| Make a published version current | `POST /agents/{id}/versions/{version}/current` | `ixora agents rollback <id> <version>` |
+| Fill profile slots with connections | `PUT /agents/{id}/bindings` | `ixora agents bind <id> <slot>=<connection> ... [--allow-override]` |
+| Set or clear the default model | `PUT /agents/{id}/model` (`{"model": null}` clears) | `ixora agents set-model <id> <provider:model-id>` or `--clear` |
+| Pick a model for one run | `model` form field on the run | `ixora agents run <id> '<message>' --model <provider:model-id>` |
+| Archive (agents only; a team or workflow id is 404 `agent_not_found`, archive it with `DELETE /components/{id}`. A live team that pins the agent blocks it with 409; for a member only their own teams count, as on agno's route) | `DELETE /agents/{id}` | `ixora agents delete <id>` |
 
-The CLI reads `instructions: {file}` and `tools.ibmi_files` and ships their **contents**; a `skills: [{path}]` entry is pushed first and rewritten to a name. Add `--dry-run` to any verb to print the compiled `ComponentCreate` body — the real stored shape — without calling the server. Every write goes through agno's native `/components` routes with a compare-and-set guard; a 409 means someone else wrote a newer version first.
+- Rollback leaves bindings in place. It answers 400 `invalid_version` for a version that is not published or that pins an archived member, and 404 `agent_not_found` or `version_not_found`.
+- Only a connection's owner can bind it. A binding covers the definition its owner consented to: when someone else changes the tool surface (tools, toolsets, toolkits with their scope and filters), the slot reads as unbound until the owner binds again.
+- `--allow-override` lets each person run the bound slots on their own default connection; schedules and service accounts keep the binding. It is refused while the agent uses a personal toolkit. See [agent-runtime](agent-runtime/README.md#runs-and-schedules).
+- Bindings and the model override are instance wiring. They persist across applies and restarts.
+- Delete archives the agent, disables its schedules, and forgets its bindings, its model override and its approval mode. The id stays reserved. `ixora components restore <id>` brings the agent back. Its schedules stay disabled until you resume each one with `ixora schedules resume <id>` (after `ixora features enable schedules`). Bind it again after a restore, and set the model and approval mode again if it had its own (until then it uses the instance defaults). A delete is refused with 409 while a live team still includes the agent.
+- agno's routes that edit a definition directly (`PATCH /components/{id}`, `POST /components/{id}/configs`, `PATCH /components/{id}/configs/{version}`) answer 409 `definition_managed` for a manifest agent.
+- No stored agent or team carries `filesystem`, `offload_tool_results` or `save_response_to_file`. A stored `filesystem` or `save_response_to_file` names files on the API host or in any database schema; offloaded tool results are stored unmasked ([architecture.md](architecture.md#redaction)). `POST /components` and the routes above answer 400 `config_refused` for a body or config that sets one. A row stored earlier loads without them, and the API logs a warning naming the component.
+- A stored `learning` is `true`, `false`, or a learning machine of the instance (`{"name": "ixora"}`). An inline learning config answers 400 `config_refused`: agno would import each store's `schema` by the path it names. A row stored earlier loads without it.
+- A stored tool dict's `requires_confirmation`, `external_execution` and `approval_type` have no effect: each tool pauses as the live toolkit's tool does ([registry.md](registry.md#tool-rehydration)).
+- agno's `POST /components` answers 409 "This component is excluded from the registry" for an id agno reserves for its built-in managers (the list under [The manifest](#the-manifest)).
+- A stored agent's or team's `model`, `reasoning_model` and `followup_model` (also `followups.model`) must be in the instance catalog (`GET /models`). `POST /components` and the routes above answer 400 `model_not_in_catalog` for a body or config that names another model. A row stored earlier with such a model does not load (422 on a run) until its model is changed or an admin adds it to the catalog.
+- Every stored agent, team and workflow runs on the instance database. A `db` in a body or config may only name it (`{"id": "agentos-db"}`, or its full serialized form): one with its own `db_url`, `db_file`, `type`, schema, id or table names answers 400 `config_refused`. agno would otherwise open that database and store the component's sessions and runs there, unmasked. A row stored earlier runs on the instance database whatever its `db` names, and the API logs a warning.
 
-## Deployment profile
+## SQL tool YAML
 
-Deployments select components by pack under `app/config/deployments/`. The default config (`full.yaml`, which selects every pack via `packs: all`) includes this agent, and `IXORA_ENABLE_BUILDER` defaults to `true`, so it is registered through the pack registry under `app/packs/` without extra config. To ship a narrower deployment, point `IAASSIST_DEPLOYMENT_CONFIG` at a config that selects specific packs — see [`docs/deployment.md`](deployment.md).
-
-## Configuration
-
-| Env Var | Default | Purpose |
-|---------|---------|---------|
-| `IXORA_ENABLE_BUILDER` | `true` | Feature flag — set to `false` to disable |
-| `DB2i_HOST` | (unset) | IBM i host for default source injection (at tool materialization) |
-| `DB2i_USER` | (unset) | IBM i user |
-| `DB2i_PASS` | (unset) | IBM i password |
-
-## YAML Tool Format
-
-Tools are defined in standard `ibmi-mcp-server` YAML format and validated against the official JSON Schema at `tools/sql-tools-config.schema.json`:
+Tools use the sql-tools-config format, validated against `tools/sql-tools-config.schema.json`. The API runs them in-process over Mapepire, on the connection that fills the tool's slot.
 
 ```yaml
 tools:
   tool_name:
-    source: default
-    description: "Clear description for AI agent consumption"
+    description: "What the tool returns and when to use it"
     statement: |
       SELECT column FROM table
       WHERE field = :param_name
@@ -233,4 +239,33 @@ tools:
       readOnly: true
 ```
 
-The `sources` block (with `${DB2i_*}` env placeholders, expanded by the `ibmi` CLI at execution time) is injected when the tools are materialized for a run — it is not stored in the component config.
+- `profile: <slot>` names the tool's slot.
+- `enabled: false` hides a tool.
+- Parameters are bound as `?` markers, never as literal SQL text. `enum`, `min`/`max`, `minLength`/`maxLength`, `pattern`, and `itemType` are checked before the statement runs. An `array` parameter expands to `IN (?, ?, ...)`.
+- `sensitive: true` on a parameter marks its value as a secret (a password or a key, at most 1,024 characters): once the tool runs, the value is masked as `********` in the logs, and in the stored run rows of the run that passed it, however the run ends: except a run with no user (an eval, an unowned schedule), and a run continued after a restart or after the bounds dropped its values ([architecture.md](architecture.md#redaction)). Its spans are masked on a best-effort basis; architecture.md lists the spans that can still hold it. The session row and other runs keep it as typed. A confirmation-gated call's arguments are stored unmasked while it waits for the user.
+- `security.readOnly: false` makes it a write tool (`run_write_tool` only). A tool whose statement is not one SELECT, WITH or VALUES, a CALL included, must be one: `run_tool` refuses it on every connection, and `apply` warns about it.
+
+How to write good descriptions: [AGENT_DESIGN.md](AGENT_DESIGN.md#2-tool-descriptions). The curated repo tools in `tools/*.yaml` use the same format; see [registry.md](registry.md#yaml-tools-are-not-in-the-registry).
+
+## IBM i Studio Agent (not deployed)
+
+`agents/ibmi_studio_agent.py` (id `ibmi-agent-builder`, mission `agents/instructions/ibmi-agent-builder.md`) is a conversational builder on agno's `StudioTools`. It is in the tree but has no pack entry, so no instance serves it. `IXORA_ENABLE_BUILDER` (default `true`) does not load it; the flag only creates the legacy `IXORA_USER_TOOLS_DIR` directory.
+
+What it does when wired into a pack:
+
+1. Explores the target system through `IBMiToolkit` and drafts SQL tools, validating each with `validate_sql`.
+2. Validates the tool YAML with `create_tool_yaml`, which returns the canonical YAML without storing it.
+3. Creates the agent with `create_agent(..., toolsets=[...], ibmi_tools_yaml=...)`. The config comes from the same helpers the manifest compiler uses (`agents/tools/ibmi_studio_shared.py`), so the tools, `dependencies`, and learning wiring match a manifest agent's.
+
+Its tools:
+
+| Tool | Purpose |
+|---|---|
+| `IBMiToolkit` | Introspection and SQL |
+| `IBMiStudioTools` (`agents/tools/ibmi_studio.py`) | Inherited from `StudioTools`: `list_components`, `get_component`, `run_agent`, `archive_component`, `restore_component`, `list_versions`, `publish_component`, `set_current_version`, `delete_version`, `validate_component`, `list_learning`. Added: `create_agent`, `edit_agent`, `get_tool_yaml_schema`, `create_tool_yaml`, `get_agent_tools`, `list_available_toolsets`, `list_available_databases`, `list_available_models` |
+| `UserFeedbackTools`, `UserControlFlowTools` | Ask the user a multiple-choice or free-text question |
+| `query_web` | Web research |
+
+`create_agent`, `edit_agent`, `create_tool_yaml`, `archive_component`, and `delete_version` pause for the user's confirmation.
+
+An agent it creates declares no profiles, so it has one slot, `default`. The config records no author, so no caller's default connection covers it: it runs only after `ixora agents bind <id> <connection>`. Its model cannot be overridden (`PUT /agents/{id}/model` answers 409 `model_not_overridable`).

@@ -4,6 +4,7 @@ import React from 'react'
 import { Button, Pagination } from '@carbon/react'
 import { Add, Renew } from '@carbon/icons-react'
 import { useStore } from '@/store'
+import { useHasScope } from '@/hooks/useHasScope'
 import { getKnowledgeInstancesAPI, listKnowledgeContentAPI } from '@/api/knowledge'
 import { KnowledgeFilterBar } from './KnowledgeFilterBar'
 import { KnowledgeTable } from './KnowledgeTable'
@@ -25,6 +26,7 @@ export function KnowledgePage() {
   const selectedEndpoint = useStore((state) => state.selectedEndpoint)
   const authToken = useStore((state) => state.authToken)
   const knowledgeSortOrder = useStore((state) => state.knowledgeSortOrder)
+  const canAddContent = useHasScope('knowledge:write')
 
   const [knowledgeBases, setKnowledgeBases] = React.useState<KnowledgeInstance[]>([])
   const [selectedKnowledgeId, setSelectedKnowledgeId] = React.useState<string>('')
@@ -125,16 +127,18 @@ export function KnowledgePage() {
             Knowledge
           </h1>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Button
-              kind="ghost"
-              size="sm"
-              renderIcon={Add}
-              iconDescription="Add content"
-              onClick={() => setAddModalOpen(true)}
-              disabled={!selectedKnowledgeId}
-            >
-              Add Content
-            </Button>
+            {canAddContent && (
+              <Button
+                kind="ghost"
+                size="sm"
+                renderIcon={Add}
+                iconDescription="Add content"
+                onClick={() => setAddModalOpen(true)}
+                disabled={!selectedKnowledgeId}
+              >
+                Add Content
+              </Button>
+            )}
             <Button
               kind="ghost"
               size="sm"

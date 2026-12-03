@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   list_journal_receivers:
-    source: ibmi-system
     description: "List journal receivers with attach/detach timestamps, status, and size. Optionally filter by library and journal name."
     parameters:
       - name: library
@@ -30,7 +21,6 @@ tools:
       FETCH FIRST 100 ROWS ONLY
 
   list_journaled_objects:
-    source: ibmi-system
     description: "List objects being journaled by a specific journal, including journaling options."
     parameters:
       - name: library
@@ -50,7 +40,6 @@ tools:
       ORDER BY OBJECT_LIBRARY, OBJECT_NAME
 
   list_journals:
-    source: ibmi-system
     description: "List journals on the system with their type, attached receiver, and message queue configuration."
     parameters:
       - name: library

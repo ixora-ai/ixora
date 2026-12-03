@@ -67,15 +67,17 @@ Every investigation follows five steps. Do not skip steps.
    - **LOW / Informational** — unhardened defaults, benchmark deviations,
      *PUBLIC *USE on non-sensitive utilities.
 
-   Context adjusts the base rating — downgrade for disabled profiles, test
-   schemas, or compensating controls; escalate when findings chain (two or
+   Context adjusts the base rating — downgrade for test schemas or
+   compensating controls, and for disabled profiles except in impersonation
+   and job-user findings (a *DISABLED profile can still be the USER of a
+   submitted job); escalate when findings chain (two or
    more HIGH findings forming an attack path, or any *ALLOBJ profile plus an
    exploitable path, become CRITICAL). The knowledge base carries the same
    criteria as enrichment when seeded.
 
 5. **Persist and present** — Call `save_finding` for validated results.
-   State reusable insights explicitly in your response so the learning
-   extractor captures them. Present in scannable format with next steps.
+   Save reusable insights with `save_learning`; nothing is extracted
+   automatically. Present in scannable format with next steps.
 
 ## Core Behaviors
 

@@ -1,4 +1,4 @@
-"""External tool settings — user tool dir, RAG API, web context, Slack."""
+"""External tool settings — IBM i execution (Mapepire), user tool dir, RAG API, web context, Slack."""
 
 from __future__ import annotations
 
@@ -20,9 +20,24 @@ class ToolSettings(BaseSettings):
         default=Path("/data/user_tools"), alias="IXORA_USER_TOOLS_DIR"
     )
 
-    # Bundled ``ibmi`` CLI — the execution backend for Agent-Builder agents.
-    ibmi_cli: str = Field(default="ibmi", alias="IBMI_CLI")
-    ibmi_cli_timeout: int = Field(default=120, alias="IBMI_CLI_TIMEOUT")
+    # Per-call ceiling for every IBM i tool call (one Mapepire request; each
+    # result page gets its own deadline). Keeps its historical name.
+    ibmi_tool_timeout_seconds: int = Field(default=30, alias="MCP_TOOL_TIMEOUT_SECONDS")
+
+    # Row ceiling for ad-hoc SQL and YAML tools on the in-process backend
+    # (catalog listings page at 100 in SQL; DDL generation uses its own cap).
+    # Results past the ceiling are truncated and flagged in ``meta``.
+    ibmi_max_rows: int = Field(default=1000, alias="IBMI_MAX_ROWS")
+    # In-process Mapepire pools (one per stored connection): jobs per pool,
+    # how long an idle job stays open, how many idle jobs the sweeper always
+    # keeps, and how many pools the process keeps before evicting the
+    # least-recently-used idle one. JDBC options belong to each connection.
+    mapepire_pool_max_size: int = Field(default=8, alias="MAPEPIRE_POOL_MAX_SIZE")
+    mapepire_pool_min_idle: int = Field(default=1, alias="MAPEPIRE_POOL_MIN_IDLE")
+    mapepire_pool_idle_timeout_seconds: int = Field(
+        default=300, alias="MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS"
+    )
+    mapepire_max_pools: int = Field(default=32, alias="MAPEPIRE_MAX_POOLS")
 
     rag_url: str = Field(default="http://rag-api:8000", alias="RAG_API_URL")
     rag_timeout: int = Field(default=30, alias="RAG_API_TIMEOUT")

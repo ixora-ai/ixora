@@ -13,8 +13,6 @@ from typing import Any
 import pytest
 import yaml
 
-import agents.tools.ibmi.backends.cli as cli_mod
-from agents.tools.ibmi.backends.cli import CLIBackend, _materialize_tools_yaml
 from agents.tools.ibmi_studio import IBMiStudioTools
 from agents.tools.ibmi_studio_shared import (
     _apply_learning,
@@ -25,7 +23,6 @@ from agents.tools.ibmi_studio_shared import (
 _VALID_TOOL_YAML = """
 tools:
   active_jobs:
-    source: default
     description: "List active jobs"
     statement: |
       SELECT JOB_NAME FROM TABLE(QSYS2.ACTIVE_JOB_INFO()) X
@@ -215,7 +212,29 @@ def test_canonicalize_valid_yaml_roundtrips() -> None:
 def test_canonicalize_invalid_yaml_returns_errors() -> None:
     canonical, errors = _canonicalize_tools_yaml("tools:\n  bad:\n    statement: x")
     assert canonical is None
-    assert errors  # missing required description/source
+    assert errors  # missing required description
+
+
+def test_canonicalize_refuses_yaml_aliases() -> None:
+    # yaml.dump would keep the alias, and the stored YAML would expand later.
+    aliased = (
+        _VALID_TOOL_YAML.rstrip("\n")
+        + "\n    metadata:\n      a: &a [x, x]\n      b: [*a, *a]\n"
+    )
+    canonical, errors = _canonicalize_tools_yaml(aliased)
+    assert canonical is None
+    assert len(errors) == 1
+    assert errors[0].startswith("Invalid YAML: ")
+    assert "anchors and aliases (&name, *name) are not allowed" in errors[0]
+
+
+def test_canonicalize_refuses_deeply_nested_yaml() -> None:
+    nested = _VALID_TOOL_YAML.rstrip("\n") + (
+        "\n    metadata: " + "[" * 2000 + "]" * 2000 + "\n"
+    )
+    canonical, errors = _canonicalize_tools_yaml(nested)
+    assert canonical is None
+    assert len(errors) == 1 and errors[0].startswith("Invalid YAML: ")
 
 
 def test_build_dependencies_stores_yaml_string() -> None:
@@ -236,54 +255,53 @@ def test_build_dependencies_toolset_only_has_no_tools_key() -> None:
 
 
 # --------------------------------------------------------------------------
-# CLI materialization — DB-stored YAML → RAM-backed content-addressed path
+# The platform default model (PUT /models/default) is Studio's default.
 # --------------------------------------------------------------------------
 
-
-def test_materialize_writes_content_addressed_file(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(cli_mod, "IBMI_TOOLS_RAMDIR", tmp_path)
-    canonical, _ = _canonicalize_tools_yaml(_VALID_TOOL_YAML)
-    cache_dir = _materialize_tools_yaml(canonical)
-
-    written = cache_dir / "tools.yaml"
-    assert written.is_file()
-    assert cache_dir.parent == tmp_path  # nested under the ramdir
-    data = yaml.safe_load(written.read_text())
-    assert "active_jobs" in data["tools"]
-    # Sources ARE injected at materialization (the CLI needs them).
-    assert "${DB2i_HOST}" in written.read_text()
+_STORED = "openai:gpt-4o"
 
 
-def test_materialize_is_idempotent(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(cli_mod, "IBMI_TOOLS_RAMDIR", tmp_path)
-    canonical, _ = _canonicalize_tools_yaml(_VALID_TOOL_YAML)
-    first = _materialize_tools_yaml(canonical)
-    second = _materialize_tools_yaml(canonical)
-    assert first == second  # same content hash → same dir
+def test_create_agent_without_a_model_uses_the_platform_default(
+    studio: IBMiStudioTools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import agents.tools.ibmi_studio as studio_mod
+
+    resolved: list[str] = []
+
+    def _resolve(model_id: str) -> tuple[None, str]:
+        resolved.append(model_id)
+        return None, "stop here"
+
+    monkeypatch.setattr(studio_mod, "default_model_id", lambda: _STORED)
+    monkeypatch.setattr(studio_mod, "_resolve_model_dict", _resolve)
+    monkeypatch.setattr(studio, "_find_db", lambda db_id: SimpleNamespace(id="db"))
+
+    studio.create_agent(name="Orders", instructions="Answer order questions.")
+
+    assert resolved == [_STORED]
 
 
-def test_resolve_tools_path_materializes_db_yaml(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(cli_mod, "IBMI_TOOLS_RAMDIR", tmp_path)
-    canonical, _ = _canonicalize_tools_yaml(_VALID_TOOL_YAML)
-    ctx = SimpleNamespace(dependencies={"ibmi_tools": canonical})
-    path = CLIBackend()._resolve_tools_path(ctx)
-    assert path is not None
-    assert str(tmp_path) in path  # the materialized ramdir is on the --tools path
+@pytest.mark.parametrize(
+    ("pinned", "team_default"),
+    [(None, _STORED), ("anthropic:claude-pin", "anthropic:claude-pin")],
+)
+def test_list_available_models_reports_the_platform_default(
+    studio: IBMiStudioTools,
+    monkeypatch: pytest.MonkeyPatch,
+    pinned: str | None,
+    team_default: str,
+) -> None:
+    import json
 
+    import agents.config as agent_config
+    import agents.tools.ibmi_studio as studio_mod
 
-def test_resolve_tools_path_legacy_dir_still_honored(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(cli_mod, "IBMI_TOOLS_RAMDIR", tmp_path)
-    legacy = tmp_path / "legacy_agent"
-    legacy.mkdir()
-    ctx = SimpleNamespace(dependencies={"ibmi_tools_dir": str(legacy)})
-    path = CLIBackend()._resolve_tools_path(ctx)
-    assert path is not None
-    assert str(legacy) in path
+    monkeypatch.setattr(studio_mod, "default_model_id", lambda: _STORED)
+    monkeypatch.setattr(studio_mod, "_resolve_model_dict", lambda mid: ({}, None))
+    monkeypatch.setattr(agent_config, "PINNED_TEAM_MODEL_ID", pinned)
 
+    listed = json.loads(studio.list_available_models())
 
-def test_resolve_tools_path_toolset_only_no_custom_dir(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(cli_mod, "IBMI_TOOLS_RAMDIR", tmp_path)
-    ctx = SimpleNamespace(dependencies={"ibmi_toolsets": ["daily_health"]})
-    path = CLIBackend()._resolve_tools_path(ctx)
-    # Only the curated repo tools dir — no per-agent custom path, no leak.
-    assert str(tmp_path) not in (path or "")
+    assert listed["default"] == _STORED
+    assert listed["team_default"] == team_default
+    assert {"id": _STORED, "available": True, "source": "default"} in listed["models"]

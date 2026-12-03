@@ -1,0 +1,115 @@
+# Ixora dev sandbox — one isolated API + CLI pair per name, driven by ./sbx.
+#
+# Every value below comes from .state/<name>/sandbox.env, which `sbx up`
+# writes and passes with --env-file (./.env points at the last one brought up,
+# for the devcontainer). Run it through ./sbx rather than compose directly.
+#
+# Isolation from the real stack: own project name, container names, volumes,
+# and network; host ports bound to 127.0.0.1 in the 2xxxx range.
+
+name: ixora-sbx-${SBX_NAME:?run dev/sandbox/sbx up}
+
+services:
+
+  db:
+    image: docker.io/agnohq/pgvector:18
+    container_name: ixora-sbx-${SBX_NAME}-db
+    restart: "no"
+    environment:
+      POSTGRES_USER: ai
+      POSTGRES_PASSWORD: ai
+      POSTGRES_DB: ai
+    ports:
+      - "127.0.0.1:${SBX_DB_PORT}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ai"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # The image supplies Python and the dependencies; the worktree is mounted
+  # read-only over /app, so a code edit needs only `sbx restart`.
+  api:
+    image: ${SBX_API_IMAGE}
+    container_name: ixora-sbx-${SBX_NAME}-api
+    restart: "no"
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "127.0.0.1:${SBX_API_PORT}:8000"
+    # Extra API settings (model catalog, defaults). Edit, then `sbx up`.
+    env_file:
+      - ${SBX_STATE_DIR}/api.env
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: ai
+      DB_PASS: ai
+      DB_DATABASE: ai
+      WAIT_FOR_DB: "True"
+      DATA_DIR: /data
+      IXORA_AUTH: token
+      # The sandbox Postgres uses the dev password `ai`, which the API refuses
+      # outside RUNTIME_ENV=dev.
+      RUNTIME_ENV: dev
+      # Only the hash: the admin's bootstrap sign-in key stays in .state/<name>/admin-token.
+      IXORA_ADMIN_TOKEN_SHA256: ${IXORA_ADMIN_TOKEN_SHA256}
+      IXORA_VAULT_KEY_FILE: /run/secrets/ixora-vault.key
+    volumes:
+      - ${SBX_IXORA_DIR}:/app:ro
+      - api-data:/data
+      - ${SBX_STATE_DIR}/vault.key:/run/secrets/ixora-vault.key:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).getcode()==200 else 1)\""]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
+  # The CLI under test, built from the mounted worktree. node_modules and dist
+  # live in volumes so the host checkout's macOS build is never touched.
+  cli:
+    image: docker.io/library/node:22-bookworm-slim
+    container_name: ixora-sbx-${SBX_NAME}-cli
+    restart: "no"
+    init: true
+    entrypoint: ["bash", "/usr/local/bin/sbx-cli-entrypoint"]
+    working_dir: /workspace/ixora-cli
+    environment:
+      HOME: /home/sbx
+      NPM_CONFIG_UPDATE_NOTIFIER: "false"
+    volumes:
+      - ${SBX_CLI_DIR}:/workspace/ixora-cli
+      - cli-node-modules:/workspace/ixora-cli/node_modules
+      - cli-dist:/workspace/ixora-cli/dist
+      - cli-home:/home/sbx
+      - ./cli-entrypoint.sh:/usr/local/bin/sbx-cli-entrypoint:ro
+      - ./workspace/agents:/workspace/examples:ro
+      - ${SBX_STATE_DIR}/admin-token:/run/secrets/ixora-admin-token:ro
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/sbx-ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 600s
+
+  ui:
+    image: ${SBX_UI_IMAGE:-ghcr.io/ixora-ai/ixora-ui:latest}
+    container_name: ixora-sbx-${SBX_NAME}-ui
+    profiles: ["ui"]
+    restart: "no"
+    ports:
+      - "127.0.0.1:${SBX_UI_PORT}:3000"
+    depends_on:
+      - api
+
+volumes:
+  db-data:
+  api-data:
+  cli-node-modules:
+  cli-dist:
+  cli-home:

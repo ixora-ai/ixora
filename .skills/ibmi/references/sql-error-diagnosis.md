@@ -1,160 +1,77 @@
 # SQL error diagnosis
 
-Decoding `SQL0XXX` codes and SQLSTATE values returned by SQL-execution
-or validation tool calls. Load when the user shares an error message or
-a tool call returns an error.
+Explaining and fixing a failed SQL call, from a tool result or from an
+error the user pastes.
 
-## Anatomy of an IBM i SQL error
+## Read the envelope first
 
-A typical error has three components:
+The `error.code` prefix says where the call failed:
 
-1. **SQLCODE** — the IBM-specific 4-digit code (negative for errors, positive
-   for warnings): `SQL0204`, `SQL0438`, `SQL0501`.
-2. **SQLSTATE** — the 5-char standard code: `42704`, `38501`, `24501`.
-3. **Message text** — the human-readable line, sometimes with token
-   substitutions: `CUSTMAST in MYLIB type *FILE not found.`
+| Prefix | Meaning | What to do |
+|---|---|---|
+| `PREFLIGHT_*` | The toolkit refused the call before it reached the IBM i | Fix the call (arguments, one statement, read-only rules); the SQL itself was not judged |
+| `SQL_ERROR` | Db2 rejected the statement | `error.details.sql_state` and `error.details.sql_rc` (the SQLCODE) identify the failure |
+| `RUNTIME_*` | Connection, binding, timeout or CL failure | Not an SQL problem; report it with the message's fix |
 
-When a tool returns an error, capture all three. If only the SQLCODE is
-visible, pull the full message from the joblog (see "Getting the full
-message" below).
+## Get the full message
 
-## High-frequency codes
+`SYSTOOLS.SQLCODE_INFO` returns the message text and its cause and
+recovery text:
 
-### SQL0204 — Object not found
-SQLSTATE `42704`. The query referenced a name that didn't resolve.
-
-Likely causes (in order of frequency):
-1. **Missing library qualification.** `SELECT * FROM CUSTMAST` failed
-   because `*LIBL` didn't include the library. **Fix**: qualify it —
-   `SELECT * FROM MYLIB.CUSTMAST`.
-2. **Wrong case via quoted identifier.** The table was created as
-   `"Customer"` but the query says `CUSTOMER` (which upper-folds and
-   doesn't match).
-3. **Long vs short name mismatch.** The query used the long SQL name but
-   the table has only a short name (or vice versa). Search both:
-   ```sql
-   SELECT TABLE_SCHEMA, TABLE_NAME, SYSTEM_TABLE_NAME
-   FROM QSYS2.SYSTABLES
-   WHERE TABLE_NAME = 'CUSTMAST' OR SYSTEM_TABLE_NAME = 'CUSTMAST';
-   ```
-4. **Authority issue masquerading as not-found.** If the user lacks `*USE`
-   on the object, the system reports "not found" rather than leaking
-   existence. Check via `QSYS2.OBJECT_PRIVILEGES`.
-
-### SQL0501 — Cursor not open
-SQLSTATE `24501`. A `FETCH` ran against a cursor that's been closed.
-
-Likely cause: a `COMMIT` or `ROLLBACK` closed the cursor between fetches.
-This is the default behavior — cursors close on commit unless declared
-`WITH HOLD`.
-
-**Fix**: declare cursors `WITH HOLD` if you need to commit while
-iterating, or restructure to fetch all rows first.
-
-### SQL0438 — User-defined error
-SQLSTATE varies (often `38xxx` or `42xxx`). The error came from inside an
-SQL routine, trigger, or function — code raised it explicitly via `SIGNAL`.
-
-Treat the SQLSTATE and message as the routine author's intended error,
-not a system error. Look up the routine:
 ```sql
-SELECT ROUTINE_SCHEMA, ROUTINE_NAME, ROUTINE_DEFINITION
-FROM QSYS2.SYSROUTINES
-WHERE ROUTINE_NAME = '<name>';
+SELECT MESSAGE_ID, MESSAGE_TEXT, MESSAGE_SECOND_LEVEL_TEXT
+FROM TABLE(SYSTOOLS.SQLCODE_INFO(-204)) X
 ```
-Read the SQL body to find the `SIGNAL` statement and understand what
-condition triggered it.
 
-### SQL0803 — Duplicate key
-SQLSTATE `23505`. An `INSERT` or `UPDATE` violates a unique constraint.
+`&1`, `&2` in the text are substitution tokens. Fill them from the error
+message you have (object name, library, type).
 
-Likely causes:
-- Inserting a row whose PK collides with an existing row
-- Updating a key column to a value already in use
+## Frequent codes
 
-**Fix**: query the existing row to see what's there, decide whether to
-update-instead-of-insert or pick a different key.
+| SQLCODE | SQLSTATE | Usual cause | Fix |
+|---|---|---|---|
+| -204 | 42704 | Unqualified name, long name used where the system name exists (or the reverse), quoted name with the wrong case, or no authority to the object | Qualify the name; search `TABLE_NAME` and `SYSTEM_TABLE_NAME` in `QSYS2.SYSTABLES`; check `QSYS2.OBJECT_PRIVILEGES` |
+| -206 | 42703 | Column does not exist on this release | `list_columns`, then rewrite |
+| -104, -199 | 42601 | Token not valid: syntax from another database | Rewrite in Db2 for i syntax |
+| -182 | 42816 | Date arithmetic without a unit, or a malformed date string | Use labeled durations (`- 90 DAYS`) |
+| -302, -404 | 22xxx | Value too long or wrong type for the column | Compare with `list_columns` lengths and types |
+| -551 | 42501 | The profile in `meta.ran_as` lacks authority | Report it; the user needs a grant or another connection |
+| -803 | 23505 | Duplicate key | Look up the existing row |
+| -407 | 23502 | NULL into a `NOT NULL` column | Supply the value or the column default |
+| -530 | 23503 | Foreign key has no parent row | Insert the parent first |
+| -911, -913 | 40001, 57033 | Deadlock or lock timeout | Find the holder (`job-investigation.md`) |
+| -7008 | 55019 | Object not valid for the operation, often an unjournaled file under commitment control | Report it; journaling is a change the user makes |
+| -99999 | 42505 | The connection is read-only | See the Safety rules in `SKILL.md` |
+| -438 | varies | An SQL routine or trigger raised the error with `SIGNAL` | Read the routine: `ROUTINE_DEFINITION` in `QSYS2.SYSROUTINES` |
+| -901 | 58004 | Internal error wrapping another failure | Read the joblog for the real cause |
 
-### SQL0407 — Cannot insert NULL
-SQLSTATE `23502`. A NOT NULL column got NULL on insert/update.
+A positive SQLCODE is a warning; `+100` means no rows. When only the
+SQLSTATE is known, its class narrows the category:
 
-Common when:
-- The column was added later with `NOT NULL DEFAULT ...` and the default
-  doesn't apply on the path you're using
-- A trigger removed a value
-- An old application is inserting via a partial column list
-
-### SQL0530 — FK violation
-SQLSTATE `23503`. The row references a missing parent.
-
-Insert the parent first, or relax the constraint deliberately.
-
-### SQL0911 / SQL0913 — Deadlock or lock timeout
-SQLSTATE `40001` or `57033`. Another process held a lock the query needed.
-
-Investigate via `references/job-investigation.md` — find the lock holder
-and decide whether to retry, wait, or kill it.
-
-### SQL0901 — System internal error
-SQLSTATE varies. Something went wrong inside the database engine. Often
-preceded by a related more-specific error in the joblog. **Always check
-the joblog** for the real cause — `SQL0901` is the symptom, not the
-diagnosis.
-
-## SQLSTATE class ranges
-
-When the SQLCODE is unfamiliar, the SQLSTATE class (first two digits)
-narrows the category:
-
-| Class | Meaning |
+| Class | Category |
 |---|---|
-| `00` | Successful completion |
-| `01` | Warning (statement succeeded but check the message) |
-| `02` | No data (e.g., `FETCH` past end) |
-| `22` | Data exception (overflow, division by zero, bad date format) |
-| `23` | Constraint violation (PK, FK, NOT NULL, CHECK) |
-| `24` | Invalid cursor state |
-| `25` | Invalid transaction state |
-| `26` / `34` | Invalid SQL statement / cursor name |
-| `38` | External routine exception |
-| `40` | Transaction rollback (deadlock, serialization failure) |
-| `42` | Syntax / access / authority |
-| `57` | Resource not available (lock timeout, log full, …) |
+| 01 | Warning |
+| 02 | No data |
+| 22 | Data exception (conversion, overflow, bad date) |
+| 23 | Constraint violation |
+| 24 | Invalid cursor state |
+| 38 | Error raised by an external routine |
+| 40 | Transaction rolled back (deadlock) |
+| 42 | Syntax or access rule violation, including authority |
+| 55 | Object not in the required state |
+| 57 | Resource not available (lock timeout) |
+| 58 | System error |
 
-## Getting the full message
+## When the message is not enough
 
-If only a code is visible, pull the full message from the joblog of the
-job that ran the query. The qualified job name format is `NUMBER/USER/NAME`.
-
-```sql
-SELECT MESSAGE_ID, MESSAGE_TEXT, MESSAGE_SECOND_LEVEL_TEXT, MESSAGE_TIMESTAMP
-FROM TABLE(QSYS2.JOBLOG_INFO('000123/QUSER/QZDASOINIT'))
-WHERE SEVERITY >= 30
-ORDER BY MESSAGE_TIMESTAMP DESC
-FETCH FIRST 20 ROWS ONLY;
-```
-
-`MESSAGE_SECOND_LEVEL_TEXT` contains the long explanation IBM provides for
-the message — often points directly at the cause. For server-side SQL
-(triggers, routines), this is where the originating `SIGNAL` text lives.
-
-## Gotchas
-
-- **Negative SQLCODE = error; positive = warning.** `+100` means "no data
-  found," not an error.
-- **Tool output may not show the SQLSTATE.** If only `SQLCODE: -204` is
-  visible, refer to the table above. Don't assume `42704` without
-  confirming.
-- **`SQL0901` is a wrapper.** Don't stop at it — find the underlying
-  error in the joblog.
-- **Routine errors may be hours old.** If a trigger fires asynchronously
-  (rare but possible), the joblog timestamp matters for correlation.
+The statement ran in a pooled server job. Its joblog often holds the
+preceding, more specific message: read `QSYS2.JOBLOG_INFO` for the job in
+`meta.job`, severity 30 and up (the query is in `job-investigation.md`).
+For errors from the user's own application, ask for the job name or the
+full message text instead of guessing.
 
 ## Output
 
-For an error report:
-1. Lead with the code, SQLSTATE, and one-line cause hypothesis
-2. Show the query that triggered it
-3. Propose the specific fix (qualified name, missing column, etc.)
-4. If the cause needs joblog investigation, surface that as the next step
-   rather than guessing
+Lead with the code, the SQLSTATE and the most likely cause in one line,
+then the statement that failed, the specific fix, and, when the cause is
+still open, the next check to run.

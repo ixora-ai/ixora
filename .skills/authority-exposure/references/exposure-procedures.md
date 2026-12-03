@@ -1,134 +1,112 @@
-# Authority Exposure Investigation Procedures
+# Exposure procedures
 
-Detailed procedures for investigating *PUBLIC authority exposure across libraries,
-user profiles, and database files.
+Follow-up checks, severity factors and SQL per domain. Use the ones the
+question needs. SQL runs through `validate_and_run_sql`.
 
-## 1. Library List Security
+Contents: Library list · Impersonation and special authorities · Limited
+capabilities · Database files · Authority each operation needs
 
-**Toolset:** `library_list_all`
+## Library list
 
-**Configuration inspection:**
-- `get_system_library_list_config` — current QSYSLIBL system value entries
-- `get_system_library_list_details` — detailed attributes of each system library
-- `get_user_library_list_config` — current QUSRLIBL system value entries
-- `get_complete_library_list` — full resolved library list for the current job
+A library in the library list that *PUBLIC can add objects to is an
+uncontrolled search path element (CWE-427): an object planted there
+resolves ahead of the real one for every job that searches *LIBL (system
+naming).
 
-**Security analysis:**
-- `check_chgsyslibl_security` — is CHGSYSLIBL properly secured (*EXCLUDE for *PUBLIC)?
-- `analyze_library_list_security` — comprehensive *PUBLIC authority check across all libraries
-- `find_vulnerable_libraries` — libraries with *PUBLIC authority stronger than *USE
-- `check_library_security` — detailed authority for a specific library
+- Position matters. The system portion (`get_system_library_list_config`,
+  `get_system_library_list_details`) is searched first by every job;
+  *PUBLIC *ADD on QSYS itself is the worst case.
+- `check_chgsyslibl_security`: CHGSYSLIBL not *EXCLUDE lets a user put a
+  library of their own ahead of QSYS in their job. Programs that adopt
+  authority and resolve objects through *LIBL then run the planted
+  objects with the owner's authority.
+- `list_system_libraries_allowing_table_creation` (`security_all`) finds
+  system and product libraries where *PUBLIC can create tables.
+- New objects in a library get *PUBLIC authority from the library's
+  CRTAUT, which is often *SYSVAL (the QCRTAUT system value):
+  `SELECT create_authority FROM TABLE (QSYS2.LIBRARY_INFO('ACMEDEV'))`.
 
-**Investigation procedure:**
-1. Start with `get_system_library_list_config` to see the current list
-2. Use `find_vulnerable_libraries` to identify weak points
-3. Drill into specifics with `check_library_security` for flagged libraries
-4. Check `check_chgsyslibl_security` — can *PUBLIC modify the system library list?
-5. Cross-reference with `analyze_library_list_security` for the full picture
-6. If vulnerable libraries found, check `list_system_libraries_allowing_table_creation`
-   to see if *PUBLIC can create objects in system libraries
+Rate an open library in the system portion CRITICAL and one in the user
+portion HIGH.
 
-**What to watch for:**
-- *PUBLIC with *ADD or *CHANGE on system libraries = CWE-426 (search path attack)
-- *ADD on QSYS itself is the highest-severity case
-- CHGSYSLIBL not *EXCLUDE for *PUBLIC means any user can alter the system library list
-- User library list entries (QUSRLIBL) are also exploitable
-- NAMING(*SYS) + *LIBL resolution is the exploitable path
+## Impersonation and special authorities
 
-## 2. User Profile & Impersonation
+A profile whose *PUBLIC authority is not *EXCLUDE can be the USER of any
+user's `SBMJOB` or the target of a profile handle. What that gains depends
+on the profile's special authorities, so check both together:
 
-**Toolset:** `security_all`
+```sql
+SELECT p.object_name AS profile_name, p.object_authority AS public_authority,
+       u.status, u.no_password_indicator, u.special_authorities,
+       u.group_profile_name
+  FROM qsys2.object_privileges p
+  JOIN qsys2.user_info_basic u ON u.authorization_name = p.object_name
+  WHERE p.system_object_schema = 'QSYS'
+    AND p.object_type = '*USRPRF'
+    AND p.authorization_name = '*PUBLIC'
+    AND p.object_authority <> '*EXCLUDE'
+    AND p.object_name NOT IN ('QDBSHR', 'QDBSHRDO', 'QDOC', 'QTMPLPD')
+    AND u.special_authorities IS NOT NULL
+```
 
-**Tools:**
-- `list_user_profiles_vulnerable_to_impersonation` — profiles where *PUBLIC
-  authority is not *EXCLUDE, making them targets for profile swap attacks
-  (QSYGETPH/QWTSETP APIs)
-- `list_users_who_can_see_all_db2_data` — profiles with *ALLOBJ or *SAVSYS
-  special authorities (can read any Db2 data on the system)
-- `generate_impersonation_lockdown_commands` — generates GRTOBJAUT CL commands
-  to set *PUBLIC to *EXCLUDE on vulnerable profiles (read-only — produces
-  commands for the admin to review, does NOT execute them)
-- `execute_impersonation_lockdown` — WRITE operation (readOnlyHint=false); not
-  runnable via `run_tool`. Apply the lockdown by running the generated GRTOBJAUT
-  commands through `run_cl`, which enforces confirmation.
+- *ALLOBJ or *SECADM on an impersonable profile: CRITICAL (identity
+  takeover). Other special authorities: HIGH. None: MEDIUM.
+- `SPECIAL_AUTHORITIES` is NULL when the profile has none, and lists the
+  profile's own authorities only; its group profile can add more.
+- `NO_PASSWORD_INDICATOR = 'NO'` on a service profile means it also accepts
+  sign-on, so password guessing is a second route in.
+- QDBSHR, QDBSHRDO, QDOC and QTMPLPD are IBM profiles the tools exclude on
+  purpose; do not report them.
+- On IBM i 7.6 and later, list the profiles already protected from
+  impersonation:
+  `SELECT user_name, usage FROM qsys2.function_usage WHERE function_id = 'QIBM_RUN_UNDER_USER_NO_AUTH'`.
 
-**Investigation procedure:**
-1. `list_user_profiles_vulnerable_to_impersonation` to find exposure
-2. Before trusting special-authority results, refresh the data mart:
-   `validate_and_run_sql` with `REFRESH TABLE systools.special_authority_data_mart`
-   (the `*ALLOBJ`/`*SAVSYS` query reads this materialized table). If you cannot
-   refresh it, flag that the results may be stale.
-3. Cross-reference with `list_users_who_can_see_all_db2_data` to identify
-   profiles that are both impersonatable AND have broad data access
-4. Use `introspect_security` category='authority' to see special authority distribution
-5. If the admin asks for lockdown steps: `generate_impersonation_lockdown_commands`
-6. If the admin approves execution: run the generated GRTOBJAUT commands via
-   `run_cl` (confirmation-gated). `execute_impersonation_lockdown` cannot be
-   invoked through `run_tool`.
+`list_users_who_can_see_all_db2_data` reads a data mart that is only as
+current as its last refresh. Check its age first:
 
-**Exploitation vector:**
-An attacker can submit a job running under a vulnerable profile:
-`SBMJOB CMD(CHGUSRPRF USRPRF(JOEUSER) SPCAUT(*ALLOBJ *SECADM)) USER(TOPADMIN)`
-— if TOPADMIN has *PUBLIC *USE, this grants the attacker *ALLOBJ and *SECADM.
+```sql
+SELECT refresh_time
+  FROM qsys2.systables
+  WHERE table_schema = 'SYSTOOLS' AND table_name = 'SPECIAL_AUTHORITY_DATA_MART'
+```
 
-**IBM i 7.6 protection:**
-`CHGFCNUSG FCNID(QIBM_RUN_UNDER_USER_NO_AUTH) USER(profile) USAGE(*DENIED)`
-prevents anyone from swapping to the protected profile's identity. Recommend this
-for all high-privilege profiles on IBM i 7.5+ and 7.6.
+If it is stale and the connection cannot refresh it, report its age, or
+read current values from `QSYS2.USER_INFO_BASIC` instead (for example
+`WHERE special_authorities LIKE '%*ALLOBJ%'`), remembering that source
+lists no group-inherited authorities. The admin can refresh it by running
+`REFRESH TABLE SYSTOOLS.SPECIAL_AUTHORITY_DATA_MART` outside Ixora.
+`repopulate_special_authority_detail` works only on a connection whose
+access is `all`, which also opens writes for every other call on that
+connection, so do not suggest widening access just for this refresh.
 
-**What to watch for:**
-- A profile that is impersonatable AND has *ALLOBJ = critical risk
-- Even disabled profiles with *USE *PUBLIC are exploitable if the password is set
-- Group profile membership can compound the risk
-- Service accounts should have PASSWORD(*NOPWD) or *PUBLIC *EXCLUDE
-- Profiles excluded from lockdown by default: QDBSHR, QDBSHRDO, QDOC, QTMPLPD
+## Limited capabilities
 
-## 3. Limited Capabilities Bypass
+- `commands_allowed_for_users_with_limited_capabilities` returns the
+  system-wide ALWLMTUSR(*YES) list, not a per-user list. Any of ADDPFTRG,
+  CRTPGM, CRTSRVPGM, SAVOBJ, SAVLIB, CRTDUPOBJ, CPYF, STRSQL, RUNQRY or QSH
+  in it defeats the restriction for every limited user.
+- `users_with_limited_capabilities` lists LMTCPB(*YES) only. LMTCPB(*PARTIAL)
+  users can still run commands from a command line.
+- A limited user with special authorities, or with ODBC/JDBC access, is
+  limited in name only; LMTCPB does not restrict SQL or API access.
 
-**Toolset:** `security_all`
+## Database files
 
-**Tools:**
-- `users_with_limited_capabilities` — users with LMTCPB(*YES)
-- `commands_allowed_for_users_with_limited_capabilities` — commands they can still execute
+- Check write paths (writable, updatable, deletable) before readable ones,
+  and group findings by library to show where the exposure concentrates.
+- A file that is both updatable and trigger-exposed is a compound finding
+  (attack-vectors skill).
+- *PUBLIC write, update or delete on business data: HIGH. *PUBLIC read on
+  sensitive data (payroll, credentials, configuration): MEDIUM, higher if
+  regulated. *PUBLIC *ALL on production data: CRITICAL.
 
-**Investigation procedure:**
-1. Find limited-capability users via `users_with_limited_capabilities`
-2. Check which commands they can still run via
-   `commands_allowed_for_users_with_limited_capabilities`
-3. Cross-reference: if attack vector commands (ADDPFTRG, CRTPGM, CRTSRVPGM,
-   SAVOBJ, SAVLIB, CRTDUPOBJ, CPYF) are in the allowed list, the limited
-   capability setting is ineffective for security
-4. Check if limited-cap users also have special authorities via
-   `introspect_security(category='authority')`
-5. Assess: limited capabilities restricts the command line but NOT SQL or API access
+## Authority each operation needs
 
-**What to watch for:**
-- Limited capabilities provides a false sense of security — it only restricts
-  the CL command line, not SQL-based interfaces
-- If dangerous commands have allow_limited_user='YES', the control is bypassed
-- Always check SQL and API access paths separately from command-line restrictions
-
-## 4. Public Authority on Database Files
-
-**Toolset:** `security_all`
-
-**Detection tools:**
-- `list_db_files_readable_by_any_user` — *PUBLIC read access exposure
-- `list_db_files_writable_by_any_user` — *PUBLIC insert access exposure
-- `list_db_files_deletable_by_any_user` — *PUBLIC delete access exposure
-- `list_db_files_updatable_by_any_user` — *PUBLIC update access exposure
-
-**Investigation procedure:**
-1. Start with the most dangerous: writable files (`list_db_files_writable_by_any_user`)
-2. Check deletable files (`list_db_files_deletable_by_any_user`)
-3. Check updatable files (`list_db_files_updatable_by_any_user`)
-4. Check readable files (`list_db_files_readable_by_any_user`) — lower severity
-   but data exposure risk
-5. Group findings by library to identify concentrated risk areas
-6. Cross-reference writable/updatable files with trigger attack exposure —
-   a file that is both updatable AND trigger-exposed is a compound risk
-
-**What to watch for:**
-- Write/Delete/Update on *PUBLIC = HIGH severity
-- Read on *PUBLIC for sensitive data (payroll, auth, config) = MEDIUM-HIGH
-- Files exposed to both update AND trigger attack = CRITICAL (trigger chain)
+| Operation | Library | File |
+|---|---|---|
+| Read | *EXECUTE | *OBJOPR, *READ |
+| Insert | *EXECUTE | *OBJOPR, *ADD |
+| Update | *EXECUTE | *OBJOPR, *UPD |
+| Delete | *EXECUTE | *OBJOPR, *DLT |
+| Add a trigger | *EXECUTE | *OBJALTER or *OBJMGT, plus *OBJOPR and *READ |
+| Rename | *EXECUTE, *UPD | *OBJMGT |

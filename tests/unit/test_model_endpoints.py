@@ -1,9 +1,9 @@
-"""Unit tests for named OpenAI-compatible endpoints (``IXORA_ENDPOINTS``).
+"""Unit tests for the model resolver (``agents.base.get_model``).
 
-Covers the settings layer (``config.models.parse_endpoints``) and the resolver
-(``agents.base.get_model``): endpoint-prefix routing, secret indirection via
-``api_key_var``, the legacy ``IXORA_OPENAI_BASE_URL`` shim, and the built-in
-fallback for a misconfigured default model.
+Covers the settings layer (``config.models.parse_endpoints``), endpoint-prefix
+routing with secret indirection via ``api_key_var``, which models are tagged
+for a stored provider (``providers.refresh``), and the built-in fallback for a
+misconfigured default model.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import pytest
 import agents.base as base
 from config import settings
 from config.models import EndpointConfig, ModelSettings, parse_endpoints
+from providers.kinds import ENV_VARIABLES
 
 # ---------------------------------------------------------------------------
 # parse_endpoints / ModelSettings
@@ -160,34 +161,136 @@ def test_endpoint_without_key_var_needs_no_env(
 
 
 # ---------------------------------------------------------------------------
-# Resolver: legacy shim + fallback
+# Resolver: provider tagging + fallback
 # ---------------------------------------------------------------------------
 
 
-def test_legacy_base_url_shim_still_routes_openai(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
+def _tag(model: object) -> str | None:
+    return getattr(model, "_ixora_provider", None)
+
+
+@pytest.fixture
+def no_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Building a model never touches the database."""
+    import db.engine
+
+    def _refuse() -> None:
+        raise AssertionError("building a model opened the database")
+
+    monkeypatch.setattr(db.engine, "get_engine", _refuse)
     monkeypatch.setattr(settings.models, "endpoints", {})
-    monkeypatch.setattr(settings.models, "openai_base_url", "http://legacy:8000/v1")
-    monkeypatch.setattr(base, "_legacy_base_url_warned", False)
-
-    model = base.get_model("openai:local-model")
-
-    assert model.id == "local-model"
-    assert model.base_url == "http://legacy:8000/v1"
-    assert "deprecated" in caplog.text
 
 
-def test_endpoint_prefix_wins_over_legacy_shim(
-    monkeypatch: pytest.MonkeyPatch, vllm_endpoint: EndpointConfig
+@pytest.mark.parametrize("model_id", ["anthropic:claude-x", "openai:gpt-x", "google:g"])
+def test_a_builtin_without_variables_is_tagged(
+    model_id: str, no_provider_env: None, no_engine: None
 ) -> None:
-    """With both configured, a named prefix routes to its own endpoint."""
-    monkeypatch.setenv("IXORA_EP_VLLM_API_KEY", "sk-local")
-    monkeypatch.setattr(settings.models, "openai_base_url", "http://legacy:8000/v1")
+    model = base.get_model(model_id)
 
-    model = base.get_model("vllm:llama-3.1-8b")
+    assert _tag(model) == model_id.split(":", 1)[0]
+    assert model._ixora_cred is None
 
-    assert model.base_url == vllm_endpoint.base_url
+
+@pytest.mark.parametrize(
+    ("model_id", "variable"),
+    [
+        (f"{provider}:m", variable)
+        for provider, variables in ENV_VARIABLES.items()
+        for variable in variables
+    ],
+)
+def test_a_builtin_the_environment_holds_is_untagged(
+    model_id: str,
+    variable: str,
+    no_provider_env: None,
+    no_engine: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(variable, "set")
+
+    assert _tag(base.get_model(model_id)) is None
+
+
+def test_an_unknown_valid_prefix_is_an_openai_compatible_provider(
+    no_provider_env: None, no_engine: None
+) -> None:
+    from agno.models.openai import OpenAIChat
+
+    model = base.get_model("vllm-lab:meta-llama/Llama-3.1-8B")
+
+    assert type(model) is OpenAIChat
+    assert (model.id, model.name, model.provider) == (
+        "meta-llama/Llama-3.1-8B",
+        "vllm-lab",
+        "vllm-lab",
+    )
+    assert model.api_key == "sk-not-required"
+    assert model.base_url is None
+    assert _tag(model) == "vllm-lab"
+
+
+def test_a_custom_provider_builds_agnos_class_tagged(
+    no_provider_env: None, no_engine: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = base.get_model("deepseek:deepseek-chat")
+
+    assert (type(model).__name__, model.id) == ("DeepSeek", "deepseek-chat")
+    assert _tag(model) == "deepseek"
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-env")
+    assert _tag(base.get_model("deepseek:deepseek-chat")) is None
+
+
+def test_another_agno_provider_stays_with_agno(no_engine: None) -> None:
+    model = base.get_model("ollama:llama3")
+
+    assert type(model).__name__ == "Ollama"
+    assert _tag(model) is None
+
+
+def test_endpoint_models_are_untagged(
+    monkeypatch: pytest.MonkeyPatch, no_engine: None
+) -> None:
+    monkeypatch.setattr(
+        settings.models, "endpoints", {"mygw": EndpointConfig(base_url="http://x/v1")}
+    )
+
+    model = base.get_model("mygw:m")
+
+    assert (model.base_url, _tag(model)) == ("http://x/v1", None)
+
+
+def test_the_embedder_is_tagged_unless_the_environment_holds_openai(
+    no_provider_env: None, no_engine: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _tag(base.get_embedder("openai:text-embedding-3-small")) == "openai"
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env")
+    assert _tag(base.get_embedder("openai:text-embedding-3-small")) is None
+
+
+def test_an_endpoint_serves_the_embedder_too(
+    monkeypatch: pytest.MonkeyPatch, no_engine: None
+) -> None:
+    # Endpoints apply to the embedder as they do to chat models: an
+    # OpenAI-compatible embedder at the endpoint's URL, untagged.
+    monkeypatch.setattr(
+        settings.models,
+        "endpoints",
+        {"mygw": EndpointConfig(base_url="http://x/v1", api_key_var="MYGW_KEY")},
+    )
+    monkeypatch.setenv("MYGW_KEY", "gw-key")
+    monkeypatch.setattr(base, "probe_dimensions", lambda embedder: 384)
+    monkeypatch.setattr(base, "_probed", {})
+
+    embedder = base.get_embedder("mygw:bge-small")
+
+    assert (embedder.base_url, embedder.api_key, embedder.dimensions) == (
+        "http://x/v1",
+        "gw-key",
+        384,
+    )
+    assert _tag(embedder) is None
 
 
 def test_explicit_unresolvable_model_raises(
@@ -195,8 +298,8 @@ def test_explicit_unresolvable_model_raises(
 ) -> None:
     monkeypatch.setattr(settings.models, "endpoints", {})
 
-    with pytest.raises(Exception):
-        base.get_model("bogus:model")
+    with pytest.raises(ValueError):
+        base.get_model("Bogus:model")
 
 
 def test_bad_default_model_falls_back_instead_of_raising(
@@ -204,7 +307,7 @@ def test_bad_default_model_falls_back_instead_of_raising(
 ) -> None:
     """A hand-edited IXORA_AGENT_MODEL must not brick API startup."""
     monkeypatch.setattr(settings.models, "endpoints", {})
-    monkeypatch.setattr(base, "DEFAULT_MODEL_ID", "bogus:model")
+    monkeypatch.setattr(base, "DEFAULT_MODEL_ID", "bogus-model")
 
     model = base.get_model()
 
@@ -216,7 +319,7 @@ def test_bad_default_team_model_falls_back(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(settings.models, "endpoints", {})
-    monkeypatch.setattr(base, "DEFAULT_TEAM_MODEL_ID", "bogus:model")
+    monkeypatch.setattr(base, "PINNED_TEAM_MODEL_ID", "bogus-model")
 
     model = base.get_model(team=True)
 
@@ -248,18 +351,22 @@ def test_team_and_leader_inherit_base_by_default() -> None:
         assert DEFAULT_LEADER_MODEL_ID == DEFAULT_MODEL_ID
 
 
-def test_get_model_leader_uses_leader_default(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_get_model_leader_uses_the_pinned_leader_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(settings.models, "endpoints", {})
-    monkeypatch.setattr(base, "DEFAULT_LEADER_MODEL_ID", "anthropic:claude-opus-4-1")
+    monkeypatch.setattr(base, "PINNED_LEADER_MODEL_ID", "anthropic:claude-opus-4-1")
 
     model = base.get_model(leader=True)
 
     assert model.id == "claude-opus-4-1"
 
 
-def test_get_model_team_uses_team_default(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_get_model_team_uses_the_pinned_team_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(settings.models, "endpoints", {})
-    monkeypatch.setattr(base, "DEFAULT_TEAM_MODEL_ID", "anthropic:claude-haiku-4-5")
+    monkeypatch.setattr(base, "PINNED_TEAM_MODEL_ID", "anthropic:claude-haiku-4-5")
 
     model = base.get_model(team=True)
 
@@ -297,9 +404,51 @@ def test_bad_default_leader_model_falls_back(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(settings.models, "endpoints", {})
-    monkeypatch.setattr(base, "DEFAULT_LEADER_MODEL_ID", "bogus:model")
+    monkeypatch.setattr(base, "PINNED_LEADER_MODEL_ID", "bogus-model")
 
     model = base.get_model(leader=True)
 
     assert model.id == base._FALLBACK_MODEL_ID.split(":", 1)[1]
     assert "falling back" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# The platform default: which models follow it, and the stored default
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def stored_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings.models, "endpoints", {})
+    monkeypatch.setattr(base, "DEFAULT_MODEL_ID", "anthropic:claude-env")
+    monkeypatch.setattr(base, "_stored_default", None)
+
+
+def test_only_models_built_from_the_default_follow_it(
+    stored_default: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(base, "PINNED_TEAM_MODEL_ID", "anthropic:claude-team")
+    monkeypatch.setattr(
+        base, "AGENT_OVERRIDES", {"sysadmin": {"model": "anthropic:claude-yaml"}}
+    )
+
+    assert base.on_default(base.get_model())
+    assert base.on_default(base.get_model(leader=True))  # not pinned
+    assert not base.on_default(base.get_model(team=True))  # pinned
+    assert not base.on_default(base.get_model("anthropic:claude-env"))
+    assert not base.on_default(base.get_model(agent_id="sysadmin"))
+
+
+def test_a_stored_default_builds_every_unpinned_default(
+    stored_default: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(base, "PINNED_LEADER_MODEL_ID", "anthropic:claude-leader")
+    base.use_stored_default("anthropic:claude-stored")
+
+    assert base.get_model().id == "claude-stored"
+    assert base.get_model(team=True).id == "claude-stored"
+    assert base.get_model(leader=True).id == "claude-leader"
+
+    base.use_stored_default(None)
+
+    assert base.get_model().id == "claude-env"

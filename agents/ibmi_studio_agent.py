@@ -6,8 +6,8 @@ target system, generates validated Db2-for-i SQL tool definitions, and
 creates/edits/versions runnable agent components — DB-backed, no restart. Adds
 first-class human-in-the-loop: multiple-choice (``UserFeedbackTools``),
 free-text (``UserControlFlowTools``), and confirmation gates on create, edit,
-SQL-tool authoring, archive, and draft-version deletion. Local-only — introspects the target system through the
-MCP-backed ``IBMiToolkit`` (ibmi-mcp-server).
+SQL-tool authoring, archive, and draft-version deletion. Local-only — introspects the target system through
+``IBMiToolkit``, which runs in-process over Mapepire.
 
 Test: uv run python -m agents.ibmi_studio_agent
 """
@@ -17,7 +17,7 @@ from agno.tools.user_control_flow import UserControlFlowTools
 from agno.tools.user_feedback import UserFeedbackTools
 
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
-from agents.config import DEFAULT_MODEL_ID, system_agent_id, system_agent_name
+from agents.config import system_agent_id, system_agent_name
 from agents.tools.ibmi import IBMiToolkit
 from agents.tools.ibmi_studio import IBMiStudioTools
 from agents.utils.common import FORMATTING, GUARDRAILS, WEB, build_instructions
@@ -84,7 +84,7 @@ tools = collect_tools(
 # =============================================================================
 
 learning = get_learning()
-agent_model = get_model(model_id=DEFAULT_MODEL_ID)
+agent_model = get_model()
 
 # =============================================================================
 # Agent Instance

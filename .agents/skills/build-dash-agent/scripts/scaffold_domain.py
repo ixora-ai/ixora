@@ -27,14 +27,17 @@ import shutil
 import sys
 from pathlib import Path
 
-_DOMAIN_ID_RE = re.compile(r"[a-z][a-z0-9-]*")
+# DashDomainConfig allows hyphens, but the id is also the package name and the
+# prefix of Python identifiers in domain.py (``<domain_id>_team``), so only
+# lowercase letters and digits work end to end.
+_DOMAIN_ID_RE = re.compile(r"[a-z][a-z0-9]*")
 _POSTGRES_SCHEMA_RE = re.compile(r"[a-z_][a-z0-9_]*")
 _IBMI_LIB_RE = re.compile(r"[A-Z][A-Z0-9_]*")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--domain-id", required=True, help="slug, [a-z][a-z0-9-]*")
+    parser.add_argument("--domain-id", required=True, help="slug, [a-z][a-z0-9]*")
     parser.add_argument("--domain-name", required=True, help="human-readable name")
     parser.add_argument(
         "--read-libs",
@@ -61,7 +64,10 @@ def main() -> int:
     args = parser.parse_args()
 
     if not _DOMAIN_ID_RE.fullmatch(args.domain_id):
-        sys.exit(f"error: --domain-id must match [a-z][a-z0-9-]*: {args.domain_id!r}")
+        sys.exit(
+            "error: --domain-id must be lowercase letters and digits "
+            f"([a-z][a-z0-9]*): {args.domain_id!r}"
+        )
 
     read_libs = [lib.strip() for lib in args.read_libs.split(",") if lib.strip()]
     if not read_libs:

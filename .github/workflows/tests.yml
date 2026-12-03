@@ -4,28 +4,52 @@ on:
   push:
     branches:
       - main
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
-      - "carbon-ui/**"
-      - "system-ui/**"
+    # Markdown, docs, the web UI and the example manifests need no test run.
+    # The folders listed last stay in, Markdown included: the agent prompts
+    # under agents/instructions/, the shipped skills and the test fixtures
+    # are Markdown that the tests read.
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+      - "!carbon-ui/**"
+      - "!examples/**"
+      - "agents/**"
+      - "tests/**"
+      - ".skills/**"
+      - ".agents/**"
   pull_request:
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
-      - "carbon-ui/**"
-      - "system-ui/**"
+    # Markdown, docs, the web UI and the example manifests need no test run.
+    # The folders listed last stay in, Markdown included: the agent prompts
+    # under agents/instructions/, the shipped skills and the test fixtures
+    # are Markdown that the tests read.
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+      - "!carbon-ui/**"
+      - "!examples/**"
+      - "agents/**"
+      - "tests/**"
+      - ".skills/**"
+      - ".agents/**"
+
+# A new push to a pull request replaces the run for the old commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UV_SYSTEM_PYTHON: 1
 
 jobs:
   # -----------------------------------------------------------------
-  # Tier 1 (unit) + Tier 3 (HTTP) — no infrastructure required
-  # Enforces 85% line coverage on the gated source files.
+  # Tier 1 (unit) + toolkit tier — no infrastructure required
+  # Enforces 85% line coverage on the gated source files. These two tiers
+  # cover the gated files; the HTTP tier runs in its own job without coverage.
   # -----------------------------------------------------------------
-  unit-and-http:
-    name: Unit & HTTP
+  unit-and-tools:
+    name: Unit & Tools
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -47,13 +71,13 @@ jobs:
       - name: Install the project with dev dependencies
         run: uv sync --extra dev
 
-      - name: Run unit + http tiers (with coverage)
-        run: uv run pytest tests/unit tests/http --cov --cov-report=
+      - name: Run unit + tools tiers (with coverage)
+        run: uv run pytest tests/unit tests/tools -n auto --cov --cov-report=
 
       - name: Enforce coverage gate on tier-1 source files
         run: |
           uv run coverage report \
-            --include='auth/encryption.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/backend.py,agents/utils/context/registry.py,agents/utils/context/provider.py,agents/utils/context/factory.py,agents/utils/web_context.py' \
+            --include='vault/keyring.py,vault/redact.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/registry.py,agents/utils/web_context.py,mapepire/pool.py,mapepire/connection.py,agents/tools/ibmi/preflight.py' \
             --fail-under=85 \
             --show-missing
 
@@ -69,10 +93,33 @@ jobs:
           retention-days: 7
 
   # -----------------------------------------------------------------
-  # Tier 2 (integration) — runs against a Postgres service container.
-  # MCP-dependent tests (@pytest.mark.requires_mcp) auto-skip — we don't
-  # run an ibmi-mcp-server container in CI.
+  # Tier 3 (HTTP) — no infrastructure required, no coverage.
   # -----------------------------------------------------------------
+  http:
+    name: HTTP
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the project with dev dependencies
+        run: uv sync --extra dev
+
+      - name: Run HTTP tier
+        run: uv run pytest tests/http -n auto --durations=20
+
+  # -----------------------------------------------------------------
+  # Tier 2 (integration) — runs against a Postgres service container.
   integration:
     name: Integration
     runs-on: ubuntu-latest
@@ -124,10 +171,5 @@ jobs:
           echo "Postgres did not become ready" >&2
           exit 1
 
-      - name: Generate test encryption key
-        run: |
-          KEY=$(uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
-          echo "AUTH_ENCRYPTION_KEY=${KEY}" >> "$GITHUB_ENV"
-
-      - name: Run integration tier (skip requires_mcp)
-        run: uv run pytest tests/integration -m "not requires_mcp" -v
+      - name: Run integration tier
+        run: uv run pytest tests/integration tests/registry -n auto --durations=20

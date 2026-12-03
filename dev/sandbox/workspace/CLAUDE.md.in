@@ -1,0 +1,36 @@
+# Ixora agent workbench
+
+This workspace builds ixora agents and applies them to **dev sandbox '@NAME@'**
+(@API_URL@), a throwaway instance — not the user's real ixora instance.
+
+## Tools
+
+- `ixora` is `bin/ixora`: the in-development CLI, run against the sandbox
+  (instance `sandbox`). `command -v ixora` must print `@WORKBENCH@/bin/ixora`;
+  if it prints anything else, call `bin/ixora` — any other `ixora` binary targets
+  the user's real stack. Never pass `--instance`.
+- `ixora explore -c <connection>` reads IBM i (schemas, tables, columns, DDL, a
+  statement, a manifest's SQL tool) through the sandbox as one of the user's
+  stored connections, read-only. Use it before and while writing custom SQL
+  tools. Do not use a host `ibmi` CLI to build: it signs on with its own credential.
+- Skills: `build-ibmi-agent` for building agents, `use-ixora` for the rest of the
+  CLI. When a flag is unclear, run `ixora <command> --help` instead of guessing.
+
+## Agents
+
+- One agent per `agents/<id>/` (agent.yaml, instructions.md, tools/) or
+  `agents/<id>.yaml` (single file), named after the manifest's `id`.
+  `agents/system-status.yaml` and `agents/system-triage/` are working examples.
+- Loop: `ixora agents diff agents/<id>` → show the user and get a yes →
+  `ixora agents apply agents/<id>` → `ixora agents bind` when needed →
+  `ixora agents run <id> '<question>' --session-id <name>`.
+- Commit the agent before applying (`git add agents/<id> && git commit`) so the
+  version is labelled `main@<commit>` instead of dirty.
+- Pass `agents run` messages in single quotes.
+
+## Secrets
+
+- Never ask for, type, echo, or store a password, API key, or token. The user
+  runs `ixora connections add --host <host> --user <USER>` and
+  `ixora secrets set <NAME>` and types the secret at the prompt.
+- Don't read `.env` files, `~/.ixora`, or the sandbox's `.state/` directory.

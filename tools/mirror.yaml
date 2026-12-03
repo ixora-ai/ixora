@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   list_mirror_status:
-    source: ibmi-system
     description: "List the current Db2 Mirror replication status for SYSBAS and all configured IASPs. Shows replication state, role (primary/secondary), suspend state, and auto-resume settings. Use this as the primary health check for mirror replication."
     parameters:
       - name: replication_state_filter
@@ -36,7 +27,6 @@ tools:
       category: "product"
 
   list_mirror_cluster:
-    source: ibmi-system
     description: "View cluster information about the Db2 Mirror nodes including node names, IP addresses, cluster name, device domain, and node status. Essential for understanding the mirror topology."
     parameters:
       - name: limit
@@ -58,7 +48,6 @@ tools:
       category: "product"
 
   list_mirror_health_monitor:
-    source: ibmi-system
     description: "Review the current Db2 Mirror Health Monitor configuration including storage thresholds, monitoring intervals, and alert settings. Use this to verify health monitoring is properly configured."
     parameters:
       - name: limit
@@ -80,7 +69,6 @@ tools:
       category: "product"
 
   list_mirror_takeover:
-    source: ibmi-system
     description: "List takeover IP address groups and their current state. Shows preferred node, current node, IP addresses, and auto-switchback settings. Useful for verifying IP takeover readiness and identifying groups not on their preferred node."
     parameters:
       - name: limit
@@ -102,7 +90,6 @@ tools:
       category: "product"
 
   list_nrg_info:
-    source: ibmi-system
     description: "Show network redundancy group (NRG) configuration including active link counts, load balance settings, and NRG status. Use this to verify network redundancy for mirror communication."
     parameters:
       - name: limit
@@ -124,7 +111,6 @@ tools:
       category: "communication"
 
   list_nrg_links:
-    source: ibmi-system
     description: "Review all links defined for network redundancy groups including source/target addresses, link priority, status, and traffic statistics. Use this to check link health and identify connectivity issues."
     parameters:
       - name: nrg_name_filter
@@ -151,7 +137,6 @@ tools:
       category: "communication"
 
   list_rdma_links:
-    source: ibmi-system
     description: "Examine RDMA link information including traffic statistics, link state, and connection details. Use this to monitor RDMA performance and identify links with heavy traffic or errors."
     parameters:
       - name: limit
@@ -174,7 +159,6 @@ tools:
       category: "communication"
 
   list_replication_criteria:
-    source: ibmi-system
     description: "List all active replication criteria rules that determine which objects are included or excluded from Db2 Mirror replication. Shows IASP, library, object type, and inclusion state."
     parameters:
       - name: iasp_filter
@@ -201,7 +185,6 @@ tools:
       category: "replication"
 
   list_resync_status:
-    source: ibmi-system
     description: "Show the current resynchronization tracking list (OTL) entries. Displays objects pending resync, their tracking time, resync type, and completion status. Use this to monitor resync progress after a mirror event."
     parameters:
       - name: pending_only
@@ -228,7 +211,6 @@ tools:
       category: "resynchronization"
 
   list_mirror_flight_recorder:
-    source: ibmi-system
     description: "Review the Db2 Mirror flight recorder configuration including retention settings, storage limits, and logging levels for each component. Use this to verify diagnostic data capture is properly configured."
     parameters:
       - name: limit

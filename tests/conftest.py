@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -21,10 +22,10 @@ def pytest_configure(config: pytest.Config) -> None:
 
     ``config/*.py`` declare ``env_file=".env"`` so a bare ``uv run`` picks up
     the developer's stack config. Under pytest that file would silently supply
-    values tests assume are absent (``AUTH_ENCRYPTION_KEY``, ``SLACK_TOKEN``,
-    ...) — ``monkeypatch.delenv`` only touches ``os.environ`` — and local runs
-    would diverge from CI, which has no ``.env``. This runs before collection,
-    so modules that read ``settings`` at import time (``auth.context``) are
+    values tests assume are absent (``IXORA_AUTH``, ``SLACK_TOKEN``, ...) —
+    ``monkeypatch.delenv`` only touches ``os.environ`` — and local runs would
+    diverge from CI, which has no ``.env``. This runs before collection, so
+    modules that read ``settings`` at import time (``agents.config``) are
     built without it too.
     """
     from config.settings import Settings
@@ -44,8 +45,8 @@ def _scrub_test_env() -> Iterator[None]:
     """Snapshot ``os.environ`` and restore it after every test, and drop the
     cached :mod:`config` singleton so the next test rebuilds from current env.
 
-    Tests that mutate auth-related env vars (AUTH_ENABLED, AUTH_RATE_LIMIT,
-    OS_SECURITY_KEY, MCP_AUTH_MODE, ...) leak across tests otherwise. The
+    Tests that mutate auth-related env vars (IXORA_AUTH, AUTH_RATE_LIMIT,
+    IXORA_VAULT_KEY_FILE, ...) leak across tests otherwise. The
     snapshot/restore keeps env clean. The ``config.reload()`` call drops the
     Pydantic Settings cache so the next test's first ``settings.X`` access
     re-reads the (restored) env — without this, tests would see whichever
@@ -61,3 +62,28 @@ def _scrub_test_env() -> Iterator[None]:
         os.environ.clear()
         os.environ.update(snapshot)
         _reload_config()
+
+
+@pytest.fixture(autouse=True)
+def approval_modes(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The approval modes every agent run reads (``app._approval_mode``), in
+    memory and ``confirm`` until a test sets one: once any test imports the
+    patch, it applies to every later agent run in the session, which must not
+    reach a database. Integration tests build ``ApprovalWiring`` on their own
+    engine."""
+    import runtime.approvals as approvals
+    from tests.fakes.approvals import FakeApprovals
+
+    fake = FakeApprovals()
+    monkeypatch.setattr(approvals, "get_approval_wiring", lambda: fake)
+    return fake
+
+
+@pytest.fixture
+def no_provider_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unset every model provider variable (the developer's shell may export
+    some), so no built-in or custom provider is an environment provider."""
+    from providers.kinds import provider_settings
+
+    for name in provider_settings():
+        monkeypatch.delenv(name, raising=False)

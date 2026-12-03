@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   list_sql_services:
-    source: ibmi-system
     description: "Discover IBM i SQL Services available for a given category. Returns service name, schema, SQL object type, and usage example from the system catalog. Use this to find services beyond the agent's curated tool set."
     parameters:
       - name: category

@@ -162,3 +162,57 @@ def _load_schema() -> dict[str, Any] | None:
     if _CACHED_SCHEMA is None and SCHEMA_PATH.is_file():
         _CACHED_SCHEMA = __import__("json").loads(SCHEMA_PATH.read_text())
     return _CACHED_SCHEMA
+
+
+# ---------------------------------------------------------------------------
+# Parameter constraints the in-process backend enforces
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("yaml_file", _YAML_FILES, ids=_YAML_IDS)
+def test_parameter_patterns_compile(yaml_file: Path) -> None:
+    """Every ``pattern:`` is a valid Python regex (checked with ``re.search``)."""
+    import re
+
+    data = load_yaml(yaml_file)
+    for tool_name, tool in get_all_tools_from_yaml(data).items():
+        for param in tool.get("parameters") or []:
+            pattern = param.get("pattern")
+            if pattern is None:
+                continue
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                pytest.fail(
+                    f"{tool_name}.{param.get('name')}: bad pattern {pattern!r}: {exc}"
+                )
+
+
+# ---------------------------------------------------------------------------
+# Connection details live on the instance, never in tool YAML
+# ---------------------------------------------------------------------------
+
+
+def _schema_errors(document: dict[str, Any]) -> list[str]:
+    schema = _load_schema()
+    assert schema is not None
+    return [e.message for e in Draft7Validator(schema).iter_errors(document)]
+
+
+def test_schema_takes_profile_and_refuses_source_and_sources() -> None:
+    tool = {"description": "One row", "statement": "VALUES 1"}
+    assert _schema_errors({"tools": {"t": {**tool, "profile": "inspect"}}}) == []
+    assert _schema_errors({"tools": {"t": tool}}) == []
+    assert _schema_errors({"tools": {"t": {**tool, "source": "ibmi-system"}}})
+    sources = {"s": {"host": "h", "user": "u", "password": "p"}}
+    assert _schema_errors({"sources": sources, "tools": {"t": tool}})
+
+
+@pytest.mark.parametrize("yaml_file", _YAML_FILES, ids=_YAML_IDS)
+def test_no_connection_details(yaml_file: Path) -> None:
+    """Bundled tools name no source, host, or credential placeholder."""
+    text = yaml_file.read_text()
+    assert "${DB2i_" not in text
+    data = load_yaml(yaml_file)
+    assert "sources" not in data
+    assert not [n for n, t in get_all_tools_from_yaml(data).items() if "source" in t]

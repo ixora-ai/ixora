@@ -3,15 +3,19 @@
 # =============================================================================
 #
 # Usage:
-#   docker compose up -d                                        # No auth (quick testing)
-#   docker compose -f compose.yaml -f compose.auth.yaml up -d   # With auth
-#   docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d  # Auth + system-ui
-#   docker compose --profile rag up -d                          # With knowledge base
-#   docker compose down                                         # Stop all
+#   docker compose up -d                       # API + UI
+#   docker compose --profile rag up -d         # With knowledge base
+#   docker compose down                        # Stop all
+#
+# Auth: IXORA_AUTH=token (default) needs a credential on every request.
+# Invite the first admin inside the API container:
+#   docker compose exec agentos-api python -m auth invite <name> --role admin
+# and redeem the printed code with `ixora instances add … --invite <code>`.
+# DB_PASS must be set in .env (there is no default password).
+# The vault key is generated on first boot at /data/ixora-vault.key (the
+# agentos-data volume); back it up — stored passwords need it.
 #
 # Profiles:
-#   auth       system-ui for connection & key management (use with compose.auth.yaml)
-#   multi      Multi-instance API server (port 8100)
 #   rag        OpenSearch + RAG API for knowledge base
 #
 # =============================================================================
@@ -28,64 +32,17 @@ services:
     image: ${IXORA_DB_IMAGE:-agnohq/pgvector:18}
     container_name: agentos-db
     restart: unless-stopped
+    # Loopback only: write access to this database is admin access.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql
     environment:
       POSTGRES_USER: ${DB_USER:-ai}
-      POSTGRES_PASSWORD: ${DB_PASS:-ai}
+      POSTGRES_PASSWORD: ${DB_PASS:?Set DB_PASS in .env}
       POSTGRES_DB: ${DB_DATABASE:-ai}
     networks:
       - agentos
-
-  ibmi-mcp-server:
-    image: ghcr.io/ibm/ibmi-mcp-server:${MCP_SERVER_VERSION:-v0.5.1}
-    container_name: ibmi-mcp-server
-    restart: unless-stopped
-    ports:
-      - "3010:3010"
-    networks:
-      - agentos
-    env_file:
-      - .env
-    environment:
-      - MCP_TRANSPORT_TYPE=http
-      - MCP_SESSION_MODE=stateless
-      - YAML_AUTO_RELOAD=true
-      - TOOLS_YAML_PATH=/usr/src/app/tools
-      - YAML_ALLOW_DUPLICATE_SOURCES=true
-      - IBMI_ENABLE_EXECUTE_SQL=true
-      # Read-only by default: force a read-call JDBC connection (SELECT and
-      # stored-procedure CALL only, no direct INSERT/UPDATE/DELETE) across every
-      # source. The server env-merges DB2i_JDBC_OPTIONS over each YAML source
-      # (env wins), so this applies fleet-wide without editing tools/*.yaml.
-      # Override in .env (e.g. DB2i_JDBC_OPTIONS='access=all') to allow writes.
-      - DB2i_JDBC_OPTIONS=${DB2i_JDBC_OPTIONS:-access=read call}
-      - MCP_RATE_LIMIT_ENABLED=true
-      - MCP_RATE_LIMIT_MAX_REQUESTS=5000
-      - MCP_RATE_LIMIT_WINDOW_MS=60000
-      - MCP_RATE_LIMIT_SKIP_DEV=true
-      - MCP_POOL_QUERY_TIMEOUT_MS=${MCP_POOL_QUERY_TIMEOUT_MS:-120000}
-      # Auth disabled by default; use --profile auth to enable
-      - IBMI_ENABLE_DEFAULT_TOOLS=true
-      - MCP_AUTH_MODE=none
-      - IBMI_HTTP_AUTH_ENABLED=false
-      - IBMI_AUTH_KEY_ID=${IBMI_AUTH_KEY_ID:-ixora}
-      - IBMI_AUTH_PRIVATE_KEY_PATH=/secrets/private.pem
-      - IBMI_AUTH_PUBLIC_KEY_PATH=/secrets/public.pem
-      - IBMI_AUTH_ALLOW_HTTP=${IBMI_AUTH_ALLOW_HTTP:-true}
-      - IBMI_AUTH_TOKEN_EXPIRY_SECONDS=${IBMI_AUTH_TOKEN_EXPIRY_SECONDS:-3600}
-      - IBMI_AUTH_MAX_CONCURRENT_SESSIONS=${IBMI_AUTH_MAX_CONCURRENT_SESSIONS:-100}
-    volumes:
-      - ./tools:/usr/src/app/tools:rw
-      - ./secrets:/secrets:ro
-    healthcheck:
-      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3010/healthz').then(function(r){process.exit(r.ok?0:1)}).catch(function(){process.exit(1)})\""]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-      start_period: 3s
 
   # ---------------------------------------------------------------------------
   # API + UI (always starts)
@@ -96,42 +53,24 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      args:
-        MCP_SERVER_VERSION: ${MCP_SERVER_VERSION:-v0.5.1}
-    image: ${IMAGE_NAME:-agno-agentos}:${IMAGE_TAG:-latest}
+    image: ${IMAGE_NAME:-ixora-api}:${IMAGE_TAG:-latest}
     # Hot reload is opt-in via the UVICORN_RELOAD env entry below, not a
     # `--reload` flag here — uvicorn's CLI reads it from the environment.
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:8000:8000"
+    # `z` labels bind mounts for SELinux hosts (Fedora, RHEL); elsewhere it
+    # has no effect.
     volumes:
-      - .:/app
+      - .:/app:z
       - agentos-data:/data
-      - type: bind
-        source: ${HOME}/.ixora/user_tools
-        target: /data/user_tools
-        bind:
-          create_host_path: true
-      # ---- v1.1 Phase 4 — IBM i CLI credential path ----
-      # Host ~/.ibmi/config.yaml is mounted read-only for the bundled
-      # `ibmi` binary. Vestigial now that the IBM i toolkit runs through
-      # the MCP server — removed together with the binary in a follow-up.
-      # The target is /app/.ibmi because the container runs as the `app`
-      # user with HOME=/app. Host dir is created if missing so fresh
-      # clones do not fail the mount.
-      - type: bind
-        source: ${HOME}/.ibmi
-        target: /app/.ibmi
-        read_only: true
-        bind:
-          create_host_path: true
     env_file:
       - .env
     environment:
       DATA_DIR: /data
       RUNTIME_ENV: dev
-      AGNO_DEBUG: "True"
+      AGNO_TELEMETRY: "false"
       # Hot reload, off by default: set UVICORN_RELOAD=1 in .env. uvicorn's
       # CLI reads it as a boolean (1/true/yes on; 0/false/no off; anything
       # else refuses to boot). Off because uvicorn's reload supervisor never
@@ -146,13 +85,13 @@ services:
       # instead whenever reload is requested; set WATCHFILES_FORCE_POLLING=
       # false in .env to keep inotify (Docker Desktop). Inert without reload.
       WATCHFILES_FORCE_POLLING: ${WATCHFILES_FORCE_POLLING:-${UVICORN_RELOAD:+true}}
-      AUTH_ENABLED: "false"
-      MCP_AUTH_MODE: "none"
-      IBMI_HTTP_AUTH_ENABLED: "false"
+      IXORA_AUTH: ${IXORA_AUTH:-token}
+      IXORA_ADMIN_TOKEN_SHA256: ${IXORA_ADMIN_TOKEN_SHA256:-}
+      IXORA_VAULT_KEY_FILE: ${IXORA_VAULT_KEY_FILE:-/data/ixora-vault.key}
       DB_HOST: agentos-db
       DB_PORT: 5432
       DB_USER: ${DB_USER:-ai}
-      DB_PASS: ${DB_PASS:-ai}
+      DB_PASS: ${DB_PASS:?Set DB_PASS in .env}
       DB_DATABASE: ${DB_DATABASE:-ai}
       WAIT_FOR_DB: "True"
       # Opt-in boot-time env dump (secret-like values masked) — docs/config.md.
@@ -161,38 +100,26 @@ services:
       PARALLEL_API_KEY: ${PARALLEL_API_KEY:-}
       RAG_API_URL: ${RAG_API_URL:-http://rag-api:8000}
       RAG_API_TIMEOUT: ${RAG_API_TIMEOUT:-120}
-      MCP_URL: http://ibmi-mcp-server:3010/mcp
+      # "false": only admins add toolkits (external MCP servers).
+      IXORA_MEMBER_TOOLKITS: "${IXORA_MEMBER_TOOLKITS:-true}"
       CORS_ORIGINS: "${CORS_ORIGINS:-*}"
       A2A_INTERFACE: "${A2A_INTERFACE:-false}"
       # Agent builder feature flag (local only). Enabled by default; set to
       # "false" to disable. Not currently wired to a built-in pack.
       IXORA_ENABLE_BUILDER: "${IXORA_ENABLE_BUILDER:-true}"
-      DB2i_HOST: ${DB2i_HOST:-}
-      DB2i_USER: ${DB2i_USER:-}
-      DB2i_PASS: ${DB2i_PASS:-}
-      DB2_PORT: ${DB2_PORT:-8076}
-      # IBM i CLI credentials (env var fallback for the bundled `ibmi`
-      # binary when ~/.ibmi/config.yaml is unavailable). IBMI_SYSTEM selects
-      # a named system from the mounted config; if unset, the CLI uses its
-      # default. Vestigial alongside the binary — see the mount note above.
-      IBMI_SYSTEM: "${IBMI_SYSTEM:-}"
-      IBMI_HOST: "${IBMI_HOST:-}"
-      IBMI_USER: "${IBMI_USER:-}"
-      IBMI_PASS: "${IBMI_PASS:-}"
     depends_on:
       agentos-db:
         condition: service_started
-      ibmi-mcp-server:
-        condition: service_healthy
     healthcheck:
-      # Same probe the ixora-cli stack template ships (the runtime image has
+      # Same probe as deploy/compose.yaml (the runtime image has
       # no curl). Surfaces a hung API as `(unhealthy)` in `docker ps` and
       # lets `depends_on: condition: service_healthy` wait on it.
       test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).getcode()==200 else 1)\""]
       interval: 10s
       timeout: 5s
       retries: 6
-      start_period: 30s
+      # Boot migrations run before the API listens; carbon-ui waits on this.
+      start_period: 300s
     networks:
       - agentos
 
@@ -203,84 +130,13 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "3000:3000"
-    depends_on:
-      - agentos-api
-    networks:
-      - agentos
-
-  # ---------------------------------------------------------------------------
-  # Auth profile — system-ui for connection & key management
-  # ---------------------------------------------------------------------------
-
-  system-ui:
-    container_name: system-ui
-    build:
-      context: ./system-ui
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    profiles: ["auth"]
-    ports:
-      - "3001:80"
-    depends_on:
-      - agentos-api
-    networks:
-      - agentos
-
-  # ---------------------------------------------------------------------------
-  # Multi profile — multi-instance API server
-  # ---------------------------------------------------------------------------
-
-  agentos-api-multi:
-    container_name: agentos-api-multi
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: ${IMAGE_NAME:-agno-agentos}:${IMAGE_TAG:-latest}
-    # Same UVICORN_RELOAD opt-in as agentos-api (see the note there).
-    command: uvicorn app.multi_main:app --host 0.0.0.0 --port 8100
-    restart: unless-stopped
-    profiles: ["multi"]
-    ports:
-      - "8100:8100"
-    volumes:
-      - .:/app
-      - agentos-data:/data
-    env_file:
-      - .env
+      - "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:3000:3000"
     environment:
-      DATA_DIR: /data
-      RUNTIME_ENV: dev
-      AGNO_DEBUG: "True"
-      UVICORN_RELOAD: ${UVICORN_RELOAD:-false}
-      WATCHFILES_FORCE_POLLING: ${WATCHFILES_FORCE_POLLING:-${UVICORN_RELOAD:+true}}
-      AUTH_ENABLED: "false"
-      IAASSIST_INSTANCES_CONFIG: app/config/instances.yaml
-      DB_HOST: agentos-db
-      DB_PORT: 5432
-      DB_USER: ${DB_USER:-ai}
-      DB_PASS: ${DB_PASS:-ai}
-      DB_DATABASE: ${DB_DATABASE:-ai}
-      WAIT_FOR_DB: "True"
-      # Opt-in boot-time env dump (secret-like values masked) — docs/config.md.
-      PRINT_ENV_ON_LOAD: ${PRINT_ENV_ON_LOAD:-false}
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
-      PARALLEL_API_KEY: ${PARALLEL_API_KEY:-}
-      RAG_API_URL: ${RAG_API_URL:-http://rag-api:8000}
-      RAG_API_TIMEOUT: ${RAG_API_TIMEOUT:-120}
-      MCP_URL: http://ibmi-mcp-server:3010/mcp
+      # The API's host port. The UI starts browsers on http://localhost:<port>.
+      IXORA_API_PORT: "8000"
     depends_on:
-      agentos-db:
-        condition: service_started
-      ibmi-mcp-server:
+      agentos-api:
         condition: service_healthy
-    healthcheck:
-      # multi_main serves /healthz, not /health.
-      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8100/healthz', timeout=3).getcode()==200 else 1)\""]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-      start_period: 30s
     networks:
       - agentos
 
@@ -295,8 +151,8 @@ services:
     restart: unless-stopped
     profiles: ["rag"]
     ports:
-      - "9200:9200"
-      - "9600:9600"
+      - "127.0.0.1:9200:9200"
+      - "127.0.0.1:9600:9600"
     environment:
       - discovery.type=single-node
       - bootstrap.memory_lock=true
@@ -313,9 +169,9 @@ services:
         hard: 65536
     volumes:
       - opensearch-data:/usr/share/opensearch/data
-      - ./artifacts/index:/usr/share/opensearch/snapshots:rw
-      - ./services/opensearch/opensearch.yml:/usr/share/opensearch/config/opensearch.yml:ro
-      - ./services/opensearch/restore-snapshot.sh:/usr/local/bin/restore-snapshot.sh:ro
+      - ./artifacts/index:/usr/share/opensearch/snapshots:rw,z
+      - ./services/opensearch/opensearch.yml:/usr/share/opensearch/config/opensearch.yml:ro,z
+      - ./services/opensearch/restore-snapshot.sh:/usr/local/bin/restore-snapshot.sh:ro,z
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
       interval: 30s
@@ -331,8 +187,8 @@ services:
     restart: "no"
     profiles: ["rag"]
     volumes:
-      - ./artifacts/index:/usr/share/opensearch/snapshots:rw
-      - ./services/opensearch/restore-snapshot.sh:/usr/local/bin/restore-snapshot.sh:ro
+      - ./artifacts/index:/usr/share/opensearch/snapshots:rw,z
+      - ./services/opensearch/restore-snapshot.sh:/usr/local/bin/restore-snapshot.sh:ro,z
     environment:
       - OPENSEARCH_HOST=opensearch
       - OPENSEARCH_PORT=9200
@@ -362,7 +218,7 @@ services:
     restart: unless-stopped
     profiles: ["rag"]
     ports:
-      - "8003:8000"
+      - "127.0.0.1:8003:8000"
     environment:
       - OPENSEARCH_HOST=opensearch
       - OPENSEARCH_PORT=9200
@@ -370,7 +226,7 @@ services:
       - MODEL_PATH=/models/all-MiniLM-L6-v2
       - LOG_LEVEL=INFO
     volumes:
-      - ./artifacts/models:/models:ro
+      - ./artifacts/models:/models:ro,z
     depends_on:
       opensearch-init:
         condition: service_completed_successfully

@@ -1,239 +1,340 @@
-# Configuration Reference
+# Configuration reference
 
-Single source of truth for every environment variable Ixora reads.
+Every environment variable the API reads, and how a model is chosen.
 
-Ixora runs in three deployment contexts, each with its own env file:
+- Typed settings live in `config/*.py` and are read once at startup (`config.settings`). `example.env` is generated from them: after you change a field, run `make sync-env`.
+- A few variables are read by compose, the container entrypoint or uvicorn instead. Their rows say so.
+- IBM i host, user and password are never environment variables. Store them with `ixora connections add`.
 
-| Context | Env file | How it's loaded |
+## Where settings come from
+
+| Deployment | File | How it reaches the API |
 |---|---|---|
-| **Local Docker Compose** | `.env` (in repo root) | `docker compose` auto-loads it |
-| **Railway** | `.env.railway` (in repo root, gitignored) | `scripts/railway_env.sh` pushes it to Railway |
-| **ixora-cli** | `~/.ixora/.env` | `docker compose --env-file ~/.ixora/.env` via `ixora.sh` |
+| Repo compose stack | `.env` in the repo root (copy `example.env`) | `env_file: .env`. `compose.yaml` also sets some variables itself |
+| Release compose file | `.env` next to the release's `compose.yaml` (copy `example.env`) | `env_file: .env`. See [Release compose](#release-compose) |
+| Railway | `.env.railway` (template `example.env.railway`) | `scripts/railway_up.sh`. Internal testing only; see [railway.md](railway.md) |
 
-`example.env` is the canonical template for local dev. Railway uses `example.env.railway`. The ixora-cli writes `~/.ixora/.env` programmatically during `ixora stack install`.
+Instance secrets stored in the vault (`ixora secrets set SLACK_TOKEN`) are exported at boot when the variable is unset or empty. An explicit environment value wins. See [vault.md](agent-runtime/vault.md#instance-secrets).
 
-Each table row declares **Contexts**: `local` (local Docker Compose), `railway` (Railway), `cli` (ixora-cli). A variable without a context tag is not read in that environment.
+After you change `.env`, recreate the container: `docker compose up -d agentos-api`. A plain `restart` keeps the old environment.
 
-> Jump to: [Env Var Reference](#env-var-reference) · [Deployment Contexts](#deployment-contexts) · [ixora-cli-only Variables](#ixora-cli-only-variables) · [Troubleshooting](#troubleshooting)
+## Model selection
 
----
+A model ID is `provider:model-id` (for example `anthropic:claude-sonnet-4-6`), or `<endpoint>:<served-id>` for a [named endpoint](#openai-compatible-endpoints).
 
-## Env Var Reference
+### Resolution order
 
-### AI Model Keys
+A code-defined agent (the four built-in agents, team members, team leaders):
 
-At least one provider key is required.
+1. The override set with `ixora agents set-model` (stored in `ixora.agent_wiring`; survives restarts).
+2. The agent's entry in `agent_models.yaml` (`agents.<id>.model`, `team_model`, or `leader_model`).
+3. For a team member or team leader: `IXORA_TEAM_MODEL` or `IXORA_LEADER_MODEL`, then `defaults.team_model` or `defaults.leader_model` in `agent_models.yaml`.
+4. The [default model](#default-model).
 
-| Variable | Default | Contexts | Description | Example | Consumed by |
-|---|---|---|---|---|---|
-| `ANTHROPIC_API_KEY` | **required** | local · railway · cli | API key for Anthropic Claude. Default agent and team models both resolve to Claude. | `sk-ant-api03-...` | Agno model factory (`anthropic:*`) |
-| `OPENAI_API_KEY` | — | local · railway · cli | Passed through to OpenAI SDKs. Leave blank when pointing `IXORA_OPENAI_BASE_URL` at a local endpoint with no auth. Embeddings (`OpenAIEmbedder`) always hit `api.openai.com` regardless. | `sk-...` | OpenAI SDK, `OpenAIEmbedder` |
-| `GOOGLE_API_KEY` | — | local · railway · cli | Only required if using `google:*` models. | `AIza...` | Agno model factory (`google:*`) |
+A manifest agent (applied with `ixora agents apply`), resolved each time it loads:
 
-### Model Selection
+1. The override set with `ixora agents set-model`.
+2. The manifest's `model`, only when the instance catalog holds it.
+3. The [default model](#default-model).
 
-| Variable | Default | Contexts | Description | Example | Consumed by |
-|---|---|---|---|---|---|
-| `IXORA_AGENT_MODEL` | `anthropic:claude-sonnet-4-6` | local · railway · cli | Main model used by standalone agents. Overrideable per agent via `agent_models.yaml`. Format: `<provider>:<model-name>`. | `anthropic:claude-sonnet-4-6` | Agno model factory |
-| `IXORA_TEAM_MODEL` | — (inherits `IXORA_AGENT_MODEL`) | local · railway · cli | Model for team-member variants (`Agent.deep_copy()` with swapped model). Inherits `IXORA_AGENT_MODEL` when unset. | `anthropic:claude-haiku-4-5` | Team member construction |
-| `IXORA_LEADER_MODEL` | — (inherits `IXORA_AGENT_MODEL`) | local · railway · cli | Model for team leaders. Inherits `IXORA_AGENT_MODEL` when unset. | `anthropic:claude-opus-4-1` | Team leader construction |
-| `IXORA_MODELS` | — | local · cli | Comma-separated `provider:model-id` catalog entries (managed by `ixora stack models add`). Registered into the Agno Registry at startup so they appear in ixora's own `GET /models` (agno's upstream equivalent, `GET /config` → `available_models`, lists only top-level agent and team models) and resolve for DB-backed components. Malformed entries are logged and skipped. | `openai:gpt-4o,anthropic:claude-opus-4-6` | `registry/models.py` |
-| `IXORA_ENDPOINTS` | — | local · cli | JSON map of named OpenAI-compatible endpoints (managed by `ixora stack models endpoint add`). Each name becomes a model-id prefix: `vllm:llama-3.1-8b` routes to the `vllm` entry's `base_url`. `api_key_var` names a flat env key holding the bearer token (optional — omit for no-auth endpoints); secrets are never embedded in the JSON. Malformed entries are logged and dropped, never fatal. Supersedes `IXORA_OPENAI_BASE_URL`. | `{"vllm":{"base_url":"http://host.docker.internal:8000/v1","api_key_var":"IXORA_EP_VLLM_API_KEY"}}` | `config/models.py`, `agents/base.py` |
-| `IXORA_EP_<NAME>_API_KEY` | — | local · cli | Bearer token for the endpoint whose `api_key_var` names this key (convention: `IXORA_EP_<NAME>_API_KEY`). Kept as a flat key so rotation is a one-key edit and `IXORA_ENDPOINTS` stays secret-free. | `sk-local-token` | `agents/base.py` |
-| `IXORA_CONTEXT_PROVIDER_MODEL` | — (inherits the calling agent's model) | local · railway · cli | Model used by every `ContextProvider`'s internal sub-agent (e.g. `WebContextProvider`). When unset, each provider's sub-agent inherits the model of the agent that called it. Set this to pin every provider to one model — typically a cheaper one (Haiku) for cost. Also configurable per-deployment via `defaults.context_provider_model` in `agent_models.yaml`. | `anthropic:claude-haiku-4-5` | `agents/utils/web_context.py`, `agents/config.py` |
-| `IXORA_LEARNING_MODEL` | — (falls back to `IXORA_AGENT_MODEL`) | local · railway · cli | Optional override for the LLM used by every enabled learning store (`entity_memory`, `session_context`, `user_profile`, `user_memory`, `learned_knowledge`, `decision_log`) during extraction. Set this to a cheap model to keep the agent's primary model untouched while shrinking the post-run extraction cost. Unset, the shared `ixora` machine uses the platform default model — declared on the machine itself, so the first component to run never binds its own model into it. Also configurable per-deployment via `defaults.learning_model` in `agent_models.yaml`. | `anthropic:claude-haiku-4-5` | `learning/factory.py`, `agents/config.py` |
-| `IXORA_MODEL_PROVIDER` | — | local · railway · cli | **Deprecated** (CLI-side sentinel for the legacy single-endpoint mode; migrate with `ixora stack models migrate`). | `openai-compatible` | ixora-cli |
-| `IXORA_OPENAI_BASE_URL` | — | local · railway · cli | **Deprecated** legacy single-endpoint mode: routes every `openai:*` model to this base URL. Named `IXORA_ENDPOINTS` entries take precedence per prefix. Kept working (with a startup deprecation warning) while released configs migrate. | `http://host.docker.internal:8000/v1` | `agents/base.py` |
+One run can use another catalog model: `ixora agents run <id> '…' --model <provider:id>`. The agent's default does not change.
 
-See [`architecture.md`](architecture.md#model-configuration) for per-agent override details.
+`PATCH /teams/{id}/model` switches a code-defined team's leader (or, with `member_id`, one member) to another model until the API restarts. The model must be in the catalog; any other model is refused with `400 model_not_in_catalog`.
 
-### IBM i MCP Server
+The catalog is what agents may run:
 
-| Variable | Default | Contexts | Description | Example | Consumed by |
-|---|---|---|---|---|---|
-| `MCP_SERVER_VERSION` | pinned in `example.env` | local | Keeps the MCP image tag in sync across compose and build files. ixora-cli uses `IXORA_VERSION` instead. | `v0.4.5` | `compose.yaml`, `Dockerfile.mcp`, `Dockerfile.mcp-tools` |
-| `DB2i_HOST` | **required** (single-user) | local · railway | IBM i hostname. The ixora-cli does **not** write this host-side anymore — it injects `SYSTEM_<ID>_HOST` into each MCP container as `DB2i_HOST` at runtime. | `pub400.com` | `ibmi-mcp-server` container |
-| `DB2i_USER` | **required** (single-user) | local · railway | IBM i user profile. Same ixora-cli injection note as above. | `MYUSER` | `ibmi-mcp-server` container |
-| `DB2i_PASS` | **required** (single-user) | local · railway | IBM i password. Same ixora-cli injection note as above. | `********` | `ibmi-mcp-server` container |
-| `DB2_PORT` | `8076` | local · railway | Mapper/Db2-for-i service port on the IBM i host. The compose template defaults to `8076` per system. | `8076` | `ibmi-mcp-server` container |
-| `MCP_TOOL_TIMEOUT_SECONDS` | `30` | local · railway | **Client-side** per-call ceiling for every IBM i MCP tool call. This is the *effective* timeout: it bounds both the toolkit's `asyncio.wait_for` and the agno `ClientSession` read timeout, and fires **before** the server-side `MCP_POOL_QUERY_TIMEOUT_MS` backstop — so the client always wins. Applies to every toolkit-backed agent, including the IBM i Studio Agent. Set it `≤` the server pool timeout, or accept that raising the server one alone has no effect. | `60` | `config/mcp.py`, `agents/tools/ibmi/toolkit.py`, `agents/utils/toolsets.py`, `agents/utils/multi_system.py` |
-| `MCP_POOL_QUERY_TIMEOUT_MS` | `120000` | local | **Server-side** Mapepire connection-pool per-query timeout (milliseconds) — a backstop *above* the client `MCP_TOOL_TIMEOUT_SECONDS`. Because the client cuts off first, raising this alone has no observable effect unless `MCP_TOOL_TIMEOUT_SECONDS` is raised to match. | `180000` | `compose.yaml` → `ibmi-mcp-server` container |
+- the environment entries: the configured default models, then `IXORA_MODELS` (`source: "environment"`; the API cannot change them);
+- the models an admin adds with `ixora models add` (`POST /models`, `source: "api"`). An add or remove applies on the next request, with no restart.
 
-### Agent Feature Flags
+`GET /models` returns the catalog. A model is added only when it builds, and a prefix that is not `anthropic`, `openai`, `google`, a [custom provider](#custom-providers), an environment provider or an agno provider must name a stored [model provider](#model-providers). Catalog rows and stored providers live in the database, so one add applies to every API on that database.
 
-Defined in `config/features.py` and read by the component loader (`app/packs/` via `app/factory.py`) at startup. Flipping either requires `docker compose restart agentos-api`.
+If a configured default fails to resolve, the API logs an error and falls back to `anthropic:claude-sonnet-4-6`. A model named per agent or explicitly that fails to resolve raises an error instead.
 
-| Variable | Default | Contexts | Description | Example | Consumed by |
-|---|---|---|---|---|---|
-| `IXORA_ENABLE_BUILDER` | `true` | local · cli · railway | Enables the IBM i Studio Agent meta-agent that can draft new agents at runtime. Defaults to `true` in `config/features.py`. Set to `false` to opt out. | `false` | `config/features.py`, `app/packs/` |
-| `IXORA_SCHEDULER` | `false` | local · cli · railway | Starts the AgentOS cron scheduler poller so `ixora schedules` fire on cadence. Defaults to `false` in `config/features.py`; set to `true` to enable the background poller. Single-instance `app.main` only. Works with `AUTH_ENABLED=true`: the poller's loopback call authenticates with agno's internal service token and the fired run is attributed to the schedule's creator (see `auth/README.md` → Scheduled Runs). | `true` | `app/main.py` → `app/factory.py` |
-| `IXORA_SCHEDULER_BASE_URL` | `http://127.0.0.1:8000` | local · cli · railway | Loopback base URL the scheduler uses to dispatch a due schedule to this server's own API. Must point at the **internal** uvicorn port (8000), not the host-published port. Correct as-is for local and remote deploys. | `http://127.0.0.1:8000` | `app/main.py` → `app/factory.py` |
+### Default model
 
-### Database
+The default model is the model agents run on when nothing above sets one. It is the first of:
 
-Defaults work out of the box with Docker Compose. Override only if you change the `agentos-db` service.
+1. The model an admin stores with `ixora models default <provider:id>` (`PUT /models/default`, `source: "api"`). It must be in the catalog and build.
+2. `IXORA_AGENT_MODEL`.
+3. `defaults.model` in `agent_models.yaml`.
+4. The built-in fallback, `anthropic:claude-sonnet-4-6`.
 
-| Variable | Default | Contexts | Description | Example | Consumed by |
-|---|---|---|---|---|---|
-| `DB_USER` | `ai` | local · railway · cli | Postgres user for `agentos-db`. | `ai` | `agentos-db`, agentos-api |
-| `DB_PASS` | `ai` | local · railway · cli | Postgres password. | `ai` | `agentos-db`, agentos-api |
-| `DB_DATABASE` | `ai` | local · railway · cli | Postgres database name. | `ai` | `agentos-db`, agentos-api |
-| `DB_HOST` | `agentos-db` | railway · cli | Override only when running api outside Docker against a remote Postgres. | `agentos-db` | agentos-api connection string |
-| `DB_PORT` | `5432` | railway · cli | Postgres port. | `5432` | agentos-api connection string |
-| `WAIT_FOR_DB` | unset (no wait); `compose.yaml`, the Railway scripts, and every CLI-generated stack set `True` | local · railway · cli | When `true`, the entrypoint blocks until Postgres at `DB_HOST:DB_PORT` accepts connections (a libpq ping, same as `pg_isready` — no credentials needed) before starting the API, and exits non-zero after 300 s rather than boot against a missing database. | `True` | `scripts/entrypoint.sh`, `scripts/entrypoint.railway.sh` → `scripts/wait_for_db.py` |
+Steps 2 to 4 are the environment default (`source: "environment"`).
 
-### Authentication
+- **No restart.** The API process that takes the write applies it at once. Every other process on the database reads the stored value every 5 seconds and applies a change. Agents on the default use it on their next request; a run in flight finishes on the model it started with.
+- **What follows it.** Code-defined agents, team members and team leaders with no override and no pin; manifest agents on the default; the learning stores unless `IXORA_LEARNING_MODEL` is set; the `query_web` sub-agent unless `IXORA_CONTEXT_PROVIDER_MODEL` is set; the built-in Ixora Assistant (the team `superagent`), Platform Builder and Mini Agent ([Company OS](deployment.md#company-os-and-ixora-assistant)). `ixora agents set-model` does not apply to the built-in agents. An agent Platform Builder creates is a stored agent and keeps the model stored at creation; that model must stay in the catalog ([agent-builder.md](agent-builder.md#ownership-versions-and-wiring)).
+- **No default configured.** The environment default always resolves to a model, and building a model contacts no provider, so an instance boots with no provider key. The first run on that model, Ixora Assistant's included, then fails at the provider.
+- **Show and clear.** `ixora models default` shows it (`GET /models/default` returns `model` and `source`), and each `GET /models` entry carries `default` (exactly one is `true`). `ixora models default --clear` (`DELETE /models/default`) returns to the environment default.
+- **Removing it from the catalog** is refused with `409 model_in_use`. Change or clear the default first.
+- **A stored model that can no longer run** (it left the catalog, or no longer builds) is logged once, and the environment default applies.
+- It is stored in `ixora.runtime_settings` (key `default_model`), so one default applies to every API on that database.
 
-Off by default for local dev. See [`auth/README.md`](../auth/README.md) for full multi-user setup.
+### Variables
 
-| Variable | Default | Contexts | Description | Example | Consumed by |
-|---|---|---|---|---|---|
-| `AUTH_ENABLED` | unset (disabled) | local · railway | Set to `true` to require API keys for all requests. Must be `true` for multi-user IBM i auth. | `true` | `auth/middleware.py` |
-| `AUTH_MASTER_KEY` | **required** when `AUTH_ENABLED=true` | local · railway | Master API key prefix. Used to bootstrap additional keys. | `ixr_...` | `auth/middleware.py` |
-| `AUTH_RATE_LIMIT` | `100/60` | local · railway | In-memory sliding-window rate limit as `<requests>/<seconds>`. Resets on container restart — abuse prevention, not a security guarantee. | `100/60` | `auth/rate_limit.py` |
-| `OS_SECURITY_KEY` | — (legacy) | local · railway | Legacy single-token auth. API keys take precedence if both are set. | — | `auth/middleware.py` |
+Read by `config/models.py`, merged with `agent_models.yaml` in `agents/config.py`.
 
-### Multi-User IBM i Auth
+| Variable | Default | Description |
+|---|---|---|
+| `IXORA_AGENT_MODEL` | `defaults.model`, else `anthropic:claude-sonnet-4-6` | The environment default model. A [default model](#default-model) stored with `ixora models default` wins over it |
+| `IXORA_TEAM_MODEL` | the default model | Pins the team-member model. Unset, team members follow the default model |
+| `IXORA_LEADER_MODEL` | the default model | Pins the team-leader model. Unset, team leaders follow the default model |
+| `IXORA_MODELS` | unset | Comma-separated catalog entries, for example `openai:gpt-4o,anthropic:claude-opus-4-6`. Listed by ixora's `GET /models` and usable by manifest agents and `--model`. Read at startup; the API cannot change them. `ixora models add` adds a model to a running instance instead. A malformed entry is logged and skipped |
+| `IXORA_ENDPOINTS` | unset | JSON map of named OpenAI-compatible endpoints. See [OpenAI-compatible endpoints](#openai-compatible-endpoints) |
+| `IXORA_EP_<NAME>_API_KEY` | unset | Conventional name for an endpoint's bearer token, referenced by that endpoint's `api_key_var`. Not a typed setting |
+| `IXORA_CONTEXT_PROVIDER_MODEL` | the default model | Model for every context provider's sub-agent (for example `query_web`). Also `defaults.context_provider_model` |
+| `IXORA_LEARNING_MODEL` | the default model | Model the learning stores use for extraction. Also `defaults.learning_model` |
+| `IXORA_EMBEDDING_MODEL` | `defaults.embedding_model`, else `openai:text-embedding-3-small` | Embedding model of the built-in knowledge bases, and the default for created ones, as `provider:model`. See [Embedding model](#embedding-model) |
 
-Requires `AUTH_ENABLED=true`. Run `uv run setup-auth` to generate all values.
+### OpenAI-compatible endpoints
 
-| Variable | Default | Contexts | Description | Example | Consumed by |
-|---|---|---|---|---|---|
-| `MCP_AUTH_MODE` | `none` | local · railway | When `ibmi`, agents use `LazyMCPTools` for per-request credential exchange instead of shared `DB2i_*`. ixora-cli pins this to `none` — it does per-system isolation at the container level instead. | `ibmi` | `agents/utils/toolsets.py`, `auth/middleware.py` |
-| `AUTH_ENCRYPTION_KEY` | **required** when `MCP_AUTH_MODE=ibmi` | local · railway | Base64 key for encrypting stored connection credentials. Generated by `setup-auth`. | generated | `auth/mcp_tokens.py` |
-| `IBMI_HTTP_AUTH_ENABLED` | `true` (multi-user mode) | local · railway | Enables the MCP server's HTTP auth middleware that validates encrypted tokens from agentos-api. | `true` | ibmi-mcp-server |
-| `IBMI_AUTH_KEY_ID` | `ixora` | local · railway | Key identifier used in the RSA+AES token exchange. | `ixora` | `auth/mcp_tokens.py` |
-| `IBMI_AUTH_ALLOW_HTTP` | `true` (local) · `false` (prod recommended) | local · railway | Allows HTTP (non-TLS) auth exchanges. Keep `true` for docker-to-docker traffic inside a compose network. | `true` | ibmi-mcp-server |
-| `IBMI_AUTH_TOKEN_EXPIRY_SECONDS` | `3600` | local · railway | Token lifetime in seconds. | `3600` | `auth/mcp_tokens.py` |
-| `IBMI_AUTH_MAX_CONCURRENT_SESSIONS` | `100` | local · railway | Maximum concurrent auth sessions. | `100` | `auth/middleware.py` |
-| `IBMI_AUTH_PRIVATE_KEY_PATH` | `/secrets/private.pem` | local | Container path to the RSA private key file. Written by `setup-auth` and mounted into the api container. | `/secrets/private.pem` | `auth/mcp_tokens.py`, ibmi-mcp-server |
-| `IBMI_AUTH_PUBLIC_KEY_PATH` | `/secrets/public.pem` | local | Container path to the RSA public key file. | `/secrets/public.pem` | `auth/mcp_tokens.py`, ibmi-mcp-server |
-| `IBMI_AUTH_PRIVATE_KEY_B64` | **required** on Railway when `MCP_AUTH_MODE=ibmi` | railway | Base64-encoded RSA private key. The entrypoint decodes it to a file and sets `IBMI_AUTH_PRIVATE_KEY_PATH`. See [`railway.md`](railway.md). | generated | entrypoint script, `auth/mcp_tokens.py` |
-| `IBMI_AUTH_PUBLIC_KEY_B64` | **required** on Railway when `MCP_AUTH_MODE=ibmi` | railway | Base64-encoded RSA public key. Decoded by entrypoint same as above. | generated | entrypoint script, `auth/mcp_tokens.py` |
+To add a self-hosted OpenAI-protocol server with no restart, add it as a [model provider](#model-providers): `ixora models providers add vllm-lab --base-url http://gpu.acmedev:8000/v1`.
 
-### Runtime & Observability
+A named endpoint in the environment does the same, applied at startup:
 
-| Variable | Default | Contexts | Description | Example | Consumed by |
-|---|---|---|---|---|---|
-| `LOG_LEVEL` | `INFO` | local · railway | Controls Agno, team/workflow, and uvicorn log levels. Also sets the MCP server log level. On Railway, both services are pinned to `ERROR`/`error` by default via `scripts/railway_up.sh` — override per-service as needed. | `INFO` | `app/factory.py`, uvicorn, ibmi-mcp-server |
-| `UVICORN_RELOAD` | `false` (plain uvicorn worker) | local | Set to `1` to run the dev-compose API under `uvicorn --reload`. Off by default: the reload supervisor never notices a dead worker, so an OOM-killed worker leaves the port bound with `/health` hanging and `restart:` never fires (#262); a plain worker exits on crash and restarts. uvicorn's own CLI reads this from the environment as a boolean (`1`/`true`/`yes` on; `0`/`false`/`no` or unset off; anything else refuses to boot), so compose only passes it through. Turning it on also sets `WATCHFILES_FORCE_POLLING` (next row). | `1` | `compose.yaml` → `agentos-api`, `agentos-api-multi` environment → uvicorn CLI |
-| `WATCHFILES_FORCE_POLLING` | `true` while `UVICORN_RELOAD` is set, otherwise unset (watchfiles picks inotify) | local | Makes uvicorn's reload watcher poll the `/app` tree (every 300 ms) instead of waiting for inotify events. Needed on a Podman machine, where the `/app` bind mount is virtiofs and emits no inotify events, so the default watcher never fires (#271). Set to `false` in `.env` to keep the event-driven watcher where it works (Docker Desktop). Inert while reload is off. Each poll stats every file under `/app`, including a `.venv` or `carbon-ui/node_modules` in the checkout — roughly half a core while idle for a 30k-file checkout; `WATCHFILES_POLL_DELAY_MS` (default `300`) slows it down. | `false` | `compose.yaml` → `agentos-api`, `agentos-api-multi` environment → `watchfiles` (uvicorn reload supervisor) |
-| `CORS_ORIGINS` | `*` | local · railway · cli | Comma-separated allowlist for the agentos-api FastAPI CORS middleware. The default `*` echoes any requesting origin with credentials enabled, so local UIs (any host/port) and os.agno.com work without configuration. An explicit list locks the API down to exactly those origins and must include every UI origin you use — only `app/main.py` additionally merges in Agno's default origins; `app/multi_main.py` serves the list as-is. | `https://os.agno.com,https://ui.example.com` | `app/cors.py` via `app/main.py`, `app/multi_main.py` |
-| `PRINT_ENV_ON_LOAD` | `false` | local | When `true`, the API entrypoint prints the container environment at boot as a one-off configuration check. Values of any variable whose name contains `KEY`, `TOKEN`, `PASS`, `SECRET`, or `URL` (case-insensitive) print as `********`; everything else prints as-is. Off by default because the dump lands in `docker logs`, which reaches a far wider audience than `.env`. Not read by the Railway entrypoint; `ixora-cli` stacks hard-code it off. Not in `example.env` because that file is generated from the typed Python config and this knob is consumed only by the shell entrypoint. | `true` | `scripts/entrypoint.sh` |
-
-### Optional Integrations
-
-| Variable | Default | Contexts | Description | Example | Consumed by |
-|---|---|---|---|---|---|
-| `PARALLEL_API_KEY` | — | local · railway · cli | Bearer token for the Parallel.ai web-search MCP (used by every agent's `query_web` sub-agent). Optional — when unset, the backend falls back to the keyless rate-limited endpoint. | `pk_...` | `agents/utils/web_context.py` |
-| `SLACK_TOKEN` | — | local · railway | Slack bot token (`xoxb-*`). Enables Slack tools for agents. | `xoxb-...` | Slack tools |
-| `RAG_API_URL` | `http://rag-api:8000` (Docker default) · `http://localhost:8003` (local CLI dev) | local · railway | Base URL of the RAG documentation retrieval service. Override in `.env` to point at a remote endpoint (e.g. a hosted RAG API) and skip running `opensearch`/`rag-api` locally. | `https://ixora-rag-api.up.railway.app` | RAG tools |
-| `RAG_API_TIMEOUT` | `120` | local · railway | RAG request timeout in seconds. | `120` | RAG tools |
-
-### Internal
-
-| Variable | Default | Contexts | Description | Example | Consumed by |
-|---|---|---|---|---|---|
-| `YAML_ALLOW_DUPLICATE_SOURCES` | `true` | local · railway · cli | Allows multiple YAML tool files to declare the same source without error. | `true` | ibmi-mcp-server YAML tool loader |
-
----
-
-## Deployment Contexts
-
-### Local Docker Compose
-
-**Env file**: `.env` in the repo root.
-
-**Setup**:
 ```bash
-cp example.env .env
-# Edit .env — at minimum set ANTHROPIC_API_KEY and DB2i_{HOST,USER,PASS}
-docker compose up -d
+IXORA_ENDPOINTS='{"vllm":{"base_url":"http://host.docker.internal:8000/v1","api_key_var":"IXORA_EP_VLLM_API_KEY"}}'
+IXORA_EP_VLLM_API_KEY=sk-local-token
+IXORA_AGENT_MODEL=vllm:llama-3.1-8b
 ```
 
-**Minimum required**:
-- `ANTHROPIC_API_KEY` (or another provider key)
-- `DB2i_HOST`, `DB2i_USER`, `DB2i_PASS` (single-user mode)
-- `MCP_SERVER_VERSION` (already pinned in `example.env`)
+- The endpoint name is the model-ID prefix: `vllm:llama-3.1-8b` goes to the `vllm` endpoint. Names match `^[a-z][a-z0-9_-]{0,31}$`.
+- `api_key_var` names the variable that holds the bearer token. Omit it for an endpoint without auth. Secrets never go in the JSON.
+- A malformed entry is logged and dropped; it never stops the boot.
+- Endpoints are read at startup. Change them in the environment and restart the instance.
+- Include the API version path (`/v1`) in `base_url`. From inside the container, reach a server on the host at `host.docker.internal` (Docker Desktop, Podman machine) or the host bridge IP (Linux).
+- An endpoint is an environment provider: `ixora models providers list` shows it, and the API cannot change it.
+- An endpoint also serves embeddings: `IXORA_EMBEDDING_MODEL=vllm:bge-m3` embeds through the `vllm` endpoint.
 
-**After editing**: `docker compose restart agentos-api` to pick up changes. See [`docker-guide.md`](docker-guide.md).
+### Embedding model
 
----
+`IXORA_EMBEDDING_MODEL` sets the embedder of every built-in knowledge base (User Documents, IBM i Security Knowledge, IBM i Learned Knowledge), and the default embedder of a knowledge base created with `ixora knowledge create`. A created knowledge base keeps its own embedder: changing this setting leaves it alone. See [knowledge.md](knowledge.md#created-knowledge-bases). It takes `provider:model`, like a chat model. The provider is the text before the first colon, so `ollama:nomic-embed-text:latest` keeps its tag.
 
-### Railway
+| Provider | Example | Credentials |
+|---|---|---|
+| `openai` | `openai:text-embedding-3-small` | the `openai` [model provider](#model-providers), stored or `OPENAI_API_KEY` |
+| `google` | `google:gemini-embedding-001` | the `google` model provider, stored or `GOOGLE_API_KEY` |
+| `openrouter` | `openrouter:openai/text-embedding-3-small` | the `openrouter` model provider, stored or `OPENROUTER_API_KEY` |
+| a stored OpenAI-compatible provider | `gpu-box:bge-m3` | that provider's URL and key |
+| an `IXORA_ENDPOINTS` name | `vllm:bge-m3` | the endpoint's URL and `api_key_var` |
+| `ollama` | `ollama:nomic-embed-text` | `OLLAMA_HOST` (default `http://localhost:11434`) |
+| `vllm` | `vllm:BAAI/bge-m3` | `VLLM_BASE_URL` (default `http://localhost:8000/v1/`) and `VLLM_API_KEY` |
+| `cohere` | `cohere:embed-english-v3.0` | `CO_API_KEY` |
+| `azure-openai` | `azure-openai:text-embedding-3-small` | `AZURE_EMBEDDER_OPENAI_API_KEY`, `AZURE_EMBEDDER_OPENAI_ENDPOINT`, `AZURE_EMBEDDER_DEPLOYMENT`, `AZURE_EMBEDDER_OPENAI_API_VERSION` |
+| `aws-bedrock` | `aws-bedrock:cohere.embed-multilingual-v3` | the AWS credential chain (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, ...) |
 
-**Env file**: `.env.railway` (gitignored). Template: `example.env.railway`.
+- The model provider store holds only the first four rows' providers. `ollama`, `vllm`, `cohere`, `azure-openai` and `aws-bedrock` are agno provider names, which the store refuses, so their SDKs read the variables above. To reach an Ollama or vLLM server through the store instead, add an OpenAI-compatible provider under another name at its `/v1` URL.
+- watsonx and other OpenAI-compatible services go through a stored OpenAI-compatible provider or an endpoint.
+- Every embedding package ships in the image. A missing one stops the boot with an error naming the provider and the package.
+- Dimensions come from agno's class (`openai`, `google`, `aws-bedrock`, `azure-openai`), from a short list of common models (`nomic-embed-text`, `mxbai-embed-large`, `all-minilm`, Cohere's `embed-*` models), or else from one test embedding at boot. When that test fails, the boot logs a warning and knowledge ingest fails until the model answers and the instance restarts.
+- `ixora status` and `GET /models/embedder` show the embedder and its dimensions.
+- The boot warns when a stored provider the embedder needs is missing.
 
-**Setup**:
-```bash
-cp example.env.railway .env.railway
-# Edit .env.railway
-./scripts/railway_env.sh   # pushes env to Railway
-./scripts/railway_up.sh    # first-time deploy
-```
+To switch embedders, change the setting, restart, and re-ingest. Each vector table records the embedder that built it (`ixora.knowledge_embedders`). At boot, a knowledge base whose vectors another embedder built is logged as `knowledge base X was built with Y ... re-ingest it`, and its search finds nothing useful until you delete its content, restart, and upload the content again. Delete the content before you switch to skip the second restart. See [knowledge.md](knowledge.md#embedding-model).
 
-**Redeploy**: `./scripts/railway_redeploy.sh api`
+## Model providers
 
-**Full guide**: [`railway.md`](railway.md).
+A model provider is a named sign-on to a model API. Its name is the model-ID prefix, and its kind comes from the name:
 
----
-
-### ixora-cli
-
-**Env file**: `~/.ixora/.env` (written by `ixora stack install`, never edit by hand for credentials — use `ixora stack config`).
-
-**Also writes**:
-- `~/.ixora/ixora-systems.yaml` — per-system metadata for multi-system deployments
-- `~/.ixora/docker-compose.yml` — generated compose file
-
-**Credential shape**: the CLI stores IBM i credentials as `SYSTEM_<ID>_HOST/USER/PASS/PORT` keys and expands them into each MCP container at runtime. The canonical default system uses `SYSTEM_DEFAULT_*`. Host-side `DB2i_*` keys are **not** written (removed in a recent credential dedup refactor — they're container-side only).
-
-**How it runs**: `ixora.sh` invokes `docker compose --env-file ~/.ixora/.env -f ~/.ixora/docker-compose.yml up`. The compose template at `ixora-cli/src/lib/templates/multi-compose.ts` defines which env vars are passed through to the api container.
-
-**To add a new passthrough env var**: edit `multi-compose.ts` (add a line like `NEW_VAR: ${NEW_VAR:-default}`), add the key to the managed list in `src/lib/env.ts`, update `templates.test.ts`, and bump the CLI version.
-
----
-
-## ixora-cli-only Variables
-
-These are written to `~/.ixora/.env` by `ixora stack install` and are **not** used by the repo-based local Docker or Railway deployments.
-
-| Variable | Description | Example | Consumed by |
+| Name | Kind | URL | Key |
 |---|---|---|---|
-| `IXORA_PROFILE` | Deployment profile selected at install time (`single` or `multi`). | `multi` | `ixora.sh`, `ixora stack config` |
-| `IXORA_VERSION` | Pinned image tag for `ghcr.io/ibmi-agi/ixora-*` images. | `v0.4.5` | generated `docker-compose.yml` |
-| `IXORA_PREVIOUS_VERSION` | Rollback target. Updated on every `ixora stack upgrade`. | `v0.4.4` | `ixora stack upgrade` |
-| `SYSTEM_<ID>_AGENTOS_KEY` | Optional AgentOS API key per system. Empty/absent → unauthenticated (local default). Read by `ixora <runtime>` commands when targeting that system. | `SYSTEM_DEFAULT_AGENTOS_KEY=...` | ported agno-cli runtime commands |
-| `SYSTEM_<ID>_HOST` | Per-system IBM i hostname. `<ID>` is the uppercased system id from `ixora-systems.yaml`. Injected into that system's MCP container as `DB2i_HOST` at runtime. | `SYSTEM_DEFAULT_HOST=pub400.com` | multi-compose template, MCP container |
-| `SYSTEM_<ID>_USER` | Per-system IBM i user profile. Injected as `DB2i_USER`. | `SYSTEM_DEFAULT_USER=MYUSER` | multi-compose template, MCP container |
-| `SYSTEM_<ID>_PASS` | Per-system IBM i password. Injected as `DB2i_PASS`. | `SYSTEM_DEFAULT_PASS=...` | multi-compose template, MCP container |
-| `SYSTEM_<ID>_PORT` | Per-system Db2 Mapper port. Injected as `DB2_PORT`. | `SYSTEM_DEFAULT_PORT=8076` | multi-compose template, MCP container |
-| `IXORA_SYSTEM_ID` | Set by the compose template per-api-container so the api knows which system it's serving. Managed by the CLI — not user-configured. | `default` | agentos-api |
-| `IXORA_SYSTEM_NAME` | Human-readable system name from `ixora-systems.yaml`. Also managed by the CLI. | `Production` | agentos-api |
+| `anthropic` | anthropic | `https://api.anthropic.com` | required |
+| `openai` | openai | `https://api.openai.com/v1` | required |
+| `google` | google | `https://generativelanguage.googleapis.com` | required |
+| a [custom provider](#custom-providers): `deepseek`, `xai`, `together`, ... | custom | agno's URL for the provider | required |
+| any other allowed name | openai-compatible | its `base_url` (include `/v1`) | optional |
 
----
+A provider comes from one of two places. Use stored providers: the key is sealed in the vault, masked in logs and stored runs, and changed with no restart. An environment provider's key sits in plain text in `.env`, the container environment and anything that prints it.
+
+**Stored providers.** An admin adds one with `ixora models providers add <name>` (`POST /model-providers`). The API sends one request with the key to list the provider's models, and stores the provider only when the key is accepted. The key is sealed in the vault. `update` changes the key or URL, and agents use the change on their next model call, with no restart. See [agent-runtime/README.md](agent-runtime/README.md#model-providers-and-the-catalog).
+
+**Environment providers.** A built-in provider is an environment provider when any of its variables is set to a non-empty value, and a custom provider when its key variable is (`DEEPSEEK_API_KEY` for `deepseek`). Each `IXORA_ENDPOINTS` entry is one too.
+
+| Provider | Variables |
+|---|---|
+| `anthropic` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` |
+| `openai` | `OPENAI_API_KEY`, `OPENAI_BASE_URL` |
+| `google` | `GOOGLE_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_GEMINI_BASE_URL` |
+
+Rules:
+
+- **The environment wins.** An environment provider's models read its variables, as the provider SDKs do. A stored provider of the same name is unused and listed with `active: false`.
+- **The API cannot change an environment provider.** Adding, updating or checking one is refused with `provider_from_environment`. Change the variables and restart the instance.
+- **Provider settings cannot be instance secrets.** `ixora secrets set` refuses the variables above, each custom provider's key variable, `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID`, and the proxy and CA variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`). It also refuses `OLLAMA_API_KEY` (with a key, agno's `ollama:` models call ollama.com instead of `OLLAMA_HOST`) and every name that does not end in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD`, such as `OLLAMA_HOST`.
+- **Reserved names.** `custom`, `openai-compatible`, and every other name agno resolves to its own model class (`ollama`, `vllm`, `lmstudio`, `litellm`, `azure`, `ibm`, and others) cannot be provider names. Models on those prefixes use agno's class and its variables (for example `OLLAMA_HOST`). To reach such a server through the API, add an OpenAI-compatible provider under another name at its `/v1` URL.
+- **Embeddings need `openai`.** Knowledge search and learned knowledge embed with the `openai` provider, stored or from the environment. The boot logs a warning when there is none.
+- **URLs.** An OpenAI-compatible provider's URL is http or https, with no user info, query or fragment, and its host must not resolve to a link-local address (169.254.0.0/16, fe80::/10, or `fd00:ec2::254`). Loopback and private addresses are allowed.
+
+### Custom providers
+
+A custom provider is one of agno's own model providers that authenticates with one API key, such as `deepseek`, `xai` or `together`. Its name is agno's prefix, so its models are `<name>:<model-id>` (for example `deepseek:deepseek-chat`), and agno's class builds them from agno's URL for the provider.
+
+```bash
+ixora models providers add deepseek      # prompts: API key for deepseek (DEEPSEEK_API_KEY)
+ixora models add deepseek:deepseek-chat
+```
+
+- **Which providers.** `GET /model-providers/supported` (`ixora models providers add`, then "Custom API provider") lists them with their key variable and URL. They are read from agno once per process: its providers other than the built-ins whose class imports in the image, is built on the OpenAI client, and has a fixed URL. That leaves out providers that need more than a key (AWS, Azure, Vertex AI, Cloudflare, LangDB), local servers (Ollama, vLLM, LM Studio) and SDK gateways (LiteLLM, Portkey): add those as an OpenAI-compatible provider. Providers on their own SDKs (Groq, Mistral, Cohere, Cerebras) are not in the image.
+- **Key variable.** The variable agno's class reads the key from: `<NAME>_API_KEY` (`DEEPSEEK_API_KEY`, `XAI_API_KEY`), or agno's own name where it differs (`V0_API_KEY` for `vercel`, `MIMO_API_KEY` for `xiaomi`, `COMETAPI_KEY` for `cometapi`, `RAMP_ROUTER_API_KEY` for `ramp`).
+- **Stored.** Adding one needs the key and takes no URL. The API lists the provider's models at its URL with the key (`Authorization: Bearer`); 401 or 403 is `provider_auth_failed`, and a URL that does not list models stores the provider with a warning that the key was not checked. The key is sealed to the provider and its URL, and a new key applies on the next model call.
+- **From the environment.** With the key variable set in the instance environment, the provider is an environment provider: agno's class reads the variable, and the API cannot add or change it.
+- **agno upgrades.** A stored key is bound to the URL it was added for. If a new agno version moves a provider's URL, its models fail with "its stored key cannot be read" until an admin gives the key again: `ixora models providers update <name> --new-api-key`.
+
+## IBM i (Mapepire)
+
+The API opens IBM i jobs itself over Mapepire. No host, user or password is configured here: each tool call runs on a stored connection with that connection's JDBC options (default `access=read call`, the read-only floor). See [agent-runtime/README.md](agent-runtime/README.md).
+
+Mapepire connects directly and ignores `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`: the API must reach each IBM i's Mapepire port (default 8076) without a proxy. The certificate probe and the sign-on take the same path.
+
+Read by `config/tools.py`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `IBMI_MAX_ROWS` | `1000` | Row cap for ad-hoc SQL and YAML tools. Longer results are truncated and flagged in `meta.truncated`; a result too large to hold in memory is refused (`RUNTIME_RESULT_TOO_LARGE`). Catalog listings page at 100; DDL generation has its own cap |
+| `MAPEPIRE_POOL_MAX_SIZE` | `8` | Jobs per pool (one pool per connection and credential version). Fixed when the pool is created. Checkout is last-in first-out, so sequential calls reuse one job |
+| `MAPEPIRE_POOL_MIN_IDLE` | `1` | Idle jobs the sweeper keeps open per pool, so the next call skips the job open (about 1 s). `0` lets a pool drain to zero |
+| `MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS` | `300` | The sweeper closes a job idle longer than this, down to `MAPEPIRE_POOL_MIN_IDLE`. Jobs reopen on demand |
+| `MAPEPIRE_MAX_POOLS` | `32` | Pools the process keeps. On overflow the least-recently-used pool with no job in use is closed. A busy pool is never evicted |
+| `MCP_TOOL_TIMEOUT_SECONDS` | `30` | Per-request Mapepire deadline for every IBM i tool call; each result page gets its own. Applies per call, so a change needs no new pool. Keeps its historical name (`ibmi_tool_timeout_seconds` in code) |
+| `IXORA_USER_TOOLS_DIR` | `/data/user_tools` | Tool files for Studio-built agents. Created at startup when `IXORA_ENABLE_BUILDER` is true |
+
+## Feature flags
+
+Read by `config/features.py` at startup. A change needs a container restart.
+
+| Variable | Default | Description |
+|---|---|---|
+| `IXORA_SCHEDULER` | `true` | Starts the schedule poller so schedules and Company Routines fire, and Company's automation tick runs. A schedule's run is attributed to its owner and uses bindings only (see [auth/README.md](../auth/README.md#scheduled-runs)) |
+| `IXORA_DURABLE_QUEUE` | `true` | agno's durable run queue on the main database. A background run (`background=true`) is stored as a row of `ai.agno_jobs` and runs in the API process's queue worker. With `stream=false` the request answers 202; agno's default, `stream=true`, answers with an event stream that stays open until the run ends. Company Tasks run only through it. See [Background runs](#background-runs) |
+| `IXORA_COMPANY` | `true` | Company OS (`/company/*`, Mini Agent) and Ixora Assistant with Platform Builder. With the scheduler or the queue off, the boot logs a warning: Routines never fire, or Tasks answer 503. See [deployment.md](deployment.md#company-os-and-ixora-assistant) |
+| `IXORA_SCHEDULER_BASE_URL` | `http://127.0.0.1:8000`, or `http://127.0.0.1:<IXORA_LOOPBACK_PORT>` when that is set | URL the poller calls, with agno's internal service token, to run a due schedule. Must be a loopback URL (`127.0.0.1`, `localhost` or `[::1]`; the boot refuses any other) at the internal uvicorn port, not a published port. Read by `config/runtime.py` |
+| `IXORA_LOOPBACK_PORT` | unset | When set, the API also serves plain HTTP on `127.0.0.1:<port>` (a second listener of the same app, `app/loopback.py`), and the scheduler calls it. Set it when the main listener serves TLS (uvicorn `--ssl-certfile`), which the scheduler's loopback call cannot use. Read by `config/runtime.py` |
+| `A2A_INTERFACE` | `false` | Serves agno's A2A interface from `app.main` |
+| `IXORA_ENABLE_BUILDER` | `true` | Creates `IXORA_USER_TOOLS_DIR` at startup. The IBM i Studio Agent (`agents/ibmi_studio_agent.py`) is in no pack, so this flag deploys no agent |
+| `IXORA_MEMBER_TOOLKITS` | `true` | `false`: members cannot add personal toolkits (external MCP servers, [toolkits.md](toolkits.md)) and get 403 `member_toolkits_disabled`; only admins add toolkits. Instance toolkits and members' existing personal ones keep working |
+| `AGNO_TRACING` | `true` | `false` turns off agno's tracing in `app.main` (spans in `agno_spans`, masked as in [architecture.md](architecture.md#redaction)). Also available to gate a pack (`gated_by="agno_tracing"`) |
+
+### Background runs
+
+With `IXORA_DURABLE_QUEUE` on, a run started with `background=true` is a row of `ai.agno_jobs` before the API answers. With `stream=false` the answer is `202` with `run_id`, `session_id` and `status: PENDING` (the CLI sends `stream=false`). With agno's default `stream=true` it is a `200` event stream of the queued run, open until the run ends. The API process's queue worker claims it and runs it. agno's queue defaults apply:
+
+- Up to 32 runs at once per process (`AGNO_BACKGROUND_MAX_CONCURRENCY`), and one at a time per session.
+- A run times out after 1 hour.
+- One attempt: a run interrupted by a restart ends in `ERROR` and is not run again. An admin can requeue it (`POST /queue/jobs/{id}/requeue`).
+- A queued run that has not started survives a restart that keeps `IXORA_SYSTEM_ID`.
+
+The worker runs outside the request that submitted the run:
+
+- IBM i tool calls resolve their connection for the person or service account that submitted the run, as an inline run does (`runtime/resolve.py`). This includes the runs a queued run starts: a team's members, workflow steps, and agents Ixora Assistant runs. A schedule's run and a Company Task or Routine run use bindings only. Exception: under `IXORA_AUTH=none`, agno records nothing that marks a schedule's run, so in the worker it runs as `local` and can use `local`'s default connection.
+- If the submitter is disabled, or their service account is revoked or expires, before the run reaches a tool call, the call is refused (`submitter_inactive`): it reveals no connection password and no toolkit header, as a request with that credential would be refused.
+- A per-run `model` is refused with `400 model_not_supported_in_background`. Run in the foreground to pick a model for one run. A background run that uploads files is not refused: agno runs it in the API process, not the queue, and the model applies. A schedule whose payload names a `model` for an agent run is refused with the same error when it is created or its payload changes, because the scheduler always submits background runs.
+- Each job carries the instance id (`IXORA_SYSTEM_ID`), and a worker claims only jobs with its own id or none. When several APIs share one database, each API's worker claims only its own jobs. If `IXORA_SYSTEM_ID` changes, or is unset, on a database that holds queued or paused jobs, those jobs keep the old id: no worker claims them, and later runs in their sessions wait behind them. A continue or a requeue keeps the old id too. The boot logs a warning for each such id. Restore the old `IXORA_SYSTEM_ID`, or cancel the runs.
+- The job's payload keeps the submitter's authority for the retention period (one day after the run ends): the access token's claims (`sub`, `sid`, `role`, expiry), not the token itself.
+
+`/queue/jobs`, `/queue/jobs/{id}`, `/queue/jobs/{id}/requeue` and `/queue/stats` are admin-only.
+
+## Authentication
+
+Model and procedures: [docs/auth/](auth/README.md). Module reference: [auth/README.md](../auth/README.md). Read by `config/auth.py`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `IXORA_AUTH` | `token` | `token`: every request needs an access JWT or a service-account token, except the public paths. `none`: local development only, and the boot refuses it without `RUNTIME_ENV=dev`; every request from this machine (a `localhost` `Host` and, if any, a `localhost` `Origin`) runs as the built-in admin `local`, and any other is `403 loopback_only`. See [auth/README.md](../auth/README.md#modes) |
+| `IXORA_ADMIN_TOKEN_SHA256` | unset | SHA-256 (64 hex characters) of the admin's bootstrap sign-in key, registered at boot for principal `admin`. Set it yourself to the SHA-256 of a sign-in key you generate (an example is [railway.md → Deploy](railway.md#deploy), step 5). Without it, invite the first admin with `python -m auth invite <name> --role admin` in the container |
+| `AUTH_RATE_LIMIT` | `100/60` | `<requests>/<seconds>` per client IP on `/auth/login`, `/auth/token` and `/auth/logout`. Kept in memory and reset on restart: abuse prevention, not a security guarantee. Separately, 10 failed passwords for a name from one client IP lock that name out from that IP for 15 minutes, and at most 4 password checks run at once. Fewer client IPs than that cannot keep the checks from others only while this limit allows at most 170 requests per window (the default does): above that, 3 addresses can fill the queue of 512 waiting sign-ins |
+| `IXORA_AUDIT_RETENTION_DAYS` | `30` | Days (1 to 3650) the decision trail (`ai.agno_authz_decisions`) keeps a row. The API prunes older rows at startup and then daily. The change trail of role and assignment changes is never pruned. See [auth/README.md](../auth/README.md#audit-trail) |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Read by uvicorn: proxy addresses it trusts for client IPs. Set it behind a proxy or route so the rate limit sees real clients |
+
+In token mode the boot refuses `JWT_VERIFICATION_KEY` and `JWT_JWKS_FILE`: agno would trust any key they name. `OS_SECURITY_KEY` is ignored. The vault refuses all three as instance-secret names. The JWT signing keys are derived from the vault key file.
+
+## Vault
+
+Stored connection passwords, toolkit header values, model provider keys and instance secrets are AES-256-GCM encrypted in Postgres. Key placement, rotation and backup: [docs/auth/vault.md](auth/vault.md). Encryption format and threat model: [agent-runtime/vault.md](agent-runtime/vault.md). Read by `config/vault.py`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `IXORA_VAULT_KEY_FILE` | `/data/ixora-vault.key` | File holding the vault keys (base64url, one per line; the first encrypts). Generated on first boot only while the vault is empty. Once secrets exist, the boot refuses a missing file or a file without their key. Back it up apart from the database |
+
+## Database
+
+Read by `config/database.py`. The user and database defaults match the compose `agentos-db` service; the password has no default, and compose refuses to start without `DB_PASS`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `DATABASE_URL` | unset | Full connection string. Overrides the `DB_*` variables. `postgres://` and `postgresql://` are rewritten to `postgresql+psycopg://` |
+| `DB_DRIVER` | `postgresql+psycopg` | SQLAlchemy driver |
+| `DB_USER` | `ai` | Postgres user |
+| `DB_PASS` | unset | Postgres password. Outside `RUNTIME_ENV=dev` the boot refuses `ai`, the old dev default, also inside `DATABASE_URL` |
+| `DB_HOST` | `localhost` | Postgres host. The repo compose file sets `agentos-db`; the release compose file sets `db` |
+| `DB_PORT` | `5432` | Postgres port |
+| `DB_DATABASE` | `ai` | Database name |
+| `WAIT_FOR_DB` | unset | Read by `scripts/entrypoint.sh`. When `true`, the container waits until Postgres at `DB_HOST:DB_PORT` answers before it starts the API, and exits after 300 s. Both compose files set it |
+| `IXORA_DB_IMAGE` | `agnohq/pgvector:18` | Read by compose: the Postgres image. On ppc64le, set `ghcr.io/ixora-ai/ixora-db:<release>`, for example `v1.0.0`; the `latest` tag no longer moves |
+
+## Multi-system identity
+
+Read by `config/system.py`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `IXORA_SYSTEM_ID` | unset | Instance ID. When set, built-in agent IDs get the suffix `--<id>` (for example `ibmi-agent--prod`), the JWT audience becomes `ixora:<id>` (otherwise `ixora:default`), and background runs are stamped with it ([background runs](#background-runs)) |
+| `IXORA_SYSTEM_NAME` | unset | Display name. When set, built-in agent names get the suffix ` (<name>)` |
+
+## Runtime and server
+
+Read by `config/runtime.py` unless a row says otherwise.
+
+| Variable | Default | Description |
+|---|---|---|
+| `LOG_LEVEL` | `INFO` | Level for agno, uvicorn, httpx and ixora's own loggers (`connections`, `agents.tools.ibmi`, `mapepire`, `auth`) |
+| `CORS_ORIGINS` | `*` | Comma-separated allowed origins. `*` echoes any origin with credentials enabled, which is safe because every credential travels in the `Authorization` header. An explicit list allows exactly those origins, and `app.main` adds agno's default origins. Ignored under `IXORA_AUTH=none`, which allows only `http(s)://localhost`, `127.0.0.1` and `[::1]` origins |
+| `RUNTIME_ENV` | `prd` | `dev` (compose sets it): allows `IXORA_AUTH=none` and the database password `ai`. Reload is `UVICORN_RELOAD` |
+| `IXORA_VERSION` | `dev` | The image's release, baked in by the `IXORA_VERSION` build-arg. `GET /info` reports it as `os_version` |
+| `DATA_DIR` | `/data` | Declared; no code reads it today. Compose sets it to `/data` |
+| `IAASSIST_DEPLOYMENT_CONFIG` | `app/config/deployments/full.yaml` | Pack selection for `app.main`. See [deployment.md](deployment.md) |
+| `UVICORN_RELOAD` | `false` | Read by uvicorn, passed through by `compose.yaml`. `1`, `true` or `yes` runs uvicorn with `--reload`; any other value except `0`, `false` or `no` stops the boot. Off by default because the reload supervisor does not notice a dead worker (#262); see [docker-guide.md](docker-guide.md#hot-reload-opt-in) |
+| `WATCHFILES_FORCE_POLLING` | `true` while `UVICORN_RELOAD` is set | Read by the reload watcher. Polling is needed on a Podman machine, whose bind mount sends no file events (#271). Set `false` on Docker Desktop to keep event-based watching |
+| `WATCHFILES_POLL_DELAY_MS` | `300` | Read by the reload watcher. Raise it to cut the CPU cost of polling |
+| `PRINT_ENV_ON_LOAD` | `false` | Read by `scripts/entrypoint.sh`. `true` prints the container environment at boot. Values of names containing `KEY`, `TOKEN`, `PASS`, `SECRET` or `URL` print as `********`. Off by default because container logs reach more people than `.env` |
+
+Compose and the image set `AGNO_TELEMETRY=false`: agno sends nothing to its servers. `AGNO_DEBUG=true` (read by agno, off unless set in `.env`) logs every prompt, tool call and result, so never set it with real data.
+
+## Integrations
+
+Read by `config/tools.py`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `PARALLEL_API_KEY` | unset | Bearer token for the Parallel.ai search used by every agent's `query_web` sub-agent. Without it, the keyless rate-limited endpoint is used |
+| `SLACK_TOKEN` | unset | Slack bot token (`xoxb-…`). Enables the `ibmi-team` leader's Slack tools and the built-in `slack` toolkit that manifest agents list. An instance credential: every agent that uses `slack` posts as this bot. Store it with `ixora secrets set SLACK_TOKEN` (applies at restart). See [toolkits.md](toolkits.md#built-in-slack) |
+| `RAG_API_URL` | `http://rag-api:8000` | Base URL of the RAG retrieval API (compose `rag` profile). From the host, use `http://localhost:8003`. No built-in agent calls it today |
+| `RAG_API_TIMEOUT` | `30` | RAG request timeout in seconds. Compose sets `120` |
+
+## Release compose
+
+Each release attaches `compose.yaml` and `example.env` (source: `deploy/` in this repo). They run one instance with Docker or Podman: Postgres (`db`), the API (`api`) and the web UI (`ui`). The ixora CLI does not start, stop or configure it; it connects to the API like any other instance.
+
+```bash
+gh release download <tag> -R ixora-ai/ixora -p compose.yaml -p example.env
+cp example.env .env                     # set DB_PASS
+docker compose up -d                    # or: podman compose up -d
+docker compose exec api python -m auth invite admin --role admin
+ixora instances add --id local --agentos-url http://127.0.0.1:18000 --invite
+```
+
+The host ports default to 18000 for the API, 13000 for the web UI and 15432 for Postgres. The containers listen on 8000, 3000 and 5432. The `ui` service also receives `IXORA_API_PORT`, so a new browser starts on the API's host port.
+
+What the API container receives:
+
+- Every key in `.env` (`env_file`). `DB_PASS` is the only required key.
+- Values `compose.yaml` sets, which win over `.env`: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_DATABASE`, `WAIT_FOR_DB`, `DATA_DIR=/data`, `RUNTIME_ENV=docker` and `IXORA_AUTH=token`.
+- Keys only compose reads: `IXORA_VERSION` (image tag; the release fills in its own), `IXORA_API_PORT`, `IXORA_UI_PORT`, `IXORA_DB_PORT`, `IXORA_PUBLISH_ADDRESS` (default `127.0.0.1`) and `IXORA_DB_IMAGE`.
+
+Models, provider keys, IBM i connections and integration secrets are not environment variables here. Add them with the CLI once it is connected: `ixora models providers add`, `ixora models default`, `ixora connections add`, `ixora secrets set`.
+
+Data lives in two volumes: `db-data` (the database) and `ixora-data` (the vault key the API generates on first boot). As Docker volumes they are named `ixora_db-data` and `ixora_ixora-data`. Back them up together. To upgrade, replace `compose.yaml` with the next release's copy, then run `docker compose pull && docker compose up -d`; migrations run at boot.
 
 ## Troubleshooting
 
-### My env var isn't being picked up
-- **Local Docker**: you edited `.env` but didn't restart — run `docker compose restart agentos-api`. Uvicorn reload is unreliable for new env vars.
-- **ixora-cli**: you edited `~/.ixora/.env` directly, but the var isn't in the compose template's env block — it won't reach the container. Add it to `multi-compose.ts`.
-- **Railway**: you edited `.env.railway` but didn't run `scripts/railway_env.sh` — Railway won't see the change until you sync.
-
-### Where does ixora-cli write credentials?
-- Credentials: `~/.ixora/.env` as `SYSTEM_<ID>_*` keys.
-- System metadata (name, id, profile): `~/.ixora/ixora-systems.yaml`.
-- Never edit `~/.ixora/.env` for credentials by hand — use `ixora stack config` so the systems yaml stays in sync.
-
-### How to add a new passthrough env var to compose
-1. Add the declaration to `ixora-cli/src/lib/templates/multi-compose.ts` under the `api` service environment block: `NEW_VAR: ${NEW_VAR:-default}`.
-2. Add the key to the managed list in `ixora-cli/src/lib/env.ts` (so it survives `env.ts` rewrites).
-3. Update `ixora-cli/tests/templates.test.ts` to assert the new line.
-4. For local Docker, add the var to `example.env` in this repo.
-5. For Railway, add it to `example.env.railway`.
-6. Document it in this file.
-
-### Single-user mode vs multi-user mode
-- **Single-user** (`MCP_AUTH_MODE=none`, the default): all agents share one `DB2i_*` credential set. Simplest to run, everyone sees the same IBM i.
-- **Multi-user** (`MCP_AUTH_MODE=ibmi`): requires `AUTH_ENABLED=true` and the full set of `IBMI_AUTH_*` + `AUTH_ENCRYPTION_KEY` vars. Each API key maps to its own IBM i connection. See [`auth/README.md`](../auth/README.md).
-- **ixora-cli multi-system**: a different axis — one api container per IBM i, each with its own `DB2i_*` baked in from `SYSTEM_<ID>_*`. Auth stays in single-user mode inside each container.
+- **A variable has no effect (repo stack).** `docker compose restart` reuses the old environment. Run `docker compose up -d agentos-api`.
+- **A variable has no effect (release compose).** Run `docker compose up -d api` to recreate the container. Variables `compose.yaml` sets (listed above) cannot be changed from `.env`.
+- **Which IBM i user runs a tool call?** The user profile of the connection bound to the agent's profile slot, or of the caller's default connection. The tool envelope's `ran_as` shows it. See [agent-runtime/README.md](agent-runtime/README.md#one-tool-call).

@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ixora-ai/ixora/main/docs/schemas/agent-manifest.v2.schema.json
+apiVersion: ixora/v2
+kind: Agent
+id: db-performance
+name: Db2 Performance Advisor
+description: Reports running queries, query guardrails, and temporary indexes worth making permanent, and explains SQLCODEs.
+instructions: { file: instructions.md }
+tools:
+  toolsets: [db_performance, db_application]
+company: false

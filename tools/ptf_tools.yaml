@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   check_ptf_currency:
-    source: ibmi-system
     description: |
       First-call PTF health check. Compares installed PTF group
       levels against IBM's live Preventive Service Planning (PSP)
@@ -52,7 +43,6 @@ tools:
       category: "ptf-management"
 
   list_outdated_ptf_groups:
-    source: ibmi-system
     description: |
       Filtered view of SYSTOOLS.GROUP_PTF_CURRENCY showing only
       PTF groups with UPDATE AVAILABLE status. Returns group ID,
@@ -95,7 +85,6 @@ tools:
       category: "ptf-management"
 
   get_ptf_group_details:
-    source: ibmi-system
     description: |
       Drill-down into a single PTF group from
       QSYS2.GROUP_PTF_INFO. Returns group name, description,
@@ -129,7 +118,6 @@ tools:
       category: "ptf-management"
 
   list_installed_ptf_groups:
-    source: ibmi-system
     description: |
       Complete list of PTF groups on the system from
       QSYS2.GROUP_PTF_INFO. Returns group name, description,
@@ -168,7 +156,6 @@ tools:
       category: "ptf-management"
 
   summarize_ptf_status:
-    source: ibmi-system
     description: |
       Aggregate PTF currency dashboard. Returns total group
       count, number current, number with updates available,
@@ -201,7 +188,6 @@ tools:
       category: "ptf-management"
 
   find_critical_ptf_updates:
-    source: ibmi-system
     description: |
       Finds PTF groups that are critically outdated by filtering
       SYSTOOLS.GROUP_PTF_CURRENCY for groups at or above the

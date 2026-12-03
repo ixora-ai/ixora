@@ -5,6 +5,7 @@ import { Button, InlineLoading, Tag } from '@carbon/react'
 import { ArrowLeft, Copy } from '@carbon/icons-react'
 import { useStore } from '@/store'
 import { getTracesAPI, getTraceDetailAPI } from '@/api/traces'
+import { formatDuration } from '@/lib/utils'
 import { TraceSpanTree } from './TraceSpanTree'
 import { SpanDetailPanel } from './SpanDetailPanel'
 import type { TraceDetail, TraceNode } from '@/types/traces'
@@ -13,15 +14,6 @@ import type { TraceDetail, TraceNode } from '@/types/traces'
 interface TraceDetailViewProps {
   /** The trace database ID — required for all trace API calls */
   dbId: string
-}
-
-function formatDuration(value: unknown): string {
-  if (value === null || value === undefined) return '-'
-  const seconds = Number(value)
-  if (isNaN(seconds)) return '-'
-  if (seconds < 0.001) return '<1ms'
-  if (seconds < 1) return `${Math.round(seconds * 1000)}ms`
-  return `${seconds.toFixed(2)}s`
 }
 
 function formatDate(timestamp?: string | null): string {

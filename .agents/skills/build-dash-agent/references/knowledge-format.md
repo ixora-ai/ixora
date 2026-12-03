@@ -1,6 +1,12 @@
 # Knowledge file formats
 
-Three directories live under `agents/dash/examples/<domain>/knowledge/`. The factory reads them at import time; the autoseed thread pushes them into PgVector on startup.
+Three directories live under `agents/dash/examples/<domain>/knowledge/`. The factory renders `tables/` into the agents' instructions at import time; the autoseed thread pushes all three into PgVector on startup.
+
+Contents:
+- [`tables/<snake_name>.json`](#tablessnake_namejson)
+- [`queries/<label>.sql`](#querieslabelsql)
+- [`business/*.md`](#businessmd)
+- [What autoseed does with these](#what-autoseed-does-with-these)
 
 ## `tables/<snake_name>.json`
 
@@ -36,7 +42,7 @@ One JSON file per table you want the Analyst to know by name. The factory render
 
 ## `queries/<label>.sql`
 
-Small validated example queries. The knowledge index parses the `<query>` header tags to extract name, description, and SQL body.
+Small validated example queries. Nothing parses the header tags: the loader stores each file as plain text, and the tags keep the label, description, and SQL easy to find in search results. Keep the structure consistent anyway, since the Analyst reads these files verbatim.
 
 **Exact header structure (line-commented SQL):**
 
@@ -106,4 +112,4 @@ Write it in the voice of a senior engineer leaving a note for next week's on-cal
 
 ## What autoseed does with these
 
-`agents/dash/autoseed.py` calls `load_knowledge_dir(bundle.knowledge, config.knowledge_path, skip_if_exists=True)`. That inserts each subdirectory as a named content batch (`tables`, `queries`, `business`). The content hash is stored in `dash_<domain_id>_contents`; re-running on unchanged files is a near-instant no-op. To force a re-embed, bump the file content or run the manual seeding one-liner with `recreate=True`.
+`agents/dash/autoseed.py` calls `load_knowledge_dir(bundle.knowledge, config.knowledge_path, recreate=False, skip_if_exists=True)`. It inserts every file as one text content row named `<subdir>/<file>` (for example `queries/monthly_revenue.sql`), with the subdirectory as its `category` metadata. Contents rows live in `dash_<domain_id>_contents`, and `skip_if_exists` makes a restart on unchanged files a near no-op. To force a re-embed, change the file or run the re-seed one-liner in the domain's `domain.py` docstring (`recreate=True`).

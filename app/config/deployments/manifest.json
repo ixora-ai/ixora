@@ -52,7 +52,7 @@
         {
           "id": "ibmi-knowledge",
           "kind": "knowledge",
-          "label": "IBM i Knowledge Base",
+          "label": "IBM i Learned Knowledge",
           "description": "Accumulated agent learnings (learned-knowledge store).",
           "needs": [],
           "gated_by": null

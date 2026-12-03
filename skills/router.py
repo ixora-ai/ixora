@@ -1,11 +1,16 @@
 """``/skills`` — upload, list, inspect and delete platform skills.
 
-Identity follows agno's components routes exactly: a create stamps
-``request.state.user_id`` (what ``APIKeyAuthMiddleware`` sets; ``None`` on the
-unauthenticated local stack), and reads/writes are scoped through agno's
-``get_scoped_user_id`` — ``None`` (isolation off, or admin) sees and may write
-everything. Ownership rules copy ``_require_write_ownership``: a scoped caller
-cannot modify a shared row (403), and another owner's row is invisible (404).
+Every skill lives in one scope (``skills.store``): ``builtin`` (the image's
+``.skills/``, read-only), ``instance`` (admins push and delete it) or
+``personal`` (the pushing person's own; they push it, they or an admin delete
+it). Skills carry no credentials, so every member reads every scope. The
+caller is the principal the caller middleware resolved: a service account
+pushes into its person's personal scope.
+
+- A list shows builtin, instance and every person's personal skills.
+- A name resolves for the caller: their personal skill, then the instance
+  one, then the builtin one. ``?scope=`` picks a scope; ``?owner=`` addresses
+  a person's personal skill (never reached by a bare name).
 
 Files travel in the request body, never on a shared filesystem, so the same
 ``ixora agents skills push ./dir`` works against a remote ``--url`` target.
@@ -14,20 +19,35 @@ Files travel in the request body, never on a shared filesystem, so the same
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Literal
 
-from agno.os.middleware.user_scope import get_scoped_user_id
-from fastapi import APIRouter, HTTPException, Path, Query, Request
+from fastapi import APIRouter, Depends, Path, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.errors import ApiError, ApiRoute
+from auth.dependencies import current_principal
+from auth.principals import Principal
 from skills.store import (
-    SkillNameReservedError,
+    BUILTIN,
+    INSTANCE,
+    PERSONAL,
+    Scope,
     SkillParseError,
-    SkillRecord,
+    SkillSecretError,
     SkillsStore,
+    scope_label,
 )
 
-skills_router = APIRouter(prefix="/skills", tags=["skills"])
+skills_router = APIRouter(prefix="/skills", tags=["skills"], route_class=ApiRoute)
+
+_SCOPE = Query(
+    default=None,
+    description="Only this scope (a name otherwise resolves personal → instance → builtin).",
+)
+_OWNER = Query(
+    default=None,
+    description="A person's personal skills (implies scope=personal).",
+)
 
 
 class PushSkillRequest(BaseModel):
@@ -45,13 +65,20 @@ class PushSkillRequest(BaseModel):
             "and scripts/… text files."
         )
     )
+    scope: Literal["personal", "instance"] = Field(
+        default="personal",
+        description="personal (yours) or instance (everyone's; admin only).",
+    )
 
 
 class SkillResponse(BaseModel):
     id: str
     name: str
     version: int
-    user_id: str | None = None
+    scope: Scope
+    owner: str | None = Field(
+        description="The person whose personal skill it is; null in other scopes"
+    )
     builtin: bool
     description: str
     frontmatter: dict[str, Any]
@@ -87,102 +114,163 @@ def get_skills_store() -> SkillsStore:
     return SkillsStore()
 
 
-def _identity(request: Request) -> tuple[str | None, str | None]:
-    """``(creator_user_id, scoped_user_id)`` — agno's own split."""
-    scoped = get_scoped_user_id(request)
-    creator = scoped or getattr(request.state, "user_id", None)
-    return (creator if isinstance(creator, str) else None), scoped
+def _admin_required(detail: str) -> ApiError:
+    return ApiError(403, "admin_required", detail)
 
 
-def _public(record: SkillRecord, *, include_files: bool = False) -> dict[str, Any]:
-    return record.to_public(include_files=include_files)
+def _namespace(
+    store: SkillsStore,
+    principal: Principal,
+    name: str,
+    scope: Scope | None,
+    owner: str | None,
+) -> tuple[Scope, str | None]:
+    """The namespace ``name`` addresses for the caller; 404 when none has it."""
+    if owner is not None:
+        if scope not in (None, PERSONAL):
+            raise ApiError(
+                422, "invalid_request", "owner applies to scope=personal only"
+            )
+        found: tuple[Scope, str | None] | None = (
+            (PERSONAL, owner)
+            if store.versions(name, scope=PERSONAL, owner=owner)
+            else None
+        )
+        scope = PERSONAL
+    else:
+        found = store.resolve(name, person=principal.name, scope=scope)
+    if found is None:
+        where = (
+            "" if scope is None else f" ({scope_label(scope, owner or principal.name)})"
+        )
+        raise ApiError(404, "skill_not_found", f"Skill '{name}'{where} not found")
+    return found
 
 
-def _push_sync(body: PushSkillRequest, creator: str | None) -> dict[str, Any]:
+def _push_sync(body: PushSkillRequest, principal: Principal) -> dict[str, Any]:
+    if body.scope == INSTANCE and not principal.is_admin:
+        raise _admin_required("Only an admin may push an instance skill.")
     store = get_skills_store()
+    owner = principal.name if body.scope == PERSONAL else None
     try:
         record, action = store.push(
-            body.files, user_id=creator, fallback_name=body.name
+            body.files,
+            scope=body.scope,
+            owner=owner,
+            pushed_by=principal.name,
+            fallback_name=body.name,
         )
     except SkillParseError as exc:
-        raise HTTPException(status_code=400, detail=exc.errors) from exc
-    except SkillNameReservedError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    refs = store.referenced_by(store.version_ids(record.name, user_id=record.user_id))
-    return {**_public(record), "action": action, "referenced_by": refs}
+        raise ApiError(400, "skill_invalid", "; ".join(exc.errors)) from exc
+    except SkillSecretError as exc:
+        raise ApiError(400, "skill_secret_detected", str(exc)) from exc
+    refs = store.referenced_by(
+        store.version_ids(record.name, scope=record.scope, owner=record.owner)
+    )
+    return {**record.to_public(), "action": action, "referenced_by": refs}
 
 
-def _list_sync(scoped: str | None) -> list[dict[str, Any]]:
-    return [_public(r) for r in get_skills_store().list_skills(scoped_user_id=scoped)]
+def _list_sync(scope: Scope | None, owner: str | None) -> list[dict[str, Any]]:
+    if owner is not None and scope not in (None, PERSONAL):
+        raise ApiError(422, "invalid_request", "owner applies to scope=personal only")
+    records = get_skills_store().list_skills(owner=owner, scope=scope)
+    return [r.to_public() for r in records]
 
 
 def _get_sync(
-    name: str, scoped: str | None, version: int | None, include_files: bool
+    principal: Principal,
+    name: str,
+    scope: Scope | None,
+    owner: str | None,
+    version: int | None,
+    include_files: bool,
 ) -> dict[str, Any]:
     store = get_skills_store()
-    record = store.get(name, scoped_user_id=scoped, version=version)
+    found, found_owner = _namespace(store, principal, name, scope, owner)
+    record = store.get(name, scope=found, owner=found_owner, version=version)
     if record is None:
-        raise HTTPException(status_code=404, detail=f"Skill '{name}' not found")
+        where = scope_label(found, found_owner)
+        raise ApiError(
+            404, "skill_not_found", f"Skill '{name}' ({where}) has no version {version}"
+        )
     return {
-        **_public(record, include_files=include_files),
-        "versions": store.versions(name, user_id=record.user_id),
+        **record.to_public(include_files=include_files),
+        "versions": store.versions(name, scope=found, owner=found_owner),
     }
 
 
-def _delete_sync(name: str, scoped: str | None) -> None:
+def _delete_sync(
+    principal: Principal, name: str, scope: Scope | None, owner: str | None
+) -> None:
     store = get_skills_store()
-    record = store.get(name, scoped_user_id=scoped)
-    if record is None:
-        raise HTTPException(status_code=404, detail=f"Skill '{name}' not found")
-    if record.builtin:
-        raise HTTPException(
-            status_code=409, detail=f"Skill '{name}' is builtin and cannot be deleted"
+    found, found_owner = _namespace(store, principal, name, scope, owner)
+    label = f"'{name}' ({scope_label(found, found_owner)})"
+    if found == BUILTIN:
+        raise ApiError(
+            409, "skill_builtin", f"Skill {label} is builtin and cannot be deleted"
         )
-    if scoped is not None and record.user_id is None:
-        raise HTTPException(status_code=403, detail="Cannot delete shared skill")
-    ids = store.version_ids(name, user_id=record.user_id)
+    if found == INSTANCE and not principal.is_admin:
+        raise _admin_required(f"Skill {label} — only an admin can delete it.")
+    if found == PERSONAL and found_owner != principal.name and not principal.is_admin:
+        raise ApiError(
+            403,
+            "not_skill_owner",
+            f"Skill {label} — only its owner or an admin can delete it.",
+        )
+    ids = store.version_ids(name, scope=found, owner=found_owner)
     users = sorted({r["component_id"] for r in store.referenced_by(ids)})
     if users:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Skill '{name}' is referenced by the current config of: "
-                f"{', '.join(users)}. Re-apply those agents without it first."
-            ),
+        raise ApiError(
+            409,
+            "skill_in_use",
+            f"Skill {label} is referenced by the current config of: "
+            f"{', '.join(users)}. Re-apply those agents without it first.",
         )
-    store.delete(name, user_id=record.user_id)
+    store.delete(name, scope=found, owner=found_owner)
 
 
 @skills_router.post("", response_model=PushSkillResponse, status_code=201)
-async def push_skill(request: Request, body: PushSkillRequest) -> dict[str, Any]:
-    """Store a skill bundle as the next version (no-op when the content is unchanged)."""
-    creator, _ = _identity(request)
-    return await asyncio.to_thread(_push_sync, body, creator)
+async def push_skill(
+    body: PushSkillRequest, principal: Principal = Depends(current_principal)
+) -> dict[str, Any]:
+    """Store a skill bundle as the next version in the caller's personal scope,
+    or the instance scope (admin); a no-op when the content is unchanged."""
+    return await asyncio.to_thread(_push_sync, body, principal)
 
 
 @skills_router.get("", response_model=list[SkillResponse])
-async def list_skills(request: Request) -> list[dict[str, Any]]:
-    """Latest visible version of every skill (owned rows shadow shared ones)."""
-    _, scoped = _identity(request)
-    return await asyncio.to_thread(_list_sync, scoped)
+async def list_skills(
+    principal: Principal = Depends(current_principal),
+    scope: Scope | None = _SCOPE,
+    owner: str | None = _OWNER,
+) -> list[dict[str, Any]]:
+    """The latest version of every skill in every scope, sorted by name."""
+    return await asyncio.to_thread(_list_sync, scope, owner)
 
 
 @skills_router.get("/{name}", response_model=SkillDetailResponse)
 async def get_skill(
-    request: Request,
     name: str = Path(description="Skill name"),
+    principal: Principal = Depends(current_principal),
+    scope: Scope | None = _SCOPE,
+    owner: str | None = _OWNER,
     version: int | None = Query(default=None, description="A specific version"),
     files: bool = Query(default=False, description="Include file contents"),
 ) -> dict[str, Any]:
-    """One skill (latest unless ``version``) with its owner's version list."""
-    _, scoped = _identity(request)
-    return await asyncio.to_thread(_get_sync, name, scoped, version, files)
+    """One skill (latest unless ``version``) with its version list."""
+    return await asyncio.to_thread(
+        _get_sync, principal, name, scope, owner, version, files
+    )
 
 
 @skills_router.delete("/{name}", status_code=204)
 async def delete_skill(
-    request: Request, name: str = Path(description="Skill name")
+    name: str = Path(description="Skill name"),
+    principal: Principal = Depends(current_principal),
+    scope: Scope | None = _SCOPE,
+    owner: str | None = _OWNER,
 ) -> None:
-    """Delete every version of an owned skill; builtin skills are reserved (409)."""
-    _, scoped = _identity(request)
-    await asyncio.to_thread(_delete_sync, name, scoped)
+    """Delete every version of a skill in its scope: a personal one by its
+    owner or an admin, an instance one by an admin; builtin skills are
+    read-only (409)."""
+    await asyncio.to_thread(_delete_sync, principal, name, scope, owner)

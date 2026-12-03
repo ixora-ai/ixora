@@ -26,18 +26,10 @@
         <p class="status" id="status">Please wait...</p>
     </div>
     <script>
-        // Clear all localStorage
+        // Clear all localStorage, and this tab's credentials in sessionStorage
         localStorage.clear();
-        
-        // Set the correct endpoint
-        const correctEndpoint = {
-            selectedEndpoint: 'http://localhost:8000',
-            savedEndpoints: [],
-            activeEndpointId: null
-        };
-        
-        localStorage.setItem('endpoint-storage', JSON.stringify(correctEndpoint));
-        
+        sessionStorage.clear();
+
         document.getElementById('status').textContent = 'Storage cleared! Redirecting...';
         
         // Redirect to home page after 1 second

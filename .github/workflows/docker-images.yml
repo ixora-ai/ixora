@@ -11,15 +11,20 @@
 #   1. Detect which services changed since previous tag
 #   2. Build only changed service images in parallel
 #   3. Re-tag unchanged images with new version (zero rebuild)
-#   4. Create multiplatform manifests
-#   5. Publish versions.json manifest as release asset and append service info to release notes (on tag push)
+#   4. Create multiplatform manifests (never moves `latest`: it stays at the
+#      last preview tag, v0.0.42; each release's compose.yaml names its own tag)
+#   5. Publish versions.json, compose.yaml (tag filled in) and example.env as
+#      release assets and append service info to release notes (on a v* tag)
+#
+# release.yml dispatches this workflow on the new tag (workflow_dispatch with
+# --ref <tag>); a tag pushed with GITHUB_TOKEN triggers no push event.
 #
 # Job dependency graph:
 #   detect-changes
 #     +---> build (if has_builds) ---> manifest (for built images)
 #     +---> build-db (if db_changed) ---> manifest-single-arch
 #     +---> retag (if not force_build, after build succeeds or is skipped)
-#     +---> publish-manifest (after all build/retag/manifest jobs, tag push only)
+#     +---> publish-manifest (after all build/retag/manifest jobs, v* tag only)
 #
 # ===============================================================
 
@@ -48,7 +53,6 @@ jobs:
     outputs:
       api: ${{ steps.filter.outputs.api }}
       ui: ${{ steps.filter.outputs.ui }}
-      mcp: ${{ steps.filter.outputs.mcp }}
       db: ${{ steps.filter.outputs.db }}
       infra: ${{ steps.filter.outputs.infra }}
       force_build: ${{ steps.prev-tag.outputs.force_build }}
@@ -57,7 +61,6 @@ jobs:
       has_builds: ${{ steps.matrix.outputs.has_builds }}
       api_changed: ${{ steps.matrix.outputs.api_changed }}
       ui_changed: ${{ steps.matrix.outputs.ui_changed }}
-      mcp_changed: ${{ steps.matrix.outputs.mcp_changed }}
       db_changed: ${{ steps.matrix.outputs.db_changed }}
     steps:
       - uses: actions/checkout@v6
@@ -96,30 +99,37 @@ jobs:
               - 'app/**'
               - 'agents/**'
               - 'auth/**'
+              - 'config/**'
+              - 'connections/**'
               - 'db/**'
+              - 'evals/**'
               - 'knowledge/**'
               - 'learning/**'
+              - 'mapepire/**'
+              - 'providers/**'
+              - 'registry/**'
+              - 'runtime/**'
+              - 'skills/**'
+              - '.skills/**'
               - 'teams/**'
+              - 'toolkits/**'
               - 'workflows/**'
               - 'scripts/**'
               - 'tools/**'
+              - 'vault/**'
+              - '*.py'
+              - 'agent_models.yaml'
               - 'Dockerfile'
               - 'requirements*.txt'
               - 'pyproject.toml'
             ui:
               - 'carbon-ui/**'
-            mcp:
-              - 'tools/*.yaml'
-              - 'tools/toolsets.json'
-              - 'Dockerfile.mcp-tools'
             db:
               - 'Dockerfile.pgvector'
             infra:
               - '.github/workflows/**'
               - 'Dockerfile*'
               - 'compose.yaml'
-              - 'compose.auth.yaml'
-              - 'deploy/docker-compose.yml'
 
       - name: Compute build matrix
         id: matrix
@@ -128,17 +138,16 @@ jobs:
           INFRA="${{ steps.filter.outputs.infra }}"
           API="${{ steps.filter.outputs.api }}"
           UI="${{ steps.filter.outputs.ui }}"
-          MCP="${{ steps.filter.outputs.mcp }}"
           DB="${{ steps.filter.outputs.db }}"
 
           # Default all to true on force build
           if [ "$FORCE" = "true" ]; then
-            API="true"; UI="true"; MCP="true"; DB="true"
+            API="true"; UI="true"; DB="true"
           fi
 
           # Infra changes force all rebuilds
           if [ "$INFRA" = "true" ]; then
-            API="true"; UI="true"; MCP="true"; DB="true"
+            API="true"; UI="true"; DB="true"
           fi
 
           BUILD_IMAGES="[]"
@@ -148,9 +157,6 @@ jobs:
           if [ "$UI" = "true" ]; then
             BUILD_IMAGES=$(echo "$BUILD_IMAGES" | jq -c '. + [{"name":"ixora-ui","dockerfile":"carbon-ui/Dockerfile","context":"carbon-ui"}]')
           fi
-          if [ "$MCP" = "true" ]; then
-            BUILD_IMAGES=$(echo "$BUILD_IMAGES" | jq -c '. + [{"name":"ixora-mcp-server","dockerfile":"Dockerfile.mcp-tools","context":"."}]')
-          fi
 
           echo "build_images=${BUILD_IMAGES}" >> $GITHUB_OUTPUT
           echo "has_builds=$([ "$BUILD_IMAGES" != "[]" ] && echo true || echo false)" >> $GITHUB_OUTPUT
@@ -158,7 +164,6 @@ jobs:
           # Compute effective per-service changed flags (incorporating force_build and infra)
           echo "api_changed=${API}" >> $GITHUB_OUTPUT
           echo "ui_changed=${UI}" >> $GITHUB_OUTPUT
-          echo "mcp_changed=${MCP}" >> $GITHUB_OUTPUT
           echo "db_changed=${DB}" >> $GITHUB_OUTPUT
 
   # ---------------------------------------------------------------
@@ -227,6 +232,7 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image.name }}:${{ matrix.platform.suffix }}-${{ steps.tag.outputs.tag }}
           build-args: |
             PPC64LE_WHEELS=${{ matrix.platform.suffix == 'ppc64le' && 'https://wheels.developerfirst.ibm.com/ppc64le/linux' || '' }}
+            IXORA_VERSION=${{ steps.tag.outputs.tag }}
           cache-from: |
             type=registry,ref=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/cache/${{ matrix.image.name }}:${{ matrix.platform.suffix }}
             type=gha,scope=${{ matrix.image.name }}-${{ matrix.platform.suffix }}
@@ -334,16 +340,6 @@ jobs:
             --tag "${IMAGE}:${NEW_TAG}" \
             "${IMAGE}:${PREV_TAG}"
 
-      - name: Re-tag ixora-mcp-server
-        if: needs.detect-changes.outputs.mcp_changed != 'true'
-        run: |
-          IMAGE="${{ env.REGISTRY }}/${{ env.NAMESPACE }}/ixora-mcp-server"
-          PREV_TAG="${{ needs.detect-changes.outputs.prev_tag }}"
-          NEW_TAG="${{ github.ref_name }}"
-          docker buildx imagetools create \
-            --tag "${IMAGE}:${NEW_TAG}" \
-            "${IMAGE}:${PREV_TAG}"
-
       - name: Re-tag ixora-db
         if: needs.detect-changes.outputs.db_changed != 'true'
         run: |
@@ -405,11 +401,7 @@ jobs:
             echo "ERROR: No platform images found for manifest" >&2
             exit 1
           fi
-          TAGS="--tag ${IMAGE}:${TAG}"
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            TAGS="${TAGS} --tag ${IMAGE}:latest"
-          fi
-          docker buildx imagetools create ${TAGS} ${IMAGES}
+          docker buildx imagetools create --tag "${IMAGE}:${TAG}" ${IMAGES}
 
       - name: Inspect manifest
         run: |
@@ -458,12 +450,7 @@ jobs:
           IMAGE=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image }}
           SOURCE="${IMAGE}:ppc64le-${TAG}"
 
-          TAGS="--tag ${IMAGE}:${TAG}"
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            TAGS="${TAGS} --tag ${IMAGE}:latest"
-          fi
-
-          docker buildx imagetools create ${TAGS} ${SOURCE}
+          docker buildx imagetools create --tag "${IMAGE}:${TAG}" ${SOURCE}
 
       - name: Inspect manifest
         run: |
@@ -526,7 +513,6 @@ jobs:
 
           API_CHANGED="${{ needs.detect-changes.outputs.api_changed || 'false' }}"
           UI_CHANGED="${{ needs.detect-changes.outputs.ui_changed || 'false' }}"
-          MCP_CHANGED="${{ needs.detect-changes.outputs.mcp_changed || 'false' }}"
           DB_CHANGED="${{ needs.detect-changes.outputs.db_changed || 'false' }}"
 
           jq -n \
@@ -534,7 +520,6 @@ jobs:
             --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --argjson api "$(generate_entry ixora-api $API_CHANGED)" \
             --argjson ui "$(generate_entry ixora-ui $UI_CHANGED)" \
-            --argjson mcp "$(generate_entry ixora-mcp-server $MCP_CHANGED)" \
             --argjson db "$(generate_entry ixora-db $DB_CHANGED)" \
             '{
               version: $version,
@@ -542,7 +527,6 @@ jobs:
               images: {
                 "ixora-api": $api,
                 "ixora-ui": $ui,
-                "ixora-mcp-server": $mcp,
                 "ixora-db": $db
               }
             }' > versions.json
@@ -558,7 +542,6 @@ jobs:
 
           API="${{ needs.detect-changes.outputs.api_changed || 'false' }}"
           UI="${{ needs.detect-changes.outputs.ui_changed || 'false' }}"
-          MCP="${{ needs.detect-changes.outputs.mcp_changed || 'false' }}"
           DB="${{ needs.detect-changes.outputs.db_changed || 'false' }}"
 
           if [ "$API" = "true" ]; then
@@ -571,12 +554,6 @@ jobs:
             BODY="${BODY}- **ixora-ui** - rebuilt\n"
           else
             BODY="${BODY}- ixora-ui - re-tagged (unchanged)\n"
-          fi
-
-          if [ "$MCP" = "true" ]; then
-            BODY="${BODY}- **ixora-mcp-server** - rebuilt\n"
-          else
-            BODY="${BODY}- ixora-mcp-server - re-tagged (unchanged)\n"
           fi
 
           if [ "$DB" = "true" ]; then
@@ -602,6 +579,19 @@ jobs:
 
           # Upload versions.json
           gh release upload "$TAG" versions.json --clobber --repo "$REPO"
+
+          # Upload the release compose file with this tag filled in, and its
+          # example.env. Runs only after the images exist, so the assets never
+          # name an image that is missing.
+          mkdir -p release-assets
+          sed "s/__IXORA_VERSION__/${TAG}/g" deploy/compose.yaml > release-assets/compose.yaml
+          if grep -q "__IXORA_VERSION__" release-assets/compose.yaml; then
+            echo "ERROR: compose.yaml still has an unfilled image tag" >&2
+            exit 1
+          fi
+          cp deploy/example.env release-assets/example.env
+          gh release upload "$TAG" release-assets/compose.yaml release-assets/example.env \
+            --clobber --repo "$REPO"
 
           # Append manifest info to existing release notes (preserve changelog)
           EXISTING=$(gh release view "$TAG" --repo "$REPO" --json body -q '.body')

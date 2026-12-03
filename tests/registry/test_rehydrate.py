@@ -5,8 +5,8 @@ registry, and AgentOS loads DB-backed components with ``strict=True`` — so
 these tests exercise the real load path, ``Agent.from_dict(..., strict=True)``,
 rather than any registry method directly.
 
-What must hold: every tool in ``_IBMI_CLI_TOOLS`` binds to the registry's
-CLI-backed :class:`IBMiToolkit`, the HITL confirmation flags and the
+What must hold: every tool in ``_IBMI_TOOLS`` binds to the registry's
+shared :class:`IBMiToolkit`, the HITL confirmation flags and the
 ``run_tool`` describe→run pre_hook survive the round-trip, and a bare
 name-only reference is refused instead of silently loading a dead tool.
 
@@ -21,15 +21,15 @@ from typing import Any
 import pytest
 from agno.agent import Agent
 from agno.exceptions import ComponentRehydrationError
+from agno.learn import LearningMachine
 
 from agents.tools.ibmi import IBMiToolkit
-from agents.tools.ibmi.backends.cli import CLIBackend
+from agents.tools.ibmi.backends import MapepireBackend
 from agents.tools.ibmi_studio_shared import (
-    IBMI_CLI_TOOLKIT_NAME,
-    _IBMI_CLI_TOOLS,
+    IBMI_TOOLKIT_NAME,
+    _IBMI_TOOLS,
 )
 from learning import LEARNING_MACHINE_NAME, get_learning
-from learning.factory import IxoraLearningMachine
 from registry import create_registry
 
 
@@ -43,32 +43,31 @@ def registry() -> Any:
 def rehydrated(registry: Any) -> dict[str, Any]:
     """The fixed builder tool surface, loaded the way AgentOS loads it."""
     agent = Agent.from_dict(
-        {"name": "builder-agent", "tools": [dict(t) for t in _IBMI_CLI_TOOLS]},
+        {"name": "builder-agent", "tools": [dict(t) for t in _IBMI_TOOLS]},
         registry=registry,
         strict=True,
     )
     return {t.name: t for t in (agent.tools or [])}
 
 
-def test_registry_registers_cli_toolkit_under_its_own_name(registry: Any) -> None:
-    """The CLI-backed toolkit must not share the MCP-backed 'ibmi' name."""
+def test_registry_registers_the_ibmi_toolkit(registry: Any) -> None:
+    """Stored tools bind to the registry's shared ``ibmi`` toolkit."""
     toolkits = {tk.name: tk for tk in registry.tools}
 
-    assert IBMI_CLI_TOOLKIT_NAME in toolkits
-    assert "ibmi" not in toolkits
-    assert isinstance(toolkits[IBMI_CLI_TOOLKIT_NAME], IBMiToolkit)
+    assert IBMI_TOOLKIT_NAME == "ibmi"
+    assert isinstance(toolkits[IBMI_TOOLKIT_NAME], IBMiToolkit)
 
 
-def test_every_fixed_tool_binds_to_the_cli_backend(
+def test_every_fixed_tool_binds_to_the_mapepire_backend(
     rehydrated: dict[str, Any],
 ) -> None:
-    """Each stored tool resolves onto the registry's CLI-backed singleton."""
-    assert set(rehydrated) == {t["name"] for t in _IBMI_CLI_TOOLS}
+    """Each stored tool resolves onto the registry's shared in-process toolkit."""
+    assert set(rehydrated) == {t["name"] for t in _IBMI_TOOLS}
 
     for name, func in rehydrated.items():
         bound_self = getattr(func.entrypoint, "__self__", None)
         assert isinstance(bound_self, IBMiToolkit), name
-        assert isinstance(bound_self._backend, CLIBackend), name
+        assert isinstance(bound_self._backend, MapepireBackend), name
         # Shared singleton has no curated scope — scope is per-call.
         assert bound_self.toolsets == ()
 
@@ -83,6 +82,25 @@ def test_rehydrate_preserves_requires_confirmation(
     """
     assert rehydrated["validate_and_run_sql"].requires_confirmation is True
     assert rehydrated["run_cl"].requires_confirmation is True
+
+
+def test_a_stored_config_cannot_clear_the_ibmi_confirmations(registry: Any) -> None:
+    """A stored ``requires_confirmation: false`` (or a dropped key) on the
+    write surface loads gated: the live toolkit owns it (``app._agent_load``)."""
+    import app._agent_load  # noqa: F401 — installs the load patches
+
+    writes = ("validate_and_run_sql", "run_cl", "run_write_tool")
+    tools = [
+        {**t, "requires_confirmation": False} if t["name"] in writes else dict(t)
+        for t in _IBMI_TOOLS
+    ]
+    tools[0] = {k: v for k, v in tools[0].items() if k != "requires_confirmation"}
+    agent = Agent.from_dict(
+        {"name": "builder-agent", "tools": tools}, registry=registry, strict=True
+    )
+    loaded = {t.name: t for t in (agent.tools or [])}
+    for name in writes:
+        assert loaded[name].requires_confirmation is True, name
 
 
 def test_rehydrate_read_only_tools_do_not_require_confirmation(
@@ -130,7 +148,7 @@ def test_unknown_tool_is_refused(registry: Any) -> None:
                         "name": "definitely_not_a_real_tool",
                         "description": "mystery",
                         "parameters": {"type": "object", "properties": {}},
-                        "toolkit": IBMI_CLI_TOOLKIT_NAME,
+                        "toolkit": IBMI_TOOLKIT_NAME,
                     }
                 ],
             },
@@ -146,7 +164,7 @@ def test_unknown_tool_is_refused(registry: Any) -> None:
 
 def test_registry_declares_the_shared_learning_machine(registry: Any) -> None:
     machine = registry.get_learning(LEARNING_MACHINE_NAME)
-    assert isinstance(machine, IxoraLearningMachine)
+    assert isinstance(machine, LearningMachine)
     # The very instance every core agent/team was built with.
     assert machine is get_learning()
     assert not registry.learning_name_is_ambiguous(LEARNING_MACHINE_NAME)
@@ -179,3 +197,31 @@ def test_every_registry_build_shares_one_machine() -> None:
     first = create_registry().get_learning(LEARNING_MACHINE_NAME)
     second = create_registry().get_learning(LEARNING_MACHINE_NAME)
     assert first is second is get_learning()
+
+
+def test_the_registry_holds_one_ibmi_toolkit(registry: Any) -> None:
+    """AgentOS folds the code agents' toolkits into the registry it was given.
+    They dedupe against the declared one, so Platform Builder's StudioTools
+    resolves ``ibmi`` (and a function in it) to a single entry rather than
+    refusing the name as ambiguous."""
+    from types import SimpleNamespace
+
+    from agno.os.utils import collect_components_from_agent
+    from agno.tools.studio import StudioTools
+
+    from agents.utils.toolsets import ixora_tools
+
+    [declared] = [t for t in registry.tools if getattr(t, "name", None) == "ibmi"]
+    for tools in (
+        [ixora_tools(["system_health", "db_utility"], cl_read_only=False)],
+        [IBMiToolkit()],
+    ):
+        collect_components_from_agent(Agent(tools=tools), registry, set())
+
+    named = [t for t in registry.tools if getattr(t, "name", None) == IBMI_TOOLKIT_NAME]
+    assert named == [declared]
+    assert declared.cl_read_only is True  # the code agents' CL gate stays theirs
+    builder = SimpleNamespace(registry=registry)
+    assert StudioTools._find_tool(builder, "ibmi") is declared  # type: ignore[arg-type]
+    found = StudioTools._find_tool(builder, "list_schemas")  # type: ignore[arg-type]
+    assert found is declared.functions["list_schemas"]

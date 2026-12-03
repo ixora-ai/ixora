@@ -1,20 +1,17 @@
-"""Authentication and MCP credential-exchange settings.
+"""API authentication settings.
 
-Cross-field validation enforces the rule that today fails silently:
-  * ``MCP_AUTH_MODE=ibmi`` requires ``AUTH_ENCRYPTION_KEY``
-
-``AUTH_ENABLED=true`` does NOT require ``AUTH_MASTER_KEY`` — bootstrap is
-optional. Apps that pre-seed API keys via SQL don't need a master key.
+One switch, ``IXORA_AUTH``: ``token`` (default) requires an access JWT or a
+service-account token on every non-public request (``auth/README.md``);
+``none`` (local development only) runs every request as the built-in ``local``
+admin principal.
 """
 
 from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-from ._types import BoolEnv
 
 
 class AuthSettings(BaseSettings):
@@ -25,34 +22,29 @@ class AuthSettings(BaseSettings):
         case_sensitive=False,
     )
 
-    enabled: BoolEnv = Field(default=False, alias="AUTH_ENABLED")
-    # Single-user-local convenience: seed one admin key named "local" from
-    # AUTH_MASTER_KEY so a local ibmi-mode stack is usable without multi-tenant
-    # setup. The CLI installer provisions the key; users never touch it.
-    local_single_user: BoolEnv = Field(default=False, alias="IXORA_LOCAL_SINGLE_USER")
-    master_key: SecretStr | None = Field(default=None, alias="AUTH_MASTER_KEY")
-    encryption_key: SecretStr | None = Field(default=None, alias="AUTH_ENCRYPTION_KEY")
+    mode: Literal["token", "none"] = Field(default="token", alias="IXORA_AUTH")
+    # SHA-256 (hex) of the admin's bootstrap sign-in key, generated outside the
+    # container by the operator. At boot it is registered for principal
+    # ``admin``; the plaintext never reaches the container environment.
+    admin_token_sha256: str | None = Field(
+        default=None, alias="IXORA_ADMIN_TOKEN_SHA256", pattern=r"^[0-9a-f]{64}$"
+    )
     rate_limit: str = Field(default="100/60", alias="AUTH_RATE_LIMIT")
-    mcp_auth_mode: Literal["none", "ibmi"] = Field(
-        default="none", alias="MCP_AUTH_MODE"
+    # Days agno's decision trail keeps a row (``auth.audit.prune_decisions``);
+    # the change trail is never pruned.
+    audit_retention_days: int = Field(
+        default=30, ge=1, le=3650, alias="IXORA_AUDIT_RETENTION_DAYS"
     )
-    ibmi_key_id: str = Field(default="ixora", alias="IBMI_AUTH_KEY_ID")
-    private_key_path: str = Field(
-        default="/secrets/private.pem", alias="IBMI_AUTH_PRIVATE_KEY_PATH"
-    )
-    public_key_path: str = Field(
-        default="/secrets/public.pem", alias="IBMI_AUTH_PUBLIC_KEY_PATH"
-    )
-    os_security_key: SecretStr | None = Field(default=None, alias="OS_SECURITY_KEY")
-    ixora_url: str = Field(default="http://localhost:8000", alias="IXORA_URL")
+
+    @field_validator("admin_token_sha256", mode="before")
+    @classmethod
+    def _normalize_hash(cls, value: object) -> object:
+        # Compose passes an unset variable as "" — that means "no bootstrap key".
+        if isinstance(value, str):
+            return value.strip().lower() or None
+        return value
 
     @property
     def rate_limit_parsed(self) -> tuple[int, int]:
         reqs, window = self.rate_limit.split("/", 1)
         return int(reqs), int(window)
-
-    @model_validator(mode="after")
-    def _validate_combinations(self) -> AuthSettings:
-        if self.mcp_auth_mode == "ibmi" and not self.encryption_key:
-            raise ValueError("AUTH_ENCRYPTION_KEY is required when MCP_AUTH_MODE=ibmi")
-        return self

@@ -1,6 +1,6 @@
 """Regenerate the committed manifest JSON Schema.
 
-    uv run python -m app.manifest        # writes docs/schemas/agent-manifest.v1.schema.json
+    uv run python -m app.manifest        # writes docs/schemas/agent-manifest.v2.schema.json
 
 CI runs ``make manifest-schema-check`` to fail when the committed file is stale.
 """
@@ -16,7 +16,7 @@ SCHEMA_PATH = (
     Path(__file__).resolve().parents[2]
     / "docs"
     / "schemas"
-    / "agent-manifest.v1.schema.json"
+    / "agent-manifest.v2.schema.json"
 )
 
 

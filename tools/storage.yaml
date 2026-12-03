@@ -1,15 +1,6 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   get_asp_info:
-    source: ibmi-system
-    description: "Show Auxiliary Storage Pool (ASP) information for the partition including capacity, usage percentage, and storage type. Use this to understand overall disk allocation and ASP health."
+    description: "Show Auxiliary Storage Pool (ASP) information for the partition including capacity, available space, percent used, protected and unprotected capacity, and overflow status. Use this to understand overall disk allocation and ASP health."
     parameters:
       - name: asp_number_filter
         type: integer
@@ -21,10 +12,11 @@ tools:
         default: 100
     statement: |
       SELECT ASP_NUMBER, DEVICE_DESCRIPTION_NAME, ASP_STATE, ASP_TYPE,
-             TOTAL_CAPACITY, CURRENT_USAGE_PERCENTAGE,
-             STORAGE_TYPE, NUMBER_OF_DISK_UNITS,
+             TOTAL_CAPACITY, TOTAL_CAPACITY_AVAILABLE,
+             DEC(100 - TOTAL_CAPACITY_AVAILABLE * 100.0 / NULLIF(TOTAL_CAPACITY, 0), 5, 2) AS PERCENT_USED,
+             STORAGE_THRESHOLD_PERCENTAGE, NUMBER_OF_DISK_UNITS,
              PROTECTED_CAPACITY, UNPROTECTED_CAPACITY,
-             OVERFLOW_RECOVERY_RESULT
+             OVERFLOW_STORAGE, OVERFLOW_RECOVERY_RESULT
         FROM QSYS2.ASP_INFO
         WHERE :asp_number_filter = 0 OR ASP_NUMBER = :asp_number_filter
         ORDER BY ASP_NUMBER
@@ -38,7 +30,6 @@ tools:
       category: "asp"
 
   get_asp_job_info:
-    source: ibmi-system
     description: "Show jobs currently active on an Independent ASP (IASP). Useful for determining what workload is running against a specific IASP before vary-off or maintenance."
     parameters:
       - name: iasp_name
@@ -65,7 +56,6 @@ tools:
       category: "asp"
 
   get_asp_vary_info:
-    source: ibmi-system
     description: "Analyze vary-on and vary-off history for Independent ASPs. Shows operation timing, duration, and results — useful for tracking IASP availability and diagnosing slow vary operations."
     parameters:
       - name: iasp_name
@@ -94,8 +84,7 @@ tools:
       category: "asp"
 
   get_disk_status:
-    source: ibmi-system
-    description: "Query storage device status from the SYSDISKSTAT view. Shows percent used, storage type (SSD vs DISK), capacity, and disk unit details. Good for a quick overview without resetting statistics."
+    description: "Query storage device status from the SYSDISKSTAT view. Shows percent used, storage type (SSD vs DISK), capacity, available space, and hardware status per disk unit. Good for a quick overview without resetting statistics."
     parameters:
       - name: asp_number_filter
         type: integer
@@ -108,8 +97,9 @@ tools:
     statement: |
       SELECT PERCENT_USED,
              CASE WHEN UNIT_TYPE = 1 THEN 'SSD' ELSE 'DISK' END AS STORAGE_TYPE,
-             ASP_NUMBER, UNIT_NUMBER, UNIT_TYPE,
-             CAPACITY, DISK_USAGE, RESOURCE_NAME
+             ASP_NUMBER, UNIT_NUMBER, UNIT_TYPE, DISK_TYPE, DISK_MODEL,
+             UNIT_STORAGE_CAPACITY, UNIT_SPACE_AVAILABLE,
+             RESOURCE_NAME, HARDWARE_STATUS
         FROM QSYS2.SYSDISKSTAT
         WHERE :asp_number_filter = 0 OR ASP_NUMBER = :asp_number_filter
         ORDER BY PERCENT_USED DESC
@@ -123,8 +113,7 @@ tools:
       category: "disk"
 
   get_disk_status_detailed:
-    source: ibmi-system
-    description: "Return detailed disk statistics using the SYSDISKSTAT table function. Provides I/O counters and performance metrics. Uses RESET_STATISTICS=>'NO' to avoid clearing counters."
+    description: "Return detailed disk statistics using the SYSDISKSTAT table function. Provides total read/write request and block counters since IPL, plus elapsed I/O, data-rate, and percent-busy figures for the interval since statistics were last reset. Uses RESET_STATISTICS=>'NO' to avoid clearing counters."
     parameters:
       - name: limit
         type: integer
@@ -133,10 +122,11 @@ tools:
     statement: |
       SELECT PERCENT_USED,
              CASE WHEN UNIT_TYPE = 1 THEN 'SSD' ELSE 'DISK' END AS STORAGE_TYPE,
-             ASP_NUMBER, UNIT_NUMBER, CAPACITY, DISK_USAGE,
-             RESOURCE_NAME, SAMPLE_READS, SAMPLE_WRITES,
-             SAMPLE_READ_SIZE, SAMPLE_WRITE_SIZE,
-             SAMPLE_READ_RESPONSE_TIME, SAMPLE_WRITE_RESPONSE_TIME
+             ASP_NUMBER, UNIT_NUMBER, UNIT_STORAGE_CAPACITY, UNIT_SPACE_AVAILABLE,
+             RESOURCE_NAME, TOTAL_READ_REQUESTS, TOTAL_WRITE_REQUESTS,
+             TOTAL_BLOCKS_READ, TOTAL_BLOCKS_WRITTEN,
+             ELAPSED_TIME, ELAPSED_IO_REQUESTS, ELAPSED_REQUEST_SIZE,
+             ELAPSED_DATA_READ, ELAPSED_DATA_WRITTEN, ELAPSED_PERCENT_BUSY
         FROM TABLE(QSYS2.SYSDISKSTAT(RESET_STATISTICS => 'NO'))
         ORDER BY PERCENT_USED DESC
         FETCH FIRST :limit ROWS ONLY
@@ -149,7 +139,6 @@ tools:
       category: "disk"
 
   get_temp_storage:
-    source: ibmi-system
     description: "Analyze temporary storage usage by active jobs. Shows current and peak bucket sizes per job — critical for diagnosing runaway temp storage consumption."
     parameters:
       - name: job_name_filter
@@ -177,7 +166,6 @@ tools:
       category: "temp-storage"
 
   get_user_storage:
-    source: ibmi-system
     description: "Review storage consumption by user profile. Shows storage used per user and ASP — useful for identifying top consumers and enforcing storage limits."
     parameters:
       - name: user_filter
@@ -205,7 +193,6 @@ tools:
       category: "user-storage"
 
   get_nvme_info:
-    source: ibmi-system
     description: "Return information about NVMe storage devices including firmware, capacity, temperature, and health status. Useful for hardware inventory and health monitoring."
     parameters:
       - name: limit
@@ -229,7 +216,6 @@ tools:
       category: "nvme"
 
   get_locking_policy_info:
-    source: ibmi-system
     description: "List NVMe device locking policy status. Shows whether devices support locking, are eligible for a policy, and whether a policy is currently in effect."
     parameters:
       - name: limit

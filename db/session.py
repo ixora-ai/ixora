@@ -11,6 +11,10 @@ the *same* main-db object, and each knowledge base holds the same contents-db
 object — agno's registry dedupes databases by ``id`` and warns about every
 distinct instance that shares one, so equal-but-distinct wrappers are not
 harmless.
+
+The main database is a :class:`~db.redacted.RedactingPostgresDb`: it masks
+secrets out of the sessions, runs, traces and learnings agno stores. The
+contents databases hold knowledge documents, stored as uploaded.
 """
 
 from functools import cache
@@ -18,9 +22,9 @@ from functools import cache
 from agno.db.postgres import PostgresDb
 
 from db.engine import get_engine
-from db.url import db_url
+from db.redacted import RedactingPostgresDb
 
-__all__ = ["DB_ID", "db_url", "get_postgres_db"]
+__all__ = ["DB_ID", "get_postgres_db"]
 
 DB_ID = "agentos-db"
 
@@ -49,4 +53,4 @@ def _postgres_db(contents_table: str | None) -> PostgresDb:
             db_engine=get_engine(),
             knowledge_table=contents_table,
         )
-    return PostgresDb(id=DB_ID, db_engine=get_engine())
+    return RedactingPostgresDb(id=DB_ID, db_engine=get_engine())

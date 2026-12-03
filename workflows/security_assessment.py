@@ -17,7 +17,6 @@ from agno.workflow import Condition, Step, StepInput, Workflow
 
 from agents.base import get_model
 from agents.config import (
-    DEFAULT_MODEL_ID,
     system_agent_id,
     system_agent_name,
 )
@@ -70,7 +69,7 @@ Present results in a structured format per vector.
 
 {GUARDRAILS}\
 """,
-    model=get_model(model_id=DEFAULT_MODEL_ID),
+    model=get_model(),
     tools=[
         ixora_tools(["security_all", "service_discovery"]),
     ],
@@ -111,7 +110,7 @@ identified in the review. Do not re-scan vectors that were already covered.
 
 Report the new findings in the same structured format as the original scan.\
 """,
-    model=get_model(model_id=DEFAULT_MODEL_ID),
+    model=get_model(),
     tools=[
         ixora_tools(["security_all", "service_discovery"]),
     ],
@@ -138,7 +137,7 @@ Include:
 
 {GUARDRAILS}\
 """,
-    model=get_model(model_id=DEFAULT_MODEL_ID),
+    model=get_model(),
     markdown=True,
 )
 

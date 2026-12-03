@@ -1,0 +1,59 @@
+# A complete single-file agent: inline instructions and inline tools over
+# QSYS2 services, so it runs on any IBM i 7.4+. No `profiles:` means one
+# implicit slot. Applied by you, it runs on your default connection; bind the
+# slot (no slot name needed) for other users and for schedules:
+#
+#   ixora agents apply agents/system-status.yaml
+#   ixora agents run system-status 'How busy is the system right now?'
+#   ixora agents bind system-status <connection>
+kind: Agent
+id: system-status
+name: System Status
+description: Reports CPU, storage, and the busiest active jobs on one IBM i.
+instructions: |
+  You report on the health of one IBM i system.
+
+  - Start with system_status. Summarize CPU, jobs, and storage in a few lines.
+  - For "what is busy" questions use top_jobs; name jobs as number/user/name.
+  - For stuck work use jobs_waiting_on_messages: a job in MSGW waits for a reply.
+  - The job tools return only the jobs the signed-on user profile may see.
+    Without *JOBCTL that is mostly its own jobs, so say so when a list looks short.
+tools:
+  ibmi:
+    system_status:
+      description: "System-wide CPU utilization, job counts, main storage, system ASP and temporary storage."
+      statement: |
+        SELECT S.HOST_NAME, A.AVERAGE_CPU_UTILIZATION, S.CONFIGURED_CPUS,
+               S.TOTAL_JOBS_IN_SYSTEM, S.ACTIVE_JOBS_IN_SYSTEM, S.MAIN_STORAGE_SIZE,
+               S.SYSTEM_ASP_STORAGE, S.SYSTEM_ASP_USED,
+               S.CURRENT_TEMPORARY_STORAGE, S.MAXIMUM_TEMPORARY_STORAGE_USED
+          FROM QSYS2.SYSTEM_STATUS_INFO S
+         CROSS JOIN TABLE(QSYS2.SYSTEM_ACTIVITY_INFO()) A
+      security: { readOnly: true }
+      annotations: { readOnlyHint: true }
+
+    top_jobs:
+      description: "Active jobs using the most CPU, optionally within one subsystem."
+      parameters:
+        - { name: subsystem, type: string, description: "Subsystem name such as QBATCH; empty for all.", default: "" }
+        - { name: limit, type: integer, description: "Maximum jobs to return.", default: 20, min: 1, max: 200 }
+      statement: |
+        SELECT JOB_NAME, AUTHORIZATION_NAME, SUBSYSTEM, JOB_TYPE, JOB_STATUS,
+               CPU_TIME, TEMPORARY_STORAGE, FUNCTION
+          FROM TABLE(QSYS2.ACTIVE_JOB_INFO(
+                 SUBSYSTEM_LIST_FILTER => NULLIF(:subsystem, ''),
+                 DETAILED_INFO => 'NONE'))
+         ORDER BY CPU_TIME DESC
+         FETCH FIRST :limit ROWS ONLY
+      security: { readOnly: true }
+      annotations: { readOnlyHint: true }
+
+    jobs_waiting_on_messages:
+      description: "Active jobs in MSGW status, waiting for a reply to a message."
+      statement: |
+        SELECT JOB_NAME, AUTHORIZATION_NAME, SUBSYSTEM, JOB_TYPE, FUNCTION
+          FROM TABLE(QSYS2.ACTIVE_JOB_INFO(DETAILED_INFO => 'NONE'))
+         WHERE JOB_STATUS = 'MSGW'
+         ORDER BY SUBSYSTEM, JOB_NAME
+      security: { readOnly: true }
+      annotations: { readOnlyHint: true }

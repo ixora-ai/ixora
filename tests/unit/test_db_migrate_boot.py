@@ -48,14 +48,34 @@ def patched(monkeypatch: pytest.MonkeyPatch):
     """Patch the helper's collaborators; yield the recording manager."""
     import db.migrate as migrate
     import registry.databases
+    import skills.store
 
     _RecordingManager.calls = []
     _RecordingManager.raises = None
     monkeypatch.setattr(migrate, "MigrationManager", _RecordingManager)
     monkeypatch.setattr(migrate, "get_postgres_db", lambda: "main-db")
+    # agno's authorization tables, created after its migrations.
+    monkeypatch.setattr(
+        migrate,
+        "ensure_authz_tables",
+        lambda db=None: _RecordingManager.calls.append(("authz", {})),
+    )
+    # agno 3.2's metrics tables, created after the authz tables.
+    monkeypatch.setattr(
+        migrate,
+        "ensure_metrics_tables",
+        lambda db=None: _RecordingManager.calls.append(("metrics", {})),
+    )
+    # agno 3.2's Company, job-queue and file-store tables, after the metrics.
+    monkeypatch.setattr(
+        migrate,
+        "ensure_company_tables",
+        lambda db=None: _RecordingManager.calls.append(("company", {})),
+    )
     # Ixora-owned DDL runs after the agno migrations on a real engine; this
-    # tier has no Postgres, so stub it out.
-    monkeypatch.setattr(migrate, "ensure_ixora_tables", lambda: None)
+    # tier has no Postgres, so stub it out (skills.store is imported lazily).
+    monkeypatch.setattr(migrate, "ensure_ixora_tables", lambda engine: None)
+    monkeypatch.setattr(skills.store, "migrate_skills_table", lambda engine: None)
     # ``_migrate_databases`` imports this lazily, so patch it at the source.
     monkeypatch.setattr(registry.databases, "create_knowledge_entries", lambda: [])
     return _RecordingManager
@@ -75,16 +95,27 @@ def test_runs_from_inside_a_running_event_loop(patched) -> None:
 
     asyncio.run(_boot())
 
-    assert patched.calls == [("main-db", {})]
+    assert patched.calls == [
+        ("main-db", {}),
+        ("authz", {}),
+        ("metrics", {}),
+        ("company", {}),
+    ]
 
 
 def test_runs_without_a_loop(patched) -> None:
-    """The plain ``python -m app.main`` case still works."""
+    """Booting with no running event loop (a plain import of ``app.main``) still
+    works."""
     from db.migrate import migrate_databases
 
     migrate_databases()
 
-    assert patched.calls == [("main-db", {})]
+    assert patched.calls == [
+        ("main-db", {}),
+        ("authz", {}),
+        ("metrics", {}),
+        ("company", {}),
+    ]
 
 
 def test_migration_failure_stops_boot(patched) -> None:
@@ -138,4 +169,207 @@ def test_contents_db_is_migrated_as_knowledge(
     assert patched.calls == [
         ("main-db", {}),
         ("contents-db", {"table_type": "knowledge"}),
+        ("authz", {}),
+        ("metrics", {}),
+        ("company", {}),
     ]
+
+
+def test_skills_table_is_migrated_at_boot(patched, monkeypatch) -> None:
+    """The one-time skills upgrade (rows to scopes, the per-namespace unique
+    index) runs here, under the boot lock, not each time a store is built."""
+    import db.migrate as migrate
+    import skills.store
+    from db.migrate import migrate_databases
+
+    migrated: list[object] = []
+    monkeypatch.setattr(migrate, "get_engine", lambda: "engine")
+    monkeypatch.setattr(skills.store, "migrate_skills_table", migrated.append)
+
+    migrate_databases()
+
+    assert migrated == ["engine"]
+
+
+def test_authz_tables_come_before_the_ixora_schema(
+    patched, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ``ixora`` sync's role move writes to agno's grouping and audit
+    tables, so they exist first."""
+    import db.migrate as migrate
+    from db.migrate import migrate_databases
+
+    monkeypatch.setattr(
+        migrate,
+        "ensure_ixora_tables",
+        lambda engine: patched.calls.append(("ixora", {})),
+    )
+
+    migrate_databases()
+
+    assert patched.calls[-4:] == [
+        ("authz", {}),
+        ("metrics", {}),
+        ("company", {}),
+        ("ixora", {}),
+    ]
+
+
+def test_ensure_authz_tables_touches_each_table_under_the_sync_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two processes booting against one fresh database would both create
+    them; the lock is held around every call."""
+    from contextlib import contextmanager
+
+    from db.migrate import ensure_authz_tables
+    from db.tables import SYNC_LOCK_KEY
+
+    class Db:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, object]] = []
+            self.db_engine = self
+
+        @contextmanager
+        def begin(self) -> Any:
+            yield self
+            self.calls.append(("commit", {}))
+
+        def execute(self, statement: Any) -> None:
+            self.calls.append(("lock", statement.compile().params))
+
+        def __getattr__(self, name: str) -> object:
+            return lambda *args, **kwargs: self.calls.append((name, kwargs))
+
+    db = Db()
+    ensure_authz_tables(db)  # type: ignore[arg-type]
+
+    [(_, params)] = [call for call in db.calls if call[0] == "lock"]
+    assert list(params.values()) == [SYNC_LOCK_KEY]
+    assert db.calls[1:] == [
+        ("authz_name_is_role", {}),
+        ("list_authz_role_meta", {}),
+        ("count_authz_users", {}),
+        ("count_authz_audit_events", {}),
+        ("count_authz_audit_events", {"decisions": True}),
+        (
+            "_get_table",
+            {"table_type": "service_accounts", "create_table_if_not_found": True},
+        ),
+        ("commit", {}),
+    ]
+
+
+def test_ensure_metrics_tables_creates_each_table_under_the_sync_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """agno 3.2 creates its metrics tables on first use; boot creates them
+    first, under the same lock as the authz tables."""
+    from contextlib import contextmanager
+
+    from db.migrate import ensure_metrics_tables
+    from db.tables import SYNC_LOCK_KEY
+
+    class Db:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, object]] = []
+            self.db_engine = self
+
+        @contextmanager
+        def begin(self) -> Any:
+            yield self
+            self.calls.append(("commit", {}))
+
+        def execute(self, statement: Any) -> None:
+            self.calls.append(("lock", statement.compile().params))
+
+        def _get_table(self, **kwargs: Any) -> None:
+            self.calls.append(("_get_table", kwargs))
+
+    db = Db()
+    ensure_metrics_tables(db)  # type: ignore[arg-type]
+
+    [(_, params)] = [call for call in db.calls if call[0] == "lock"]
+    assert list(params.values()) == [SYNC_LOCK_KEY]
+    assert db.calls[1:] == [
+        *(
+            ("_get_table", {"table_type": t, "create_table_if_not_found": True})
+            for t in ("component_metrics", "aggregate_metrics", "metrics_refreshes")
+        ),
+        ("commit", {}),
+    ]
+
+
+def test_ensure_company_tables_creates_each_table_under_the_sync_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """agno 3.2 creates its Company, job-queue and file-store tables on first
+    use; boot creates them first, under the same lock."""
+    from contextlib import contextmanager
+
+    import agno.fs.db
+
+    from db.migrate import ensure_company_tables
+    from db.tables import SYNC_LOCK_KEY
+
+    class Db:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, object]] = []
+            self.db_engine = self
+
+        @contextmanager
+        def begin(self) -> Any:
+            yield self
+            self.calls.append(("commit", {}))
+
+        def execute(self, statement: Any) -> None:
+            self.calls.append(("lock", statement.compile().params))
+
+        def _get_table(self, **kwargs: Any) -> None:
+            self.calls.append(("_get_table", kwargs))
+
+        def ensure_jobs_table(self) -> None:
+            self.calls.append(("jobs", {}))
+
+    db = Db()
+
+    class FileSystem:
+        def __init__(self, db: Db) -> None:
+            self.db = db
+
+        def _ensure_table(self) -> None:
+            self.db.calls.append(("fs", {}))
+
+    monkeypatch.setattr(agno.fs.db, "DbFileSystem", FileSystem)
+    ensure_company_tables(db)  # type: ignore[arg-type]
+
+    [(_, params)] = [call for call in db.calls if call[0] == "lock"]
+    assert list(params.values()) == [SYNC_LOCK_KEY]
+    assert db.calls[1:] == [
+        *(
+            ("_get_table", {"table_type": t, "create_table_if_not_found": True})
+            for t in ("company", "products", "sources", "projects", "tasks")
+        ),
+        ("jobs", {}),
+        ("fs", {}),
+        ("commit", {}),
+    ]
+
+
+@pytest.mark.parametrize(("argv", "created"), [(["--check"], 0), ([], 1)])
+def test_the_command_creates_the_authz_tables_unless_checking(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str], created: int
+) -> None:
+    import db.migrate as migrate
+
+    calls: list[object] = []
+    monkeypatch.setattr(migrate, "get_engine", lambda: "engine")
+    monkeypatch.setattr(
+        migrate, "ensure_authz_tables", lambda db=None: calls.append(db)
+    )
+    monkeypatch.setattr(migrate, "ensure_company_tables", lambda db=None: None)
+    monkeypatch.setattr(migrate, "ixora_schema_drift", lambda engine: [])
+    monkeypatch.setattr(migrate, "sync_ixora_tables", lambda engine: None)
+
+    assert migrate.main(argv) == 0
+    assert len(calls) == created

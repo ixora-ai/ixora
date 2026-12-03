@@ -5,69 +5,59 @@ AgentOS
 The main entry point for AgentOS.
 
 Run:
-    python -m app.main
+    uvicorn app.main:app --host 0.0.0.0 --port 8000
 """
 
 from pathlib import Path
 
-from fastapi import FastAPI
-
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
-from app.agents_builder_router import agents_builder_router
-from app.cors import add_cors, restore_wildcard_cors
-from app.errors import install_error_handlers
-from app.factory import create_agent_os
-from app.manifest import manifest_router
+import app._instance_secrets as _instance_secrets  # noqa: F401  # Secrets → env
+from app._boot import boot, warn_pinned_jobs
+from app.body_limit import install_body_limit
+from app.cors import add_cors, restore_cors
+from app.factory import create_agent_os, ixora_base_app, ungate_disabled_paths
+from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
-from auth.connections_router import connections_router
-from auth.middleware import APIKeyAuthMiddleware
-from auth.router import auth_router
+from app.run_claims import ContinueClaimMiddleware, install_continue_claim
+from auth.caller import CallerMiddleware
+from auth.decisions import UnreachedRecorder
 from config import settings
-from db import migrate_databases
-from skills import get_skills_store, skills_router
-
-
-# ============================================================================
-# Bring the schema up to the agno version we run
-# ============================================================================
-# Must precede create_agent_os: AgentOS creates its tables on construction and
-# a 3.0 PostgresDb refuses to open a table still in the 2.x shape.
-migrate_databases()
-
-# Register the baked-in .skills/ tree as builtin shared platform skills
-# (idempotent by content hash) so manifests can reference them by name.
-from agents.config import SKILLS_DIR  # noqa: E402
-
-get_skills_store().seed_builtin(SKILLS_DIR)
+from connections.explore import ExploreResponseHold
+from knowledge.bases import attach as attach_knowledge_bases
+from knowledge.guard import KnowledgeUrlGuardMiddleware
+from runtime.guard import RunGuardMiddleware
 
 # ============================================================================
-# Build base FastAPI app with auth middleware
+# Boot: schema → vault → auth → builtin skills (instance secrets were exported
+# on import above). Must precede create_agent_os (app/_boot.py).
 # ============================================================================
-base_app = FastAPI()
+boot()
+if settings.features.durable_queue:
+    warn_pinned_jobs(settings.system.system_id or None)
 
-# AgentOS installs its error-body handlers only on an app it built itself;
-# with base_app= they are ours to register (agno error_id/error_type, JSON 500s).
-install_error_handlers(base_app)
+# ============================================================================
+# Build base FastAPI app: ixora's routes (and error handlers), then middleware
+# ============================================================================
+base_app = ixora_base_app()
 
-# Starlette LIFO: last added runs first. CORS must wrap auth so 401s get headers.
-base_app.add_middleware(APIKeyAuthMiddleware)
-
+# Starlette LIFO: the last middleware added runs first. get_app() then adds
+# agno's own outside these and moves CORS outside agno's, and the
+# unreached-decision recorder and the explore response hold go outside those,
+# so the order, outermost first (inside Starlette's ServerErrorMiddleware), is:
+# explore response hold → unreached recorder → CORS → body limit → MCP routing
+# → trailing slash → agno run authorization → agno auth (credential, agno's
+# route scopes) → caller (principal, ixora's route scopes) → knowledge URL
+# guard → definition guard → run guard → continue claim → gzip
+# (ixora_base_app) → routes. With CORS_ORIGINS=* or IXORA_AUTH=none
+# restore_cors moves CORS outermost, outside the explore response hold; the
+# body limit stays just inside CORS.
+base_app.add_middleware(ContinueClaimMiddleware)
+install_continue_claim()  # MCP continue_run and A2A: claimed where they execute
+base_app.add_middleware(RunGuardMiddleware)
+base_app.add_middleware(DefinitionGuardMiddleware)
+base_app.add_middleware(KnowledgeUrlGuardMiddleware)
+base_app.add_middleware(CallerMiddleware)
 add_cors(base_app, settings.runtime.cors_origins)
-base_app.include_router(auth_router)
-
-base_app.include_router(connections_router)
-
-# First-class agent create/apply/update/delete surface (ixora agents ...).
-# Mounted before AgentOS so its routes win on exact match; inherits the
-# app-wide APIKeyAuthMiddleware like every other route.
-base_app.include_router(agents_builder_router)
-
-# Manifest v1: read-only compile + JSON Schema (ixora#275). Writes go through
-# agno's native /components routes.
-base_app.include_router(manifest_router)
-
-# Platform skills store: upload/list/delete SKILL.md bundles (ixora#275).
-base_app.include_router(skills_router)
 
 # ============================================================================
 # Create AgentOS (merges its routes into our base_app)
@@ -79,25 +69,41 @@ agent_os, _deployment = create_agent_os(
     name="AgentOS",
     deployment_config_path=deployment_config_path,
     app_config_path=str(Path(__file__).parent / "config/app.yaml"),
-    tracing=True,
+    tracing=settings.features.agno_tracing,
     mcp_server=True,
     a2a_interface=a2a_interface,
     scheduler=scheduler,
     scheduler_base_url=settings.runtime.scheduler_base_url,
+    company=settings.features.company,
+    durable_queue=settings.features.durable_queue,
     base_app=base_app,
 )
 
 app = agent_os.get_app()
+# Knowledge bases created from now on join agent_os's knowledge list and
+# registry (knowledge.bases).
+attach_knowledge_bases(agent_os)
+# agno's gate asks no scope on /filesystem: the caller middleware refuses every
+# caller there alike.
+ungate_disabled_paths(app)
+# The knowledge bases agno serves, for the knowledge URL guard.
+app.state.knowledge = agent_os.knowledge_instances
+# Outside agno's auth: records the refusals it answers for service accounts
+# and the scheduler (auth.decisions).
+app.add_middleware(UnreachedRecorder)
+# Outside agno's middleware, which finishes the inner app before its last
+# message is sent: an explore request keeps its place until its response has
+# been read (connections.explore). Only Starlette's ServerErrorMiddleware and,
+# after restore_cors, CORS sit outside it; both pass send straight through.
+app.add_middleware(ExploreResponseHold)
 
-# get_app() rebuilt the CORS middleware and dropped "*" — put wildcard back.
-restore_wildcard_cors(app, settings.runtime.cors_origins)
+# get_app() rebuilt the CORS middleware: put wildcard (dropped) or none mode's
+# loopback origins (merged with agno's) back.
+restore_cors(app, settings.runtime.cors_origins)
+# Just inside CORS (its 413 carries CORS headers), so outside agno's auth: a
+# body is limited before anything reads it, signed in or not (app.body_limit).
+install_body_limit(app)
 
-# Add ixora's GET /models (agents + team members + IXORA_MODELS catalog) and the
-# runtime model-override PATCH routes, spliced in ahead of the root MCP Mount.
+# Add ixora's model catalog routes (GET, POST and DELETE /models) and the team
+# model-override PATCH route, spliced in ahead of the root MCP Mount.
 install_models_routes(app, agent_os)
-
-if __name__ == "__main__":
-    agent_os.serve(
-        app="main:app",
-        reload=settings.runtime.reload,
-    )

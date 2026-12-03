@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   list_objects_in_library:
-    source: ibmi-system
     description: "List objects in a library with type, owner, creation date, size, and description. Optionally filter by object type."
     parameters:
       - name: library
@@ -32,7 +23,6 @@ tools:
       FETCH FIRST :limit ROWS ONLY
 
   get_object_authority:
-    source: ibmi-system
     description: "Get detailed authority information for a specific object including data and object-level permissions."
     parameters:
       - name: library
@@ -58,7 +48,6 @@ tools:
         AND OBJECT_TYPE = :object_type
 
   get_object_locks:
-    source: ibmi-system
     description: "Show current locks on an object including lock state, type, and the job holding each lock."
     parameters:
       - name: library
@@ -82,7 +71,6 @@ tools:
         AND OBJECT_TYPE = :object_type
 
   list_libraries:
-    source: ibmi-system
     description: "List libraries on the system with owner, creation date, and description. Optionally filter by name pattern."
     parameters:
       - name: filter

@@ -6,17 +6,13 @@
     "dev": "next dev --port 3001",
     "build": "next build",
     "start": "next start --port 3001",
-    "lint": "next lint"
+    "test": "vitest run"
   },
   "dependencies": {
-    "@carbon/ibm-products": "^2.85.0",
     "@carbon/icons-react": "^11.57.0",
     "@carbon/react": "^1.103.0",
     "@carbon/styles": "^1.76.0",
-    "@ibm/plex": "^6.4.1",
     "@xyflow/react": "^12.3.6",
-    "dayjs": "^1.11.13",
-    "framer-motion": "^12.6.3",
     "next": "^16.2.1",
     "next-themes": "^0.3.0",
     "nuqs": "^2.4.1",
@@ -36,6 +32,7 @@
     "@types/react": "^18",
     "@types/react-dom": "^18",
     "@types/react-syntax-highlighter": "^15.5.13",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^3"
   }
 }

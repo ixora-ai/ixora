@@ -1,0 +1,4 @@
+{
+  "terminal.integrated.env.osx": { "PATH": "@WORKBENCH@/bin:${env:PATH}" },
+  "terminal.integrated.env.linux": { "PATH": "@WORKBENCH@/bin:${env:PATH}" }
+}

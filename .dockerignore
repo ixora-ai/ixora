@@ -4,16 +4,17 @@
 
 # --- Secrets & credentials (never ship these) ---
 secrets/
-.env
-.envrc
+.env*
+!example.env*
 *.pem
+*.key
+*.vault.key
 .ibmi/
 config.yaml
 token.json
 
 # --- Separate services (built as their own images) ---
 carbon-ui/
-system-ui/
 services/
 
 # --- Deployment & CI (not needed at runtime) ---
@@ -21,9 +22,9 @@ deploy/
 .github/
 compose*.yaml
 Dockerfile*
-railway.json
 
 # --- Development & docs ---
+dev/
 docs/
 tests/
 _archive/

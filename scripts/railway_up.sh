@@ -2,14 +2,25 @@
 
 ############################################################################
 #
-#    Ixora Railway Deployment
+#    Ixora Railway Deployment (internal test)
 #
 #    Usage: ./scripts/railway_up.sh
 #
+#    Deploys Postgres (pgvector) and the AgentOS API into the linked
+#    Railway environment, creating the "ixora" project first when this
+#    directory is not linked. For another environment of the same project,
+#    create and link it first:
+#
+#      railway environment new v1 && railway environment link v1
+#
+#    Safe to re-run: it keeps Postgres, volumes and the domain, re-applies
+#    the API's variables (including every key in .env.railway), and uploads
+#    this checkout again.
+#
 #    Prerequisites:
-#      - Railway CLI installed and logged in (`railway login`)
-#      - Production vars in .env.railway (or .env as fallback)
-#        See example.env.railway for the full template.
+#      - Railway CLI 5.28+ logged in (`railway login`), jq 1.6+, openssl
+#      - Optional: .env.railway (see example.env.railway). Model keys can
+#        also be stored after sign-in with `ixora secrets set`.
 #
 ############################################################################
 
@@ -33,277 +44,149 @@ cat << 'BANNER'
 BANNER
 echo -e "${NC}"
 
-# Load environment: .env.railway preferred, .env as fallback
+# Every variable in .env.railway goes to the API
+FILE_KEYS=()
 if [[ -f .env.railway ]]; then
     set -a
     source .env.railway
     set +a
+    while IFS= read -r key; do
+        FILE_KEYS+=("$key")
+    done < <(grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' .env.railway | tr -d '=')
     echo -e "${DIM}Loaded .env.railway${NC}"
-elif [[ -f .env ]]; then
-    set -a
-    source .env
-    set +a
-    echo -e "${DIM}Loaded .env (no .env.railway found)${NC}"
 fi
 
 # Preflight
-if ! command -v railway &> /dev/null; then
-    echo "Railway CLI not found. Install: https://docs.railway.app/guides/cli"
-    exit 1
-fi
-
-if [[ -z "$ANTHROPIC_API_KEY" ]]; then
-    echo "ANTHROPIC_API_KEY not set."
-    exit 1
-fi
-
-if [[ -z "$DB2i_HOST" ]]; then
-    echo "DB2i_HOST not set."
-    exit 1
-fi
-
-echo -e "${BOLD}Initializing project...${NC}"
-echo ""
-railway init -n "ixora"
-
-echo ""
-echo -e "${BOLD}Deploying PgVector database...${NC}"
-echo ""
-railway deploy -t 3jJFCA
-
-echo ""
-echo -e "${DIM}Waiting 10s for database...${NC}"
-sleep 10
-
-# ── Deploy MCP server service ──────────────────────────────────────────────
-echo ""
-echo -e "${BOLD}Creating MCP server service...${NC}"
-echo ""
-
-MCP_VARS=(
-    # Build
-    --variables "RAILWAY_DOCKERFILE_PATH=Dockerfile.mcp"
-    --variables "MCP_SERVER_VERSION=${MCP_SERVER_VERSION:-v0.4.5}"
-
-    # IBM i connection
-    --variables "DB2i_HOST=${DB2i_HOST}"
-    --variables "DB2i_USER=${DB2i_USER:-${USER}}"
-    --variables "DB2i_PASS=${DB2i_PASS}"
-    --variables "DB2_PORT=${DB2_PORT:-8076}"
-
-    # MCP server config
-    --variables "MCP_TRANSPORT_TYPE=http"
-    --variables "MCP_SESSION_MODE=stateless"
-    --variables "TOOLS_YAML_PATH=/usr/src/app/tools"
-    --variables "YAML_ALLOW_DUPLICATE_SOURCES=true"
-    --variables "IBMI_ENABLE_EXECUTE_SQL=true"
-    --variables "IBMI_ENABLE_DEFAULT_TOOLS=true"
-    --variables "MCP_RATE_LIMIT_ENABLED=true"
-    --variables "MCP_RATE_LIMIT_MAX_REQUESTS=5000"
-    --variables "MCP_RATE_LIMIT_WINDOW_MS=60000"
-    --variables "LOG_LEVEL=error"
-)
-
-# Optional: Multi-user IBM i auth (per-request credentials)
-if [[ "$MCP_AUTH_MODE" = "ibmi" ]]; then
-    MCP_VARS+=(--variables "IBMI_HTTP_AUTH_ENABLED=true")
-    MCP_VARS+=(--variables "IBMI_AUTH_KEY_ID=${IBMI_AUTH_KEY_ID:-ixora}")
-    MCP_VARS+=(--variables "IBMI_AUTH_PRIVATE_KEY_PATH=/secrets/private.pem")
-    MCP_VARS+=(--variables "IBMI_AUTH_PUBLIC_KEY_PATH=/secrets/public.pem")
-    MCP_VARS+=(--variables "IBMI_AUTH_ALLOW_HTTP=true")
-    MCP_VARS+=(--variables "IBMI_AUTH_PRIVATE_KEY_B64=${IBMI_AUTH_PRIVATE_KEY_B64}")
-    MCP_VARS+=(--variables "IBMI_AUTH_PUBLIC_KEY_B64=${IBMI_AUTH_PUBLIC_KEY_B64}")
-    echo -e "${DIM}MCP server configured for multi-user auth${NC}"
-fi
-
-railway add --service ibmi-mcp-server "${MCP_VARS[@]}"
-
-echo ""
-echo -e "${BOLD}Deploying MCP server...${NC}"
-echo ""
-railway up --service ibmi-mcp-server -d
-
-echo ""
-echo -e "${DIM}Waiting 15s for MCP server...${NC}"
-sleep 15
-
-# ── Deploy OpenSearch + RAG API (optional) ─────────────────────────────────
-if [[ "$DEPLOY_RAG" = "true" ]]; then
-    echo ""
-    echo -e "${BOLD}Creating OpenSearch service...${NC}"
-    echo ""
-
-    OS_VARS=(
-        --variables "RAILWAY_DOCKERFILE_PATH=Dockerfile.opensearch"
-    )
-
-    railway add --service opensearch "${OS_VARS[@]}"
-
-    echo ""
-    echo -e "${BOLD}Deploying OpenSearch...${NC}"
-    echo ""
-    railway up --service opensearch -d
-
-    echo ""
-    echo -e "${DIM}Waiting 60s for OpenSearch + snapshot restore...${NC}"
-    sleep 60
-
-    echo ""
-    echo -e "${BOLD}Creating RAG API service...${NC}"
-    echo ""
-
-    RAG_VARS=(
-        --variables "RAILWAY_DOCKERFILE_PATH=Dockerfile.rag"
-        --variables 'OPENSEARCH_HOST=${{opensearch.RAILWAY_PRIVATE_DOMAIN}}'
-        --variables "OPENSEARCH_PORT=9200"
-        --variables "OPENSEARCH_INDEX=ibmi-docs"
-        --variables "MODEL_PATH=/models/all-MiniLM-L6-v2"
-        --variables "LOG_LEVEL=INFO"
-    )
-
-    railway add --service rag-api "${RAG_VARS[@]}"
-
-    echo ""
-    echo -e "${BOLD}Deploying RAG API...${NC}"
-    echo ""
-    railway up --service rag-api -d
-
-    echo ""
-    echo -e "${DIM}Waiting 30s for RAG API...${NC}"
-    sleep 30
-fi
-
-# ── Deploy application service ─────────────────────────────────────────────
-echo ""
-echo -e "${BOLD}Creating application service...${NC}"
-echo ""
-
-API_VARS=(
-    # Build
-    --variables "RAILWAY_DOCKERFILE_PATH=Dockerfile.railway"
-
-    # PostgreSQL (Railway pgvector references)
-    --variables 'DB_USER=${{pgvector.PGUSER}}'
-    --variables 'DB_PASS=${{pgvector.PGPASSWORD}}'
-    --variables 'DB_HOST=${{pgvector.PGHOST}}'
-    --variables 'DB_PORT=${{pgvector.PGPORT}}'
-    --variables 'DB_DATABASE=${{pgvector.PGDATABASE}}'
-    --variables "DB_DRIVER=postgresql+psycopg"
-    --variables "WAIT_FOR_DB=True"
-
-    # MCP server (Railway service reference)
-    --variables 'MCP_URL=http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010/mcp'
-    --variables 'MCP_UPSTREAM_URL=http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010'
-
-    # API keys
-    --variables "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}"
-
-    # Runtime
-    --variables "PORT=8000"
-    --variables "RUNTIME_ENV=prd"
-    --variables "LOG_LEVEL=ERROR"
-)
-
-# Optional: endpoint security (legacy single-token)
-if [[ -n "$OS_SECURITY_KEY" ]]; then
-    API_VARS+=(--variables "OS_SECURITY_KEY=${OS_SECURITY_KEY}")
-    echo -e "${DIM}API secured with OS_SECURITY_KEY (legacy)${NC}"
-fi
-
-# Optional: API key authentication (recommended)
-if [[ -n "$AUTH_MASTER_KEY" ]]; then
-    API_VARS+=(--variables "AUTH_ENABLED=true")
-    API_VARS+=(--variables "AUTH_MASTER_KEY=${AUTH_MASTER_KEY}")
-    if [[ -n "$AUTH_RATE_LIMIT" ]]; then
-        API_VARS+=(--variables "AUTH_RATE_LIMIT=${AUTH_RATE_LIMIT}")
+for cmd in railway jq openssl; do
+    if ! command -v "$cmd" &> /dev/null; then
+        echo "$cmd not found."
+        exit 1
     fi
-    echo -e "${DIM}API secured with API key auth${NC}"
+done
+
+if ! railway status --json &> /dev/null; then
+    echo -e "${BOLD}Initializing project...${NC}"
+    echo ""
+    railway init -n "ixora"
+fi
+ENV_ID=$(railway environment list --json | jq -r '.environments[] | select(.isLinked) | .id')
+
+# {"KEY": {"value": "..."}} from KEY=VALUE arguments, for a config patch.
+variables() {
+    jq -n '[$ARGS.positional[] | capture("^(?<k>[A-Za-z_][A-Za-z0-9_]*)=(?<v>.*)$"; "m") | {(.k): {value: .v}}] | add // {}' --args "$@"
+}
+
+# True when the linked environment has <service>.
+has_instance() {
+    railway service list --json | jq -e --arg n "$1" 'any(.[]; .name == $n)' > /dev/null
+}
+
+# Applies a config patch to <service> in the linked environment and prints
+# its ID. Service names are unique per project, so a service that another
+# environment already has gets an instance here, not a second service.
+# `railway environment edit` refuses services the environment does not have
+# yet; the API's patch creates the instance.
+apply_service() {
+    local name="$1" config="$2" id
+    id=$(railway status --json | jq -r --arg n "$name" '.services.edges[].node | select(.name == $n) | .id')
+    if [[ -z "$id" ]]; then
+        id=$(railway add --service "$name" --json | jq -r '.serviceId')
+    fi
+    railway api 'mutation($e: String!, $p: EnvironmentConfig!) { environmentPatchCommit(environmentId: $e, patch: $p, commitMessage: "railway_up.sh") }' \
+        --variables "$(jq -n --arg e "$ENV_ID" --arg id "$id" --argjson c "$config" '{e: $e, p: {services: {($id): $c}}}')" 2> /dev/null \
+        | jq -e '.data.environmentPatchCommit' > /dev/null \
+        || { echo "Could not configure ${name}." >&2; exit 1; }
+    echo "$id"
+}
+
+# Attaches a volume to <service> at <path> unless one is mounted there.
+ensure_volume() {
+    local name="$1" id="$2" path="$3"
+    if ! railway service list --json \
+        | jq -e --arg n "$name" --arg p "$path" 'any(.[]; .name == $n and any(.volumes[]?; .mountPath == $p))' > /dev/null; then
+        railway volume --service "$id" add --mount-path "$path" > /dev/null
+    fi
+}
+
+# ── Postgres ───────────────────────────────────────────────────────────────
+echo ""
+echo -e "${BOLD}Deploying Postgres (pgvector)...${NC}"
+echo ""
+
+if has_instance pgvector; then
+    # Postgres keeps the password it was initialized with; never reset it.
+    echo -e "${DIM}pgvector already runs in this environment${NC}"
+else
+    # Reached over private networking only; no public TCP proxy.
+    PG_VARS=$(variables POSTGRES_USER=ai POSTGRES_DB=ai "POSTGRES_PASSWORD=$(openssl rand -hex 24)")
+    PG_ID=$(apply_service pgvector "{\"source\":{\"image\":\"pgvector/pgvector:pg18\"},\"variables\":$PG_VARS}")
+    ensure_volume pgvector "$PG_ID" /var/lib/postgresql
 fi
 
-# Optional: Multi-user IBM i auth (per-request credentials)
-if [[ "$MCP_AUTH_MODE" = "ibmi" ]]; then
-    API_VARS+=(--variables "MCP_AUTH_MODE=ibmi")
-    API_VARS+=(--variables "AUTH_ENCRYPTION_KEY=${AUTH_ENCRYPTION_KEY}")
-    API_VARS+=(--variables "IBMI_AUTH_KEY_ID=${IBMI_AUTH_KEY_ID:-ixora}")
-    echo -e "${DIM}API configured for multi-user IBM i auth${NC}"
-fi
+# ── API ────────────────────────────────────────────────────────────────────
+echo ""
+echo -e "${BOLD}Configuring the API...${NC}"
+echo ""
 
-# Optional: OpenAI (embeddings)
-if [[ -n "$OPENAI_API_KEY" ]]; then
-    API_VARS+=(--variables "OPENAI_API_KEY=${OPENAI_API_KEY}")
-fi
+API_VARS=()
+for key in "${FILE_KEYS[@]}"; do
+    API_VARS+=("${key}=${!key}")
+done
 
-# Optional: Exa web research
-if [[ -n "$EXA_API_KEY" ]]; then
-    API_VARS+=(--variables "EXA_API_KEY=${EXA_API_KEY}")
-fi
+# The script's wiring comes last, so it wins over .env.railway.
+API_VARS+=(
+    # The release image, the same one the release compose file runs
+    RAILWAY_DOCKERFILE_PATH=Dockerfile
 
-# Optional: Slack integration
-if [[ -n "$SLACK_TOKEN" ]]; then
-    API_VARS+=(--variables "SLACK_TOKEN=${SLACK_TOKEN}")
-fi
+    # Railway mounts volumes root-owned; the image's non-root user could not
+    # write the vault key to /data.
+    RAILWAY_RUN_UID=0
 
-# Optional: RAG API (Knowledge Agent)
-if [[ "$DEPLOY_RAG" = "true" ]]; then
-    API_VARS+=(--variables 'RAG_API_URL=http://${{rag-api.RAILWAY_PRIVATE_DOMAIN}}:8000')
-fi
+    # PostgreSQL over private networking
+    'DB_HOST=${{pgvector.RAILWAY_PRIVATE_DOMAIN}}'
+    DB_PORT=5432
+    'DB_USER=${{pgvector.POSTGRES_USER}}'
+    'DB_PASS=${{pgvector.POSTGRES_PASSWORD}}'
+    'DB_DATABASE=${{pgvector.POSTGRES_DB}}'
+    WAIT_FOR_DB=True
 
-railway add --service ixora "${API_VARS[@]}"
+    # Railway routes the domain and the health check to PORT; the scheduler
+    # calls the API on 127.0.0.1:8000.
+    PORT=8000
+    IXORA_SCHEDULER=true
+
+    # Railway's edge proxy is the only way in: trust its client IPs, so the
+    # rate limit sees real clients and /mcp/server-card publishes https.
+    'FORWARDED_ALLOW_IPS=*'
+)
+
+# Railway's start command replaces the image's ENTRYPOINT, so it names the
+# entrypoint (which waits for Postgres) before uvicorn. Uvicorn logs errors
+# only: Railway drops logs above 500 lines per second.
+API_CONFIG=$(jq -n --argjson v "$(variables "${API_VARS[@]}")" '{
+    variables: $v,
+    deploy: {
+        startCommand: "/app/scripts/entrypoint.sh uvicorn app.main:app --host 0.0.0.0 --port 8000 --log-level error",
+        healthcheckPath: "/health"
+    }
+}')
+API_ID=$(apply_service ixora "$API_CONFIG")
+
+# The vault key file (/data/ixora-vault.key) must survive redeploys.
+ensure_volume ixora "$API_ID" /data
+
+if railway domain list --service ixora --json | jq -e '.domains | length == 0' > /dev/null; then
+    railway domain --service ixora --port 8000
+fi
 
 echo ""
-echo -e "${BOLD}Deploying application...${NC}"
+echo -e "${BOLD}Deploying the API...${NC}"
 echo ""
-railway up --service ixora -d
-
-echo ""
-echo -e "${BOLD}Creating domain...${NC}"
-echo ""
-railway domain --service ixora
-
-# ── Deploy System UI (optional) ───────────────────────────────────────────
-if [[ "$DEPLOY_SYSTEM_UI" = "true" ]]; then
-    echo ""
-    echo -e "${BOLD}Creating System UI service...${NC}"
-    echo ""
-
-    # VITE_API_URL will be set manually after the ixora domain is known
-    SUI_VARS=(
-        --variables "RAILWAY_DOCKERFILE_PATH=Dockerfile.system-ui"
-    )
-
-    railway add --service system-ui "${SUI_VARS[@]}"
-
-    echo ""
-    echo -e "${BOLD}Deploying System UI...${NC}"
-    echo ""
-    railway up --service system-ui -d
-
-    echo ""
-    echo -e "${BOLD}Creating System UI domain...${NC}"
-    echo ""
-    railway domain --service system-ui
-
-    echo ""
-    echo -e "${DIM}Set VITE_API_URL on system-ui to point at the ixora API domain:${NC}"
-    echo -e "${DIM}  railway variables --set \"VITE_API_URL=https://<ixora-domain>.up.railway.app\" --service system-ui${NC}"
-    echo -e "${DIM}  railway up --service system-ui -d${NC}"
-fi
+railway up --service ixora -d -m "railway_up.sh"
 
 echo ""
-echo -e "${BOLD}Done.${NC} Domain may take ~5 minutes."
-echo -e "${DIM}Logs:${NC}"
-echo -e "${DIM}  railway logs --service ibmi-mcp-server${NC}"
+echo -e "${BOLD}Done.${NC} The build takes about 5 minutes."
+echo -e "${DIM}  railway deployment list --service ixora${NC}"
 echo -e "${DIM}  railway logs --service ixora${NC}"
-if [[ "$DEPLOY_SYSTEM_UI" = "true" ]]; then
-    echo -e "${DIM}  railway logs --service system-ui${NC}"
-fi
-if [[ "$DEPLOY_RAG" = "true" ]]; then
-    echo -e "${DIM}  railway logs --service opensearch${NC}"
-    echo -e "${DIM}  railway logs --service rag-api${NC}"
-fi
-if [[ -n "$AUTH_MASTER_KEY" ]]; then
-    echo -e "${DIM}Auth: Authorization: Bearer <AUTH_MASTER_KEY>${NC}"
-elif [[ -n "$OS_SECURITY_KEY" ]]; then
-    echo -e "${DIM}Auth: Authorization: Bearer <OS_SECURITY_KEY>${NC}"
-fi
+echo -e "${DIM}First admin: docs/railway.md, Deploy step 5${NC}"
 echo ""

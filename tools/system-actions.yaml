@@ -6,17 +6,8 @@
 # All tools here should be listed in requires_confirmation_tools
 # in the agent definition.
 
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   execute_cl_command:
-    source: ibmi-system
     description: |
       Execute a CL command on IBM i via the QSYS2.QCMDEXC scalar
       function. Returns 1 on success, -1 on failure. WARNING:

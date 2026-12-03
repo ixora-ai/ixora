@@ -1,12 +1,11 @@
-"""Smoke tests for agents/tools/ibmi (MCP-backed IBMiToolkit).
+"""Smoke tests for agents/tools/ibmi (IBMiToolkit).
 
-All tests run without a live MCP server. Discovery/preflight paths are
-pure Python; SQL builders are pure functions; the dispatcher is driven
-by injecting a fake MCP ``ClientSession`` onto ``toolkit.session`` (the
-static-mode session ``get_session_for_run`` returns when no
-``header_provider`` is configured). Every assertion reads fields off the
-returned :class:`Envelope` directly (it's a ``dict`` subclass); no
-``json.loads`` dance is needed.
+All tests run without an IBM i. Discovery/preflight paths are pure Python;
+SQL builders are pure functions; the dispatcher is driven by injecting a
+:class:`FakeBackend` onto ``toolkit._backend``. Scope comes from the calling
+agent's own ``dependencies`` (``_agent(...)``), never from the run context.
+Every assertion reads fields off the returned :class:`Envelope` directly
+(it's a ``dict`` subclass); no ``json.loads`` dance is needed.
 
 ``asyncio_mode = "auto"`` is set in ``pyproject.toml``, so the async
 toolkit methods are exercised by plain ``async def test_*`` functions.
@@ -19,8 +18,8 @@ from typing import Any
 
 import pytest
 
+from agents.tools.ibmi.backends import IBMiBackend
 from agents.tools.ibmi import (
-    ENVELOPE_PARSE_FAILURE,
     PREFLIGHT_AMBIGUOUS_DISCOVERY,
     PREFLIGHT_INVALID_INPUT,
     PREFLIGHT_NO_DISCOVERY_SOURCE,
@@ -28,11 +27,6 @@ from agents.tools.ibmi import (
     PREFLIGHT_SCHEMA_NOT_DISCLOSED,
     PREFLIGHT_TOOL_NOT_IN_SCOPE,
     RUNTIME_CL_COMMAND_FAILED,
-    RUNTIME_MCP_INVALID_PARAMS,
-    RUNTIME_MCP_TIMEOUT,
-    RUNTIME_MCP_TOOL_ERROR,
-    RUNTIME_MCP_TOOL_NOT_FOUND,
-    RUNTIME_MCP_UNREACHABLE,
     Envelope,
     IBMiToolkit,
     _escape_sql_literal,
@@ -41,73 +35,87 @@ from agents.tools.ibmi import (
 )
 
 # ---------------------------------------------------------------------
-# §A  Helpers / fixtures — fake MCP session
+# §A  Helpers / fixtures — fake execution backend
 # ---------------------------------------------------------------------
 
 
 class _FakeResult:
-    """Duck-type stand-in for an MCP ``CallToolResult``."""
+    """A queued backend reply: either a success payload or a domain failure.
 
-    def __init__(
-        self,
-        *,
-        structured: Any = None,
-        content_text: str | None = None,
-        is_error: bool = False,
-    ) -> None:
-        self.structuredContent = structured
-        self.isError = is_error
-        self.content = [type("B", (), {"text": content_text})()] if content_text else []
-
-
-class FakeMCPSession:
-    """Records ``call_tool`` invocations and replays queued results.
-
-    ``results`` is a list whose entries are either :class:`_FakeResult`
-    objects (returned in order) or :class:`BaseException` instances
-    (raised in order). When the queue is exhausted, a generic success
-    result is returned so a single-step happy path needs no boilerplate.
+    ``structured`` mirrors the JSON body the IBM i tool returns —
+    ``{"success": bool, "data": ..., "metadata": ...}`` for row-shaped tools,
+    or a bare body (``{"success": True, "sql": ..., ...}``) for ``describe``.
     """
+
+    def __init__(self, *, structured: Any = None, is_error: bool = False) -> None:
+        self.structured = structured
+        self.is_error = is_error
+
+    def to_envelope(self, label: str) -> Envelope:
+        body = dict(self.structured or {})
+        ok = body.pop("success", not self.is_error) and not self.is_error
+        if not ok:
+            error = body.get("error") or {
+                "code": body.get("code", "TOOL_ERROR"),
+                "message": body.get("message", "tool failed"),
+            }
+            return Envelope(
+                {
+                    "ok": False,
+                    "command": label,
+                    "error": error,
+                    "ixora": {"tool": label, "elapsed_ms": 0.0, "source": "mapepire"},
+                }
+            )
+        metadata = body.pop("metadata", None) or {}
+        data = body.pop("data") if "data" in body else body
+        meta = dict(metadata)
+        if "rows" not in meta:
+            meta["rows"] = meta.get("rowCount") or (
+                len(data) if isinstance(data, list) else 0
+            )
+        return Envelope(
+            {
+                "ok": True,
+                "command": label,
+                "data": data,
+                "meta": meta,
+                "ixora": {"tool": label, "elapsed_ms": 0.0, "source": "mapepire"},
+            }
+        )
+
+
+class FakeBackend(IBMiBackend):
+    """Records every ``(server_tool, params)`` the toolkit dispatches and
+    replays queued :class:`_FakeResult` replies in order. When the queue is
+    exhausted a generic empty success is returned so a single-step happy path
+    needs no boilerplate."""
 
     def __init__(self, results: list[Any] | None = None) -> None:
         self._results = list(results) if results else []
         self.calls: list[tuple[str, dict[str, Any]]] = []
-        self._sticky_exc: BaseException | None = None
+        self.callers: list[Any] = []
+        self.run_contexts: list[Any] = []
 
-    async def call_tool(self, name: str, arguments: dict[str, Any]) -> _FakeResult:
-        self.calls.append((name, arguments))
+    async def dispatch(
+        self,
+        server_tool: str,
+        params: dict[str, Any],
+        *,
+        label: str,
+        run_context: Any,
+        agent: Any = None,
+    ) -> Envelope:
+        self.calls.append((server_tool, params))
+        self.callers.append(agent)
+        self.run_contexts.append(run_context)
         if self._results:
-            r = self._results.pop(0)
-            if isinstance(r, BaseException):
-                # Sticky: a simulated failure persists so the _dispatch
-                # reconnect-retry sees the same error on its second attempt.
-                self._sticky_exc = r
-                raise r
-            return r
-        if self._sticky_exc is not None:
-            raise self._sticky_exc
-        return _FakeResult(structured={"success": True, "data": []})
-
-
-@pytest.fixture(autouse=True)
-def _no_real_reconnect(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Neutralize the _dispatch reconnect-retry's network call in unit tests.
-
-    ``_dispatch`` re-establishes a stale/missing session via ``connect()``
-    before retrying once (needed for the shared, DB-rehydrated instance).
-    Patch ``connect`` to a no-op so a simulated session failure retries
-    against the same injected ``FakeMCPSession`` instead of dialing the
-    real MCP server.
-    """
-
-    async def _noop(self: Any, force: bool = False) -> None:
-        return None
-
-    monkeypatch.setattr(IBMiToolkit, "connect", _noop)
+            return self._results.pop(0).to_envelope(label)
+        return _FakeResult(structured={"success": True, "data": []}).to_envelope(label)
 
 
 def _ok(data: Any = None, *, metadata: dict[str, Any] | None = None) -> _FakeResult:
-    """A successful structured MCP result with the given ``data`` payload."""
+    """A successful structured result with the given ``data`` payload."""
     structured: dict[str, Any] = {"success": True, "data": data}
     if metadata is not None:
         structured["metadata"] = metadata
@@ -115,10 +123,17 @@ def _ok(data: Any = None, *, metadata: dict[str, Any] | None = None) -> _FakeRes
 
 
 def _fail(code: str, message: str) -> _FakeResult:
-    """A domain-failure MCP result (``success: false``)."""
+    """A domain-failure result (``success: false``)."""
     return _FakeResult(
         structured={"success": False, "error": {"code": code, "message": message}}
     )
+
+
+def _agent(dependencies: dict[str, Any] | None = None) -> Any:
+    """A calling agent: its id and its own (stored) ``dependencies``."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(id="agent-1", dependencies=dependencies)
 
 
 @pytest.fixture
@@ -197,7 +212,7 @@ async def test_preflight_envelope_shape_cl_read_only_violation(
     toolkit: IBMiToolkit,
 ) -> None:
     # The MCP session must NOT be touched when preflight fails.
-    toolkit.session = FakeMCPSession()
+    toolkit._backend = FakeBackend()
 
     env = await toolkit.run_cl("DLTLIB LIB(X)")
 
@@ -205,14 +220,24 @@ async def test_preflight_envelope_shape_cl_read_only_violation(
     assert env["command"] == "run_cl"
     assert env["error"]["code"] == PREFLIGHT_READ_ONLY_VIOLATION
     assert env["ixora"]["source"] == "preflight"
-    assert env["error"]["details"]["command"] == "DLTLIB LIB(X)"
-    assert toolkit.session.calls == []
+    assert "DLTLIB" not in json.dumps(env)
+    assert toolkit._backend.calls == []
+
+
+async def test_run_cl_writes_are_set_when_the_agent_is_built() -> None:
+    toolkit = IBMiToolkit(cl_read_only=False)
+    toolkit._backend = FakeBackend([_ok([{"QCMDEXC_OK": 1}])])
+
+    env = await toolkit.run_cl("CHGOBJOWN OBJ(QGPL/X) OBJTYPE(*FILE) NEWOWN(QSECOFR)")
+
+    assert env["ok"] is True
+    assert len(toolkit._backend.calls) == 1
 
 
 async def test_preflight_envelope_run_tool_scope_failure(
     scoped_toolkit: IBMiToolkit,
 ) -> None:
-    scoped_toolkit.session = FakeMCPSession()
+    scoped_toolkit._backend = FakeBackend()
 
     env = await scoped_toolkit.run_tool("not_in_scope")
 
@@ -221,7 +246,7 @@ async def test_preflight_envelope_run_tool_scope_failure(
     assert env["error"]["code"] == PREFLIGHT_TOOL_NOT_IN_SCOPE
     assert env["error"]["details"]["toolsets"] == ["performance"]
     assert "allowed_tools" in env["error"]["details"]
-    assert scoped_toolkit.session.calls == []
+    assert scoped_toolkit._backend.calls == []
 
 
 # ---------------------------------------------------------------------
@@ -242,7 +267,7 @@ def test_list_tools_unrestricted_lists_all(toolkit: IBMiToolkit) -> None:
 def test_list_tools_deny_all_no_discovery(toolkit: IBMiToolkit) -> None:
     # A scoped agent whose deps resolve to empty (builder created with
     # toolsets=[]) denies discovery rather than falling open.
-    env = toolkit.list_tools(run_context=_ctx({"ibmi_toolsets": []}))
+    env = toolkit.list_tools(agent=_agent({"ibmi_toolsets": []}))
 
     assert env["ok"] is False
     assert env["error"]["code"] == PREFLIGHT_NO_DISCOVERY_SOURCE
@@ -283,7 +308,7 @@ def test_list_tools_merges_toolsets_and_extras(toolkit: IBMiToolkit) -> None:
     returned early on the toolset branch and hid the per-component extras, so
     the agent could never discover (and therefore never run) its custom tools.
     """
-    ctx = _ctx(
+    ctx = _agent(
         {
             "ibmi_toolsets": ["performance"],
             "ibmi_extra_tools": ["my_custom_tool"],
@@ -296,7 +321,7 @@ def test_list_tools_merges_toolsets_and_extras(toolkit: IBMiToolkit) -> None:
             ],
         }
     )
-    env = toolkit.list_tools(run_context=ctx)
+    env = toolkit.list_tools(agent=ctx)
 
     assert env["ok"] is True
     assert env["data"]["source"] == "scope+extras"
@@ -311,7 +336,7 @@ def test_list_tools_explicit_toolset_does_not_merge_extras(
 ) -> None:
     """An explicit ``toolsets=`` query stays pure — extras only merge on the
     zero-arg scope fallback."""
-    ctx = _ctx(
+    ctx = _agent(
         {
             "ibmi_toolsets": ["performance"],
             "ibmi_extra_tools": ["my_custom_tool"],
@@ -320,7 +345,7 @@ def test_list_tools_explicit_toolset_does_not_merge_extras(
             ],
         }
     )
-    env = toolkit.list_tools(toolsets=["performance"], run_context=ctx)
+    env = toolkit.list_tools(toolsets=["performance"], agent=ctx)
 
     assert env["ok"] is True
     assert env["data"]["source"] == "scope"
@@ -332,7 +357,7 @@ def test_list_tools_extra_name_collision_keeps_toolset_entry(
 ) -> None:
     """When an extra shares a name with a curated toolset tool, the toolset
     entry wins and the tool is not duplicated (dedupe on merge)."""
-    ctx = _ctx(
+    ctx = _agent(
         {
             "ibmi_toolsets": ["performance"],
             "ibmi_extra_tools": ["system_status"],  # collides with a real tool
@@ -345,7 +370,7 @@ def test_list_tools_extra_name_collision_keeps_toolset_entry(
             ],
         }
     )
-    env = toolkit.list_tools(run_context=ctx)
+    env = toolkit.list_tools(agent=ctx)
 
     assert env["ok"] is True
     assert env["data"]["source"] == "scope+extras"
@@ -393,10 +418,15 @@ def test_list_toolsets_returns_metadata_for_every_known_toolset() -> None:
     assert returned == list(names)
 
 
-def test_list_toolsets_not_registered_when_no_toolsets() -> None:
+def test_list_toolsets_registered_without_toolsets() -> None:
+    """Every instance carries the same functions, so the registry holds one
+    ``ibmi`` toolkit (see ``tests/registry/test_rehydrate.py``)."""
     tk = IBMiToolkit()  # yaml tools enabled, but no toolsets
 
-    assert "list_toolsets" not in tk.functions
+    assert "list_toolsets" in tk.functions
+    env = tk.list_toolsets()
+    assert env["ok"] is True
+    assert env["data"]["toolsets"]
 
 
 def test_list_toolsets_not_registered_when_yaml_tools_disabled() -> None:
@@ -411,11 +441,11 @@ def test_list_toolsets_registered_when_both_conditions_hold() -> None:
     assert "list_toolsets" in tk.functions
 
 
-def test_list_toolsets_honors_run_context_dependencies() -> None:
+def test_list_toolsets_honors_agent_dependencies() -> None:
     tk = IBMiToolkit(toolsets=["performance"])
-    ctx = _ctx({"ibmi_toolsets": ["daily_health"]})
+    ctx = _agent({"ibmi_toolsets": ["daily_health"]})
 
-    env = tk.list_toolsets(run_context=ctx)
+    env = tk.list_toolsets(agent=ctx)
 
     assert env["ok"] is True
     names = [entry["name"] for entry in env["data"]["toolsets"]]
@@ -428,19 +458,19 @@ def test_list_toolsets_constructor_rejects_unknown_toolset() -> None:
 
 
 # ---------------------------------------------------------------------
-# §F  Dispatch — MCP call mapping + envelope synthesis
+# §F  Dispatch — server-tool call mapping + envelope labelling
 # ---------------------------------------------------------------------
 
 
-async def test_dispatch_mcp_success(toolkit: IBMiToolkit) -> None:
-    toolkit.session = FakeMCPSession(
+async def test_dispatch_success(toolkit: IBMiToolkit) -> None:
+    toolkit._backend = FakeBackend(
         [_ok([{"COL": 1}], metadata={"rowCount": 1, "hasMore": False})]
     )
 
     env = await toolkit.run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
 
     # The recorded server call is ``execute_sql {"sql": ...}``.
-    assert toolkit.session.calls == [
+    assert toolkit._backend.calls == [
         ("execute_sql", {"sql": "SELECT 1 FROM SYSIBM.SYSDUMMY1"})
     ]
     # Success envelope, server-sourced.
@@ -449,106 +479,44 @@ async def test_dispatch_mcp_success(toolkit: IBMiToolkit) -> None:
     assert env["meta"]["rows"] == 1
     # Ixora metadata identifies which Python method dispatched.
     assert env["ixora"]["tool"] == "run_sql"
-    assert env["ixora"]["source"] == "mcp"
+    assert env["ixora"]["source"] == "mapepire"
     assert "elapsed_ms" in env["ixora"]
 
 
-async def test_dispatch_mcp_domain_failure(toolkit: IBMiToolkit) -> None:
-    toolkit.session = FakeMCPSession([_fail("SQL_ERROR", "SQL0204 not found")])
+async def test_dispatch_domain_failure(toolkit: IBMiToolkit) -> None:
+    toolkit._backend = FakeBackend([_fail("SQL_ERROR", "SQL0204 not found")])
 
     env = await toolkit.run_sql("SELECT * FROM DOES_NOT_EXIST")
 
     assert env["ok"] is False
     assert env["error"]["code"] == "SQL_ERROR"
     assert env["error"]["message"] == "SQL0204 not found"
-    # Source is "mcp" because the server replied with a structured failure.
-    assert env["ixora"]["source"] == "mcp"
+    # Source is "mapepire" because the job replied with a structured failure.
+    assert env["ixora"]["source"] == "mapepire"
     assert env["ixora"]["tool"] == "run_sql"
 
 
 def test_tool_timeout_seconds_sourced_from_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``MCP_TOOL_TIMEOUT_SECONDS`` flows into the toolkit's ``timeout_seconds``.
+    """``MCP_TOOL_TIMEOUT_SECONDS`` reaches the backend's per-request deadline.
 
-    Covers the raw ``IBMiToolkit()`` (agent-builder) construction path, which
-    previously fell back to MCPTools' 10s base default. ``timeout_seconds`` is
-    the single knob behind both the ``_invoke`` ``asyncio.wait_for`` wall and the
-    agno ``ClientSession`` read timeout, so this one assertion proves the
-    configured value reaches both. ``_scrub_test_env`` restores env afterwards.
+    Covers the raw ``IBMiToolkit()`` (agent-builder) construction path.
+    ``_scrub_test_env`` restores env afterwards.
     """
     import config
 
     monkeypatch.setenv("MCP_TOOL_TIMEOUT_SECONDS", "75")
     config.reload()
 
-    assert IBMiToolkit().timeout_seconds == 75
-
-
-async def test_dispatch_mcp_timeout_synthesis(toolkit: IBMiToolkit) -> None:
-    toolkit.session = FakeMCPSession([TimeoutError("call timed out")])
-
-    env = await toolkit.run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
-
-    assert env["ok"] is False
-    assert env["command"] == "run_sql"
-    assert env["error"]["code"] == RUNTIME_MCP_TIMEOUT
-    assert env["ixora"]["source"] == "runtime"
-
-
-async def test_dispatch_mcp_unreachable_synthesis(toolkit: IBMiToolkit) -> None:
-    toolkit.session = FakeMCPSession([ConnectionError("connection refused")])
-
-    env = await toolkit.run_sql("SELECT 1")
-
-    assert env["ok"] is False
-    assert env["error"]["code"] == RUNTIME_MCP_UNREACHABLE
-    assert env["ixora"]["source"] == "runtime"
-
-
-async def test_dispatch_mcp_tool_not_found_synthesis(toolkit: IBMiToolkit) -> None:
-    # -32602 whose message indicates an unregistered tool -> TOOL_NOT_FOUND.
-    toolkit.session = FakeMCPSession(
-        [RuntimeError("MCP error -32602: Tool 'foo' not found")]
-    )
-
-    env = await toolkit.run_sql("SELECT 1")
-
-    assert env["ok"] is False
-    assert env["error"]["code"] == RUNTIME_MCP_TOOL_NOT_FOUND
-    assert env["ixora"]["source"] == "runtime"
-
-
-async def test_dispatch_mcp_invalid_params_synthesis(toolkit: IBMiToolkit) -> None:
-    # -32602 whose message is an ordinary bad-argument error (no "not found")
-    # maps to RUNTIME_MCP_INVALID_PARAMS, not the misleading TOOL_NOT_FOUND.
-    toolkit.session = FakeMCPSession(
-        [RuntimeError("MCP error -32602: Invalid arguments for tool describe: too_big")]
-    )
-
-    env = await toolkit.run_sql("SELECT 1")
-
-    assert env["ok"] is False
-    assert env["error"]["code"] == RUNTIME_MCP_INVALID_PARAMS
-    assert env["ixora"]["source"] == "runtime"
-
-
-async def test_dispatch_envelope_parse_failure(toolkit: IBMiToolkit) -> None:
-    # No structuredContent, and the text content block isn't valid JSON.
-    toolkit.session = FakeMCPSession([_FakeResult(content_text="not json at all")])
-
-    env = await toolkit.run_sql("SELECT 1")
-
-    assert env["ok"] is False
-    assert env["error"]["code"] == ENVELOPE_PARSE_FAILURE
-    assert env["ixora"]["source"] == "runtime"
+    assert IBMiToolkit()._backend._request_timeout == 75.0
 
 
 async def test_dispatch_describe_full_body_preserved(toolkit: IBMiToolkit) -> None:
     # describe_sql_object returns NO `data` array — a `sql` DDL string plus the
     # echoed object_name/library/type. The whole body (minus success) must reach
     # the LLM, not just the bare sql. Regression: the model `body` accessor.
-    toolkit.session = FakeMCPSession(
+    toolkit._backend = FakeBackend(
         [
             _FakeResult(
                 structured={
@@ -573,88 +541,128 @@ async def test_dispatch_describe_full_body_preserved(toolkit: IBMiToolkit) -> No
         "object_type": "VIEW",
         "executionTime": 4.0,
     }
-    assert env["ixora"]["source"] == "mcp"
-
-
-async def test_dispatch_iserror_top_level_code_preserved(
-    toolkit: IBMiToolkit,
-) -> None:
-    # isError body with {code, message} at the TOP level (no `error` key) — the
-    # factory-fallback shape. The code must NOT be lost. Regression.
-    toolkit.session = FakeMCPSession(
-        [
-            _FakeResult(
-                structured={"code": "-32010", "message": "internal boom"},
-                is_error=True,
-            )
-        ]
-    )
-
-    env = await toolkit.run_sql("SELECT 1")
-
-    assert env["ok"] is False
-    assert env["error"]["code"] == "-32010"
-    assert env["error"]["message"] == "internal boom"
-    assert env["ixora"]["source"] == "mcp"
+    assert env["ixora"]["source"] == "mapepire"
 
 
 # ---------------------------------------------------------------------
-# §G  Per-method MCP tool mapping (server tool name + params)
+# §G  Per-method server-tool mapping (server tool name + params)
 # ---------------------------------------------------------------------
 
 
 async def test_list_schemas_maps_to_list_schemas(toolkit: IBMiToolkit) -> None:
-    toolkit.session = FakeMCPSession([_ok([])])
+    toolkit._backend = FakeBackend([_ok([])])
 
     env = await toolkit.list_schemas("Q%")
 
-    assert toolkit.session.calls == [
+    assert toolkit._backend.calls == [
         ("list_schemas", {"include_system": True, "filter": "Q%"})
     ]
     assert env["ok"] is True
-    assert env["ixora"]["source"] == "mcp"
+    assert env["ixora"]["source"] == "mapepire"
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("run_sql", ("SELECT 1 FROM SYSIBM.SYSDUMMY1",)),
+        ("validate_and_run_sql", ("SELECT 1 FROM SYSIBM.SYSDUMMY1",)),
+        ("validate_sql", ("SELECT 1 FROM SYSIBM.SYSDUMMY1",)),
+        ("run_cl", ("DSPLIBL",)),
+        ("discover_services", ()),
+        ("list_schemas", ()),
+        ("list_tables", ("QSYS2",)),
+        ("list_columns", ("QSYS2", "SYSTABLES")),
+        ("list_related", ("QSYS2", "SYSTABLES")),
+        ("describe", ("QSYS2.SYSTABLES",)),
+    ],
+)
+async def test_every_builtin_tool_passes_the_run_context(
+    toolkit: IBMiToolkit, tool: str, args: tuple[Any, ...]
+) -> None:
+    """The run's ``user_id`` (on the run context agno injects) picks the
+    caller whose default connection runs an unbound slot."""
+    from types import SimpleNamespace
+
+    backend = FakeBackend()
+    toolkit._backend = backend
+    ctx = SimpleNamespace(run_id="r-1", user_id="bob", session_state={})
+
+    await getattr(toolkit, tool)(*args, run_context=ctx)
+
+    assert backend.run_contexts == [ctx]
+
+
+async def test_a_backend_passed_at_construction_runs_the_calls() -> None:
+    backend = FakeBackend([_ok([])])
+    toolkit = IBMiToolkit(backend=backend)
+
+    env = await toolkit.list_schemas()
+
+    assert toolkit._backend is backend
+    assert backend.calls == [("list_schemas", {"include_system": True})]
+    assert env.ok
 
 
 async def test_list_schemas_omits_filter_when_empty(toolkit: IBMiToolkit) -> None:
-    toolkit.session = FakeMCPSession([_ok([])])
+    toolkit._backend = FakeBackend([_ok([])])
 
     await toolkit.list_schemas()
 
-    assert toolkit.session.calls == [("list_schemas", {"include_system": True})]
+    assert toolkit._backend.calls == [("list_schemas", {"include_system": True})]
 
 
 async def test_list_tables_maps_to_list_tables_in_schema(
     toolkit: IBMiToolkit,
 ) -> None:
-    toolkit.session = FakeMCPSession([_ok([])])
+    toolkit._backend = FakeBackend([_ok([])])
 
     env = await toolkit.list_tables("MYLIB")
 
-    assert toolkit.session.calls == [
+    assert toolkit._backend.calls == [
         ("list_tables_in_schema", {"schema_name": "MYLIB"})
     ]
     assert env["ixora"]["tool"] == "list_tables"
 
 
 async def test_list_columns_maps_to_get_table_columns(toolkit: IBMiToolkit) -> None:
-    toolkit.session = FakeMCPSession([_ok([])])
+    toolkit._backend = FakeBackend([_ok([])])
 
     env = await toolkit.list_columns("MYLIB", "MYTBL")
 
-    assert toolkit.session.calls == [
+    assert toolkit._backend.calls == [
         ("get_table_columns", {"schema_name": "MYLIB", "table_name": "MYTBL"})
     ]
     assert env["ixora"]["tool"] == "list_columns"
 
 
+async def test_list_related_maps_to_get_related_objects(toolkit: IBMiToolkit) -> None:
+    toolkit._backend = FakeBackend([_ok([]), _ok([])])
+
+    await toolkit.list_related("MYLIB", "MYTBL")
+    env = await toolkit.list_related("MYLIB", "MYTBL", "index")
+
+    assert toolkit._backend.calls == [
+        ("get_related_objects", {"library_name": "MYLIB", "file_name": "MYTBL"}),
+        (
+            "get_related_objects",
+            {
+                "library_name": "MYLIB",
+                "file_name": "MYTBL",
+                "object_type_filter": "INDEX",
+            },
+        ),
+    ]
+    assert env["ixora"]["tool"] == "list_related"
+
+
 async def test_describe_maps_to_describe_sql_object_unqualified(
     toolkit: IBMiToolkit,
 ) -> None:
-    toolkit.session = FakeMCPSession([_ok({})])
+    toolkit._backend = FakeBackend([_ok({})])
 
     await toolkit.describe("ACTIVE_JOB_INFO", "TABLE")
 
-    assert toolkit.session.calls == [
+    assert toolkit._backend.calls == [
         (
             "describe_sql_object",
             {"object_name": "ACTIVE_JOB_INFO", "object_type": "TABLE"},
@@ -663,11 +671,11 @@ async def test_describe_maps_to_describe_sql_object_unqualified(
 
 
 async def test_describe_splits_schema_qualified_name(toolkit: IBMiToolkit) -> None:
-    toolkit.session = FakeMCPSession([_ok({})])
+    toolkit._backend = FakeBackend([_ok({})])
 
     await toolkit.describe("QSYS2.ACTIVE_JOB_INFO", "VIEW")
 
-    assert toolkit.session.calls == [
+    assert toolkit._backend.calls == [
         (
             "describe_sql_object",
             {
@@ -680,21 +688,21 @@ async def test_describe_splits_schema_qualified_name(toolkit: IBMiToolkit) -> No
 
 
 async def test_validate_sql_maps_to_validate_query(toolkit: IBMiToolkit) -> None:
-    toolkit.session = FakeMCPSession([_ok({"valid": True})])
+    toolkit._backend = FakeBackend([_ok({"valid": True})])
 
     env = await toolkit.validate_sql("SELECT 1")
 
-    assert toolkit.session.calls == [("validate_query", {"sql_statement": "SELECT 1"})]
+    assert toolkit._backend.calls == [("validate_query", {"sql_statement": "SELECT 1"})]
     assert env["ixora"]["tool"] == "validate_sql"
 
 
 async def test_run_cl_wraps_command_in_qcmdexc(toolkit: IBMiToolkit) -> None:
-    toolkit.session = FakeMCPSession([_ok([{"QCMDEXC_OK": 1}])])
+    toolkit._backend = FakeBackend([_ok([{"QCMDEXC_OK": 1}])])
 
     env = await toolkit.run_cl("DSPSYSVAL SYSVAL(QMODEL)")
 
-    assert len(toolkit.session.calls) == 1
-    name, params = toolkit.session.calls[0]
+    assert len(toolkit._backend.calls) == 1
+    name, params = toolkit._backend.calls[0]
     assert name == "execute_sql"
     assert params["sql"] == qcmdexc_wrap("DSPSYSVAL SYSVAL(QMODEL)")
     assert env["ixora"]["tool"] == "run_cl"
@@ -703,12 +711,12 @@ async def test_run_cl_wraps_command_in_qcmdexc(toolkit: IBMiToolkit) -> None:
 async def test_discover_services_runs_services_info_query(
     toolkit: IBMiToolkit,
 ) -> None:
-    toolkit.session = FakeMCPSession([_ok([])])
+    toolkit._backend = FakeBackend([_ok([])])
 
     env = await toolkit.discover_services("SYSTEM_%")
 
-    assert len(toolkit.session.calls) == 1
-    name, params = toolkit.session.calls[0]
+    assert len(toolkit._backend.calls) == 1
+    name, params = toolkit._backend.calls[0]
     assert name == "execute_sql"
     assert params["sql"] == services_info_query("SYSTEM_%")
     assert env["ixora"]["tool"] == "discover_services"
@@ -716,22 +724,22 @@ async def test_discover_services_runs_services_info_query(
 
 async def test_run_tool_dispatches_named_tool(toolkit: IBMiToolkit) -> None:
     """run_tool (unscoped → unrestricted) dispatches the named server tool."""
-    toolkit.session = FakeMCPSession([_ok([])])
+    toolkit._backend = FakeBackend([_ok([])])
 
     env = await toolkit.run_tool("system_status", {"limit": 10})
 
-    assert toolkit.session.calls == [("system_status", {"limit": 10})]
+    assert toolkit._backend.calls == [("system_status", {"limit": 10})]
     assert env["ok"] is True
     assert env["ixora"]["tool"] == "run_tool"
 
 
 async def test_run_tool_accepts_json_string_parameters(toolkit: IBMiToolkit) -> None:
     """Legacy JSON-string parameters are parsed into a dict before dispatch."""
-    toolkit.session = FakeMCPSession([_ok([])])
+    toolkit._backend = FakeBackend([_ok([])])
 
     await toolkit.run_tool("system_status", '{"limit": 5}')
 
-    assert toolkit.session.calls == [("system_status", {"limit": 5})]
+    assert toolkit._backend.calls == [("system_status", {"limit": 5})]
 
 
 # ---------------------------------------------------------------------
@@ -745,7 +753,7 @@ def test_describe_tool_error_code_is_importable() -> None:
 
 
 def test_describe_tool_returns_local_schema(scoped_toolkit: IBMiToolkit) -> None:
-    """describe_tool reads ``toolsets.json`` locally — no MCP call needed."""
+    """describe_tool reads ``toolsets.json`` locally — no IBM i call needed."""
     # Guard: the session must never be touched (would raise — it's unset).
     env = scoped_toolkit.describe_tool("system_status")
 
@@ -867,11 +875,27 @@ def test_pre_hook_blocks_when_tool_name_missing() -> None:
     assert PREFLIGHT_SCHEMA_NOT_DISCLOSED in str(exc_info.value)
 
 
-def test_run_tool_function_carries_pre_hook(toolkit: IBMiToolkit) -> None:
-    """IBMiToolkit.__init__ wires the hook onto run_tool's Function."""
+def test_runner_functions_carry_pre_hook(toolkit: IBMiToolkit) -> None:
+    """IBMiToolkit.__init__ wires the hook onto both YAML-tool runners."""
     from agents.tools.ibmi.toolkit import _require_schema_disclosed
 
     assert toolkit.functions["run_tool"].pre_hook is _require_schema_disclosed
+    assert toolkit.functions["run_write_tool"].pre_hook is _require_schema_disclosed
+
+
+def test_pre_hook_names_the_runner_that_was_called() -> None:
+    from types import SimpleNamespace
+
+    from agno.exceptions import AgentRunException
+
+    from agents.tools.ibmi.toolkit import _require_schema_disclosed
+
+    fc = SimpleNamespace(
+        function=SimpleNamespace(name="run_write_tool"),
+        arguments={"tool_name": "release_hold"},
+    )
+    with pytest.raises(AgentRunException, match=r"run_write_tool\('release_hold'"):
+        _require_schema_disclosed(fc, SimpleNamespace(session_state={}))
 
 
 def test_describe_tool_function_has_no_pre_hook(toolkit: IBMiToolkit) -> None:
@@ -880,19 +904,13 @@ def test_describe_tool_function_has_no_pre_hook(toolkit: IBMiToolkit) -> None:
 
 
 # ---------------------------------------------------------------------
-# §J  Per-call scope resolution via run_context.dependencies
+# §J  Per-call scope resolution via the calling agent's dependencies
 # ---------------------------------------------------------------------
 
 
-def _ctx(dependencies: dict[str, Any] | None = None) -> Any:
-    from types import SimpleNamespace
-
-    return SimpleNamespace(dependencies=dependencies, session_state={})
-
-
 def test_resolve_scope_falls_back_to_instance(toolkit: IBMiToolkit) -> None:
-    """Unscoped instance + run_context without ibmi deps = unrestricted."""
-    toolsets, allowed, inventory, scoped = toolkit._resolve_scope(_ctx())
+    """Unscoped instance + an agent without ibmi deps = unrestricted."""
+    toolsets, allowed, inventory, scoped = toolkit._resolve_scope(_agent())
 
     assert toolsets == ()
     assert allowed == frozenset()
@@ -913,8 +931,8 @@ def test_resolve_scope_static_agent_toolsets(scoped_toolkit: IBMiToolkit) -> Non
 def test_resolve_scope_dependencies_override_instance(
     scoped_toolkit: IBMiToolkit,
 ) -> None:
-    """run_context.dependencies wins over instance defaults."""
-    ctx = _ctx(
+    """The agent's own dependencies win over instance defaults."""
+    ctx = _agent(
         {
             "ibmi_toolsets": ["daily_health"],
             "ibmi_extra_tools": ["my_custom"],
@@ -935,7 +953,7 @@ def test_resolve_scope_dependencies_override_instance(
 
 def test_resolve_scope_extras_only(toolkit: IBMiToolkit) -> None:
     """Dependencies with only extras yield an extras-only scope."""
-    ctx = _ctx({"ibmi_extra_tools": ["foo", "bar"]})
+    ctx = _agent({"ibmi_extra_tools": ["foo", "bar"]})
     toolsets, allowed, inventory, scoped = toolkit._resolve_scope(ctx)
 
     assert toolsets == ()
@@ -946,7 +964,7 @@ def test_resolve_scope_extras_only(toolkit: IBMiToolkit) -> None:
 
 def test_resolve_scope_inventory_extends_extras(toolkit: IBMiToolkit) -> None:
     """Inventory entries implicitly extend the flat ``extra_tools`` list."""
-    ctx = _ctx(
+    ctx = _agent(
         {
             "ibmi_extra_inventory": [
                 {"name": "foo", "description": "x", "parameters": []},
@@ -980,22 +998,22 @@ def test_require_toolset_scope_gate_unrestricted_default() -> None:
 async def test_run_tool_rejects_out_of_scope_via_dependencies(
     toolkit: IBMiToolkit,
 ) -> None:
-    """run_tool reads scope from ``run_context.dependencies``."""
-    toolkit.session = FakeMCPSession()
+    """run_tool reads scope from the calling agent's ``dependencies``."""
+    toolkit._backend = FakeBackend()
 
-    ctx = _ctx({"ibmi_extra_tools": ["only_me"]})
-    env = await toolkit.run_tool("not_me", run_context=ctx)
+    ctx = _agent({"ibmi_extra_tools": ["only_me"]})
+    env = await toolkit.run_tool("not_me", agent=ctx)
 
     assert env["ok"] is False
     assert env["error"]["code"] == PREFLIGHT_TOOL_NOT_IN_SCOPE
-    assert toolkit.session.calls == []
+    assert toolkit._backend.calls == []
 
 
 def test_list_tools_extras_fallback_from_dependencies(
     toolkit: IBMiToolkit,
 ) -> None:
-    """list_tools zero-arg enumerates extras from run_context.dependencies."""
-    ctx = _ctx(
+    """list_tools zero-arg enumerates extras from the agent's dependencies."""
+    ctx = _agent(
         {
             "ibmi_extra_inventory": [
                 {"name": "alpha", "description": "a", "parameters": []},
@@ -1003,7 +1021,7 @@ def test_list_tools_extras_fallback_from_dependencies(
             ],
         }
     )
-    env = toolkit.list_tools(run_context=ctx)
+    env = toolkit.list_tools(agent=ctx)
 
     assert env["ok"] is True
     assert env["data"]["source"] == "extras"
@@ -1016,8 +1034,8 @@ def test_list_tools_scope_via_dependencies_toolsets(
     toolkit: IBMiToolkit,
 ) -> None:
     """list_tools zero-arg uses dependencies.ibmi_toolsets as the scope."""
-    ctx = _ctx({"ibmi_toolsets": ["performance"]})
-    env = toolkit.list_tools(run_context=ctx)
+    ctx = _agent({"ibmi_toolsets": ["performance"]})
+    env = toolkit.list_tools(agent=ctx)
 
     assert env["ok"] is True
     assert env["data"]["source"] == "scope"
@@ -1025,138 +1043,48 @@ def test_list_tools_scope_via_dependencies_toolsets(
 
 
 # ---------------------------------------------------------------------
-# §K  validate_and_run_sql — validate-then-execute composition
+# §K  validate_and_run_sql — one execute round trip behind the read-only gate
 # ---------------------------------------------------------------------
 
 
-async def test_validate_and_run_sql_happy_path_runs_both_steps(
-    toolkit: IBMiToolkit,
-) -> None:
-    """Validation OK → execute runs; two MCP calls in order."""
-    toolkit.session = FakeMCPSession(
-        [_ok({"valid": True}), _ok([{"COL": 1}], metadata={"rowCount": 1})]
-    )
+async def test_validate_and_run_sql_is_a_single_execute(toolkit: IBMiToolkit) -> None:
+    """No parse round trip: the lexical gate + the JDBC floor are the guard."""
+    toolkit._backend = FakeBackend([_ok([{"COL": 1}], metadata={"rowCount": 1})])
 
     env = await toolkit.validate_and_run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
 
-    # Step 1: validate_query; step 2: execute_sql — both carry the statement.
-    assert toolkit.session.calls == [
-        ("validate_query", {"sql_statement": "SELECT 1 FROM SYSIBM.SYSDUMMY1"}),
+    assert toolkit._backend.calls == [
         ("execute_sql", {"sql": "SELECT 1 FROM SYSIBM.SYSDUMMY1"}),
     ]
-    # Returned envelope is the EXECUTE result, tagged run_sql (the dispatch
-    # label), not validate_and_run_sql.
     assert env["ok"] is True
     assert env["data"] == [{"COL": 1}]
     assert env["ixora"]["tool"] == "run_sql"
 
 
-async def test_validate_and_run_sql_validation_failure_skips_execute(
+async def test_validate_and_run_sql_syntax_error_comes_from_execute(
     toolkit: IBMiToolkit,
 ) -> None:
-    """Validation NOT OK → execute is skipped; envelope returned verbatim."""
-    toolkit.session = FakeMCPSession(
-        [_fail("SQL_PARSE_ERROR", "syntax error near WHRE")]
-    )
+    """A typo past the lexical gate is reported by Db2 at execution."""
+    toolkit._backend = FakeBackend([_fail("SQL_ERROR", "SQL0104 token WHRE")])
 
-    env = await toolkit.validate_and_run_sql("SELCT 1 WHRE 1=1")
+    env = await toolkit.validate_and_run_sql("SELECT 1 WHRE 1=1")
 
-    # Exactly ONE MCP call — execute path was short-circuited.
-    assert len(toolkit.session.calls) == 1
-    assert toolkit.session.calls[0][0] == "validate_query"
-
-    # Validation envelope is returned UNCHANGED so the LLM sees which step
-    # failed.
+    assert toolkit._backend.calls == [("execute_sql", {"sql": "SELECT 1 WHRE 1=1"})]
     assert env["ok"] is False
-    assert env["error"]["code"] == "SQL_PARSE_ERROR"
-    assert env["ixora"]["tool"] == "validate_sql"
-
-
-async def test_validate_and_run_sql_runtime_error_in_validate_skips_execute(
-    toolkit: IBMiToolkit,
-) -> None:
-    """A validate-step timeout short-circuits the execute."""
-    toolkit.session = FakeMCPSession([TimeoutError("call timed out")])
-
-    env = await toolkit.validate_and_run_sql("SELECT 1")
-
-    # Only validate was attempted; its synthesized timeout envelope's
-    # ``ok: False`` triggers early-return before any execute dispatch.
-    assert len(toolkit.session.calls) == 1
-    assert env["ok"] is False
-    assert env["error"]["code"] == RUNTIME_MCP_TIMEOUT
-    # Tagged validate_sql — execute never ran.
-    assert env["ixora"]["tool"] == "validate_sql"
-
-
-async def test_validate_and_run_sql_treats_missing_ok_field_as_failure(
-    toolkit: IBMiToolkit,
-) -> None:
-    """Defensive: a validate envelope without ``ok`` must NOT execute.
-
-    ``_parse_mcp_result`` always supplies ``ok``, so synthesize the
-    malformed case directly by monkeypatching ``validate_sql`` to return an
-    envelope missing the key. This locks in the fail-closed
-    ``validation_env.get("ok", False)`` default.
-    """
-
-    async def _weird(_stmt: str) -> Envelope:
-        return Envelope({"command": "validate_sql", "data": {}})
-
-    toolkit.session = FakeMCPSession()
-    toolkit.validate_sql = _weird  # type: ignore[method-assign]
-
-    env = await toolkit.validate_and_run_sql("SELECT 1")
-
-    # Execute was NOT called.
-    assert toolkit.session.calls == []
-    # The malformed envelope is returned to the caller unchanged.
-    assert env.get("ok") in (False, None)
-
-
-async def test_validate_and_run_sql_parse_failure_in_validate_skips_execute(
-    toolkit: IBMiToolkit,
-) -> None:
-    """If the server emits garbage during validate, execute must NOT run."""
-    toolkit.session = FakeMCPSession([_FakeResult(content_text="not json")])
-
-    env = await toolkit.validate_and_run_sql("SELECT 1")
-
-    assert len(toolkit.session.calls) == 1
-    assert env["ok"] is False
-    assert env["error"]["code"] == ENVELOPE_PARSE_FAILURE
-
-
-async def test_validate_and_run_sql_execute_failure_propagates(
-    toolkit: IBMiToolkit,
-) -> None:
-    """Validate OK, execute fails → execute envelope is returned as-is."""
-    toolkit.session = FakeMCPSession(
-        [_ok({"valid": True}), _fail("SQL_RUNTIME", "table locked")]
-    )
-
-    env = await toolkit.validate_and_run_sql("SELECT * FROM LOCKED_TBL")
-
-    assert len(toolkit.session.calls) == 2
-    assert env["ok"] is False
-    assert env["error"]["code"] == "SQL_RUNTIME"
-    # Execute step's tag — confirms the second dispatch ran.
+    assert env["error"]["code"] == "SQL_ERROR"
     assert env["ixora"]["tool"] == "run_sql"
 
 
 async def test_validate_and_run_sql_preserves_statement_with_quotes(
     toolkit: IBMiToolkit,
 ) -> None:
-    """Statement is forwarded verbatim to BOTH steps — no escaping here."""
+    """Statement is forwarded verbatim — no escaping here."""
     statement = "SELECT * FROM T WHERE NAME = 'O''Brien'"
-    toolkit.session = FakeMCPSession([_ok({"valid": True}), _ok([])])
+    toolkit._backend = FakeBackend([_ok([])])
 
     await toolkit.validate_and_run_sql(statement)
 
-    assert toolkit.session.calls == [
-        ("validate_query", {"sql_statement": statement}),
-        ("execute_sql", {"sql": statement}),
-    ]
+    assert toolkit._backend.calls == [("execute_sql", {"sql": statement})]
 
 
 # ---------------------------------------------------------------------
@@ -1188,48 +1116,61 @@ def test_run_cl_remains_confirmation_gated(toolkit: IBMiToolkit) -> None:
     assert getattr(fn, "requires_confirmation", False) is True
 
 
-def test_registered_surface_is_exactly_the_eleven_methods(
+def test_registered_surface_is_exactly_the_fourteen_methods(
     toolkit: IBMiToolkit,
 ) -> None:
     """Characterization: a default IBMiToolkit registers exactly these names.
 
-    Locks the agent-visible surface (run_sql is intentionally absent;
-    list_toolsets only registers when toolsets are scoped).
+    Locks the agent-visible surface (run_sql is intentionally absent).
     """
     expected = {
         "run_cl",
         "list_schemas",
         "list_tables",
         "list_columns",
+        "list_related",
         "describe",
         "validate_sql",
         "discover_services",
         "validate_and_run_sql",
         "describe_tool",
         "run_tool",
+        "run_write_tool",
         "list_tools",
+        "list_toolsets",
     }
     assert set(toolkit.functions) == expected
 
     # Confirmation + pre-hook contract.
     assert toolkit.functions["run_cl"].requires_confirmation is True
     assert toolkit.functions["validate_and_run_sql"].requires_confirmation is True
+    assert toolkit.functions["run_write_tool"].requires_confirmation is True
+    assert not toolkit.functions["run_tool"].requires_confirmation
     assert toolkit.functions["run_tool"].pre_hook is not None
+    assert toolkit.functions["run_write_tool"].pre_hook is not None
+
+    # The framework-injected caller never reaches the model-facing schema.
+    for function in toolkit.functions.values():
+        assert not {"agent", "team", "run_context"} & set(
+            function.parameters["properties"]
+        )
 
     # Parameter schemas reflect each method's signature.
+    # run_cl's inquiry gate is set when the agent is built: the model sees
+    # only the command.
     run_cl_props = toolkit.functions["run_cl"].parameters["properties"]
-    assert "command" in run_cl_props
-    assert "read_only" in run_cl_props
+    assert set(run_cl_props) == {"command"}
 
     list_columns_props = toolkit.functions["list_columns"].parameters["properties"]
     assert "schema" in list_columns_props
     assert "table" in list_columns_props
 
 
-def test_scoped_surface_adds_list_toolsets(scoped_toolkit: IBMiToolkit) -> None:
-    """A scoped toolkit registers list_toolsets — twelve names total."""
-    assert "list_toolsets" in scoped_toolkit.functions
-    assert len(scoped_toolkit.functions) == 12
+def test_scoped_surface_matches_the_default_surface(
+    scoped_toolkit: IBMiToolkit, toolkit: IBMiToolkit
+) -> None:
+    """Scoping changes what the tools reach, not which tools register."""
+    assert set(scoped_toolkit.functions) == set(toolkit.functions)
 
 
 # ---------------------------------------------------------------------
@@ -1241,7 +1182,7 @@ def test_enable_yaml_tools_default_exposes_yaml_surface() -> None:
     """Default kwargs keep the YAML-tool surface exposed."""
     tk = IBMiToolkit()
 
-    for name in ("describe_tool", "run_tool", "list_tools"):
+    for name in ("describe_tool", "run_tool", "run_write_tool", "list_tools"):
         assert name in tk.functions, f"{name} should be registered by default"
 
 
@@ -1249,7 +1190,7 @@ def test_enable_yaml_tools_false_hides_yaml_surface() -> None:
     """enable_yaml_tools=False removes the discovery/dispatch trio."""
     tk = IBMiToolkit(enable_yaml_tools=False)
 
-    for name in ("describe_tool", "run_tool", "list_tools"):
+    for name in ("describe_tool", "run_tool", "run_write_tool", "list_tools"):
         assert name not in tk.functions, (
             f"{name} should be hidden when enable_yaml_tools=False"
         )
@@ -1278,7 +1219,7 @@ def test_enable_yaml_tools_false_skips_pre_hook_wiring_safely() -> None:
 
 
 async def test_run_sql_rejects_empty_statement(toolkit: IBMiToolkit) -> None:
-    toolkit.session = FakeMCPSession()
+    toolkit._backend = FakeBackend()
     env = await toolkit.run_sql("   ")
     assert env["ok"] is False
     assert env["error"]["code"] == PREFLIGHT_INVALID_INPUT
@@ -1288,7 +1229,7 @@ async def test_run_sql_rejects_empty_statement(toolkit: IBMiToolkit) -> None:
 async def test_run_tool_rejects_nondict_truthy_params(toolkit: IBMiToolkit) -> None:
     # A JSON number/array/bool must yield a canonical envelope, never a raw
     # TypeError from json.loads.
-    toolkit.session = FakeMCPSession()
+    toolkit._backend = FakeBackend()
     for bad in (1.5, 12345, True, [1, 2, 3]):
         env = await toolkit.run_tool("active_job_info", bad)  # type: ignore[arg-type]
         assert env["ok"] is False, bad
@@ -1297,7 +1238,7 @@ async def test_run_tool_rejects_nondict_truthy_params(toolkit: IBMiToolkit) -> N
 
 async def test_run_tool_rejects_nondict_falsy_params(toolkit: IBMiToolkit) -> None:
     # Falsy non-strings (0, [], False) must NOT be silently coerced to {}.
-    toolkit.session = FakeMCPSession()
+    toolkit._backend = FakeBackend()
     for bad in (0, [], False):
         env = await toolkit.run_tool("active_job_info", bad)  # type: ignore[arg-type]
         assert env["ok"] is False, bad
@@ -1305,14 +1246,14 @@ async def test_run_tool_rejects_nondict_falsy_params(toolkit: IBMiToolkit) -> No
 
 
 async def test_list_tables_rejects_whitespace(toolkit: IBMiToolkit) -> None:
-    toolkit.session = FakeMCPSession()
+    toolkit._backend = FakeBackend()
     env = await toolkit.list_tables("   ")
     assert env["ok"] is False
     assert env["error"]["code"] == PREFLIGHT_INVALID_INPUT
 
 
 async def test_describe_rejects_bad_partition(toolkit: IBMiToolkit) -> None:
-    toolkit.session = FakeMCPSession()
+    toolkit._backend = FakeBackend()
     for bad in (".FOO", "FOO.", "A.B.C"):
         env = await toolkit.describe(bad)
         assert env["ok"] is False, bad
@@ -1322,15 +1263,17 @@ async def test_describe_rejects_bad_partition(toolkit: IBMiToolkit) -> None:
 async def test_run_cl_reports_qcmdexc_failure(toolkit: IBMiToolkit) -> None:
     # QCMDEXC returns -1 on failure; the wrapping SELECT succeeds, so the
     # toolkit must surface a failure rather than report ok:true.
-    toolkit.session = FakeMCPSession([_ok([{"QCMDEXC_OK": -1}])])
+    toolkit._backend = FakeBackend([_ok([{"QCMDEXC_OK": -1}])])
     env = await toolkit.run_cl("DSPLIB LIB(NOPE)")
     assert env["ok"] is False
     assert env["error"]["code"] == RUNTIME_CL_COMMAND_FAILED
     assert env["ixora"]["source"] == "runtime"
+    # The command (which may carry a password) is not echoed into the error.
+    assert "NOPE" not in json.dumps(env)
 
 
 async def test_run_cl_success_still_ok(toolkit: IBMiToolkit) -> None:
-    toolkit.session = FakeMCPSession([_ok([{"QCMDEXC_OK": 1}])])
+    toolkit._backend = FakeBackend([_ok([{"QCMDEXC_OK": 1}])])
     env = await toolkit.run_cl("DSPLIB LIB(QGPL)")
     assert env["ok"] is True
 
@@ -1340,9 +1283,9 @@ async def test_scope_fails_closed_for_empty_builder_deps(
 ) -> None:
     # A builder agent created with toolsets=[] resolves to an empty scope but
     # MUST deny-all — never fall open to unrestricted MCP access.
-    toolkit.session = FakeMCPSession()
+    toolkit._backend = FakeBackend()
     env = await toolkit.run_tool(
-        "active_job_info", {}, run_context=_ctx({"ibmi_toolsets": []})
+        "active_job_info", {}, agent=_agent({"ibmi_toolsets": []})
     )
     assert env["ok"] is False
     assert env["error"]["code"] == PREFLIGHT_TOOL_NOT_IN_SCOPE
@@ -1358,32 +1301,6 @@ def test_describe_tool_unrestricted_searches_all_toolsets(
     assert env["data"]["name"] == "active_job_info"
 
 
-async def test_dispatch_recovers_jsonrpc_code_from_iserror_text(
-    toolkit: IBMiToolkit,
-) -> None:
-    # isError with structuredContent=None: the -32602 lives only in the text
-    # body. The parser must recover it, never leak ENVELOPE_MISSING_OK.
-    toolkit.session = FakeMCPSession(
-        [_FakeResult(content_text="MCP error -32602: Tool not found", is_error=True)]
-    )
-    env = await toolkit.run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
-    assert env["ok"] is False
-    assert env["error"]["code"] == RUNTIME_MCP_TOOL_NOT_FOUND
-
-
-async def test_dispatch_iserror_without_code_uses_tool_error(
-    toolkit: IBMiToolkit,
-) -> None:
-    # isError text with no recoverable code maps to RUNTIME_MCP_TOOL_ERROR,
-    # not the internal ENVELOPE_MISSING_OK sentinel.
-    toolkit.session = FakeMCPSession(
-        [_FakeResult(content_text="some opaque server failure", is_error=True)]
-    )
-    env = await toolkit.run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
-    assert env["ok"] is False
-    assert env["error"]["code"] == RUNTIME_MCP_TOOL_ERROR
-
-
 # ---------------------------------------------------------------------
 # §I  Round-3 fixes (regression tests)
 # ---------------------------------------------------------------------
@@ -1393,10 +1310,10 @@ async def test_run_sql_allows_multiline_and_tabs(toolkit: IBMiToolkit) -> None:
     # Newlines/tabs are valid whitespace INSIDE a SQL statement — the round-2
     # control-char guard wrongly rejected formatted SQL; require_nonempty must
     # now let it through to the server.
-    toolkit.session = FakeMCPSession([_ok([{"C": 1}])])
+    toolkit._backend = FakeBackend([_ok([{"C": 1}])])
     env = await toolkit.run_sql("SELECT 1 AS C\n\tFROM SYSIBM.SYSDUMMY1")
     assert env["ok"] is True
-    assert toolkit.session.calls  # it actually dispatched
+    assert toolkit._backend.calls  # it actually dispatched
 
 
 async def test_list_tables_rejects_control_char_identifier(
@@ -1404,18 +1321,18 @@ async def test_list_tables_rejects_control_char_identifier(
 ) -> None:
     # Identifiers are single tokens: control chars (incl DEL 0x7F, C1 range,
     # and embedded newline) are rejected even though statements allow them.
-    toolkit.session = FakeMCPSession()
+    toolkit._backend = FakeBackend()
     for bad in ("QSYS2\x7f", "QSYS2\x85", "QSYS2\nDROP"):
         env = await toolkit.list_tables(bad)
         assert env["ok"] is False, bad
         assert env["error"]["code"] == PREFLIGHT_INVALID_INPUT
-    assert toolkit.session.calls == []  # never dispatched
+    assert toolkit._backend.calls == []  # never dispatched
 
 
 async def test_run_tool_rejects_unhashable_tool_name(toolkit: IBMiToolkit) -> None:
     # An unhashable tool_name (list/dict) must yield a canonical envelope, not
     # an uncaught TypeError from `tool_name in allowed`.
-    toolkit.session = FakeMCPSession()
+    toolkit._backend = FakeBackend()
     for bad in (["a", "b"], {"x": 1}):
         env = await toolkit.run_tool(bad)  # type: ignore[arg-type]
         assert env["ok"] is False
@@ -1436,34 +1353,107 @@ async def test_describe_tool_rejects_unhashable_tool_name(
 
 
 async def test_run_tool_rejects_write_capable_tool() -> None:
-    # run_tool has no confirmation gate, so a write tool (readOnlyHint=false,
-    # e.g. execute_cl_command) must be refused — routed to the gated run_cl.
+    # run_tool has no confirmation gate, so a write tool (security.readOnly:
+    # false, e.g. execute_cl_command) is refused and routed to run_write_tool.
     tk = IBMiToolkit(toolsets=["system_actions"])
-    tk.session = FakeMCPSession()
-    env = await tk.run_tool("execute_cl_command", {"cl_command": "DSPLIBL"})
+    tk._backend = FakeBackend()
+    env = await tk.run_tool(
+        "execute_cl_command", {"cl_command": "DSPLIBL"}, agent=_agent()
+    )
     assert env["ok"] is False
     assert env["error"]["code"] == PREFLIGHT_READ_ONLY_VIOLATION
-    assert tk.session.calls == []  # never dispatched
+    assert "run_write_tool('execute_cl_command'" in env["error"]["message"]
+    assert tk._backend.calls == []  # never dispatched
+
+
+async def test_run_write_tool_dispatches_a_write_tool() -> None:
+    tk = IBMiToolkit(toolsets=["system_actions"])
+    tk._backend = FakeBackend()
+    caller = _agent()
+    env = await tk.run_write_tool(
+        "execute_cl_command", {"cl_command": "DSPLIBL"}, agent=caller
+    )
+    assert env["ok"] is True
+    assert env["command"] == "run_write_tool"
+    assert tk._backend.calls == [("execute_cl_command", {"cl_command": "DSPLIBL"})]
+    assert tk._backend.callers == [caller]
+
+
+async def test_run_write_tool_refuses_a_read_only_tool(
+    scoped_toolkit: IBMiToolkit,
+) -> None:
+    scoped_toolkit._backend = FakeBackend()
+    env = await scoped_toolkit.run_write_tool("system_status", agent=_agent())
+    assert env["error"]["code"] == PREFLIGHT_INVALID_INPUT
+    assert "run_tool('system_status'" in env["error"]["message"]
+    assert scoped_toolkit._backend.calls == []
+
+
+async def test_inline_write_tool_routes_through_run_write_tool(
+    toolkit: IBMiToolkit,
+) -> None:
+    """The agent's own YAML decides read vs write, as for repo tools."""
+    inline = (
+        "tools:\n"
+        "  release_hold:\n"
+        "    description: x\n"
+        "    parameters:\n"
+        "      - {name: order_id, type: integer}\n"
+        "    statement: CALL ORDLIB.RELEASE_HOLD(:order_id)\n"
+        "    security: {readOnly: false}\n"
+    )
+    caller = _agent({"ibmi_extra_tools": ["release_hold"], "ibmi_tools": inline})
+    toolkit._backend = FakeBackend()
+
+    refused = await toolkit.run_tool("release_hold", {"order_id": 1}, agent=caller)
+    assert refused["error"]["code"] == PREFLIGHT_READ_ONLY_VIOLATION
+    ran = await toolkit.run_write_tool("release_hold", {"order_id": 1}, agent=caller)
+    assert ran["ok"] is True
+    assert toolkit._backend.calls == [("release_hold", {"order_id": 1})]
+
+
+async def test_run_dependencies_never_widen_scope(toolkit: IBMiToolkit) -> None:
+    """Caller-supplied run dependencies (agno merges them into run_context)
+    cannot reroute scope: only the agent's own dependencies count."""
+    from types import SimpleNamespace
+
+    toolkit._backend = FakeBackend()
+    caller = _agent({"ibmi_extra_tools": ["only_me"]})
+    widened = SimpleNamespace(
+        dependencies={"ibmi_extra_tools": ["not_me"]}, session_state={}
+    )
+    env = await toolkit.run_tool("not_me", run_context=widened, agent=caller)
+    assert env["error"]["code"] == PREFLIGHT_TOOL_NOT_IN_SCOPE
+    assert toolkit._backend.calls == []
+
+
+async def test_team_leader_calls_run_as_the_team(toolkit: IBMiToolkit) -> None:
+    """A team leader's own tool call carries no agent: the team is the caller."""
+    toolkit._backend = FakeBackend()
+    team = _agent()
+    await toolkit.list_schemas(team=team)
+    await toolkit.run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1", agent=None, team=team)
+    assert toolkit._backend.callers == [team, team]
 
 
 async def test_run_cl_rejects_embedded_control_chars(toolkit: IBMiToolkit) -> None:
-    toolkit.session = FakeMCPSession()
+    toolkit._backend = FakeBackend()
     env = await toolkit.run_cl("DSPLIB LIB(X)\nCRTLIB LIB(Y)")
     assert env["ok"] is False
     assert env["error"]["code"] == PREFLIGHT_INVALID_INPUT
-    assert toolkit.session.calls == []
+    assert toolkit._backend.calls == []
 
 
 async def test_meta_rows_falls_back_to_data_length(toolkit: IBMiToolkit) -> None:
     # execute_sql metadata has no rowCount; meta.rows must reflect rows returned.
-    toolkit.session = FakeMCPSession([_ok([{"X": 1}, {"X": 2}, {"X": 3}])])
+    toolkit._backend = FakeBackend([_ok([{"X": 1}, {"X": 2}, {"X": 3}])])
     env = await toolkit.run_sql("SELECT X FROM T")
     assert env["ok"] is True
     assert env["meta"]["rows"] == 3
 
 
 async def test_validate_sql_reframes_success_payload(toolkit: IBMiToolkit) -> None:
-    toolkit.session = FakeMCPSession([_ok([{"NAME": "QCUSTCDT"}])])
+    toolkit._backend = FakeBackend([_ok([{"NAME": "QCUSTCDT"}])])
     env = await toolkit.validate_sql("SELECT 1 FROM QIWS.QCUSTCDT")
     assert env["ok"] is True
     assert isinstance(env["data"], dict)
@@ -1471,21 +1461,33 @@ async def test_validate_sql_reframes_success_payload(toolkit: IBMiToolkit) -> No
     assert "note" in env["data"]
 
 
-async def test_dispatch_parses_string_error_shape(toolkit: IBMiToolkit) -> None:
-    # Alternate server shape: error is a STRING with the code in errorCode.
-    # Must surface the real code + message, never ENVELOPE_MISSING_OK.
-    toolkit.session = FakeMCPSession(
-        [
-            _FakeResult(
-                structured={
-                    "success": False,
-                    "error": "SQL0204: object not found in QIWS",
-                    "errorCode": "-32010",
-                }
-            )
-        ]
+async def test_a_sensitive_parameter_is_masked_once_the_tool_runs(
+    toolkit: IBMiToolkit,
+) -> None:
+    """``sensitive: true`` registers the value with vault.redact."""
+    from uuid import uuid4
+
+    from vault import redact
+
+    secret = f"pw-{uuid4().hex}"
+    inline = (
+        "tools:\n"
+        "  set_key:\n"
+        "    description: x\n"
+        "    parameters:\n"
+        "      - {name: label, type: string}\n"
+        "      - {name: key, type: string, sensitive: true}\n"
+        "    statement: CALL APPLIB.SET_KEY(:label, :key)\n"
+        "    security: {readOnly: false}\n"
     )
-    env = await toolkit.run_sql("SELECT 1 FROM NOPE")
-    assert env["ok"] is False
-    assert env["error"]["code"] == "-32010"
-    assert "SQL0204" in env["error"]["message"]
+    caller = _agent({"ibmi_extra_tools": ["set_key"], "ibmi_tools": inline})
+    toolkit._backend = FakeBackend()
+
+    env = await toolkit.run_write_tool(
+        "set_key", {"label": "payroll", "key": secret}, agent=caller
+    )
+
+    assert env["ok"] is True
+    assert redact.redact(f"key={secret} label=payroll") == (
+        f"key={redact.MASK} label=payroll"
+    )

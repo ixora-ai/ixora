@@ -1,4 +1,5 @@
-"""Integration tests for ``db.migrate.migrate_vector_user_id``.
+"""Integration tests for ``db.migrate.migrate_vector_user_id`` and
+``db.migrate.ensure_metrics_tables``.
 
 agno 3.0's PgVector declares ``user_id`` only on a table it creates itself, and
 a scoped call against a table without the column raises instead of falling back
@@ -18,8 +19,12 @@ booting the API against a cloned pre-3.0 volume.
 
 from __future__ import annotations
 
+import re
+from typing import Any
+from uuid import uuid4
+
 import pytest
-from sqlalchemy import inspect, text
+from sqlalchemy import event, inspect, text
 from sqlalchemy.engine import Engine
 
 PROBE_TABLE = "migrate_probe_knowledge"
@@ -96,6 +101,30 @@ def test_is_idempotent(test_engine: Engine, legacy_vector_table: str) -> None:
     assert "user_id" in _columns(test_engine, legacy_vector_table)
 
 
+def test_a_current_table_gets_no_ddl(
+    test_engine: Engine, legacy_vector_table: str
+) -> None:
+    """A no-op ALTER or CREATE INDEX still locks the table, on every boot."""
+    from db.migrate import migrate_vector_user_id
+
+    migrate_vector_user_id(_pgvector(test_engine))
+    vector_db = _pgvector(test_engine)
+    statements: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        statements.append(statement)
+
+    event.listen(test_engine, "before_cursor_execute", record)
+    try:
+        migrate_vector_user_id(vector_db)
+    finally:
+        event.remove(test_engine, "before_cursor_execute", record)
+
+    assert statements
+    ddl = re.compile(r"\s*(CREATE|ALTER|DROP)\b", re.IGNORECASE)
+    assert [s for s in statements if ddl.match(s)] == []
+
+
 def test_missing_table_is_a_noop(test_engine: Engine) -> None:
     """A fresh install has no table yet — the helper must not create one."""
     from db.migrate import migrate_vector_user_id
@@ -104,3 +133,61 @@ def test_missing_table_is_a_noop(test_engine: Engine) -> None:
     migrate_vector_user_id(_pgvector(test_engine, absent))
 
     assert not inspect(test_engine).has_table(absent, schema="ai")
+
+
+def test_ensure_metrics_tables_creates_agnos_metrics_tables(
+    test_engine: Engine,
+) -> None:
+    """agno 3.2's three metrics tables, which it otherwise creates on first
+    use and its migrations do not cover."""
+    from agno.db.postgres import PostgresDb
+
+    from db.migrate import ensure_metrics_tables
+
+    schema = f"metrics_{uuid4().hex[:8]}"
+    db = PostgresDb(db_engine=test_engine, db_schema=schema)
+    try:
+        ensure_metrics_tables(db)
+        ensure_metrics_tables(db)  # idempotent
+        tables = set(inspect(test_engine).get_table_names(schema=schema))
+        # agno stamps each table it creates in its versions table.
+        assert tables == {
+            "agno_component_metrics",
+            "agno_aggregate_metrics",
+            "agno_metrics_refreshes",
+            "agno_schema_versions",
+        }
+    finally:
+        with test_engine.begin() as conn:
+            conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+
+
+def test_ensure_company_tables_creates_company_queue_and_file_tables(
+    test_engine: Engine,
+) -> None:
+    """agno 3.2's Company, job-queue and file-store tables, which it otherwise
+    creates on first use or at worker start. The file store keeps its own
+    schema, ``fs``."""
+    from agno.db.postgres import PostgresDb
+
+    from db.migrate import ensure_company_tables
+
+    schema = f"company_{uuid4().hex[:8]}"
+    db = PostgresDb(db_engine=test_engine, db_schema=schema)
+    try:
+        ensure_company_tables(db)
+        ensure_company_tables(db)  # idempotent
+        tables = set(inspect(test_engine).get_table_names(schema=schema))
+        assert tables == {
+            "agno_company_products_details",
+            "agno_company_products",
+            "agno_company_sources",
+            "agno_company_projects",
+            "agno_company_tasks",
+            "agno_jobs",
+            "agno_schema_versions",
+        }
+        assert inspect(test_engine).has_table("agno_fs", schema="fs")
+    finally:
+        with test_engine.begin() as conn:
+            conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))

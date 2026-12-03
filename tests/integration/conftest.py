@@ -1,4 +1,4 @@
-"""Integration-tier fixtures: real Postgres, real MCP server.
+"""Integration-tier fixtures: real Postgres.
 
 This conftest stands up a dedicated test database (``agentos_test`` by
 default), runs schema DDL once per session, and provides a
@@ -10,13 +10,19 @@ DB selection:
 - Otherwise, the same ``DB_HOST/DB_PORT/DB_USER/DB_PASS`` env vars used in
   production are read; the database name defaults to ``agentos_test``
   (overridable via ``IXORA_TEST_DB_NAME``).
+- Under pytest-xdist each worker gets its own database, named with the
+  worker id as a suffix (``agentos_test_gw0``), so the tier runs in parallel.
 
 The fixtures auto-create the database (and the ``vector`` extension) on
 first run; they do not drop it on teardown — fast reruns over many
 sessions outweigh the few MB of disk.
 
-Tests that need the real ibmi-mcp-server should depend on the
-``mcp_available`` fixture and use ``@pytest.mark.requires_mcp``.
+Roles live in agno's role store: ``db_conn`` empties it with the rest and
+brings the shipped roles back (``auth.roles.reconcile_templates``), and
+:func:`add_principal` writes a principal with its role.
+
+``stack`` serves ixora's auth routes and agno's service-account routes behind
+both auth middlewares, end to end on the test database.
 """
 
 from __future__ import annotations
@@ -25,14 +31,26 @@ import logging
 import os
 from collections.abc import Iterator
 from os import getenv
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from uuid import UUID
 
-import httpx
 import pytest
-from sqlalchemy import text
+from fastapi import Request
+from sqlalchemy import insert, text
 from sqlalchemy.engine import Connection, Engine, create_engine
 
 logger = logging.getLogger(__name__)
+
+# One database per pytest-xdist worker: the tests truncate shared tables, so
+# two workers cannot share one. Set in the environment, before any fixture
+# reads it, so the processes the tests start use the same database.
+_worker = getenv("PYTEST_XDIST_WORKER")
+if _worker and not getenv("IXORA_TEST_DATABASE_URL"):
+    _base = getenv("IXORA_TEST_DB_NAME", "agentos_test")
+    if not _base.endswith(f"_{_worker}"):
+        os.environ["IXORA_TEST_DB_NAME"] = f"{_base}_{_worker}"
 
 
 # ---------------------------------------------------------------------------
@@ -118,21 +136,6 @@ def _postgres_url() -> str:
 
 
 # ---------------------------------------------------------------------------
-# Encryption key required by auth.connections (Fernet)
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _encryption_key(_postgres_url: str) -> Iterator[None]:
-    """Set a deterministic Fernet key for the test session."""
-    from cryptography.fernet import Fernet
-
-    if not os.environ.get("AUTH_ENCRYPTION_KEY"):
-        os.environ["AUTH_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
-    yield
-
-
-# ---------------------------------------------------------------------------
 # Session-scoped engine + DDL bootstrap
 # ---------------------------------------------------------------------------
 
@@ -164,9 +167,32 @@ def test_engine(_postgres_url: str) -> Iterator[Engine]:
 
 
 _TRUNCATE_TABLES = (
-    "system_connections",
-    "api_keys",
     "ixora_skills",
+    "ixora.principals",
+    "ixora.sign_in_keys",
+    "ixora.one_time_codes",
+    "ixora.vault_secrets",
+    "ixora.vault_audit",
+    "ixora.auth_audit",
+    "ixora.connections",
+    "ixora.toolkits",
+    "ixora.agent_bindings",
+    "ixora.agent_wiring",
+    "ixora.model_providers",
+    "ixora.model_catalog",
+    "ixora.runtime_settings",
+    "ixora.knowledge_embedders",
+    "ixora.knowledge_bases",
+    "ixora.role_templates",
+    "ixora.service_account_roles",
+    # agno's role store and audit trails: their writes commit on their own
+    # connections.
+    "ai.agno_authz_policy",
+    "ai.agno_authz_grouping",
+    "ai.agno_authz_roles",
+    "ai.agno_authz_users",
+    "ai.agno_authz_audit",
+    "ai.agno_authz_decisions",
 )
 
 
@@ -177,12 +203,15 @@ def _bootstrap_ddl(engine: Engine) -> None:
     from agno.db.migrations.manager import MigrationManager
     from agno.db.postgres import PostgresDb
 
-    from auth.service import AuthService
-    from skills.store import ensure_skills_table
+    from db.migrate import ensure_authz_tables
+    from db.tables import ensure_ixora_tables
+    from skills.store import migrate_skills_table
 
-    # AuthService._ensure_table chains to ConnectionsService._ensure_table.
-    AuthService(engine=engine)
-    ensure_skills_table(engine)
+    # The boot's own upgrade steps, so a test database carried over from an
+    # older shape is brought current as a stack's would be.
+    ensure_authz_tables(PostgresDb(db_engine=engine))
+    ensure_ixora_tables(engine)
+    migrate_skills_table(engine)
 
     # Bring agno's own tables up to the running agno version. Bound to
     # ``engine`` explicitly, never ``get_postgres_db()`` — the test tier must
@@ -219,7 +248,10 @@ def db_conn(test_engine: Engine) -> Iterator[Connection]:
     inspectable until the next run. The schema itself is preserved across
     the whole session by the bootstrap DDL fixture.
     """
+    from auth.roles import reconcile_templates
+
     _truncate_all(test_engine)
+    reconcile_templates(test_engine)
     with test_engine.connect() as conn:
         yield conn
 
@@ -233,55 +265,111 @@ def bound_engine(test_engine: Engine, db_conn: Connection) -> Engine:
     return test_engine
 
 
-# ---------------------------------------------------------------------------
-# Helpers for inserting fixture rows
-# ---------------------------------------------------------------------------
+def add_principal(conn: Connection, id: UUID, name: str, role: str | None) -> None:
+    """Insert principal ``name`` and, unless ``role`` is ``None``, their
+    assignment to role ``role`` in agno's role store, on ``conn``."""
+    from auth.roles import grouping, role_slug
+    from db.tables import principals
+
+    conn.execute(insert(principals).values(id=id, name=name))
+    if role is not None:
+        conn.execute(insert(grouping()).values(subject=name, role=role_slug(role)))
 
 
 @pytest.fixture
-def make_api_key(bound_engine: Engine):
-    """Return a callable that inserts an api_keys row and returns its UUID."""
-    from auth.service import AuthService
+def stack(
+    bound_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[SimpleNamespace]:
+    """ixora's ``/auth``, ``/auth/roles`` and ``/auth/service-accounts``
+    routes, agno's service-account (list, revoke) and learnings routers, and a
+    stand-in for agno's run route (``POST /agents/{agent_id}/runs``), behind
+    agno's ``AuthMiddleware`` (with ixora's ``Authorization`` object) and
+    ixora's caller middleware, on the test database. The bootstrap admin's
+    sign-in key is ``admin_key``; ``db`` is agno's database, whose
+    service-account, schedule and learnings rows go afterwards."""
+    from agno.db.postgres import PostgresDb
+    from agno.os.authz._composite import CompositeAuthorizationProvider
+    from agno.os.middleware.jwt import AuthMiddleware, build_jwt_middleware_kwargs
+    from agno.os.routers.learnings import get_learnings_router
+    from agno.os.routers.service_accounts import get_service_accounts_router
+    from agno.os.service_accounts import ServiceAccountVerifier
+    from agno.os.settings import AgnoAPISettings
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
 
-    def _make(name: str = "test-key") -> UUID:
-        svc = AuthService(engine=bound_engine)
-        record = svc.create_key(name=name)
-        return UUID(str(record["id"]))
+    import auth.caller as caller
+    import auth.router as router_mod
+    import config
+    from app.factory import authorization
+    from auth import issuer
+    from auth.principals import PrincipalService, generate_token, hash_token
+    from auth.rate_limit import RateLimiter
+    from auth.roles_router import roles_router
+    from auth.sa_router import service_accounts_router
+    from auth.scopes import AGNO_PUBLIC_PATHS, PUBLIC_PATHS
+    from vault.keyring import create_key_file
 
-    return _make
+    db = PostgresDb(db_engine=bound_engine)
+    create_key_file(tmp_path / "vault.key")
+    monkeypatch.setenv("IXORA_VAULT_KEY_FILE", str(tmp_path / "vault.key"))
+    config.reload()
+    issuer.signing_keys.cache_clear()
+    service = PrincipalService(bound_engine)
+    monkeypatch.setattr(caller, "get_principal_service", lambda: service)
+    monkeypatch.setattr(router_mod, "_client_limiter", RateLimiter(1000, 60))
+    monkeypatch.setattr(
+        router_mod,
+        "get_connections_service",
+        lambda: SimpleNamespace(default=lambda principal: None),
+    )
 
+    app = FastAPI()
+    for router in (router_mod.auth_router, roles_router, service_accounts_router):
+        app.include_router(router)
+    settings = AgnoAPISettings(authorization_enabled=True)
+    app.include_router(get_service_accounts_router(os_db=db, settings=settings))
+    app.include_router(get_learnings_router({db.id: [db]}, settings=settings))
 
-# ---------------------------------------------------------------------------
-# MCP server feature detection
-# ---------------------------------------------------------------------------
+    @app.post("/agents/{agent_id}/runs")
+    def _run(agent_id: str, request: Request) -> dict[str, Any]:
+        return {"agent_id": agent_id, "user_id": request.state.user_id}
 
-
-@pytest.fixture(scope="session")
-def mcp_available() -> bool:
-    """Probe ``ibmi-mcp-server`` healthz; tests marked requires_mcp skip when False."""
-    base_url = getenv("MCP_UPSTREAM_URL", "http://localhost:3010")
-    base_url = base_url.rstrip("/").removesuffix("/mcp")
-    try:
-        resp = httpx.get(f"{base_url}/healthz", timeout=2.0)
-        return resp.status_code == 200
-    except Exception:
-        return False
-
-
-def pytest_collection_modifyitems(
-    config: pytest.Config, items: list[pytest.Item]
-) -> None:
-    """Skip ``requires_mcp`` items when MCP isn't reachable."""
-    base_url = getenv("MCP_UPSTREAM_URL", "http://localhost:3010")
-    base_url = base_url.rstrip("/").removesuffix("/mcp")
-    try:
-        reachable = httpx.get(f"{base_url}/healthz", timeout=1.0).status_code == 200
-    except Exception:
-        reachable = False
-
-    if reachable:
-        return
-    skip = pytest.mark.skip(reason="ibmi-mcp-server not reachable on MCP_UPSTREAM_URL")
-    for item in items:
-        if "requires_mcp" in item.keywords:
-            item.add_marker(skip)
+    verifier = ServiceAccountVerifier(db)
+    app.state.service_account_verifier = verifier
+    authz = authorization()
+    # What AgentOS seeds from the Authorization object: the token-scope plane
+    # OR the role store.
+    app.state.authorization_provider = CompositeAuthorizationProvider(authz.provider)
+    app.dependency_overrides[router_mod.get_principal_service] = lambda: service
+    app.add_middleware(caller.CallerMiddleware)
+    app.add_middleware(
+        AuthMiddleware,
+        user_isolation=True,  # AgentOS adds this flag itself; a hand-built one must
+        **build_jwt_middleware_kwargs(
+            authz.authorization_config(),
+            authorization=True,
+            service_account_verifier=verifier,
+            excluded_route_paths=[*AGNO_PUBLIC_PATHS, *PUBLIC_PATHS],
+        ),
+    )
+    key = generate_token()
+    service.ensure_bootstrap_admin(hash_token(key))
+    yield SimpleNamespace(
+        client=TestClient(app),
+        service=service,
+        admin_key=key,
+        engine=bound_engine,
+        db=db,
+    )
+    issuer.signing_keys.cache_clear()
+    with bound_engine.begin() as conn:
+        for table in (
+            db.service_accounts_table_name,
+            db.schedules_table_name,
+            db.learnings_table_name,
+        ):
+            name = f"{db.db_schema}.{table}"
+            if conn.execute(
+                text("SELECT to_regclass(:t) IS NOT NULL"), {"t": name}
+            ).scalar_one():
+                conn.execute(text(f"DELETE FROM {name}"))

@@ -2,7 +2,7 @@
 
 Everything here reads the compiled ``tools/toolsets.json`` (plus a run's own
 ``ibmi_extra_inventory``) and returns an :class:`Envelope` or a schema dict.
-**None of it touches the MCP server** — discovery is the cheap, offline half
+**None of it touches the IBM i** — discovery is the cheap, offline half
 of progressive disclosure (``list_tools`` → ``describe_tool`` → ``run_tool``);
 only the final ``run_tool`` hop hits the wire.
 
@@ -53,20 +53,6 @@ def _iter_tool_metadata(scope: Scope) -> Iterator[tuple[str, dict[str, Any]]]:
             yield toolset, tool_metadata
 
 
-def read_only_hint(tool_name: str, scope: Scope) -> bool | None:
-    """The target tool's ``readOnlyHint`` from ``toolsets.json``.
-
-    ``None`` when the tool is unknown or carries no hint. ``run_tool`` uses
-    this to refuse write-capable tools, which have no confirmation gate on the
-    generic run_tool path.
-    """
-    for _toolset, tool_metadata in _iter_tool_metadata(scope):
-        meta = tool_metadata.get(tool_name)
-        if isinstance(meta, dict):
-            return meta.get("readOnlyHint")
-    return None
-
-
 def describe_tool_schema(
     tool_name: str, scope: Scope
 ) -> dict[str, Any] | PreflightError:
@@ -74,7 +60,7 @@ def describe_tool_schema(
     toolsets, read_only?}`` — or a :class:`PreflightError` if not in scope.
 
     Reads ``toolsets.json`` and the run's ``ibmi_extra_inventory``; never the
-    MCP server. The raw SQL ``statement`` is intentionally not surfaced — the
+    IBM i. The raw SQL ``statement`` is intentionally not surfaced — the
     describe→run gate keys off the tool name, not its SQL.
     """
     meta: dict[str, Any] | None = None

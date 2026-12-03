@@ -5,18 +5,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import importlib
-import os
 import uuid
 from dataclasses import dataclass
 from typing import Any
 
 from dotenv import load_dotenv
-
-load_dotenv()
-# This CLI runs outside Docker, so override MCP_URL to point at the
-# host-exposed port (Docker default is http://ibmi-mcp-server:3010/mcp).
-# Must happen after load_dotenv() and before any agents.* imports.
-os.environ["MCP_URL"] = "http://localhost:3010/mcp"
 
 
 @dataclass(frozen=True)
@@ -34,10 +27,8 @@ AGENTS: dict[str, AgentSpec] = {
     "knowledge": AgentSpec(
         "agents.ibmi_knowledge_agent", "knowledge_agent", "IBM i Knowledge Agent"
     ),
-    "agent-builder": AgentSpec(
-        "agents.ibmi_agent_builder",
-        "agent_builder_agent",
-        "IBM i Agent Builder",
+    "sysadmin": AgentSpec(
+        "agents.ibmi_sysadmin_agent", "sysadmin_agent", "IBM i Sysadmin Agent"
     ),
 }
 
@@ -85,7 +76,7 @@ def print_help() -> None:
 
 
 async def run_once(agent: Any, prompt: str, session_id: str) -> None:
-    """Run a single prompt against an agent with proper async MCP lifecycle."""
+    """Run a single prompt against an agent inside one event loop."""
     await agent.aprint_response(prompt, stream=True, session_id=session_id)
 
 
@@ -134,6 +125,9 @@ async def run_repl(start_agent_key: str) -> None:
 
 
 def main() -> None:
+    # Load .env here, not at import, so importing this module (tests) leaves
+    # the environment alone. Agent modules read config when first imported.
+    load_dotenv()
     args = parse_args()
 
     if args.list:

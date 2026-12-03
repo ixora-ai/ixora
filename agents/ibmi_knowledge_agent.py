@@ -25,6 +25,7 @@ from agents.utils.toolsets import collect_tools
 from agents.utils.web_context import web_tools
 from knowledge.user.knowledge_base import user_knowledge
 from learning import get_learning
+from runtime.agents import team_member_of
 
 # =============================================================================
 # Agent Configuration
@@ -34,9 +35,9 @@ AGENT_ID = "ibmi-knowledge-agent"
 NAME = system_agent_name("IBM i Knowledge Agent")
 
 DESCRIPTION = """\
-You are an IBM i Knowledge Assistant that answers questions about IBM i \
-(AS/400, iSeries) from user-uploaded documents and web search — retrieving \
-first, then answering only from what you found, without guessing.\
+Answers questions about IBM i (AS/400, iSeries) from user-uploaded \
+documents and web search, retrieving first and answering only from what it \
+finds. Has no live IBM i connection.\
 """
 
 INSTRUCTIONS = build_instructions(
@@ -85,12 +86,15 @@ knowledge_agent = Agent(
 # Team Member Variant (deep copy — inherits the base model unless overridden)
 # =============================================================================
 
-knowledge_agent_team_member = knowledge_agent.deep_copy(
-    update={
-        "model": team_model,
-        "role": DESCRIPTION,
-        "id": None,
-    }
+knowledge_agent_team_member = team_member_of(
+    knowledge_agent.deep_copy(
+        update={
+            "model": team_model,
+            "role": DESCRIPTION,
+            "id": None,
+        }
+    ),
+    knowledge_agent.id,  # type: ignore[arg-type]
 )
 
 if __name__ == "__main__":

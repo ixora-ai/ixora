@@ -2,17 +2,8 @@
 # SQL Services for investigating problems — locks, jobs, call stacks, SQL errors
 # Based on Vern Hamberg's "Working with SQL Services" (WMCPA 2026)
 
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   object_lock_info:
-    source: ibmi-system
     description: |
       Show which jobs hold locks on a specific object, and what
       kind of lock each holds. Returns schema, object name, type,
@@ -50,7 +41,6 @@ tools:
       category: "troubleshooting"
 
   job_info:
-    source: ibmi-system
     description: |
       Search for jobs by user profile and status using
       QSYS2.JOB_INFO. Returns job name, user, number, status,
@@ -94,7 +84,6 @@ tools:
       category: "troubleshooting"
 
   stack_info:
-    source: ibmi-system
     description: |
       Display the call stack for a job's initial thread via
       QSYS2.STACK_INFO. Returns ordinal position, program name
@@ -128,19 +117,19 @@ tools:
       category: "troubleshooting"
 
   sqlstate_info:
-    source: ibmi-system
     description: |
-      Decode a 5-character SQLSTATE into its human-readable meaning
+      Decode a 5-character SQLSTATE into its English detail text
       and corresponding SQLCODE(s) from QSYS2.SQLSTATE_INFO. One
       SQLSTATE can map to multiple SQLCODEs. Use as the first step
       when a program or query returns an SQLSTATE error. For the
       full message text of a specific SQLCODE, follow up with
       sqlcode_info. Example: SQLSTATE '42704' means "object not
       found" and maps to SQLCODE -204.
-      Requires IBM i 7.5 or later. On older systems this tool will
-      return an error.
+      Requires IBM i 7.6, or IBM i 7.5 TR6 (Db2 PTF group SF99950
+      level 9). On IBM i 7.4 and earlier the view does not exist and
+      this tool returns an error; use sqlcode_info instead.
     statement: |
-      SELECT SQLSTATE_VALUE, SQLCODE_VALUE, MEANING
+      SELECT SQLSTATE_VALUE, SQLCODE_VALUE, SQLSTATE_DETAIL
       FROM QSYS2.SQLSTATE_INFO
       WHERE SQLSTATE_VALUE = :sqlstate
     parameters:
@@ -159,7 +148,6 @@ tools:
       category: "troubleshooting"
 
   sqlcode_info:
-    source: ibmi-system
     description: |
       Retrieve the full message text, cause, and recovery details
       for a specific SQLCODE via SYSTOOLS.SQLCODE_INFO. Returns

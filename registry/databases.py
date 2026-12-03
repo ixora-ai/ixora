@@ -31,7 +31,7 @@ def create_vector_db_entries() -> list[VectorDb]:
     """
     return [
         knowledge.vector_db
-        for knowledge in create_knowledge_entries()
+        for knowledge in knowledge_entries()
         if knowledge.vector_db is not None
     ]
 
@@ -47,3 +47,16 @@ def create_knowledge_entries() -> list[Knowledge]:
     from learning import ibmi_knowledge
 
     return [ibmi_knowledge, security_knowledge, user_knowledge]
+
+
+def knowledge_entries() -> list[Knowledge]:
+    """The built-in knowledge bases and the ones people created
+    (:mod:`knowledge.bases`), the live objects.
+
+    The boot's schema migration reads only the built-in ones
+    (:func:`create_knowledge_entries`): it runs before the ``ixora`` tables,
+    which list the others, exist.
+    """
+    from knowledge.bases import custom_knowledge
+
+    return [*create_knowledge_entries(), *custom_knowledge()]

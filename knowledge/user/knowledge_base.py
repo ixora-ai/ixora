@@ -12,10 +12,6 @@ Tables (auto-created on first use):
 from knowledge.factory import create_knowledge
 
 NAME = "User Documents"
-DESCRIPTION = (
-    "General-purpose knowledge base for user-uploaded documents. Not curated "
-    "or seeded — populated entirely by uploads."
-)
 
 user_knowledge = create_knowledge(
     name=NAME,

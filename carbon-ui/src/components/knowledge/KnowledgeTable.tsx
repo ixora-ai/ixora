@@ -22,7 +22,9 @@ import {
 } from '@carbon/react'
 import { TrashCan, Globe, DocumentAttachment, TextFont } from '@carbon/icons-react'
 import { useStore } from '@/store'
+import { useHasScope } from '@/hooks/useHasScope'
 import { bulkDeleteKnowledgeContentAPI } from '@/api/knowledge'
+import { formatDateTime } from '@/lib/utils'
 import type { KnowledgeContent } from '@/types/knowledge'
 
 const TABLE_HEADERS = [
@@ -31,20 +33,6 @@ const TABLE_HEADERS = [
   { key: 'status', header: 'Status' },
   { key: 'updated_at', header: 'Updated At' }
 ]
-
-function formatDate(dateStr: string) {
-  const date = new Date(dateStr)
-  if (isNaN(date.getTime())) return '-'
-  return (
-    date.toLocaleDateString('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric'
-    }) +
-    ', ' +
-    date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-  )
-}
 
 function ContentTypeTag({ item }: { item: KnowledgeContent }) {
   if (item.linked_to) {
@@ -127,6 +115,7 @@ export function KnowledgeTable({
   const setSelectedKnowledgeIds = useStore((state) => state.setSelectedKnowledgeIds)
   const selectedEndpoint = useStore((state) => state.selectedEndpoint)
   const authToken = useStore((state) => state.authToken)
+  const canDelete = useHasScope('knowledge:delete')
   const [isDeleting, setIsDeleting] = React.useState(false)
 
   // Map content items by id for quick lookup
@@ -206,16 +195,18 @@ export function KnowledgeTable({
         return (
           <TableContainer {...getTableContainerProps()}>
             <TableToolbar {...getToolbarProps()}>
-              <TableBatchActions {...batchProps}>
-                <TableBatchAction
-                  renderIcon={TrashCan}
-                  iconDescription="Delete selected items"
-                  onClick={() => handleBatchDelete(selectedRows as Array<{ id: string }>)}
-                  disabled={isDeleting}
-                >
-                  {isDeleting ? 'Deleting...' : 'Delete'}
-                </TableBatchAction>
-              </TableBatchActions>
+              {canDelete && (
+                <TableBatchActions {...batchProps}>
+                  <TableBatchAction
+                    renderIcon={TrashCan}
+                    iconDescription="Delete selected items"
+                    onClick={() => handleBatchDelete(selectedRows as Array<{ id: string }>)}
+                    disabled={isDeleting}
+                  >
+                    {isDeleting ? 'Deleting...' : 'Delete'}
+                  </TableBatchAction>
+                </TableBatchActions>
+              )}
               <TableToolbarContent>
                 <TableToolbarSearch
                   onChange={onInputChange}
@@ -227,7 +218,7 @@ export function KnowledgeTable({
             <Table {...getTableProps()} aria-label="Knowledge content table">
               <TableHead>
                 <TableRow>
-                  <TableSelectAll {...getSelectionProps()} />
+                  {canDelete && <TableSelectAll {...getSelectionProps()} />}
                   {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
                   {headers.map((header: any) => {
                     // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -244,7 +235,7 @@ export function KnowledgeTable({
                 {(tableRows as Array<{ id: string; cells: Array<{ id: string; value: unknown; info: { header: string } }> }>).length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={TABLE_HEADERS.length + 1}
+                      colSpan={TABLE_HEADERS.length + (canDelete ? 1 : 0)}
                       style={{
                         textAlign: 'center',
                         padding: '2rem',
@@ -264,9 +255,11 @@ export function KnowledgeTable({
                         onClick={() => handleRowClick(row.id)}
                         style={{ cursor: 'pointer' }}
                       >
-                        <TableSelectRow
-                          {...getSelectionProps({ row })}
-                        />
+                        {canDelete && (
+                          <TableSelectRow
+                            {...getSelectionProps({ row })}
+                          />
+                        )}
                         {row.cells.map((cell) => (
                           <TableCell key={cell.id}>
                             {cell.info.header === 'content_type' && item ? (
@@ -275,7 +268,7 @@ export function KnowledgeTable({
                               <StatusTag status={String(cell.value)} />
                             ) : cell.info.header === 'updated_at' ? (
                               <span style={{ color: 'var(--cds-text-secondary)', fontSize: '0.875rem' }}>
-                                {formatDate(String(cell.value))}
+                                {formatDateTime(String(cell.value))}
                               </span>
                             ) : cell.info.header === 'name' ? (
                               <span style={{ fontWeight: 500 }}>{String(cell.value)}</span>

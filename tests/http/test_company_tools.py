@@ -1,0 +1,456 @@
+"""The Company tools a manifest agent gets (``app.company_tools``), on agno's
+Company tables in SQLite.
+
+- The toolkit has exactly six tools: four reads and two proposals; none
+  accepts, transitions, edits or deletes.
+- A proposal is a ``proposed`` Project or a ``backlog`` Task owned by the
+  run's principal, under the run's scopes (a member without ``projects:write``
+  is refused).
+- In a Task or Routine run the tools are pinned to the run's Product; agno
+  refuses a Task proposal under Routine authority. A plain schedule reaches
+  every Product.
+- Loading: a manifest agent gets the toolkit unless its manifest says
+  ``company: false`` or Company is off; a Studio agent never does.
+- Boot: each pack agent gets one toolkit while Company is on, and none while
+  it is off; team leaders, ``ibmi-team``'s members (copies of the pack
+  agents) and the agents agno builds get none.
+- End to end: a member's chat with an agent that carries the toolkit proposes
+  a Backlog Task owned by the member.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from agno.agent import Agent
+from agno.company.execution import _ExecutorAuthorization
+from agno.company.manager import CompanyManager
+from agno.company.routines import _RoutineAuthorization
+from agno.db.sqlite import SqliteDb
+from agno.os.authz import Authorization
+from agno.os.authz.provider import AuthorizationContext
+from agno.os.authz.scope_provider import ScopeAuthorizationProvider
+from agno.run.authorization import RunAuthorization
+from agno.team import Team
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import app._agent_load as agent_load
+import app.company_tools as company_tools
+from app.company_tools import TOOL_NAMES, IxoraCompanyTools, add_company_tools
+from app.manifest import Bundle, compile_bundle
+from auth.roles import TEMPLATES, role_slug
+from config import settings
+from tests.fixtures.manifests import stub_platform
+from tests.http.conftest import Callers
+from tests.http.test_company import ADMIN, COMPANY, MEMBER, _os, _Scripted
+
+WRITE = [
+    "products:read",
+    "projects:read",
+    "tasks:read",
+    "projects:write",
+    "tasks:write",
+]
+READ = ["products:read", "projects:read", "tasks:read"]
+
+
+@pytest.fixture
+def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SqliteDb:
+    """agno's Company tables on SQLite, as the toolkit's database."""
+    store = SqliteDb(db_file=str(tmp_path / "company.db"))
+    # Read by a listing that names Routines waiting for a person.
+    store._get_table("schedules", create_table_if_not_found=True)
+    monkeypatch.setattr(company_tools, "get_postgres_db", lambda: store)
+    return store
+
+
+@pytest.fixture
+def products(db: SqliteDb) -> dict[str, dict[str, Any]]:
+    """Two Products with a Project each, owned by the admin."""
+    manager = CompanyManager(db)
+    out: dict[str, dict[str, Any]] = {}
+    for name in ("ACMEDEV orders", "ACMEDEV billing"):
+        product = manager.create(name=name, user_id="admin")
+        project = manager.create_project(
+            product_id=product["id"], name=f"{name} upkeep", user_id="admin"
+        )
+        out[name] = {"id": product["id"], "project": project["id"]}
+    return out
+
+
+def _authority(scopes: list[str], name: str = "devuser") -> RunAuthorization:
+    return RunAuthorization(
+        provider=ScopeAuthorizationProvider(),
+        context=AuthorizationContext(principal_id=name, scopes=scopes),
+    )
+
+
+def _run(authority: RunAuthorization) -> SimpleNamespace:
+    """The run context agno injects as ``_agno_run_context``."""
+    return SimpleNamespace(
+        authorization=authority, user_id=authority.context.principal_id
+    )
+
+
+def _task_run(product_id: str, scopes: list[str] = WRITE) -> SimpleNamespace:
+    authority = _ExecutorAuthorization(_authority(scopes), task_id="t1")
+    authority.product_id = product_id
+    return _run(authority)
+
+
+def _routine_run(product_id: str) -> SimpleNamespace:
+    return _run(_RoutineAuthorization(_authority(WRITE), "r1", product_id))
+
+
+def _ids(result: str) -> list[str]:
+    return [row["id"] for row in json.loads(result)["data"]]
+
+
+# --------------------------------------------------------------------------
+# The toolkit
+# --------------------------------------------------------------------------
+
+
+def test_the_toolkit_has_six_tools_and_none_that_decides(db: SqliteDb) -> None:
+    toolkit = IxoraCompanyTools()
+
+    assert list(toolkit.functions) == list(TOOL_NAMES)
+    assert not any(
+        word in name
+        for name in toolkit.functions
+        for word in ("accept", "approve", "transition", "edit", "delete", "start")
+    )
+    assert toolkit.instructions is not None and toolkit.add_instructions
+    # The model never sees the injected run context.
+    for function in toolkit.functions.values():
+        function.process_entrypoint()
+        assert "_agno_run_context" not in function.parameters["properties"]
+
+
+def test_a_proposal_is_owned_by_the_runs_principal(
+    db: SqliteDb, products: dict[str, dict[str, Any]]
+) -> None:
+    toolkit = IxoraCompanyTools()
+    orders = products["ACMEDEV orders"]
+    chat = _run(_authority(WRITE))
+
+    project = json.loads(
+        toolkit.propose_company_project(
+            orders["id"], "Hold release", _agno_run_context=chat
+        )
+    )
+    task = json.loads(
+        toolkit.propose_company_task(
+            orders["id"], project["id"], "Release held orders", _agno_run_context=chat
+        )
+    )
+
+    assert (project["status"], project["user_id"]) == ("proposed", "devuser")
+    assert (task["status"], task["user_id"]) == ("backlog", "devuser")
+    assert task["origin"] == "product_manager"
+
+
+def test_a_member_without_write_scopes_is_refused(
+    db: SqliteDb, products: dict[str, dict[str, Any]]
+) -> None:
+    toolkit = IxoraCompanyTools()
+    orders = products["ACMEDEV orders"]
+    chat = _run(_authority(READ))
+
+    with pytest.raises(PermissionError, match="projects:write"):
+        toolkit.propose_company_project(orders["id"], "x", _agno_run_context=chat)
+    with pytest.raises(PermissionError, match="tasks:write"):
+        toolkit.propose_company_task(
+            orders["id"], orders["project"], "x", _agno_run_context=chat
+        )
+    assert len(_ids(toolkit.list_company_products(_agno_run_context=chat))) == 2
+
+
+def test_a_chat_and_a_plain_schedule_reach_every_product(
+    db: SqliteDb, products: dict[str, dict[str, Any]]
+) -> None:
+    toolkit = IxoraCompanyTools()
+    billing = products["ACMEDEV billing"]
+    scheduled = _authority(WRITE)
+    scheduled.scheduled = True
+
+    for run in (_run(_authority(WRITE)), _run(scheduled)):
+        assert len(_ids(toolkit.list_company_products(_agno_run_context=run))) == 2
+        assert len(_ids(toolkit.list_company_projects(_agno_run_context=run))) == 2
+        assert (
+            json.loads(
+                toolkit.get_company_product(billing["id"], _agno_run_context=run)
+            )["id"]
+            == (billing["id"])
+        )
+    task = json.loads(
+        toolkit.propose_company_task(
+            billing["id"], billing["project"], "Reconcile", _agno_run_context=run
+        )
+    )
+    assert task["status"] == "backlog"
+
+
+def test_a_task_run_is_pinned_to_its_product(
+    db: SqliteDb, products: dict[str, dict[str, Any]]
+) -> None:
+    toolkit = IxoraCompanyTools()
+    orders, billing = products["ACMEDEV orders"], products["ACMEDEV billing"]
+    run = _task_run(orders["id"])
+
+    assert _ids(toolkit.list_company_products(_agno_run_context=run)) == [orders["id"]]
+    assert _ids(
+        toolkit.list_company_projects(billing["id"], _agno_run_context=run)
+    ) == [orders["project"]]
+    toolkit.propose_company_task(
+        orders["id"], orders["project"], "Recheck holds", _agno_run_context=run
+    )
+    listed = json.loads(
+        toolkit.list_company_tasks(billing["id"], _agno_run_context=run)
+    )
+    assert [t["title"] for t in listed["data"]] == ["Recheck holds"]
+
+    for call in (
+        lambda: toolkit.get_company_product(billing["id"], _agno_run_context=run),
+        lambda: toolkit.propose_company_project(
+            billing["id"], "x", _agno_run_context=run
+        ),
+        lambda: toolkit.propose_company_task(
+            billing["id"], billing["project"], "x", _agno_run_context=run
+        ),
+    ):
+        with pytest.raises(PermissionError, match="restricted to its Task's Product"):
+            call()
+
+
+def test_a_routine_run_proposes_projects_in_its_product_and_no_task(
+    db: SqliteDb, products: dict[str, dict[str, Any]]
+) -> None:
+    toolkit = IxoraCompanyTools()
+    orders, billing = products["ACMEDEV orders"], products["ACMEDEV billing"]
+    run = _routine_run(orders["id"])
+
+    first = json.loads(
+        toolkit.propose_company_project(
+            orders["id"], "Hold aging", _agno_run_context=run
+        )
+    )
+    again = json.loads(
+        toolkit.propose_company_project(
+            orders["id"], "Hold aging", _agno_run_context=run
+        )
+    )
+    assert (first["status"], first["user_id"]) == ("proposed", "devuser")
+    assert again["id"] == first["id"]  # agno does not propose a name twice
+
+    with pytest.raises(PermissionError, match="Routine authority is restricted"):
+        toolkit.propose_company_project(billing["id"], "x", _agno_run_context=run)
+    with pytest.raises(PermissionError, match="intake_product_source"):
+        toolkit.propose_company_task(
+            orders["id"], orders["project"], "x", _agno_run_context=run
+        )
+    assert _ids(toolkit.list_company_products(_agno_run_context=run)) == [orders["id"]]
+
+
+# --------------------------------------------------------------------------
+# Loading a manifest agent
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def load(monkeypatch: pytest.MonkeyPatch, db: SqliteDb) -> Callable[..., Agent]:
+    """Compile a manifest and load its config as AgentOS does
+    (``Agent.from_dict``), on the stored model."""
+    stub_platform(monkeypatch)
+    monkeypatch.setattr(agent_load, "_with_live_model", lambda data: data)
+
+    def _load(**fields: Any) -> Agent:
+        manifest = {"kind": "Agent", "id": "order-desk", "name": "Order desk"}
+        config = compile_bundle(
+            Bundle.model_validate({"manifest": {**manifest, **fields}})
+        ).config
+        return Agent.from_dict(config)
+
+    return _load
+
+
+def _company(agent: Agent) -> list[Any]:
+    return [t for t in agent.tools or [] if isinstance(t, IxoraCompanyTools)]
+
+
+def test_a_manifest_agent_gets_the_company_tools_by_default(
+    load: Callable[..., Agent], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings.features, "company", True)
+    assert len(_company(load())) == 1
+    assert _company(load(company=False)) == []
+
+
+def test_no_company_tools_while_company_is_off(
+    load: Callable[..., Agent], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings.features, "company", False)
+    assert _company(load()) == []
+
+
+def test_a_studio_agent_gets_no_company_tools(
+    db: SqliteDb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings.features, "company", True)
+    monkeypatch.setattr(agent_load, "_with_live_model", lambda data: data)
+    assert _company(Agent.from_dict({"id": "studio", "name": "studio"})) == []
+
+
+def test_a_failing_toolkit_never_breaks_the_load(
+    load: Callable[..., Agent], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings.features, "company", True)
+
+    def _broken() -> Any:
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(company_tools, "get_postgres_db", _broken)
+    assert _company(load()) == []
+
+
+# --------------------------------------------------------------------------
+# Pack agents at boot
+# --------------------------------------------------------------------------
+
+
+def _pack(agent_id: str) -> Agent:
+    return Agent(id=agent_id, name=agent_id, tools=[])
+
+
+def test_each_pack_agent_gets_one_toolkit_while_company_is_on(
+    build: Callable[..., FastAPI], db: SqliteDb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pack agents get one toolkit each, also after a second boot; the
+    team leader, its members and the agents agno builds get none."""
+    import runtime.models as models_mod
+
+    monkeypatch.setattr(models_mod, "_followers", [])
+    agents = [_pack("ibmi-agent"), _pack("ibmi-sysadmin-agent")]
+    member = _pack("ibmi-team-member")
+    team = Team(id="ibmi-team", name="ibmi-team", members=[member], tools=[])
+    build(agents=agents, teams=[team], **COMPANY)
+    agent_os = _os(build(agents=agents, teams=[team], **COMPANY))
+
+    assert [len(_company(agent)) for agent in agents] == [1, 1]
+    assert _company(member) == []
+    assert not any(isinstance(t, IxoraCompanyTools) for t in team.tools or [])
+    mini_agent = agent_os._mini_agent
+    manager = agent_os._manager
+    assert mini_agent is not None and _company(mini_agent) == []
+    assert manager is not None and _company(manager.builder) == []
+    assert not any(isinstance(t, IxoraCompanyTools) for t in manager.team.tools or [])
+
+
+def test_no_pack_agent_gets_the_toolkit_while_company_is_off(
+    build: Callable[..., FastAPI], db: SqliteDb
+) -> None:
+    agent = _pack("ibmi-agent")
+    build(agents=[agent])
+    assert _company(agent) == []
+
+
+def test_an_agent_without_a_tool_list(db: SqliteDb) -> None:
+    """No tools: the toolkit becomes its list. A callable tool factory is
+    left as it is."""
+    bare = Agent(id="bare", name="bare")
+
+    def factory() -> list[Any]:
+        return []
+
+    built = Agent(id="built", name="built", tools=factory)  # type: ignore[arg-type]
+    add_company_tools([bare, built])
+
+    assert len(_company(bare)) == 1
+    assert built.tools is factory
+
+
+# --------------------------------------------------------------------------
+# End to end: a member's chat
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def member_writes(roles: Authorization) -> None:
+    """The member role with Company write scopes, whatever the template holds."""
+    member = TEMPLATES["member"]
+    roles.set_role_scopes(
+        role_slug(member.name),
+        sorted({*member.scopes, "projects:write", "tasks:write"}),
+        name=member.name,
+    )
+
+
+def test_a_members_chat_proposes_a_backlog_task_they_own(
+    build: Callable[..., FastAPI],
+    callers: Callers,
+    member_writes: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import runtime.guard
+    import runtime.models as models_mod
+
+    monkeypatch.setattr(models_mod, "_followers", [])
+    # The agent has no profile slots: the run guard lets it through.
+    monkeypatch.setattr(
+        runtime.guard,
+        "get_bindings_service",
+        lambda: SimpleNamespace(for_caller=lambda agent_id, caller, user_id: None),
+    )
+    probe = Agent(id="order-desk", name="Order desk", telemetry=False)
+    app = build(agents=[probe], **COMPANY)
+    monkeypatch.setattr(
+        company_tools, "get_postgres_db", lambda: app.state.test_agent_os.db
+    )
+    probe.tools = [IxoraCompanyTools()]
+    client = TestClient(app)
+    admin, member = callers.headers(ADMIN), callers.headers(MEMBER)
+
+    product = client.post(
+        "/company/products", json={"name": "ACMEDEV orders"}, headers=admin
+    ).json()
+    project = client.post(
+        "/company/projects",
+        json={"product_id": product["id"], "name": "Hold release"},
+        headers=admin,
+    )
+    assert project.status_code in (200, 201), project.text
+
+    probe.model = model = _Scripted(
+        [
+            [
+                (
+                    "propose_company_task",
+                    {
+                        "product_id": product["id"],
+                        "project_id": project.json()["id"],
+                        "title": "Release held orders",
+                    },
+                )
+            ]
+        ]
+    )
+    ran = client.post(
+        "/agents/order-desk/runs",
+        data={"message": "propose it", "stream": "false"},
+        headers=member,
+    )
+    assert ran.status_code == 200, ran.text
+    assert ran.json()["status"] == "COMPLETED", ran.text
+    [(tool, result)] = model.results
+    assert tool == "propose_company_task", result
+
+    tasks = client.get("/company/tasks", headers=admin).json()["data"]
+    assert [(t["title"], t["status"], t["user_id"]) for t in tasks] == [
+        ("Release held orders", "backlog", MEMBER.name)
+    ]

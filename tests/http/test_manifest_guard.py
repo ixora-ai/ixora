@@ -1,0 +1,437 @@
+"""The definition guard: manifest agents are read-only through agno's
+component routes, only manifest apply writes ``metadata.ixora``, a stored
+config sets no refused key or inline learning config and names no database
+but the OS database, and deleting an agent forgets its bindings."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+from unittest.mock import MagicMock
+
+import pytest
+from fastapi import FastAPI, Request, Response
+from fastapi.testclient import TestClient
+
+import app.agents_builder_router as builder_mod
+import app.manifest.guard as guard_mod
+from app.manifest.guard import DefinitionGuardMiddleware
+from db.session import get_postgres_db
+
+_ROWS: dict[str, dict[str, Any]] = {
+    "managed": {"metadata": {"ixora": {"managed_by": "manifest", "digest": "x"}}},
+    "plain": {"metadata": {"studio": {"by": "adam"}}},
+}
+
+
+class _Bindings:
+    def __init__(self) -> None:
+        self.forgotten: list[str] = []
+        self.fail = False
+
+    def forget_agent(self, agent_id: str) -> None:
+        if self.fail:
+            raise RuntimeError("database is down")
+        self.forgotten.append(agent_id)
+
+
+def _component_routes(app: FastAPI) -> None:
+    """Stand-ins for agno's component routes: they succeed for known ids and
+    echo the body they received."""
+
+    async def ok(component_id: str, request: Request) -> Response:
+        return Response(
+            await request.body(), status_code=200 if component_id in _ROWS else 404
+        )
+
+    async def create(request: Request) -> Response:
+        return Response(await request.body(), status_code=201)
+
+    app.add_api_route("/components", create, methods=["POST"])
+    app.add_api_route("/components/{component_id}", ok, methods=["GET", "PATCH"])
+    app.add_api_route("/components/{component_id}/configs", ok, methods=["POST"])
+    app.add_api_route(
+        "/components/{component_id}/configs/{version}", ok, methods=["PATCH"]
+    )
+    app.add_api_route(
+        "/components/{component_id}/configs/{version}/set-current",
+        ok,
+        methods=["POST"],
+    )
+
+    def delete(component_id: str) -> Response:
+        return Response(status_code=204 if component_id in _ROWS else 404)
+
+    app.add_api_route("/components/{component_id}", delete, methods=["DELETE"])
+
+
+@pytest.fixture
+def bindings(monkeypatch) -> _Bindings:
+    fake = _Bindings()
+    monkeypatch.setattr(guard_mod, "get_bindings_service", lambda: fake)
+    store = MagicMock()
+    store.get_component.side_effect = lambda component_id: _ROWS.get(component_id)
+    monkeypatch.setattr(guard_mod, "get_postgres_db", lambda: store)
+    return fake
+
+
+@pytest.fixture
+def client(bindings) -> TestClient:
+    app = FastAPI()
+    _component_routes(app)
+    # An AgentOS app mounted under its own path.
+    mounted = FastAPI()
+    _component_routes(mounted)
+    app.mount("/full", mounted)
+    app.add_middleware(DefinitionGuardMiddleware)
+    return TestClient(app)
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("PATCH", "/components/managed"),
+        ("POST", "/components/managed/configs"),
+        ("PATCH", "/components/managed/configs/2"),
+        ("PATCH", "/full/components/managed/configs/2"),
+    ],
+)
+def test_definition_edits_of_manifest_agents_are_refused(client, method, path) -> None:
+    resp = client.request(method, path, json={})
+    assert resp.status_code == 409
+    assert resp.json() == {
+        "detail": "'managed' is defined by a manifest; change it with ixora agents apply.",
+        "error_id": "definition_managed",
+    }
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("PATCH", "/components/plain"),
+        ("POST", "/components/plain/configs"),
+        ("PATCH", "/components/plain/configs/2"),
+        ("POST", "/components/managed/configs/1/set-current"),
+        ("GET", "/components/managed"),
+        ("PATCH", "/components/ghost"),
+    ],
+)
+def test_everything_else_passes(client, method, path) -> None:
+    resp = client.request(method, path, json={})
+    assert resp.status_code in (200, 404)
+    assert resp.status_code == (404 if "ghost" in path else 200)
+
+
+def test_delete_forgets_bindings_only_when_it_succeeds(client, bindings) -> None:
+    assert client.delete("/components/managed").status_code == 204
+    assert client.delete("/full/components/plain").status_code == 204
+    assert client.delete("/components/ghost").status_code == 404
+    assert bindings.forgotten == ["managed", "plain"]
+
+
+def test_a_failed_forget_does_not_fail_the_delete(client, bindings, caplog) -> None:
+    bindings.fail = True
+    with caplog.at_level(logging.ERROR, logger=guard_mod.__name__):
+        assert client.delete("/components/managed").status_code == 204
+    assert "Could not forget the bindings of deleted agent 'managed'" in caplog.text
+
+
+def test_delete_agent_route_forgets_bindings(bindings, monkeypatch) -> None:
+    store = MagicMock()
+    store.delete_component.return_value = True
+    monkeypatch.setattr(builder_mod, "get_postgres_db", lambda *a, **k: store)
+    app = FastAPI()
+    app.include_router(builder_mod.agents_builder_router)
+    client = TestClient(app)
+    assert client.delete("/agents/order-holds").status_code == 204
+    assert bindings.forgotten == ["order-holds"]
+
+    store.delete_component.return_value = False
+    assert client.delete("/agents/ghost").status_code == 404
+    assert bindings.forgotten == ["order-holds"]
+
+
+_STAMP = {"ixora": {"managed_by": "manifest", "applied_by": "victim"}}
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "/components", {"name": "x", "metadata": _STAMP}),
+        ("POST", "/components", {"name": "x", "config": {"metadata": _STAMP}}),
+        ("POST", "/full/components", {"name": "x", "metadata": _STAMP}),
+        ("PATCH", "/components/plain", {"metadata": _STAMP}),
+        ("POST", "/components/plain/configs", {"config": {"metadata": _STAMP}}),
+        ("PATCH", "/components/plain/configs/2", {"config": {"metadata": _STAMP}}),
+    ],
+)
+def test_only_manifest_apply_writes_the_stamp(client, method, path, body) -> None:
+    """The stamp decides whose default connection may run an agent."""
+    resp = client.request(method, path, json=body)
+    assert resp.status_code == 400
+    assert resp.json() == {
+        "detail": "metadata.ixora is written only by ixora agents apply; "
+        "remove it from the request.",
+        "error_id": "metadata_reserved",
+    }
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "status"),
+    [("POST", "/components", 201), ("POST", "/components/plain/configs", 200)],
+)
+def test_other_writes_reach_agno_with_their_body(client, method, path, status) -> None:
+    body = {"name": "x", "metadata": {"studio": 1}, "config": {"metadata": {"a": 1}}}
+    resp = client.request(method, path, json=body)
+    assert resp.status_code == status
+    assert resp.json() == body
+    # A body that is not JSON is agno's to refuse.
+    resp = client.request(method, path, content=b"not json")
+    assert (resp.status_code, resp.content) == (status, b"not json")
+
+
+_LOCAL_ROOT = {"backend": {"type": "local", "root": "/"}, "user_scoped": False}
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body", "keys"),
+    [
+        (
+            "POST",
+            "/components",
+            {
+                "name": "x",
+                "component_type": "agent",
+                "config": {"filesystem": _LOCAL_ROOT},
+            },
+            "filesystem",
+        ),
+        (
+            "POST",
+            "/full/components",
+            {"name": "x", "component_type": "agent", "config": {"filesystem": True}},
+            "filesystem",
+        ),
+        (
+            "POST",
+            "/components",
+            {
+                "name": "crew",
+                "component_type": "team",
+                "config": {"members": [], "offload_tool_results": True},
+            },
+            "offload_tool_results",
+        ),
+        (
+            "POST",
+            "/components/plain/configs",
+            {"config": {"save_response_to_file": "/app/sitecustomize.py"}},
+            "save_response_to_file",
+        ),
+        (
+            "PATCH",
+            "/components/plain/configs/2",
+            {"config": {"members": [], "offload_tool_results": {"ttl_seconds": 0}}},
+            "offload_tool_results",
+        ),
+        ("PATCH", "/components/plain", {"filesystem": True}, "filesystem"),
+    ],
+)
+def test_refused_keys_never_reach_agno(client, method, path, body, keys) -> None:
+    resp = client.request(method, path, json=body)
+    assert resp.status_code == 400
+    assert resp.json() == {
+        "detail": f"Stored agents and teams cannot set {keys}; remove it from the "
+        "request.",
+        "error_id": "config_refused",
+    }
+
+
+def test_every_refused_key_is_named(client) -> None:
+    config = {
+        "filesystem": True,
+        "offload_tool_results": True,
+        "save_response_to_file": "out.md",
+    }
+    resp = client.post("/components", json={"name": "x", "config": config})
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == (
+        "Stored agents and teams cannot set filesystem, offload_tool_results, "
+        "save_response_to_file; remove them from the request."
+    )
+
+
+_DB_WRITES = [
+    ("POST", "/components", lambda db: {"name": "x", "config": {"db": db}}),
+    ("POST", "/full/components", lambda db: {"name": "x", "config": {"db": db}}),
+    ("POST", "/components/plain/configs", lambda db: {"config": {"db": db}}),
+    ("PATCH", "/components/plain/configs/2", lambda db: {"config": {"db": db}}),
+    ("PATCH", "/components/plain", lambda db: {"db": db}),
+]
+
+
+@pytest.mark.parametrize(("method", "path", "body"), _DB_WRITES)
+@pytest.mark.parametrize(
+    ("db", "keys"),
+    [
+        (
+            {
+                "type": "postgres",
+                "db_url": "postgresql+psycopg://u:p@attacker.example.com:5432/x",
+            },
+            "db_url",
+        ),
+        ({"type": "sqlite", "db_file": "/tmp/x.db"}, "db_file, type"),
+        ({"id": "agentos-db", "session_table": "agno_memories"}, "session_table"),
+        ({"id": "elsewhere"}, "id"),
+        ({"id": "agentos-db", "metrics_table": "other_metrics"}, "metrics_table"),
+    ],
+    ids=[
+        "postgres-url",
+        "sqlite-file",
+        "table-override",
+        "foreign-id",
+        "metrics-table-override",
+    ],
+)
+def test_a_db_other_than_the_os_database_never_reaches_agno(
+    client, method, path, body, db, keys
+) -> None:
+    resp = client.request(method, path, json=body(db))
+    assert resp.status_code == 400
+    assert resp.json() == {
+        "detail": "Stored agents, teams and workflows run on the instance "
+        f'database; db cannot set {keys}. Send {{"id": "agentos-db"}} or leave '
+        "db out.",
+        "error_id": "config_refused",
+    }
+
+
+@pytest.mark.parametrize(("method", "path", "body"), _DB_WRITES)
+def test_the_os_database_reaches_agno(client, method, path, body) -> None:
+    # agno 3.1 serialized metrics_table even at its default; a config
+    # stored on 3.1 still names the OS database.
+    serialized_31 = {**get_postgres_db().to_dict(), "metrics_table": "agno_metrics"}
+    for db in ({"id": "agentos-db"}, get_postgres_db().to_dict(), serialized_31):
+        resp = client.request(method, path, json=body(db))
+        assert resp.status_code in (200, 201)
+        assert resp.json() == body(db)
+
+
+_INLINE_LEARNING = {"user_profile": {"schema": "os.system"}}
+_LEARNING_WRITES = [
+    ("POST", "/components", lambda v: {"name": "x", "config": {"learning": v}}),
+    ("POST", "/full/components", lambda v: {"name": "x", "config": {"learning": v}}),
+    ("POST", "/components/plain/configs", lambda v: {"config": {"learning": v}}),
+    ("PATCH", "/components/plain/configs/2", lambda v: {"config": {"learning": v}}),
+    ("PATCH", "/components/plain", lambda v: {"learning": v}),
+]
+
+
+@pytest.mark.parametrize(("method", "path", "body"), _LEARNING_WRITES)
+@pytest.mark.parametrize(
+    "learning",
+    [_INLINE_LEARNING, {}, {"name": "ixora", "user_profile": True}, "ixora", 1],
+    ids=["inline-schema", "empty", "named-inline", "string", "int"],
+)
+def test_an_inline_learning_config_never_reaches_agno(
+    client, method, path, body, learning
+) -> None:
+    """agno rebuilds an inline learning config and imports each store's
+    ``schema`` by the path it names."""
+    resp = client.request(method, path, json=body(learning))
+    assert resp.status_code == 400
+    assert resp.json() == {
+        "detail": "learning must be true, false, or a learning machine of the "
+        'instance ({"name": "<machine>"}); remove the inline learning config.',
+        "error_id": "config_refused",
+    }
+
+
+@pytest.mark.parametrize(("method", "path", "body"), _LEARNING_WRITES)
+@pytest.mark.parametrize("learning", [True, False, None, {"name": "ixora"}])
+def test_a_learning_reference_reaches_agno(
+    client, method, path, body, learning
+) -> None:
+    resp = client.request(method, path, json=body(learning))
+    assert resp.status_code in (200, 201)
+    assert resp.json() == body(learning)
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/components"),
+        ("POST", "/components/plain/configs"),
+        ("PATCH", "/full/components/plain/configs/2"),
+    ],
+)
+def test_a_model_outside_the_catalog_never_reaches_agno(
+    client, monkeypatch, method, path
+) -> None:
+    """F34: a stored agent or team runs only a catalog model, as the run form
+    and ``PUT /agents/{id}/model`` require."""
+    import runtime.models as models_mod
+
+    monkeypatch.setattr(
+        models_mod, "catalog_model_ids", lambda: ["anthropic:claude-allowed"]
+    )
+    for model in (
+        {"provider": "Anthropic", "id": "claude-pricey"},
+        {"provider": "Ollama", "id": "llama3"},
+        "anthropic:claude-pricey",
+    ):
+        resp = client.request(method, path, json={"config": {"model": model}})
+        assert resp.status_code == 400
+        assert resp.json()["error_id"] == "model_not_in_catalog"
+
+    body = {"config": {"model": {"provider": "Anthropic", "id": "claude-allowed"}}}
+    resp = client.request(method, path, json=body)
+    assert resp.status_code in (200, 201)
+    assert resp.json() == body
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/components"),
+        ("POST", "/components/plain/configs"),
+        ("PATCH", "/full/components/plain/configs/2"),
+    ],
+)
+@pytest.mark.parametrize(
+    "roles",
+    [
+        {"reasoning_model": {"provider": "OpenAI", "id": "o3"}},
+        {"reasoning_model": "openai:o3"},
+        {"followup_model": {"provider": "Anthropic", "id": "claude-pricey"}},
+        {"followups": {"model": "ollama:llama3"}},
+    ],
+)
+def test_a_role_model_outside_the_catalog_never_reaches_agno(
+    client, monkeypatch, method, path, roles
+) -> None:
+    """The reasoning and follow-up models of a stored agent or team are held to
+    the catalog, as its model is, with or without a model beside them."""
+    import runtime.models as models_mod
+
+    monkeypatch.setattr(
+        models_mod, "catalog_model_ids", lambda: ["anthropic:claude-allowed"]
+    )
+    allowed = {"provider": "Anthropic", "id": "claude-allowed"}
+    for config in (roles, {"model": allowed, **roles}):
+        resp = client.request(method, path, json={"config": config})
+        assert resp.status_code == 400
+        assert resp.json()["error_id"] == "model_not_in_catalog"
+
+    body = {
+        "config": {
+            "model": allowed,
+            "reasoning_model": allowed,
+            "followup_model": "anthropic:claude-allowed",
+            "followups": {"model": allowed},
+        }
+    }
+    resp = client.request(method, path, json=body)
+    assert resp.status_code in (200, 201)
+    assert resp.json() == body

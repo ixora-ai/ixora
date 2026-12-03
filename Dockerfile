@@ -30,33 +30,24 @@ RUN if [ -n "$PPC64LE_WHEELS" ]; then \
       uv pip sync requirements.txt --system; \
     fi
 
-# Node stage — install standalone @ibm/ibmi-cli in a slim Node image. The
-# CLI ships its own client; it no longer needs @ibm/ibmi-mcp-server installed
-# alongside (the CLI used to ship as a binary inside that package; in 0.5.x
-# it became a standalone npm package).
-#
-# The CLI and the @ibm/ibmi-mcp-server release in lockstep at the same
-# version, so reuse MCP_SERVER_VERSION (also used by compose.yaml to pin the
-# ibmi-mcp-server Docker image tag) and strip its `v` prefix for npm.
-FROM node:20-slim AS node-builder
-ARG MCP_SERVER_VERSION=v0.5.1
-RUN npm install -g "@ibm/ibmi-cli@${MCP_SERVER_VERSION#v}"
-
 # Runtime stage — slim image with only what's needed to run
 FROM python:3.12-slim-bookworm
 
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 
-# Copy Node.js runtime + ibmi CLI from node stage. COPY dereferences npm's
-# bin symlink, so recreate it by hand against the copied node_modules tree.
-COPY --from=node-builder /usr/local/bin/node /usr/local/bin/node
-COPY --from=node-builder /usr/local/lib/node_modules /usr/local/lib/node_modules
-RUN ln -s ../lib/node_modules/@ibm/ibmi-cli/dist/index.js /usr/local/bin/ibmi
+# Release tag the image was built at (e.g. v1.0.0), passed by
+# docker-images.yml; a release that re-tags an unchanged image keeps its build's
+# tag. AgentOS reports it as os_version on GET /info.
+ARG IXORA_VERSION=dev
+LABEL org.opencontainers.image.version=${IXORA_VERSION}
 
+# AGNO_TELEMETRY: agno reports nothing about runs to agno's servers.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONPATH=/app
+    PYTHONPATH=/app \
+    IXORA_VERSION=${IXORA_VERSION} \
+    AGNO_TELEMETRY=false
 
 ARG USER=app
 ARG APP_DIR=/app
@@ -65,15 +56,14 @@ ARG DATA_DIR=/data
 RUN groupadd -g 61000 ${USER} \
     && useradd -g 61000 -u 61000 -ms /bin/bash -d ${APP_DIR} ${USER} \
     && mkdir -p ${DATA_DIR} \
-    && mkdir -p ${APP_DIR}/.ixora/user_tools \
-    && chown -R ${USER}:${USER} ${DATA_DIR} ${APP_DIR}/.ixora
+    && chown -R ${USER}:${USER} ${DATA_DIR}
 
 WORKDIR ${APP_DIR}
 
 COPY --chown=${USER}:${USER} . .
 
-# Regenerate the CLI-facing component manifest from the pack catalog so the
-# image always ships a manifest in sync with the registry it loads at boot.
+# Regenerate the pack-catalog listing so the image ships one in sync with the
+# registry it loads at boot.
 # `python -m app.packs` writes app/config/deployments/manifest.json.
 RUN python -m app.packs
 

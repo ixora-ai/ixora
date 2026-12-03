@@ -1,0 +1,13 @@
+// The sandbox `cli` container as a dev container: the ixora-cli worktree at
+// /workspace/ixora-cli, `ixora` on PATH, instance `sandbox` -> http://api:8000.
+// Run `dev/sandbox/sbx up` first. Compose reads dev/sandbox/.env, which points
+// at the sandbox brought up last. With Podman, set the VS Code setting
+// dev.containers.dockerPath to "podman".
+{
+  "name": "ixora sandbox",
+  "dockerComposeFile": ["../compose.yaml"],
+  "service": "cli",
+  "runServices": ["db", "api", "cli"],
+  "workspaceFolder": "/workspace/ixora-cli",
+  "shutdownAction": "none"
+}

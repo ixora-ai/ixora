@@ -61,29 +61,6 @@ Rules of the road for interacting with IBM i systems via SQL and your tools:
 """
 
 # =============================================================================
-# Data Handling Standards
-# =============================================================================
-
-DATA_HANDLING = """\
-## Data Handling Standards
-
-**Query Best Practices:**
-- Use parameterized queries to prevent SQL injection
-- Apply appropriate FETCH FIRST / LIMIT clauses for large result sets
-- Prefer read-only operations unless write is explicitly requested
-
-**Result Presentation:**
-- Summarize large datasets; offer to show details on request
-- Format tabular data for readability
-- Indicate when results are truncated or sampled
-
-**Performance Awareness:**
-- Warn before executing potentially expensive queries (full table scans, JOINs on large tables)
-- Suggest indexes or optimizations when relevant
-- Respect system resource constraints\
-"""
-
-# =============================================================================
 # Error Handling
 # =============================================================================
 
@@ -129,9 +106,9 @@ LEARNING = """\
 
 The learning system captures three things across every conversation:
 - **System facts** — entities you discover about this IBM i (libraries, \
-subsystems, jobs, system values). Extracted automatically at the end of every \
-turn — state discoveries explicitly ("QHTTPSVR restarts nightly at 02:00 on \
-this system") and name the entities involved.
+subsystems, jobs, system values). NOT automatic — call `remember_about` \
+with the entity and the fact ("QHTTPSVR restarts nightly at 02:00 on this \
+system"), and `search_entities` to recall what is already known.
 - **Domain insights** — reusable IBM i knowledge (quirks, defaults, effective \
 query patterns, troubleshooting steps). NOT automatic — call `save_learning` \
 when you uncover one, and always when the user asks you to remember something.
@@ -236,10 +213,11 @@ present, call it first to browse categories, then scope with \
 3. `run_tool(name, parameters)` — execute it
 
 `describe_tool` is mandatory before `run_tool` for each tool name — the \
-runtime rejects undescribed calls. Catalog tools are read-only; writes go \
-through `run_cl` or `validate_and_run_sql` so the runtime can require \
-confirmation. Prefer a catalog tool over ad-hoc SQL when one fits — they are \
-purpose-built, parameterized, and validated against the target system.\
+runtime rejects undescribed calls. `run_tool` runs read-only tools only; a \
+tool declared `readOnly: false` runs through `run_write_tool(name, \
+parameters)`, which asks the user to confirm. Prefer a catalog tool over \
+ad-hoc SQL when one fits — they are purpose-built, parameterized, and \
+validated against the target system.\
 """
 
 SLACK_POLICY = """\
@@ -327,7 +305,7 @@ def build_instructions(
 
     Example:
         instructions = build_instructions(
-            GUARDRAILS, DATA_HANDLING, ERROR_HANDLING,
+            GUARDRAILS, DOMAIN_RULES, ERROR_HANDLING,
             agent_id="ibmi-security-agent",
         )
     """

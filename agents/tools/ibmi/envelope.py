@@ -5,8 +5,13 @@ whose ``__str__`` emits canonical JSON at the Agno wire boundary. Python
 callers either index fields (``env["ok"]``) or read the typed accessors
 (``env.ok``, ``env.error_code``); both views read the same underlying dict.
 Every failure path produces the same nested shape:
-``{ok: False, command, error: {code, message, details?}, ixora}``.
-``ixora.source`` is one of the :class:`Source` members.
+``{ok: False, command, error: {code, message, details?}, meta?, ixora}``.
+``ixora.source`` is one of the :class:`Source` members. Once a call has
+resolved the connection it runs on, its envelope — success or failure —
+carries ``meta.ran_as`` (``USER@SYSTEM``), ``meta.connection`` (the
+connection's name), and ``meta.via`` (``binding``, ``default``, or
+``explore``: the slot's binding, the caller's default connection, or the
+caller exploring as one of their own connections with ``ixora explore``).
 """
 
 from __future__ import annotations
@@ -33,16 +38,14 @@ class Source(StrEnum):
     """
 
     PREFLIGHT = "preflight"  # Python-side validation rejected the call
-    MCP = "mcp"  # the MCP server executed the tool (success or domain failure)
-    CLI = "cli"  # the bundled ``ibmi`` CLI executed the tool (builder agents)
-    RUNTIME = "runtime"  # the MCP/CLI call never produced a usable result
+    MAPEPIRE = "mapepire"  # the in-process Mapepire client executed the tool
+    RUNTIME = "runtime"  # the call never produced a usable result
     PYTHON = "python"  # synthetic success built inside the toolkit
 
 
-# Python-synthesized error codes. Server-origin codes (SQL_ERROR, AUTH_ERROR,
-# etc.) pass through unchanged on the envelope. The LLM can branch on the
-# prefix: PREFLIGHT_* = Python-side mistake; RUNTIME_* = the MCP call itself
-# failed; ENVELOPE_* = the server replied in a malformed shape. Each constant's
+# Python-synthesized error codes. Db2-origin codes (SQL_ERROR) pass through
+# unchanged on the envelope. The LLM can branch on the prefix: PREFLIGHT_* =
+# Python-side mistake; RUNTIME_* = the call itself failed. Each constant's
 # value equals its name so the wire code reads identically to the symbol.
 
 PREFLIGHT_TOOL_NOT_IN_SCOPE = "PREFLIGHT_TOOL_NOT_IN_SCOPE"
@@ -57,28 +60,25 @@ PREFLIGHT_INVALID_YAML = "PREFLIGHT_INVALID_YAML"
 PREFLIGHT_SCHEMA_NOT_DISCLOSED = "PREFLIGHT_SCHEMA_NOT_DISCLOSED"
 PREFLIGHT_INVALID_INPUT = "PREFLIGHT_INVALID_INPUT"
 
-RUNTIME_MCP_UNREACHABLE = "RUNTIME_MCP_UNREACHABLE"
-RUNTIME_MCP_TIMEOUT = "RUNTIME_MCP_TIMEOUT"
-RUNTIME_MCP_TOOL_NOT_FOUND = "RUNTIME_MCP_TOOL_NOT_FOUND"
-# JSON-RPC -32602 on a tool that IS registered: bad argument (wrong enum,
-# too-long string, missing required param) — distinct from tool-not-found.
-RUNTIME_MCP_INVALID_PARAMS = "RUNTIME_MCP_INVALID_PARAMS"
-# Server reported a tool-level error (``isError``) whose JSON-RPC code was
-# not in a structured field — recovered from the text body when possible.
-RUNTIME_MCP_TOOL_ERROR = "RUNTIME_MCP_TOOL_ERROR"
+# The named server tool (builtin or YAML) has no implementation / statement.
+RUNTIME_TOOL_NOT_FOUND = "RUNTIME_TOOL_NOT_FOUND"
 # A CL command dispatched via QSYS2.QCMDEXC ran but QCMDEXC reported failure
-# (returned -1). The MCP call succeeded; the command itself did not.
+# (returned -1). The SQL call succeeded; the command itself did not.
 RUNTIME_CL_COMMAND_FAILED = "RUNTIME_CL_COMMAND_FAILED"
-
-# The bundled ``ibmi`` CLI backend (builder agents) failed to produce a usable
-# result: binary missing, the subprocess timed out, or it exited non-zero with
-# no parseable envelope on stdout.
-RUNTIME_CLI_NOT_FOUND = "RUNTIME_CLI_NOT_FOUND"
-RUNTIME_CLI_TIMEOUT = "RUNTIME_CLI_TIMEOUT"
-RUNTIME_EXIT_CODE = "RUNTIME_EXIT_CODE"
-
-ENVELOPE_PARSE_FAILURE = "ENVELOPE_PARSE_FAILURE"
-ENVELOPE_MISSING_OK = "ENVELOPE_MISSING_OK"
+# In-process Mapepire backend: the daemon was unreachable / the socket died,
+# no response arrived within the deadline, or the daemon refused the
+# credentials.
+RUNTIME_MAPEPIRE_UNREACHABLE = "RUNTIME_MAPEPIRE_UNREACHABLE"
+RUNTIME_MAPEPIRE_TIMEOUT = "RUNTIME_MAPEPIRE_TIMEOUT"
+RUNTIME_MAPEPIRE_AUTH_FAILED = "RUNTIME_MAPEPIRE_AUTH_FAILED"
+# The result would take too much memory once parsed (one result's cap, or the
+# process's budget for large results): the query must ask for less.
+RUNTIME_RESULT_TOO_LARGE = "RUNTIME_RESULT_TOO_LARGE"
+# The agent's profile slot for the call has no connection bound to it.
+RUNTIME_PROFILE_UNBOUND = "RUNTIME_PROFILE_UNBOUND"
+# The bound connection cannot be used: it is gone, or its stored password
+# cannot be decrypted (vault key missing, or the row was edited).
+RUNTIME_CONNECTION_UNAVAILABLE = "RUNTIME_CONNECTION_UNAVAILABLE"
 
 
 class Envelope(dict):
@@ -92,7 +92,14 @@ class Envelope(dict):
     accessors are tolerant ``.get`` reads — safe on a partial envelope.
     """
 
-    __slots__ = ()
+    # The shared memory budget the rows of a query result borrowed
+    # (mapepire's ResultHold): it comes back when this envelope, which keeps
+    # the rows, is freed. None for every other envelope.
+    __slots__ = ("hold",)
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.hold: Any = None
 
     def __str__(self) -> str:
         return json.dumps(self, ensure_ascii=False, default=str)

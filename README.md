@@ -1,103 +1,170 @@
-# ixora
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/ixora-banner-dark.svg">
+    <img src="docs/images/ixora-banner-light.svg" alt="ixora: a multi-agent runtime for IBM i" width="100%">
+  </picture>
+</p>
 
-Multi-agent AI platform for IBM i systems, built with [AgentOS](https://docs.agno.com/agent-os/introduction) and the [IBM i MCP Server](https://github.com/IBM/ibmi-mcp-server).
+Ixora is a multi-agent runtime for IBM i, built on [Agno AgentOS](https://docs.agno.com/agent-os/introduction). Its agents query and manage an IBM i through Db2 for i, over [Mapepire](https://mapepire-ibmi.github.io/).
 
-[Agno Docs](https://docs.agno.com) · [Discord](https://agno.com/discord) · [IBM i MCP Server](https://github.com/IBM/ibmi-mcp-server)
+The Ixora runtime is three services: the Agent API, the web UI and Postgres. Clients call the Agent API, and its agents reach the IBM i over Mapepire.
 
----
+```mermaid
+flowchart LR
+    subgraph clients["Clients"]
+        cli["ixora CLI"]
+        mcp["MCP clients"]
+        apps["Your apps"]
+    end
 
-![Architecture](docs/images/arch.png)
+    subgraph runtime["Ixora runtime"]
+        api["Agent API"]
+        agents["Agents and teams"]
+        db[("Postgres<br/>Sessions, traces, memory, knowledge")]
+        ui["Web UI<br/>Chat in the browser"]
+    end
 
-## Overview
+    ibmi["IBM i<br/>SQL and CL commands"]
 
-ixora helps IBM i teams get answers and take action faster by bringing key operational tasks into one AI assistant experience. It combines focused
-assistants for areas like system health, security, and data, so teams can troubleshoot issues, run checks, and follow consistent workflows with less manual
-effort. The goal is to reduce time spent hunting for information and make day-to-day IBM i operations more reliable and repeatable.
+    cli --> api
+    mcp --> api
+    apps --> api
+    api --> agents
+    api --> db
+    api --- ui
+    agents -- Mapepire --> ibmi
+```
 
-Under the hood, agents connect to your IBM i through the [IBM i MCP server](https://github.com/IBM/ibmi-mcp-server) and use the same SQL services and system interfaces you already rely on.
+## Quickstart
 
-**What's included:**
+Run a released version of Ixora on your machine with Docker or Podman. At the end you have a running instance and an agent that answers a question about your IBM i.
 
-- **4 agents** for IBM i operations, security auditing, system administration, and documentation search — plus archived experimental agents in `_archive/` ([Agent Inventory](docs/agents.md))
-- **1 coordinated team** that routes requests to the right specialist ([Team Coordination](docs/teams.md))
-- **1 multi-step workflow** for comprehensive security assessments ([Workflow Design](docs/workflows.md))
-- **RAG-powered documentation search** across 118,000+ IBM i documentation chunks with 11 retrieval endpoints ([RAG Integration](docs/rag-integration.md))
-- **Two-tier learning system** — agents remember discoveries and build IBM i knowledge over time ([Learning & Memory](docs/learning.md))
-- **Optional authentication** — API keys + per-user IBM i connections ([Auth](auth/README.md))
-- **Flexible deployment** — Docker Compose profiles for auth, RAG, and multi-instance ([Deployment Config](docs/deployment.md))
+### What you need
 
-## Documentation
+- Docker, or Podman with the `docker-compose` binary as its compose provider ([Podman setup](docs/docker-guide.md#podman))
+- The GitHub CLI (`gh`), to download the release files
+- Node.js 22 or later, to install the `ixora` CLI
+- An [Anthropic API key](https://console.anthropic.com/settings/keys)
+- An IBM i with the Mapepire server running (default port 8076), and a user profile to sign on with
 
-| Document | Description |
-|----------|-------------|
-| [Architecture](docs/architecture.md) | System architecture, services, configuration, and data flow |
-| [Agents](docs/agents.md) | Agent pattern, two-variant design, base utilities, and full agent inventory |
-| [Teams](docs/teams.md) | Triage router, 4 sub-teams, coordination model, and deep_copy pattern |
-| [Workflows](docs/workflows.md) | Multi-step security-assessment workflow and how to add your own |
-| [RAG Integration](docs/rag-integration.md) | OpenSearch vector database, RAG API, 10 retrieval tools, and knowledge agent |
-| [Learning](docs/learning.md) | Two-tier learning system: shared knowledge base and agent learning machines |
-| [Deployment](docs/deployment.md) | Deployable artifact index and dependency-aware deployment configuration |
-| [Instances](docs/instances.md) | Multi-instance AgentOS system: config, routing, lifecycle, and storage |
+With Podman, replace `docker` with `podman` in each command below.
 
----
+### Steps
 
-## Quick Start
+1. Install the `ixora` CLI and check it:
 
-### Prerequisites
-
-- [Docker](https://www.docker.com/products/docker-desktop) or [Podman](https://podman.io/)
-- [Anthropic API key](https://console.anthropic.com/settings/keys)
-- IBM i system with [Mapepire](https://mapepire.github.io/)
-
-### Get running
-
-1. **Clone and configure**
-   ```sh
-   git clone https://github.com/ibmi-agi/ixora.git && cd ixora
-   cp example.env .env
-   # Edit .env — set ANTHROPIC_API_KEY, DB2i_HOST, DB2i_USER, DB2i_PASS
+   ```bash
+   npm install -g @ibm/ixora
+   ixora --version
    ```
 
-2. **Start the stack**
-   ```sh
+2. Download the `compose.yaml` and `example.env` of a release into a new folder, and create `.env`. Replace `<tag>` with a release tag:
+
+   ```bash
+   mkdir -p ~/ixora && cd ~/ixora
+   gh release download <tag> -R ixora-ai/ixora -p compose.yaml -p example.env
+   cp example.env .env
+   ```
+
+3. Edit `.env`. Set `DB_PASS` to a password for the instance's Postgres. Compose does not start without one.
+
+4. Start the instance. The command returns when the API is healthy:
+
+   ```bash
    docker compose up -d
    ```
 
-3. **Open the UI** at [localhost:3000](http://localhost:3000) — add endpoint `localhost:8000`
+5. Invite yourself as the first admin, then register the instance with the CLI:
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for connecting os.agno.com, enabling auth, the RAG pipeline, and extending the stack.
+   ```bash
+   docker compose exec api python -m auth invite admin --role admin
+   ixora instances add --id local --agentos-url http://127.0.0.1:18000 --invite
+   ```
 
-## Contributing
+   The first command prints an invite code. The second command prompts for it.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the full developer setup guide — architecture overview, auth testing, RAG pipeline, adding agents/tools/teams, and development workflow.
+6. Add a model provider. The command prompts for the API key:
 
----
+   ```bash
+   ixora models providers add anthropic
+   ```
 
-## Environment Variables
+7. Store an IBM i connection. Replace the host and user with your own:
 
-| Variable | Required | Default | Description |
-|----------|----------|---------|-------------|
-| `ANTHROPIC_API_KEY` | Yes | - | Anthropic API key |
-| `DB2i_HOST` | Yes | - | IBM i hostname or IP address |
-| `DB2i_USER` | Yes | - | IBM i user profile |
-| `DB2i_PASS` | Yes | - | IBM i password |
-| `PARALLEL_API_KEY` | No | - | Parallel.ai API key — raises rate limit for the `query_web` sub-agent (keyless fallback when unset) |
-| `RAG_API_URL` | No | `http://rag-api:8000` | RAG API endpoint. Defaults to the in-Docker service address; override to `http://localhost:8003` for CLI/local dev. |
-| `RAG_API_TIMEOUT` | No | `30` | RAG API request timeout in seconds |
-| `DB_HOST` | No | `localhost` | PostgreSQL host |
-| `DB_PORT` | No | `5432` | PostgreSQL port |
-| `DB_USER` | No | `ai` | PostgreSQL user |
-| `DB_PASS` | No | `ai` | PostgreSQL password |
-| `DB_DATABASE` | No | `ai` | PostgreSQL database name |
-| `DATA_DIR` | No | `/data` | Directory for DuckDB storage |
-| `RUNTIME_ENV` | No | `prd` | Set to `dev` for auto-reload |
+   ```bash
+   ixora connections add --host acmedev.example.com --user DEVUSER
+   ```
 
----
+8. Run an agent:
 
-## Learn More
+   ```bash
+   ixora agents run ibmi-agent 'What tables are in ACMEDEV?'
+   ```
 
-- [IBM i MCP Server](https://github.com/IBM/ibmi-mcp-server)
-- [Agno Documentation](https://docs.agno.com)
-- [AgentOS Documentation](https://docs.agno.com/agent-os/introduction)
-- [Tools & Integrations](https://docs.agno.com/tools/toolkits)
-- [Discord Community](https://agno.com/discord)
+   The agent answers with a list of tables from your IBM i.
+
+9. Open the web UI, already signed in:
+
+   ```bash
+   ixora ui
+   ```
+
+   The UI is at <http://localhost:13000>.
+
+The instance listens on `127.0.0.1` only. To change a port, set `IXORA_API_PORT`, `IXORA_UI_PORT` or `IXORA_DB_PORT` in `.env`. Settings, volumes and upgrades are in [docs/config.md](docs/config.md#release-compose). To move from the 0.x preview, follow [docs/release-notes/v1.md](docs/release-notes/v1.md).
+
+## Build from source
+
+For development, build and run the instance from a checkout. The `compose.yaml` in the repo builds the images and mounts the source. Its services are named `agentos-db`, `agentos-api` and `carbon-ui`. Install the `ixora` CLI first, as in step 1 of the [Quickstart](#quickstart).
+
+1. Clone the repo and create `.env`:
+
+   ```bash
+   git clone https://github.com/ixora-ai/ixora.git && cd ixora
+   cp example.env .env
+   ```
+
+2. Edit `.env`. Set `DB_PASS` to a password for the instance's Postgres.
+
+3. Build and start the instance, then check the API:
+
+   ```bash
+   docker compose up -d
+   curl http://localhost:8000/health
+   ```
+
+4. Invite yourself as the first admin, then register the instance with the CLI:
+
+   ```bash
+   docker compose exec agentos-api python -m auth invite admin --role admin
+   ixora instances add --id local --agentos-url http://localhost:8000 --invite
+   ```
+
+5. Continue with steps 6 to 8 of the [Quickstart](#quickstart).
+
+6. Open the web UI, already signed in:
+
+   ```bash
+   ixora ui --ui-url http://localhost:3000
+   ```
+
+The source build uses ports 8000 for the API, 3000 for the UI and 5432 for Postgres.
+
+After a Python edit, run `docker compose restart agentos-api`. Developer setup, tests, and how to add agents and tools are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Documentation
+
+| Topic | Doc |
+|---|---|
+| All platform docs | [docs/README.md](docs/README.md) |
+| Services and how they connect | [docs/architecture.md](docs/architecture.md) |
+| Built-in agents and teams | [docs/agents.md](docs/agents.md), [docs/teams.md](docs/teams.md) |
+| Define an agent in YAML | [docs/agent-builder.md](docs/agent-builder.md) |
+| Settings | [docs/config.md](docs/config.md) |
+| Sign-in and service accounts | [docs/auth/README.md](docs/auth/README.md) |
+| IBM i connections | [docs/agent-runtime/README.md](docs/agent-runtime/README.md) |
+| Docker and Podman | [docs/docker-guide.md](docs/docker-guide.md) |
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).

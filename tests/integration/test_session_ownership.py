@@ -3,14 +3,15 @@
 agno 3.0 added ``assert_session_writable`` to every REST and MCP run route:
 a run submitted into an existing session whose ``user_id`` differs from the
 caller's returns 404 ``Session not found`` unless the caller is an admin. The
-check ignores the user-isolation flag, so it applies to every ``AUTH_ENABLED``
-deployment. agno 2.8.5 accepted the run and silently dropped the session write.
+check ignores the user-isolation flag, so it applies to every
+``IXORA_AUTH=token`` deployment. agno 2.8.5 accepted the run and silently
+dropped the session write.
 
-Ixora's ``APIKeyAuthMiddleware`` pins the API key id as ``request.state.user_id``
-and — under the default ``IXORA_MEMORY_SCOPE=per_system`` fold — the
-``<key-id>:system:<connection-id>`` pair (``auth/middleware.py``). Those are the
-owner strings the guard compares, so the rule this file pins is: **a session
-accepts runs only from the key (and connection) that created it.**
+agno's ``AuthMiddleware`` sets ``request.state.user_id`` from the access JWT's
+``sub`` (the person's name), or to ``sa:<name>`` for a service-account token.
+That is the owner string the guard compares, so the rule this file pins is:
+**a session accepts runs only from the caller that created it**, and a service
+account is a caller of its own, not its owner.
 
 The guard runs before any model call, so these tests need no model — they drive
 agno's real ``assert_session_writable`` against real Postgres and the real
@@ -22,6 +23,7 @@ the admin-allowed case, which CI cannot run.
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -32,6 +34,8 @@ from agno.session.agent import AgentSession
 from fastapi import HTTPException
 from sqlalchemy.engine import Engine
 from starlette.requests import Request
+
+from auth.scopes import ADMIN_SCOPE
 
 
 @pytest.fixture
@@ -75,7 +79,7 @@ async def _writable(db: PostgresDb, session_id: str, caller: str | None, **kw) -
 
 
 class TestSessionOwnership:
-    """Key A creates the session; who else may write to it."""
+    """Principal A creates the session; who else may write to it."""
 
     async def test_creating_key_may_write(self, agno_db: PostgresDb) -> None:
         key_a = str(uuid4())
@@ -88,18 +92,27 @@ class TestSessionOwnership:
         assert await _writable(agno_db, session_id, key_b) is False
 
     async def test_admin_bypasses(self, agno_db: PostgresDb) -> None:
-        """The admin bypass is what #193's ``admin_scope`` stamp unlocks: without
-        it ``caller_is_admin`` is False for every ixora key and no key can
-        recover another key's session."""
+        """An admin (a caller holding ``agent_os:admin``) may run in anyone's
+        session."""
         key_a, key_b = str(uuid4()), str(uuid4())
         session_id = _make_session(agno_db, key_a)
         assert await _writable(agno_db, session_id, key_b, is_admin=True) is True
+
+    async def test_a_service_account_is_not_its_owner(
+        self, agno_db: PostgresDb
+    ) -> None:
+        session_id = _make_session(agno_db, "sa:ci-nightly")
+        assert await _writable(agno_db, session_id, "sa:ci-nightly") is True
+        assert await _writable(agno_db, session_id, "bob") is False
+        owned = _make_session(agno_db, "bob")
+        assert await _writable(agno_db, owned, "sa:ci-nightly") is False
 
     async def test_unowned_session_accepts_any_caller(
         self, agno_db: PostgresDb
     ) -> None:
         """``user_id IS NULL`` sessions stay shared — this is what keeps
-        ``AUTH_ENABLED=false`` deployments and the eval suite working."""
+        ``IXORA_AUTH=none`` clients that send no user and the eval suite
+        working."""
         session_id = _make_session(agno_db, None)
         assert await _writable(agno_db, session_id, str(uuid4())) is True
 
@@ -108,61 +121,40 @@ class TestSessionOwnership:
         assert await _writable(agno_db, str(uuid4()), str(uuid4())) is True
 
 
-class TestPerSystemConnectionFold:
-    """With ``IXORA_MEMORY_SCOPE=per_system`` (the default) the middleware folds
-    the connection into ``user_id``, so one key on two connections is two owners
-    — switching ``X-System-Connection`` pins the old session read-only."""
-
-    async def test_same_key_other_connection_is_refused(
-        self, agno_db: PostgresDb
-    ) -> None:
-        key = uuid4()
-        conn_a, conn_b = uuid4(), uuid4()
-        session_id = _make_session(agno_db, f"{key}:system:{conn_a}")
-        assert await _writable(agno_db, session_id, f"{key}:system:{conn_b}") is False
-
-    async def test_same_key_same_connection_may_write(
-        self, agno_db: PostgresDb
-    ) -> None:
-        key, conn = uuid4(), uuid4()
-        owner = f"{key}:system:{conn}"
-        session_id = _make_session(agno_db, owner)
-        assert await _writable(agno_db, session_id, owner) is True
-
-    async def test_unfolded_key_cannot_write_folded_session(
-        self, agno_db: PostgresDb
-    ) -> None:
-        """A stack flipped from ``shared`` to ``per_system`` changes the owner
-        string, so pre-flip sessions stop accepting runs (the migration warning
-        in ``auth/README.md``)."""
-        key = uuid4()
-        session_id = _make_session(agno_db, f"{key}:system:{uuid4()}")
-        assert await _writable(agno_db, session_id, str(key)) is False
-
-
 class TestAdminScopeCoupling:
     """``is_admin`` above is ``caller_is_admin(request)`` on the real routes, and
-    that reads the ``admin_scope`` stamp ``APIKeyAuthMiddleware`` sets (#193)."""
+    that reads the ``admin_scope`` agno's AuthMiddleware stamps (the configured
+    ``Authorization.admin_scope``) and the caller's scopes."""
 
     @staticmethod
     def _request(**state) -> Request:
-        request = Request({"type": "http", "method": "POST", "path": "/", "state": {}})
+        # agno 3.1's caller_is_admin resolves the authorization provider from
+        # request.app, so the scope needs an app with a state.
+        request = Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/",
+                "app": SimpleNamespace(state=SimpleNamespace()),
+                "state": {},
+            }
+        )
         for key, value in state.items():
             setattr(request.state, key, value)
         return request
 
     def test_stamped_admin_key_is_admin(self) -> None:
-        # Exactly what auth/middleware.py stamps for an admin ixr_ key.
-        request = self._request(scopes=["admin"], admin_scope="admin")
+        # What agno stamps for an admin's access JWT.
+        request = self._request(scopes=[ADMIN_SCOPE], admin_scope=ADMIN_SCOPE)
         assert caller_is_admin(request) is True
 
     def test_stamped_non_admin_key_is_not_admin(self) -> None:
         """The stamp names the admin scope; it does not grant it."""
-        request = self._request(scopes=["agents:run"], admin_scope="admin")
+        request = self._request(scopes=["agents:run"], admin_scope=ADMIN_SCOPE)
         assert caller_is_admin(request) is False
 
-    def test_without_the_stamp_no_ixora_key_is_admin(self) -> None:
-        """agno falls back to its own ``agent_os:admin``, which no ixr_ key
-        carries — the pre-#193 behaviour this guard would otherwise strand."""
-        request = self._request(scopes=["admin"])
-        assert caller_is_admin(request) is False
+    def test_without_the_stamp_the_admin_scope_is_agnos_default(self) -> None:
+        """ixora's admin scope is agno's own ``agent_os:admin``, which agno
+        falls back to when no stamp names another."""
+        request = self._request(scopes=[ADMIN_SCOPE])
+        assert caller_is_admin(request) is True

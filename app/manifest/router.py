@@ -1,53 +1,223 @@
-"""``POST /components:compile`` and ``GET /manifests/schema``.
+"""Manifest routes: apply, diff, schema, versions, rollback.
 
-The compile route is the only server-side piece of the declarative agent
-surface: it turns a v1 manifest into the ``ComponentCreate`` body agno's
-native ``/components`` routes take, and nothing else. Writes go through agno,
-which owns identity, ownership, link resolution and compare-and-set — see the
-tracking issue (ixora#275).
+- ``POST /manifests:apply`` — write a bundle as a new published version when
+  its definition changed (:mod:`app.manifest.apply`).
+- ``POST /manifests:diff`` — the same body and answer, without the write.
+- ``GET /manifests/schema`` — the v2 manifest JSON Schema.
+- ``GET /agents/{id}/versions`` — version history with git source
+  (``ref``, ``commit``, ``dirty``).
+- ``POST /agents/{id}/versions/{version}/current`` — roll back (or forward).
 
-Auth: inherits the app-wide ``APIKeyAuthMiddleware`` like agno's own routes;
-no route-level scope, so the unauthenticated local stack keeps working.
+The first apply makes the caller the agent's owner (agno's ``components.
+user_id``); only its owner or an admin may apply to it or roll it back
+(:func:`runtime.agents.require_owner`), and an agent with no owner only an
+admin. Versions and rollback read the agent as agno's routes do (its catalog
+rule: own, unowned, or published), so another caller's draft is
+``agent_not_found``. Versions lists draft versions only to the agent's owner
+or an admin, or to anyone when it has no owner, as agno's ``GET
+/components/{id}/configs`` does; other callers read its published versions.
+A binding keeps covering the definition only when its connection's
+owner applies or rolls back to it, or the tool surface is unchanged
+(:mod:`runtime.bindings`). Mounted before AgentOS so these paths win.
+
+Refusals: ``manifest_invalid`` (400), ``not_agent_owner`` (403),
+``version_conflict`` (409, with ``current_version``; also ``agent_id_taken`` /
+``agent_archived`` for an id no manifest may take), ``agent_not_found`` /
+``version_not_found`` (404), ``invalid_version`` (400, a draft or a version
+pinning an archived member).
 """
 
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from typing import Any
 
+from agno.db.base import ComponentType, project_config_identity
 from agno.os.middleware.user_scope import get_scoped_user_id
-from fastapi import APIRouter, HTTPException, Request
-from app.manifest.compile import ManifestError, compile_manifest
-from app.manifest.schema import CompileRequest, CompileResponse, manifest_json_schema
+from agno.os.utils import may_read_draft_configs
+from fastapi import APIRouter, Depends, Path, Request
 
-manifest_router = APIRouter(tags=["manifests"])
+from app.errors import ApiError, ApiRoute
+from app.manifest.apply import ApplyConflict, run, stamp_source
+from app.manifest.compile import DEFINITION_KEY
+from app.manifest.schema import (
+    ApplyResult,
+    Bundle,
+    ManifestError,
+    RollbackResult,
+    VersionInfo,
+    manifest_json_schema,
+)
+from auth.dependencies import current_principal
+from auth.principals import Principal
+from db import get_postgres_db
+from runtime.agents import (
+    NotAgentOwner,
+    definition_surface,
+    ixora_metadata,
+    require_owner,
+)
+from runtime.bindings import get_bindings_service
+from runtime.models import MODEL_ROLES
+
+manifest_router = APIRouter(tags=["manifests"], route_class=ApiRoute)
 
 
-def _compile_sync(body: CompileRequest, scoped_user_id: str | None) -> CompileResponse:
+async def _run(
+    request: Request, body: Bundle, principal: Principal, *, write: bool
+) -> Any:
+    scoped_user_id = get_scoped_user_id(request)
     try:
-        result = compile_manifest(
-            body.manifest, base=body.base, scoped_user_id=scoped_user_id
+        return await run(
+            body,
+            principal,
+            write=write,
+            scoped_user_id=scoped_user_id,
+            # Who owns what the apply creates, as agno's create route stamps it.
+            creator=scoped_user_id or getattr(request.state, "user_id", None),
+            state=request.scope.get("state"),
         )
+    except NotAgentOwner as exc:
+        raise ApiError(403, "not_agent_owner", str(exc)) from exc
     except ManifestError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
-    return CompileResponse(
-        component=result.component,
-        warnings=result.warnings,
-        resolved=result.resolved,
-    )
+        raise ApiError(400, "manifest_invalid", exc.detail) from exc
+    except ApplyConflict as exc:
+        raise ApiError(
+            409, exc.error_id, exc.detail, current_version=exc.current_version
+        ) from exc
 
 
-@manifest_router.post("/components:compile", response_model=CompileResponse)
-async def compile_component(request: Request, body: CompileRequest) -> CompileResponse:
-    """Compile a manifest into the body ``POST /components`` takes (read-only).
+@manifest_router.post("/manifests:apply", response_model=ApplyResult)
+async def apply_manifest(
+    request: Request,
+    body: Bundle,
+    principal: Principal = Depends(current_principal),
+) -> Any:
+    """Apply a bundle: a new published version only when the definition changed."""
+    return await _run(request, body, principal, write=True)
 
-    The only identity-dependent step is resolving ``skills`` against the store,
-    scoped exactly as agno scopes ``/components`` reads.
-    """
-    return await asyncio.to_thread(_compile_sync, body, get_scoped_user_id(request))
+
+@manifest_router.post("/manifests:diff", response_model=ApplyResult)
+async def diff_manifest(
+    request: Request,
+    body: Bundle,
+    principal: Principal = Depends(current_principal),
+) -> Any:
+    """What ``/manifests:apply`` would do with this bundle; writes nothing."""
+    return await _run(request, body, principal, write=False)
 
 
 @manifest_router.get("/manifests/schema")
 async def get_manifest_schema() -> dict[str, Any]:
-    """The JSON Schema for a v1 ``*.agent.yaml`` manifest (editor completion)."""
+    """The JSON Schema for a v2 agent manifest (editor completion)."""
     return manifest_json_schema()
+
+
+def _agent_component(agent_id: str, scoped_user_id: str | None) -> dict[str, Any]:
+    """The agent's component row if the caller may see it (agno's catalog
+    rule); 404 otherwise."""
+    component = get_postgres_db().get_component(
+        agent_id, component_type=ComponentType.AGENT, user_id=scoped_user_id
+    )
+    if component is None:
+        raise ApiError(404, "agent_not_found", f"Agent '{agent_id}' not found")
+    return component
+
+
+def _versions(agent_id: str, scoped_user_id: str | None) -> list[VersionInfo]:
+    component = _agent_component(agent_id, scoped_user_id)
+    current = component.get("current_version")
+    rows = get_postgres_db().list_configs(agent_id, include_config=True)
+    if not may_read_draft_configs(component, scoped_user_id):
+        rows = [row for row in rows if row.get("stage") == "published"]
+    infos: list[VersionInfo] = []
+    for row in rows:
+        config = row.get("config") or {}
+        source = ixora_metadata(config).get("source") or {}
+        definition = config.get(DEFINITION_KEY)
+        models = {
+            key: value
+            for key in ("model", *MODEL_ROLES)
+            if isinstance(definition, dict)
+            and isinstance(value := definition.get(key), str)
+        }
+        infos.append(
+            VersionInfo(
+                version=row["version"],
+                stage=row["stage"],
+                ref=source.get("ref"),
+                commit=source.get("commit"),
+                dirty=source.get("dirty"),
+                created_at=datetime.fromtimestamp(row["created_at"], tz=UTC),
+                current=row["version"] == current,
+                **models,
+            )
+        )
+    return infos
+
+
+@manifest_router.get(
+    "/agents/{agent_id}/versions",
+    response_model=list[VersionInfo],
+    dependencies=[Depends(current_principal)],
+)
+async def list_versions(
+    request: Request,
+    agent_id: str = Path(description="Agent id"),
+) -> list[VersionInfo]:
+    """An agent's versions, newest first, with stage and git source."""
+    return await asyncio.to_thread(_versions, agent_id, get_scoped_user_id(request))
+
+
+def _set_current(
+    agent_id: str, version: int, principal: Principal, scoped_user_id: str | None
+) -> RollbackResult:
+    db = get_postgres_db()
+    component = _agent_component(agent_id, scoped_user_id)
+    try:
+        require_owner(agent_id, component.get("user_id"), scoped_user_id)
+    except NotAgentOwner as exc:
+        raise ApiError(403, "not_agent_owner", str(exc)) from exc
+    previous = component.get("current_version")
+    try:
+        moved = db.set_current_version(agent_id, version)
+    except ValueError as exc:  # a draft, or a version pinning an archived child
+        raise ApiError(400, "invalid_version", str(exc)) from exc
+    if not moved:
+        raise ApiError(
+            404, "version_not_found", f"Agent '{agent_id}' has no version {version}"
+        )
+    row = db.get_config(agent_id, version=version) or {}
+    # The component row shows the live version's name, description, and
+    # metadata, as agno's own set-current route keeps it.
+    config = row.get("config") or {}
+    projection = project_config_identity(config)
+    if projection:
+        db.upsert_component(component_id=agent_id, **projection)
+    # The caller chose this version: their own bindings cover it.
+    get_bindings_service().reconfirm(principal, agent_id, definition_surface(config))
+    return RollbackResult(
+        agent_id=agent_id,
+        version=version,
+        previous_version=previous,
+        source=stamp_source(config),
+    )
+
+
+@manifest_router.post(
+    "/agents/{agent_id}/versions/{version}/current",
+    response_model=RollbackResult,
+)
+async def set_current_version(
+    request: Request,
+    agent_id: str = Path(description="Agent id"),
+    version: int = Path(description="Published version to make current"),
+    principal: Principal = Depends(current_principal),
+) -> RollbackResult:
+    """Make a published version current: rollback, by the agent's owner or an
+    admin. Bindings of other principals' connections cover it only if its
+    tool surface is unchanged."""
+    return await asyncio.to_thread(
+        _set_current, agent_id, version, principal, get_scoped_user_id(request)
+    )

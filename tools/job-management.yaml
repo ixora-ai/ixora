@@ -1,21 +1,14 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   list_active_jobs:
-    source: ibmi-system
     description: |
-      Find active jobs ranked by CPU consumption, with optional
-      subsystem filtering. Returns job name, type, status, subsystem,
-      function, CPU time, temp storage, thread count, and run priority
-      via QSYS2.ACTIVE_JOB_INFO. Use to identify heavy CPU consumers
-      or survey a specific subsystem's workload. For deeper job-level
-      detail on a single job, use get_job_info instead.
+      Find active jobs ranked by cumulative CPU time since each job
+      started, with optional subsystem filtering. Returns job name,
+      type, status, subsystem, function, CPU time, temp storage, thread
+      count, and run priority via QSYS2.ACTIVE_JOB_INFO. Cumulative time
+      favours long-running jobs, so the top rows are not necessarily
+      the jobs using CPU right now. Use to survey a subsystem's workload
+      or find jobs that have used the most CPU overall. For deeper
+      job-level detail on a single job, use get_job_info instead.
     parameters:
       - name: subsystem
         type: string
@@ -35,7 +28,6 @@ tools:
       FETCH FIRST :limit ROWS ONLY
 
   get_job_info:
-    source: ibmi-system
     description: |
       Retrieve comprehensive attributes for a single job identified
       by its qualified name (number/user/name). Returns 50+ columns
@@ -53,7 +45,6 @@ tools:
       SELECT * FROM TABLE(QSYS2.GET_JOB_INFO(:job_name))
 
   list_scheduled_jobs:
-    source: ibmi-system
     description: |
       List all entries from the IBM i job scheduler
       (QSYS2.SCHEDULED_JOB_INFO). Returns scheduled job name,
@@ -70,7 +61,6 @@ tools:
       ORDER BY SCHEDULED_DATE, SCHEDULED_TIME
 
   list_subsystems:
-    source: ibmi-system
     description: |
       Subsystem-level summary showing aggregated job counts, total
       CPU time, temp storage, and thread counts per active subsystem.
@@ -91,7 +81,6 @@ tools:
       ORDER BY TOTAL_CPU_TIME DESC
 
   list_job_queues:
-    source: ibmi-system
     description: |
       List all job queues from QSYS2.JOB_QUEUE_INFO with their
       status, owning subsystem, total job count, maximum active
@@ -110,7 +99,6 @@ tools:
       ORDER BY NUMBER_OF_JOBS DESC
 
   get_job_log_entries:
-    source: ibmi-system
     description: |
       Retrieve the 50 most recent job log messages for a specific
       job via QSYS2.JOBLOG_INFO. Returns message ID, type, text,

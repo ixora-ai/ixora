@@ -2,9 +2,11 @@
 Rate Limiter
 ============
 
-In-memory sliding-window rate limiter using cachetools.
+In-memory sliding-window rate limiter.
 
-Keyed by API key hash (or IP for unauthenticated requests).
+Keyed by client IP on the public ``/auth`` routes, and by user name and client
+IP for failed password attempts (``auth.router``). Keys whose window has passed
+are dropped once per window, so memory holds only the keys of one window.
 Resets on container restart — this is abuse prevention, not a security guarantee.
 """
 
@@ -40,6 +42,7 @@ class RateLimiter:
         self.window_seconds = window_seconds or default_window
         self._requests: dict[str, list[float]] = defaultdict(list)
         self._lock = Lock()
+        self._pruned_at = time.monotonic()
 
     def check(self, key: str) -> tuple[bool, dict[str, str]]:
         """Check if a request is allowed.
@@ -51,10 +54,12 @@ class RateLimiter:
         cutoff = now - self.window_seconds
 
         with self._lock:
-            # Prune old entries
-            timestamps = self._requests[key]
-            self._requests[key] = [t for t in timestamps if t > cutoff]
-            timestamps = self._requests[key]
+            if now - self._pruned_at >= self.window_seconds:
+                self._prune(cutoff)
+                self._pruned_at = now
+            timestamps = self._requests[key] = [
+                t for t in self._requests[key] if t > cutoff
+            ]
 
             remaining = max(0, self.max_requests - len(timestamps))
             headers = {
@@ -71,15 +76,19 @@ class RateLimiter:
             headers["X-RateLimit-Remaining"] = str(remaining - 1)
             return True, headers
 
-    def cleanup(self) -> None:
-        """Remove expired entries. Call periodically if memory is a concern."""
-        now = time.monotonic()
-        cutoff = now - self.window_seconds
+    def full(self, key: str) -> bool:
+        """Whether ``key`` has used up its window, without counting a request."""
+        cutoff = time.monotonic() - self.window_seconds
         with self._lock:
-            empty_keys = []
-            for key, timestamps in self._requests.items():
-                self._requests[key] = [t for t in timestamps if t > cutoff]
-                if not self._requests[key]:
-                    empty_keys.append(key)
-            for key in empty_keys:
-                del self._requests[key]
+            recent = [t for t in self._requests.get(key, ()) if t > cutoff]
+        return len(recent) >= self.max_requests
+
+    def _prune(self, cutoff: float) -> None:
+        """Drop timestamps older than ``cutoff``, and keys left with none."""
+        empty_keys = []
+        for key, timestamps in self._requests.items():
+            self._requests[key] = [t for t in timestamps if t > cutoff]
+            if not self._requests[key]:
+                empty_keys.append(key)
+        for key in empty_keys:
+            del self._requests[key]

@@ -1,0 +1,556 @@
+{
+  "$defs": {
+    "FileRef": {
+      "additionalProperties": false,
+      "description": "A file in the bundle, relative to the manifest.",
+      "properties": {
+        "file": {
+          "description": "Path relative to the manifest file.",
+          "title": "File",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "title": "FileRef",
+      "type": "object"
+    },
+    "ManifestTools": {
+      "additionalProperties": false,
+      "properties": {
+        "profile": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Slot for the built-in IBM i tools, the toolsets, and tools without their own `profile:`. Defaults to the only slot when there is one.",
+          "title": "Profile"
+        },
+        "toolsets": {
+          "description": "Curated IBM i toolset names (see GET /toolsets).",
+          "items": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "maxItems": 256,
+          "title": "Toolsets",
+          "type": "array"
+        },
+        "ibmi": {
+          "additionalProperties": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "description": "SQL tools keyed by tool name \u2014 the `tools:` block of a sql-tools-config file.",
+          "maxProperties": 1000,
+          "propertyNames": {
+            "maxLength": 1024
+          },
+          "title": "Ibmi",
+          "type": "object"
+        },
+        "ibmi_files": {
+          "description": "sql-tools-config files whose `tools:` blocks join `ibmi`. Paths are relative to the manifest.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "title": "Ibmi Files",
+          "type": "array"
+        },
+        "toolkits": {
+          "description": "External MCP servers stored on the instance (ixora toolkits add); tools.toolsets are curated IBM i SQL bundles. Every call sends data to the toolkit's host, outside the instance.",
+          "items": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/ToolkitRef"
+              }
+            ]
+          },
+          "maxItems": 256,
+          "title": "Toolkits",
+          "type": "array"
+        }
+      },
+      "title": "ManifestTools",
+      "type": "object"
+    },
+    "Profile": {
+      "additionalProperties": false,
+      "description": "A slot: the authority a set of the agent's tools needs.",
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "requires": {
+          "$ref": "#/$defs/Requires"
+        }
+      },
+      "title": "Profile",
+      "type": "object"
+    },
+    "RequiredObject": {
+      "additionalProperties": false,
+      "description": "Authority to one IBM i object, as ``GRTOBJAUT`` would grant it.",
+      "properties": {
+        "object": {
+          "description": "LIBRARY for a *LIB, else LIBRARY/OBJECT (e.g. ORDLIB/ORDHDR).",
+          "maxLength": 1024,
+          "pattern": "^[^/\\s]+(/[^/\\s]+)?$",
+          "title": "Object",
+          "type": "string"
+        },
+        "type": {
+          "description": "Object type, e.g. \"*LIB\", \"*FILE\".",
+          "maxLength": 1024,
+          "pattern": "^\\*[A-Z]+$",
+          "title": "Type",
+          "type": "string"
+        },
+        "authority": {
+          "description": "Authority, e.g. \"*USE\", \"*CHANGE\", \"*EXECUTE\".",
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Authority",
+          "type": "string"
+        }
+      },
+      "required": [
+        "object",
+        "type",
+        "authority"
+      ],
+      "title": "RequiredObject",
+      "type": "object"
+    },
+    "Requires": {
+      "additionalProperties": false,
+      "description": "What a slot's user profile needs. Guidance: reported, never enforced.",
+      "properties": {
+        "objects": {
+          "items": {
+            "$ref": "#/$defs/RequiredObject"
+          },
+          "maxItems": 2000,
+          "title": "Objects",
+          "type": "array"
+        },
+        "sql_privileges": {
+          "items": {
+            "$ref": "#/$defs/SqlPrivilege"
+          },
+          "maxItems": 2000,
+          "title": "Sql Privileges",
+          "type": "array"
+        },
+        "special_authorities": {
+          "items": {
+            "enum": [
+              "*ALLOBJ",
+              "*SECADM",
+              "*JOBCTL",
+              "*SPLCTL",
+              "*SAVSYS",
+              "*SERVICE",
+              "*AUDIT",
+              "*IOSYSCFG"
+            ],
+            "type": "string"
+          },
+          "maxItems": 2000,
+          "title": "Special Authorities",
+          "type": "array"
+        },
+        "function_usage": {
+          "description": "Function usage ids, e.g. QIBM_DB_SQLADM.",
+          "items": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "maxItems": 2000,
+          "title": "Function Usage",
+          "type": "array"
+        }
+      },
+      "title": "Requires",
+      "type": "object"
+    },
+    "SkillRef": {
+      "additionalProperties": false,
+      "description": "A platform skill by name (its latest version unless pinned) or, on\nthe client only, by local folder path \u2014 the CLI pushes it and rewrites the\nreference to ``{name, version}`` before sending the bundle.",
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Skill name in the store.",
+          "title": "Name"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "enum": [
+                "personal",
+                "instance",
+                "builtin"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only this scope. Default: the applier's personal skill, else the instance one, else the builtin one.",
+          "title": "Scope"
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Another member's personal skill (implies scope: personal). The string form is `owner/name`.",
+          "title": "Owner"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Pin a version.",
+          "title": "Version"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Local skill folder the CLI pushes first.",
+          "title": "Path"
+        }
+      },
+      "title": "SkillRef",
+      "type": "object"
+    },
+    "SqlPrivilege": {
+      "additionalProperties": false,
+      "description": "An SQL privilege, as ``GRANT <privilege> ON <on>`` would grant it.",
+      "properties": {
+        "privilege": {
+          "description": "e.g. EXECUTE, SELECT.",
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Privilege",
+          "type": "string"
+        },
+        "on": {
+          "description": "e.g. PROCEDURE ORDLIB.RELEASE_HOLD, TABLE X.Y.",
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "On",
+          "type": "string"
+        }
+      },
+      "required": [
+        "privilege",
+        "on"
+      ],
+      "title": "SqlPrivilege",
+      "type": "object"
+    },
+    "ToolkitRef": {
+      "additionalProperties": false,
+      "description": "A toolkit by name, narrowed for this agent. Options only narrow what the\nstored toolkit offers; its URL and credentials are never the manifest's.",
+      "properties": {
+        "name": {
+          "description": "Toolkit name (see `ixora toolkits list`).",
+          "maxLength": 1024,
+          "title": "Name",
+          "type": "string"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "enum": [
+                "personal",
+                "instance",
+                "builtin"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only this scope. Default: the applier's personal toolkit, else the instance one, else the builtin one.",
+          "title": "Scope"
+        },
+        "include_tools": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              "maxItems": 1024,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only these of the toolkit's tools (narrows its include_tools).",
+          "title": "Include Tools"
+        },
+        "exclude_tools": {
+          "description": "Tools to leave out, besides the toolkit's.",
+          "items": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "maxItems": 1024,
+          "title": "Exclude Tools",
+          "type": "array"
+        },
+        "confirm": {
+          "description": "Tools that pause the run for approval, besides the toolkit's.",
+          "items": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "maxItems": 1024,
+          "title": "Confirm",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ToolkitRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``kind: Agent`` \u2014 an IBM i agent: instructions, skills, and SQL tools.",
+  "properties": {
+    "apiVersion": {
+      "const": "ixora/v2",
+      "default": "ixora/v2",
+      "description": "Manifest schema version.",
+      "title": "Apiversion",
+      "type": "string"
+    },
+    "kind": {
+      "const": "Agent",
+      "title": "Kind",
+      "type": "string"
+    },
+    "id": {
+      "description": "Stable agent id (URL-safe, no whitespace).",
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "maxLength": 2048,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "instructions": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/FileRef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "System instructions, inline or `{file: path}`.",
+      "title": "Instructions"
+    },
+    "model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Preferred `provider:model-id`, used only when the instance's catalog has it; otherwise the instance default runs.",
+      "title": "Model"
+    },
+    "reasoning_model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "`provider:model-id` that plans before the agent answers (agno's reasoning_model). Used only when the instance's catalog has it; otherwise the agent runs with no reasoning step.",
+      "title": "Reasoning Model"
+    },
+    "followup_model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "`provider:model-id` that suggests follow-up prompts after each answer (agno's followup_model). Used only when the instance's catalog has it; otherwise the agent suggests none.",
+      "title": "Followup Model"
+    },
+    "profiles": {
+      "description": "Profile slots. None declared means one implicit slot, `default`.",
+      "maxProperties": 32,
+      "patternProperties": {
+        "^[a-z][a-z0-9_-]{0,31}$": {
+          "$ref": "#/$defs/Profile"
+        }
+      },
+      "title": "Profiles",
+      "type": "object"
+    },
+    "tools": {
+      "$ref": "#/$defs/ManifestTools"
+    },
+    "skills": {
+      "description": "Platform skills: a name (its latest version), `owner/name` or {name, owner} for another member's personal skill, {name, version} to pin, {name, scope} to pick a scope, or {path} for the CLI to push.",
+      "items": {
+        "anyOf": [
+          {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/SkillRef"
+          }
+        ]
+      },
+      "maxItems": 256,
+      "title": "Skills",
+      "type": "array"
+    },
+    "knowledge": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Knowledge base display name.",
+      "title": "Knowledge"
+    },
+    "learning": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "`true` wires the shared learning machine.",
+      "title": "Learning"
+    },
+    "company": {
+      "default": true,
+      "description": "Company tools: read Products, Projects and Tasks and propose a Project or Task. false leaves them off.",
+      "title": "Company",
+      "type": "boolean"
+    },
+    "options": {
+      "additionalProperties": true,
+      "description": "Raw agno Agent fields under agno's own names (num_history_runs, markdown, \u2026). Keys with a top-level field of their own are refused.",
+      "title": "Options",
+      "type": "object"
+    },
+    "metadata": {
+      "additionalProperties": true,
+      "title": "Metadata",
+      "type": "object"
+    }
+  },
+  "required": [
+    "kind",
+    "id",
+    "name"
+  ],
+  "title": "Ixora agent manifest (ixora/v2)",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ixora-ai/ixora/docs/schemas/agent-manifest.v2.schema.json"
+}

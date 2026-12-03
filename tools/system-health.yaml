@@ -1,42 +1,31 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   get_system_status_detail:
-    source: ibmi-system
     description: "Get detailed system status including CPU utilization, memory, jobs, and I/O metrics with statistics reset."
     parameters: []
     statement: |
       SELECT * FROM TABLE(QSYS2.SYSTEM_STATUS(RESET_STATISTICS => 'YES', DETAILED_INFO => 'ALL')) X
 
   list_disk_units:
-    source: ibmi-system
-    description: "List disk units with capacity, percent used, ASP assignment, disk type, and status."
+    description: "List disk units with capacity, available space, percent used, ASP assignment, disk type, and hardware status."
     parameters: []
     statement: |
-      SELECT UNIT_NUMBER, UNIT_TYPE, CAPACITY, PERCENT_USED,
-             ASP_NUMBER, DISK_TYPE, STATUS
+      SELECT UNIT_NUMBER, UNIT_TYPE, UNIT_STORAGE_CAPACITY, UNIT_SPACE_AVAILABLE,
+             PERCENT_USED, ASP_NUMBER, DISK_TYPE, DISK_MODEL, HARDWARE_STATUS
       FROM QSYS2.SYSDISKSTAT
       ORDER BY ASP_NUMBER, UNIT_NUMBER
 
   list_asp_info:
-    source: ibmi-system
-    description: "List Auxiliary Storage Pool (ASP) information including capacity, available space, and storage status."
+    description: "List Auxiliary Storage Pool (ASP) information including capacity, available space, percent used, ASP state, and overflow recovery result."
     parameters: []
     statement: |
       SELECT ASP_NUMBER, DEVICE_DESCRIPTION_NAME, RESOURCE_NAME,
-             DISK_TYPE, DISK_MODEL, TOTAL_CAPACITY, TOTAL_CAPACITY_AVAILABLE,
-             PERCENT_USED, STORAGE_STATUS, OVERFLOW_RECOVERY
+             ASP_TYPE, TOTAL_CAPACITY, TOTAL_CAPACITY_AVAILABLE,
+             DEC(100 - TOTAL_CAPACITY_AVAILABLE * 100.0 / NULLIF(TOTAL_CAPACITY, 0), 5, 2) AS PERCENT_USED,
+             ASP_STATE, OVERFLOW_RECOVERY_RESULT
       FROM QSYS2.ASP_INFO
       ORDER BY ASP_NUMBER
 
   get_system_values_health:
-    source: ibmi-system
     description: "Retrieve key system values related to system health, security, and configuration."
     parameters: []
     statement: |
@@ -50,7 +39,6 @@ tools:
       ORDER BY SYSTEM_VALUE_NAME
 
   get_tcp_ip_info:
-    source: ibmi-system
     description: "List established TCP/IP connections with remote/local addresses, ports, and byte transfer counts."
     parameters: []
     statement: |

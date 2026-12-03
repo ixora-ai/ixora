@@ -1,39 +1,29 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   system_status:
-    source: ibmi-system
     description: |
       First-call system health check. Returns CPU utilization (total,
       interactive, batch, database), main storage size and usage, system
       ASP capacity, active job counts, and temporary storage consumption.
       Use as the starting point before drilling into memory_pools or
-      active_job_info for specifics. See also: system_activity for
-      real-time per-pool breakdowns.
+      active_job_info for specifics. See also: system_activity for a
+      short real-time CPU sample.
     parameters: []
     statement: |
       SELECT * FROM TABLE(QSYS2.SYSTEM_STATUS(RESET_STATISTICS=>'YES',DETAILED_INFO=>'ALL')) X
 
   system_activity:
-    source: ibmi-system
     description: |
-      Real-time per-pool CPU utilization, database faulting, and active
-      thread counts. Unlike system_status (which gives overall
-      system-level metrics), this shows activity broken down by memory
-      pool for identifying which pool is under pressure right now.
-      See also: memory_pools for pool sizing and configuration.
+      Real-time CPU sample for the whole partition: one row with the
+      average CPU rate and the average, minimum, and maximum CPU
+      utilization over a short sampling interval. It has no per-pool,
+      faulting, or thread data. Use to confirm whether CPU is busy right
+      now; system_status gives the broader system-level picture. See
+      also: memory_pools for pool sizing and thread counts.
     parameters: []
     statement: |
       SELECT * FROM TABLE(QSYS2.SYSTEM_ACTIVITY_INFO())
 
   remote_connections:
-    source: ibmi-system
     description: |
       Count of established TCP connections from remote clients, excluding
       loopback (127.0.0.1 and ::1). Use to gauge how many external
@@ -49,14 +39,13 @@ tools:
       AND REMOTE_ADDRESS != '127.0.0.1'
 
   memory_pools:
-    source: ibmi-system
     description: |
-      Memory pool sizing, thread utilization, and faulting rates for
-      each pool (*MACHINE, *BASE, *INTERACT, *SPOOL, and user-defined
-      pools). Returns current/defined/reserved size, max active threads,
-      and current thread count. Use after system_status to drill into
-      pool-level memory pressure. See also: system_activity for
-      real-time per-pool CPU and faulting.
+      Memory pool sizing and thread utilization for each pool
+      (*MACHINE, *BASE, *INTERACT, *SPOOL, and user-defined pools).
+      Returns current/defined/reserved size, max active threads, and
+      current thread count. It returns no faulting rates: those need two
+      samples over an interval. Use after system_status to check
+      pool sizing against thread load.
     parameters: []
     statement: |
       SELECT POOL_NAME, CURRENT_SIZE, DEFINED_SIZE, 
@@ -64,7 +53,6 @@ tools:
       FROM TABLE(QSYS2.MEMORY_POOL(RESET_STATISTICS=>'YES')) X
 
   temp_storage_buckets:
-    source: ibmi-system
     description: |
       Named temporary storage bucket usage (current and peak sizes).
       Temporary storage on IBM i is auxiliary storage used by jobs for
@@ -80,7 +68,6 @@ tools:
       WHERE GLOBAL_BUCKET_NAME IS NOT NULL
 
   unnamed_temp_storage:
-    source: ibmi-system
     description: |
       Aggregate current and peak size of unnamed temporary storage
       buckets. Unnamed buckets are internal system allocations not tied
@@ -95,7 +82,6 @@ tools:
       WHERE GLOBAL_BUCKET_NAME IS NULL
 
   http_server:
-    source: ibmi-system
     description: |
       Performance metrics for all HTTP server instances running on IBM i
       (Apache, IWS, etc.). Returns connections (normal and SSL),
@@ -112,7 +98,6 @@ tools:
       FROM QSYS2.HTTP_SERVER_INFO
 
   system_values:
-    source: ibmi-system
     description: |
       All system values (QSYS2.SYSTEM_VALUE_INFO) that have a numeric
       value, including performance-relevant settings like QMAXACTLVL
@@ -127,7 +112,6 @@ tools:
       WHERE CURRENT_NUMERIC_VALUE IS NOT NULL
 
   collection_services:
-    source: ibmi-system
     description: |
       Current configuration of IBM i Collection Services, the built-in
       performance data collection framework. Returns collection status,
@@ -140,7 +124,6 @@ tools:
       SELECT * FROM QSYS2.COLLECTION_SERVICES_INFO
 
   collection_categories:
-    source: ibmi-system
     description: |
       Per-category collection intervals for Collection Services. Shows
       which data categories (e.g., *SYSLVL, *JOBMI, *POOL, *DISK, *IOP)
@@ -157,18 +140,19 @@ tools:
                    cs_interval CLOB(1K) CCSID 1208 PATH 'lax $."interval"'))) a
 
   active_job_info:
-    source: ibmi-system
     description: |
-      Rank active jobs by CPU consumption to find the heaviest consumers.
+      Rank active jobs by cumulative CPU time since each job started.
       Defaults to QUSRWRK and QSYSWRK subsystems (where most user work
       and system server jobs run). Returns CPU time, job name, user,
-      function, type, status, and more. Use after system_status shows
-      high CPU to identify which specific jobs are responsible.
+      function, type, status, and more. Cumulative time favours
+      long-running server jobs, so the top rows are not necessarily the
+      jobs using CPU right now; check a job's status and function, or
+      compare two calls, before blaming it for current high CPU.
     parameters:
       - name: limit
         type: integer
         default: 10
-        description: "Number of top CPU consumers to return"
+        description: "Number of jobs to return, highest cumulative CPU time first"
     statement: |
       SELECT CPU_TIME, A.* FROM 
       TABLE(QSYS2.ACTIVE_JOB_INFO(SUBSYSTEM_LIST_FILTER => 'QUSRWRK,QSYSWRK')) A 
@@ -176,7 +160,6 @@ tools:
       FETCH FIRST :limit ROWS ONLY
 
   # execute_sql:
-  #   source: ibmi-system
   #   description: "Execute arbitrary SQL statements against the IBM i database for data analysis and troubleshooting"
   #   readOnlyHint: true
   #   parameters:

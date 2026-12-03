@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ixora:*)",
+      "Bash(bin/ixora:*)",
+      "Edit(./agents/**)",
+      "Write(./agents/**)",
+      "Glob",
+      "Grep"
+    ],
+    "deny": ["Bash(ibmi:*)"]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$CLAUDE_ENV_FILE\" ] || printf 'export PATH=\"%s/bin:$PATH\"\\n' \"$CLAUDE_PROJECT_DIR\" >> \"$CLAUDE_ENV_FILE\""
+          }
+        ]
+      }
+    ]
+  }
+}

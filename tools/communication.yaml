@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   get_netstat_info:
-    source: ibmi-system
     description: "List active network connections with bytes sent/received, local and remote addresses, ports, and connection state. Use this to monitor network traffic and identify the busiest connections."
     parameters:
       - name: limit
@@ -31,7 +22,6 @@ tools:
       category: "network-connections"
 
   get_netstat_interface_info:
-    source: ibmi-system
     description: "List TCP/IP network interfaces with IP addresses, subnet masks, line descriptions, and interface status. Use this to review how the system's network interfaces are configured."
     parameters:
       - name: limit
@@ -54,7 +44,6 @@ tools:
       category: "network-interfaces"
 
   get_netstat_job_info:
-    source: ibmi-system
     description: "List network jobs associated with TCP/IP connections, including job name, remote address, local port, and server type. Use this to identify which jobs are handling network traffic from specific IP addresses."
     parameters:
       - name: limit
@@ -77,7 +66,6 @@ tools:
       category: "network-jobs"
 
   get_netstat_route_info:
-    source: ibmi-system
     description: "List TCP/IP routing table entries with route destination, subnet mask, next hop, route type, and route precedence. Use this to review network routing configuration."
     parameters:
       - name: limit
@@ -100,7 +88,6 @@ tools:
       category: "network-routes"
 
   get_http_server_info:
-    source: ibmi-system
     description: "List HTTP server instances with server name, status, listening port, document root, and server type. Use this to monitor web server configurations and their current state."
     parameters:
       - name: limit
@@ -123,7 +110,6 @@ tools:
       category: "http-servers"
 
   get_tcpip_info:
-    source: ibmi-system
     description: "Retrieve TCP/IP stack configuration including local hostname, domain name, IBM i OS version, client IP address, and DNS server settings. Use this for basic network identity and configuration checks."
     parameters:
       - name: limit
@@ -145,7 +131,6 @@ tools:
       category: "tcp-configuration"
 
   get_network_attribute_info:
-    source: ibmi-system
     description: "Retrieve system network attributes including system name, default local domain, DNS configuration, DDNS settings, and network authentication parameters. Use this for a comprehensive view of network-level system settings."
     parameters:
       - name: limit
@@ -166,7 +151,6 @@ tools:
       category: "network-attributes"
 
   get_time_protocol_info:
-    source: ibmi-system
     description: "List registered time protocol (NTP/SNTP) servers with server address, protocol type, polling interval, and synchronization status. Use this to verify time synchronization configuration."
     parameters:
       - name: limit

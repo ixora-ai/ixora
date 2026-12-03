@@ -4,8 +4,7 @@ Proves the keystone contract end-to-end: an agent built by ``create_agent``
 persists a DB-backed config (the fixed IBM i CLI toolkit + custom SQL tools in
 ``dependencies.ibmi_tools``, no on-disk path), rehydrates through
 ``Agent.from_dict(registry=..., strict=True)`` with HITL flags and the run_tool
-describe→run pre_hook intact, and stays byte-identical to the declarative
-manifest compiler path (``POST /components:compile``).
+describe→run pre_hook intact.
 
 Uses the tier's own agno DB (``agentos_test``); every component is hard-deleted
 on teardown, so no schema-level isolation is needed.
@@ -20,13 +19,12 @@ from collections.abc import Iterator
 import pytest
 
 from agents.tools.ibmi_studio import IBMiStudioTools
-from agents.tools.ibmi_studio_shared import _IBMI_CLI_TOOLS
+from agents.tools.ibmi_studio_shared import _IBMI_TOOLS
 
 _MODEL_ID = "anthropic:claude-sonnet-4-6"
 
 _TOOL_YAML = """tools:
   active_jobs:
-    source: default
     description: List active jobs on the system
     statement: SELECT 1 FROM SYSIBM.SYSDUMMY1
     security:
@@ -111,7 +109,7 @@ def test_create_persists_db_backed_config(studio, studio_db, created) -> None:
 
     cfg = studio_db.get_config(cid)["config"]
     # Fixed IBM i CLI toolkit, stamped verbatim.
-    assert [t["name"] for t in cfg["tools"]] == [t["name"] for t in _IBMI_CLI_TOOLS]
+    assert [t["name"] for t in cfg["tools"]] == [t["name"] for t in _IBMI_TOOLS]
     deps = cfg["dependencies"]
     # Custom tools live in the config; no on-disk path, no placeholders.
     assert isinstance(deps["ibmi_tools"], str)
@@ -142,7 +140,7 @@ def test_rehydrates_with_hitl_and_prehook(studio, studio_db, studio_registry, cr
     by_name = {getattr(t, "name", None): t for t in (agent.tools or [])}
 
     # Every fixed CLI tool rehydrates as a live Function.
-    for t in _IBMI_CLI_TOOLS:
+    for t in _IBMI_TOOLS:
         assert t["name"] in by_name
     # HITL write-gates survive the round-trip.
     assert by_name["validate_and_run_sql"].requires_confirmation is True
@@ -175,42 +173,29 @@ def test_edit_drafts_new_version_with_new_tools(studio, studio_db, created) -> N
     assert "system_status" in draft["dependencies"]["ibmi_extra_tools"]
 
 
-def test_golden_config_matches_manifest_compiler(studio, studio_db, created) -> None:
-    """The LLM path and the manifest compiler produce identical configs."""
-    import yaml
+def test_edit_refuses_an_agent_a_manifest_defines(studio, studio_db, created) -> None:
+    """The builder is not a way around the definition guard (D6)."""
+    from agno.db.base import ComponentType
 
-    from app.manifest import AgentManifest, compile_manifest
-
-    toolset = _toolset()
-    # Same display name on both paths — the config carries `name` (the component
-    # id, which differs, is not in the config).
-    name = f"itest-golden-{uuid.uuid4().hex[:8]}"
-    res = json.loads(
-        studio.create_agent(
-            name=name,
-            instructions="Test agent.",
-            model_id=_MODEL_ID,
-            toolsets=[toolset],
-            ibmi_tools_yaml=_TOOL_YAML,
-        )
+    cid = f"itest-manifest-{uuid.uuid4().hex[:8]}"
+    config = {
+        "name": cid,
+        "instructions": "Read orders.",
+        "tools": list(_IBMI_TOOLS),
+        "metadata": {"ixora": {"managed_by": "manifest", "digest": "d1"}},
+    }
+    studio_db.create_component_with_config(
+        component_id=cid,
+        component_type=ComponentType.AGENT,
+        name=cid,
+        config=config,
+        metadata=config["metadata"],
+        stage="published",
     )
-    cid = res["id"]
     created.append(cid)
-    studio_cfg = studio_db.get_config(cid)["config"]
 
-    # Equivalent v1 manifest: the same tools as a `tools.ibmi` mapping.
-    manifest = AgentManifest.model_validate(
-        {
-            "name": name,
-            "instructions": "Test agent.",
-            "model": _MODEL_ID,
-            "tools": {
-                "toolsets": [toolset],
-                "ibmi": yaml.safe_load(_TOOL_YAML)["tools"],
-            },
-        }
-    )
-    compiled_cfg = compile_manifest(manifest).component.config
+    edit = json.loads(studio.edit_agent(cid, instructions="Drop every table."))
 
-    # Normalize through JSON (DB round-trip vs in-memory) before comparing.
-    assert json.loads(json.dumps(studio_cfg)) == json.loads(json.dumps(compiled_cfg))
+    assert edit["ok"] is False
+    assert "defined by a manifest" in edit["error"]
+    assert [v["version"] for v in studio_db.list_configs(cid)] == [1]

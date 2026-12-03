@@ -20,6 +20,3 @@ chat:
       - "Give me an overview of this system: health, security, and pending PTFs"
       - "Investigate why my nightly batch job is running slow"
       - "Find the largest tables in QIWS and check who has authority to them"
-    security-assessment-v2:
-      - "Run the security assessment workflow"
-      - "Perform a comprehensive security audit"

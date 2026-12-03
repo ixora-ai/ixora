@@ -1,7 +1,7 @@
 """Introspect Security Tool — provides pre-built SQL recipes for security config inspection.
 
-Returns a dictionary of SQL queries the researcher agent can execute via
-execute_sql to gather baseline security configuration data.
+Returns a dictionary of SQL queries the security agent can execute via
+validate_and_run_sql to gather baseline security configuration data.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ def create_introspect_security_tool() -> Function:
             "security_level": {
                 "description": "Current system security level and related values",
                 "sql": (
-                    "SELECT SYSTEM_VALUE_NAME, CURRENT_CHARACTER_VALUE "
+                    "SELECT SYSTEM_VALUE_NAME, CURRENT_NUMERIC_VALUE, CURRENT_CHARACTER_VALUE "
                     "FROM QSYS2.SYSTEM_VALUE_INFO "
                     "WHERE SYSTEM_VALUE_NAME IN ('QSECURITY', 'QCRTAUT', 'QPWDLVL', "
                     "'QLMTDEVSSN', 'QLMTSECOFR', 'QINACTITV', 'QMAXSIGN') "
@@ -45,7 +45,7 @@ def create_introspect_security_tool() -> Function:
             "password": {
                 "description": "Password policy system values",
                 "sql": (
-                    "SELECT SYSTEM_VALUE_NAME, CURRENT_CHARACTER_VALUE "
+                    "SELECT SYSTEM_VALUE_NAME, CURRENT_NUMERIC_VALUE, CURRENT_CHARACTER_VALUE "
                     "FROM QSYS2.SYSTEM_VALUE_INFO "
                     "WHERE SYSTEM_VALUE_NAME LIKE 'QPWD%' "
                     "ORDER BY SYSTEM_VALUE_NAME"
@@ -54,7 +54,7 @@ def create_introspect_security_tool() -> Function:
             "audit": {
                 "description": "Audit configuration system values",
                 "sql": (
-                    "SELECT SYSTEM_VALUE_NAME, CURRENT_CHARACTER_VALUE "
+                    "SELECT SYSTEM_VALUE_NAME, CURRENT_NUMERIC_VALUE, CURRENT_CHARACTER_VALUE "
                     "FROM QSYS2.SYSTEM_VALUE_INFO "
                     "WHERE SYSTEM_VALUE_NAME IN ('QAUDCTL', 'QAUDLVL', 'QAUDLVL2', "
                     "'QAUDENDACN', 'QAUDFRCLVL', 'QCRTOBJAUD') "
@@ -66,8 +66,9 @@ def create_introspect_security_tool() -> Function:
                 "sql": (
                     "SELECT SPECIAL_AUTHORITY, COUNT(*) AS USER_COUNT "
                     "FROM QSYS2.USER_INFO, "
-                    "TABLE(SYSTOOLS.SPLIT(SPECIAL_AUTHORITIES, ' ')) AS T(SPECIAL_AUTHORITY) "
-                    "WHERE STATUS = '*ENABLED' "
+                    "TABLE(SYSTOOLS.SPLIT(SPECIAL_AUTHORITIES, ' ')) "
+                    "AS T(ORDINAL_POSITION, SPECIAL_AUTHORITY) "
+                    "WHERE STATUS = '*ENABLED' AND SPECIAL_AUTHORITY <> '' "
                     "GROUP BY SPECIAL_AUTHORITY "
                     "ORDER BY USER_COUNT DESC"
                 ),

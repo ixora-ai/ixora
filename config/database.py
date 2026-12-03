@@ -3,6 +3,9 @@
 Precedence: ``DATABASE_URL`` (full connection string) overrides individual
 ``DB_*`` vars. The ``url`` computed property normalizes ``postgres://`` and
 ``postgresql://`` schemes to ``postgresql+psycopg://`` for SQLAlchemy.
+
+There is no default password. The boot refuses the dev stack's old default
+(``ai``) unless ``RUNTIME_ENV=dev`` (``app._boot``).
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ class DatabaseSettings(BaseSettings):
     url_override: str | None = Field(default=None, alias="DATABASE_URL")
     driver: str = Field(default="postgresql+psycopg", alias="DB_DRIVER")
     user: str = Field(default="ai", alias="DB_USER")
-    password: str = Field(default="ai", alias="DB_PASS")
+    password: str = Field(default="", alias="DB_PASS")
     host: str = Field(default="localhost", alias="DB_HOST")
     port: int = Field(default=5432, alias="DB_PORT")
     database: str = Field(default="ai", alias="DB_DATABASE")

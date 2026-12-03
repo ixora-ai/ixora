@@ -30,8 +30,8 @@ def _record(skill_id: str = "abc", **overrides) -> SkillRecord:
         id=skill_id,
         name="ops-runbook",
         version=2,
-        user_id=None,
-        builtin=False,
+        scope="instance",
+        owner=None,
         description="Ops.",
         instructions="# Runbook",
         frontmatter={"name": "ops-runbook", "description": "Ops.", "license": "MIT"},
@@ -122,10 +122,10 @@ def test_skills_for_refs_caches_per_id_tuple_and_skips_missing(monkeypatch, tmp_
 
 
 def test_from_dict_patch_attaches_skills(monkeypatch, tmp_path):
-    import app._skills_attach  # noqa: F401  — installs the patch
+    import app._agent_load  # noqa: F401  — installs the patch
     import agno.agent._storage as storage
 
-    assert getattr(storage, "_ixora_skills_patched", False)
+    assert getattr(storage, "_ixora_load_patched", False)
     store = FakeStore(_record("a"))
     monkeypatch.setattr(loader_mod, "SKILLS_RAMDIR", tmp_path)
     monkeypatch.setattr("skills.router.get_skills_store", lambda: store)
@@ -143,9 +143,9 @@ def test_from_dict_patch_attaches_skills(monkeypatch, tmp_path):
     )
     assert agent.skills is not None
     assert agent.skills.get_skill_names() == ["ops-runbook"]
-    assert agent.dependencies == {
-        "skills": [{"id": "a", "name": "ops-runbook", "version": 2}]
-    }
+    assert agent.dependencies["skills"] == [
+        {"id": "a", "name": "ops-runbook", "version": 2}
+    ]
 
     # A broken store never breaks the load.
     monkeypatch.setattr(

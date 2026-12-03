@@ -1,0 +1,39 @@
+# A folder agent with two profile slots. `inspect` reads system-wide QSYS2
+# views and needs nothing beyond *PUBLIC; `jobs` reads every user's jobs and
+# job logs, which takes *JOBCTL. Applied by you, both run on your default
+# connection. Bind them to different connections to give each its own profile
+# (and for other users and schedules); a `jobs` user without *JOBCTL shows the
+# missing authority with its fix:
+#
+#   ixora agents apply agents/system-triage
+#   ixora agents run system-triage 'Is anything stuck or eating CPU?'
+#   ixora agents bind system-triage inspect=<connection> jobs=<connection>
+kind: Agent
+id: system-triage
+name: System Triage
+description: Finds what is slowing an IBM i down — CPU, memory pools, subsystems, stuck jobs.
+instructions: { file: instructions.md }
+tools:
+  ibmi_files: [tools/system.yaml, tools/jobs.yaml]
+profiles:
+  inspect:
+    description: Read system-wide status through QSYS2 views
+    requires:
+      # Objects use system names in CL form: SYS_STATUS is the SQL view
+      # SYSTEM_STATUS_INFO, POOL_INFO is MEMORY_POOL_INFO, SBS_INFO is SUBSYSTEM_INFO.
+      objects:
+        - { object: QSYS2,            type: "*LIB",  authority: "*EXECUTE" }
+        - { object: QSYS2/SYS_STATUS, type: "*FILE", authority: "*USE" }
+        - { object: QSYS2/POOL_INFO,  type: "*FILE", authority: "*USE" }
+        - { object: QSYS2/SBS_INFO,   type: "*FILE", authority: "*USE" }
+      sql_privileges:
+        - { privilege: EXECUTE, on: FUNCTION QSYS2.SYSTEM_ACTIVITY_INFO }
+  jobs:
+    description: See every user's active jobs and read their job logs
+    requires:
+      objects:
+        - { object: QSYS2, type: "*LIB", authority: "*EXECUTE" }
+      sql_privileges:
+        - { privilege: EXECUTE, on: FUNCTION QSYS2.ACTIVE_JOB_INFO }
+        - { privilege: EXECUTE, on: FUNCTION QSYS2.JOBLOG_INFO }
+      special_authorities: ["*JOBCTL"]

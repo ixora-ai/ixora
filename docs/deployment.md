@@ -1,151 +1,136 @@
-# Deployment Configuration
+# Deployment configuration
 
-This document is the deployment reference for Ixora. It indexes all deployable artifacts and explains how to control what is loaded into AgentOS.
+How the API decides which agents, teams, workflows and knowledge bases to load, and the index of every deployable component.
 
-## Files and Runtime Inputs
+## Files
 
-| Artifact | Path | Purpose |
-|---|---|---|
-| Component registry | `app/packs/` | Single source of truth: components declared as packs (catalog in `app/packs/catalog/`) |
-| Deployment loader | `app/packs` | `load_deployment()` — reads the `packs:` selection, resolves dependencies, and builds components |
-| Deployment config | `app/config/deployments/full.yaml` | Admin-controlled selection of agents, teams, workflows, and knowledge |
-| AgentOS bootstrap | `app/main.py` | Loads resolved deployment selection and registers with AgentOS |
-| AgentOS factory | `app/factory.py` | `create_agent_os()` — builds AgentOS instance from deployment config |
-| Multi-instance bootstrap | `app/multi_main.py` | Mounts multiple AgentOS apps in one FastAPI parent app |
-| Multi-instance config | `app/config/instances.yaml` | Defines mounted instances and per-instance deployment config paths |
-| Config override env var | `IAASSIST_DEPLOYMENT_CONFIG` | Optional path to an alternate deployment YAML |
-| Multi-config override env var | `IAASSIST_INSTANCES_CONFIG` | Optional path to an alternate instances YAML |
+| File | Purpose |
+|---|---|
+| `app/packs/__init__.py` | Pack model and loader: `read_selection()`, `resolve_selection()`, `load_deployment()` |
+| `app/packs/catalog/` | The packs. `ALL_PACKS` in `__init__.py` is the roster; `template.py` is a worked example, not in the roster |
+| `app/config/deployments/full.yaml` | Default selection: `packs: all` |
+| `app/config/deployments/manifest.json` | Generated listing of the pack catalog. Regenerate with `make manifest`; CI checks it is current. The ixora CLI does not read it |
+| `app/factory.py` | `create_agent_os()`: loads the selection and builds the AgentOS app |
+| `app/company.py` | Company OS and Ixora Assistant (the team `superagent`) for `app.main` |
+| `app/main.py` | Single-app entry point |
 
-## How Selection Works
+Override the selection file with `IAASSIST_DEPLOYMENT_CONFIG`.
 
-1. `app/main.py` calls `create_agent_os()` from `app/factory.py`.
-2. Factory calls `load_deployment(...)` from `app/packs`.
-3. Resolver reads `app/config/deployments/full.yaml` (or the path in `IAASSIST_DEPLOYMENT_CONFIG`).
-4. Selected pack ids are validated against the pack catalog in `app/packs/`.
-5. Each selected pack's dependency closure is pulled in automatically.
-6. Resolved objects are loaded via `importlib` and registered into AgentOS.
+## How selection works
 
-## Single Source of Truth for Agent IDs
+1. `app/main.py` calls `create_agent_os()`.
+2. The factory calls `load_deployment()` with the selection file.
+3. The loader reads the `packs:` key and validates each pack ID against the catalog. An unknown ID stops the boot and lists the available IDs.
+4. A pack or component with `gated_by` is kept only when that feature flag (a field of `config/features.py`) is true.
+5. Each selected pack's `depends_on` packs are added.
+6. Each component's `needs` must name a component in the selection, or the boot stops.
+7. Components are imported and registered with AgentOS.
 
-Each agent module declares a plain module-level `AGENT_ID` string — it names the agent and selects its instruction file. A pack entry in `app/packs/catalog/` binds that agent to a deployment key by declaring it (with a matching id) in the pack; team, workflow, and knowledge keys are declared the same way. Copy the shape of an existing entry (`app/packs/catalog/ibmi_core.py`) when adding one.
+Changing the selection needs an API restart.
 
-Keep an agent's `AGENT_ID` and its pack entry id in sync.
+## Selection file
 
-## Deployment YAML Schema
-
-`app/config/deployments/full.yaml` selects by pack under a single top-level key:
-
-- `packs`: a list of pack ids, or `all`
-
-`all` (or an absent `packs` key) selects every pack in the catalog. Each selected pack's `depends_on` is pulled in automatically.
-
-Current default:
+One top-level key, `packs`:
 
 ```yaml
 packs: all
 ```
 
-## Artifact Index
+- `all`, a missing `packs` key, or a missing file selects every pack in `ALL_PACKS`.
+- A list selects those packs, in order:
 
-<!-- When adding components, update the tables below and the pack catalog in app/packs/catalog/ (copy an existing entry) -->
+  ```yaml
+  packs:
+    - ibmi-core
+  ```
+
+## Company OS and Ixora Assistant
+
+`app.main` serves agno 3.2's Company OS and Ixora Assistant when `IXORA_COMPANY` is on (the default). `app/company.py` builds both:
+
+- **Company** (`/company/*`): Products, Sources, Routines, Projects, Tasks, the wiki and the decision log. The instance declares no Products; they are created at runtime, through Ixora Assistant or the `ixora company` commands. Company's name is `IXORA_SYSTEM_NAME`, else `Ixora`, applied on first boot only.
+- **Owners** (`app/company_access.py`): a Company record changes only by the person who created it or an admin; every caller with the read scope reads every record. The member role creates Products, Projects, Tasks and Routines. A member's Routine or Task run, like a plain schedule, runs on the agent's bindings, whoever owns the bound connection: the same binding the member reaches by running the agent directly. The boot stops when the owner checks cannot be attached to agno's write paths ([auth/README.md](../auth/README.md#company-os-and-ixora-assistant)).
+- **Company tools on IBM i agents** (`app/company_tools.py`): every pack agent and every manifest agent reads Products, Projects and Tasks and proposes a Project or a Task. A manifest agent can leave them off with `company: false` ([agents.md](agents.md#company-tools)).
+- **Mini Agent** (`miniagent`): the default Routine and Task executor. It is served for Company only: `GET /agents` and `GET /agents:runtime` leave it out, and a direct run is refused.
+- **Ixora Assistant** (team `superagent`, member `platform-builder`): agno's OS Manager (called Super Agent in agno's docs), named in `app/company.py` (`MANAGER_NAME`). Listed in `GET /teams` after the code teams. It has no agno documentation server (`access_docs=False`), so the API makes no call to docs.agno.com. Every caller who can run it, members included, can write and delete files in its shared `notes/` folder, which it reads in every caller's chat ([auth/README.md](../auth/README.md#company-os-and-ixora-assistant)).
+- **Approvals in the chat** (`app/assistant_approvals.py`): Ixora Assistant starts an agent or team with `run_agent` or `run_team` as a separate run. When that run pauses for a tool confirmation (for example `validate_and_run_sql`), Ixora Assistant calls `continue_paused_run`, which itself requires confirmation. Its own run pauses, and the client shows its usual approval prompt with the paused run's pending calls (tool name and arguments) in the call's arguments. On approval the tool continues the paused run with those calls confirmed and returns its result, so Ixora Assistant answers in the same chat; a run that pauses again needs another approval. On a rejection the server rejects the paused run's pending calls, with the person's note, before Ixora Assistant's run resumes; the model takes no part in it. The paused run continues without those calls, and none of them runs. The model then reads a JSON object with `"rejected": true`, the person's note in `note`, the paused run's ids, and `outcome` last, which says what ran. The paused run's `status` and `requirements` are included only when it paused again; an `error` replaces them when the run could not be rejected (it is not in this chat, it is no longer paused, or it waits for something other than a confirmation), and `outcome` then does not say whether its calls ran. This holds for a streamed, a non-streamed and a queued continue. Two approvals or rejections that arrive together continue the paused run once: the tool claims it first, and the other gets an `error` ([architecture.md → Continuing a paused run](architecture.md#continuing-a-paused-run)). The paused run's model reads each rejected call's result as a JSON object with `"rejected": true`, the note and an `outcome`, so a note that reads like a result is not taken as one. The `confirmation_note` of each requirement, in the paused run's record and in Ixora Assistant's, keeps the person's note as they wrote it; the `confirmation_note` of the tool calls holds the JSON object the model read. Calls that wait for user input, external execution or an admin's approval do not pass through the chat: the person who started the run continues it through its own continue route, after an admin approves it where one must. A paused workflow run is refused: it waits on step requirements, answered through `POST /workflows/{workflow_id}/runs/{run_id}/continue`.
+
+Requirements, all on by default:
+
+| Needs | Switch | Without it |
+|---|---|---|
+| Routines fire, `POST /company/routines/{id}/trigger`, automatic acceptance | `IXORA_SCHEDULER` | Routines never fire; trigger answers `503` |
+| Tasks run | `IXORA_DURABLE_QUEUE` | Starting a Task answers `503` |
+
+The boot logs a warning when Company is on and either switch is off.
+
+The Routine template `summary` does not work on Ixora. agno's summary needs a messaging interface (Slack, Telegram or WhatsApp) on the AgentOS and the Product's `metadata.summary.interface` and `.destination`, and Ixora configures no interface. A Routine made from it fails on every run with `Product summary requires an interface and destination`, or `Summary interface is not configured on AgentOS`, after its model calls. Use `refresh` or `intake`, or write the instructions.
+
+Ixora Assistant, Platform Builder, Mini Agent and Company run on the platform default model and follow a change of it ([config.md](config.md#default-model)).
+
+Access is in [auth/README.md](../auth/README.md#company-os-and-ixora-assistant).
+
+## Component IDs
+
+- An agent module declares a plain module-level `AGENT_ID` string. It names the agent and selects its instruction file `agents/instructions/<AGENT_ID>.md`.
+- The pack entry declares the same ID and points at the object as `"module:attr"`.
+- Keep the two in sync. Copy an entry in `app/packs/catalog/ibmi_core.py` when you add one.
+- When `IXORA_SYSTEM_ID` is set, a built-in agent's runtime ID gets the suffix `--<system-id>` (see [config.md](config.md#multi-system-identity)).
+
+## Artifact index
+
+<!-- When you add a component, update these tables and its pack in app/packs/catalog/. -->
+
+All built-in components are in the `ibmi-core` pack.
 
 ### Agents
 
-| Key | Module | Object | Dependencies |
-|---|---|---|---|
-| `ibmi-agent` | `agents.ibmi_agent` | `ibmi_assistant` | `knowledge:ibmi-knowledge`, `knowledge:security-knowledge` |
-| `ibmi-security-agent` | `agents.ibmi_security_agent` | `security_assistant` | `knowledge:ibmi-knowledge`, `knowledge:security-knowledge` |
-| `ibmi-sysadmin-agent` | `agents.ibmi_sysadmin_agent` | `sysadmin_agent` | `knowledge:ibmi-knowledge`, `knowledge:security-knowledge` |
-| `ibmi-knowledge-agent` | `agents.ibmi_knowledge_agent` | `knowledge_agent` | — |
-| `ibmi-agent-builder` | `agents.ibmi_studio_agent` | `ibmi_studio_agent` | — (env-gated by `IXORA_ENABLE_BUILDER`) |
+| ID | Object |
+|---|---|
+| `ibmi-agent` | `agents.ibmi_agent:ibmi_assistant` |
+| `ibmi-security-agent` | `agents.ibmi_security_agent:security_assistant` |
+| `ibmi-sysadmin-agent` | `agents.ibmi_sysadmin_agent:sysadmin_agent` |
+| `ibmi-knowledge-agent` | `agents.ibmi_knowledge_agent:knowledge_agent` |
 
 ### Teams
 
-| Key | Module | Object | Dependencies |
-|---|---|---|---|
-| `ibmi-team` | `teams.ibmi_team` | `ibmi_team` | `agents:ibmi-agent`, `agents:ibmi-security-agent`, `agents:ibmi-sysadmin-agent`, `agents:ibmi-knowledge-agent`, `knowledge:ibmi-knowledge`, `knowledge:security-knowledge` |
-| `multi-system-security` | `teams.multi_system_security` | `multi_system_security_team` | `agents:ibmi-security-agent`, `knowledge:security-knowledge` |
+| ID | Object |
+|---|---|
+| `ibmi-team` | `teams.ibmi_team:ibmi_team` |
 
 ### Workflows
 
-| Key | Module | Object |
-|---|---|---|
-| `security-assessment-v2` | `workflows.security_assessment` | `security_assessment` |
+None deployed. `security-assessment-v2` (`workflows.security_assessment:security_assessment`) is commented out in `ibmi_core.py`; uncomment its entry to deploy it.
+
+### Built-in (agno)
+
+Served with `IXORA_COMPANY` on, by `app/company.py`. Not in a pack.
+
+| ID | Kind |
+|---|---|
+| `superagent` | team: Ixora Assistant |
+| `platform-builder` | Ixora Assistant's member |
+| `miniagent` | agent: Routine and Task executor, never listed |
 
 ### Knowledge
 
-| Key | Module | Object |
-|---|---|---|
-| `ibmi-knowledge` | `learning` | `ibmi_knowledge` |
-| `security-knowledge` | `knowledge.security.knowledge_base` | `security_knowledge` |
-| `user-knowledge` | `knowledge.user.knowledge_base` | `user_knowledge` |
+| ID | Object |
+|---|---|
+| `ibmi-knowledge` | `learning:ibmi_knowledge` |
+| `security-knowledge` | `knowledge.security.knowledge_base:security_knowledge` |
+| `user-knowledge` | `knowledge.user.knowledge_base:user_knowledge` |
 
-## Configuration Examples
+## Check the effective selection
 
-### Deploy everything (the default)
-
-```yaml
-packs: all
-```
-
-### Deploy specific packs
-
-```yaml
-packs:
-  - ibmi-core
-```
-
-Each selected pack pulls in the packs it declares in `depends_on` automatically. Pack ids come from the catalog in `app/packs/catalog/`.
-
-## Multi-Instance Deployment
-
-The multi-instance system mounts several AgentOS apps under one FastAPI parent. Each instance has its own deployment config and mount path.
-
-Currently one instance is configured in `app/config/instances.yaml`:
-
-```yaml
-instances:
-  - id: full
-    name: Ixora
-    mount_path: /full
-    deployment_config: app/config/deployments/full.yaml
-```
-
-Additional instances can be added by creating a deployment YAML and adding an entry to `instances.yaml`.
-
-Start command:
-
-```bash
-uvicorn app.multi_main:app --host 0.0.0.0 --port 8100 --reload
-```
-
-## Storage Architecture (Shared Across Instances)
-
-All instances share the same storage backend:
-
-- Same Postgres connection (`DB_*` env vars via `db/url.py`)
-- Same AgentOS DB identity (`db/session.py` uses `DB_ID = "agentos-db"`)
-- Same shared knowledge tables for IBM i learned knowledge
-
-Instance boundaries are logical routing/deployment boundaries, not storage boundaries.
-
-## Operational Notes
-
-- If deployment config file is missing, resolver falls back to built-in defaults.
-- Unknown keys fail fast at startup with available-key hints.
-- `all` is resolved using stable deployment order from the registry.
-- Changing deployment config requires restarting the API service.
-
-## Verify Effective Deployment
+This resolves IDs without importing or building any component:
 
 ```bash
 uv run python - <<'PY'
-from app.packs import load_deployment
-deployment = load_deployment("app/config/deployments/full.yaml")
-print("packs:", ", ".join(deployment.selected_packs))
-for kind, keys in deployment.selected_keys.items():
-    print(kind, len(keys))
-    for key in keys:
-        print(f"  - {key}")
+from app.packs import read_selection, resolve_selection
+ids, _ = read_selection("app/config/deployments/full.yaml")
+plan = resolve_selection(ids)
+print("packs:", ", ".join(plan.selected_packs))
+for kind, keys in plan.selected_keys.items():
+    print(f"{kind}: {', '.join(keys) or '-'}")
 PY
 ```

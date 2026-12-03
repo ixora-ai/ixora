@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { Screen, Add, Edit, Checkmark, ChevronDown } from '@carbon/icons-react'
 import { Modal, TextInput, PasswordInput } from '@carbon/react'
-import { useStore } from '@/store'
+import { DEFAULT_ENDPOINT, useStore } from '@/store'
 import type { EndpointConfig } from '@/store'
 
 /** Generates a short random alphanumeric ID for new endpoint records */
@@ -32,8 +32,8 @@ export default function AgentOSDropdown() {
   const [editingEndpoint, setEditingEndpoint] = useState<EndpointConfig | null>(null)
   const [formData, setFormData] = useState({
     name: '',
-    url: 'http://localhost:8000',
-    authToken: ''
+    url: DEFAULT_ENDPOINT,
+    credential: ''
   })
 
   const dropdownRef = useRef<HTMLDivElement>(null)
@@ -60,7 +60,7 @@ export default function AgentOSDropdown() {
 
   function openAddModal() {
     setModalMode('add')
-    setFormData({ name: '', url: 'http://localhost:8000', authToken: '' })
+    setFormData({ name: '', url: DEFAULT_ENDPOINT, credential: '' })
     setEditingEndpoint(null)
     setModalOpen(true)
   }
@@ -71,7 +71,7 @@ export default function AgentOSDropdown() {
     setFormData({
       name: endpoint.name,
       url: endpoint.url,
-      authToken: endpoint.authToken || ''
+      credential: endpoint.credential || ''
     })
     setEditingEndpoint(endpoint)
     setModalOpen(true)
@@ -85,7 +85,7 @@ export default function AgentOSDropdown() {
         id: generateId(),
         name: formData.name,
         url: formData.url,
-        authToken: formData.authToken
+        credential: formData.credential || null
       }
       const updated = [...savedEndpoints, newEndpoint]
       setSavedEndpoints(updated)
@@ -93,7 +93,7 @@ export default function AgentOSDropdown() {
     } else if (modalMode === 'edit' && editingEndpoint) {
       const updated = savedEndpoints.map((e) =>
         e.id === editingEndpoint.id
-          ? { ...e, name: formData.name, url: formData.url, authToken: formData.authToken }
+          ? { ...e, name: formData.name, url: formData.url, credential: formData.credential || null }
           : e
       )
       setSavedEndpoints(updated)
@@ -362,15 +362,16 @@ export default function AgentOSDropdown() {
           <TextInput
             id="endpoint-url"
             labelText="URL"
-            placeholder="http://localhost:8000"
+            placeholder={DEFAULT_ENDPOINT}
             value={formData.url}
             onChange={(e) => setFormData((v) => ({ ...v, url: e.target.value }))}
           />
           <PasswordInput
             id="endpoint-token"
-            labelText="Auth token (optional)"
-            value={formData.authToken}
-            onChange={(e) => setFormData((v) => ({ ...v, authToken: e.target.value }))}
+            labelText="Sign-in key or token (optional)"
+            helperText="An ixp_ sign-in key is exchanged for a short-lived token; any other value is sent as the bearer."
+            value={formData.credential}
+            onChange={(e) => setFormData((v) => ({ ...v, credential: e.target.value }))}
           />
         </div>
       </Modal>

@@ -34,4 +34,13 @@ SQL
 psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${TEST_DB}" -v ON_ERROR_STOP=1 \
 	-c "CREATE EXTENSION IF NOT EXISTS vector;"
 
+# Drop the per-worker databases of a parallel run (agentos_test_gw0, ...).
+# The next run creates them again.
+psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d postgres -v ON_ERROR_STOP=1 -At \
+	-c "SELECT datname FROM pg_database WHERE datname ~ '^${TEST_DB}_gw[0-9]+\$'" |
+	while read -r worker_db; do
+		psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d postgres -v ON_ERROR_STOP=1 \
+			-c "DROP DATABASE IF EXISTS \"${worker_db}\" WITH (FORCE);"
+	done
+
 echo "Test database ${TEST_DB} reset complete."

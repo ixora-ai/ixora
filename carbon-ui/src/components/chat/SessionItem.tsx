@@ -5,6 +5,7 @@ import { useQueryState } from 'nuqs'
 import { Button } from '@carbon/react'
 import { TrashCan } from '@carbon/icons-react'
 import { useStore } from '@/store'
+import { useHasScope } from '@/hooks/useHasScope'
 import { deleteSessionAPI } from '@/api/os'
 import useSessionLoader from '@/hooks/useSessionLoader'
 import useChatActions from '@/hooks/useChatActions'
@@ -51,6 +52,7 @@ const SessionItem = ({
   const [dbId] = useQueryState('db_id')
   const [, setSessionId] = useQueryState('session')
   const authToken = useStore((state) => state.authToken)
+  const canDelete = useHasScope('sessions:delete')
   const { getSession } = useSessionLoader()
   const { selectedEndpoint, sessionsData, setSessionsData, mode } = useStore()
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
@@ -138,22 +140,24 @@ const SessionItem = ({
         >
           {truncate(title, 28)}
         </span>
-        <Button
-          kind="ghost"
-          size="sm"
-          renderIcon={TrashCan}
-          iconDescription="Delete session"
-          hasIconOnly
-          style={{
-            opacity: isHovered ? 1 : 0,
-            transition: 'opacity 0.2s',
-            flexShrink: 0
-          }}
-          onClick={(e) => {
-            e.stopPropagation()
-            setIsDeleteModalOpen(true)
-          }}
-        />
+        {canDelete && (
+          <Button
+            kind="ghost"
+            size="sm"
+            renderIcon={TrashCan}
+            iconDescription="Delete session"
+            hasIconOnly
+            style={{
+              opacity: isHovered ? 1 : 0,
+              transition: 'opacity 0.2s',
+              flexShrink: 0
+            }}
+            onClick={(e) => {
+              e.stopPropagation()
+              setIsDeleteModalOpen(true)
+            }}
+          />
+        )}
       </div>
       <DeleteSessionModal
         isOpen={isDeleteModalOpen}

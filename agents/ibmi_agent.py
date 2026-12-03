@@ -16,12 +16,7 @@ from agno.agent import Agent
 from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
-from agents.config import (
-    DEFAULT_MODEL_ID,
-    SKILLS_DIR,
-    system_agent_id,
-    system_agent_name,
-)
+from agents.config import SKILLS_DIR, system_agent_id, system_agent_name
 from agents.utils.common import (
     FORMATTING,
     GUARDRAILS,
@@ -34,6 +29,7 @@ from agents.utils.common import (
 from agents.utils.toolsets import collect_tools, ixora_tools
 from agents.utils.web_context import web_tools
 from learning import get_learning
+from runtime.agents import team_member_of
 
 # =============================================================================
 # Agent Configuration
@@ -62,7 +58,7 @@ INSTRUCTIONS = build_instructions(
 )
 
 # =============================================================================
-# Tools — providers + curated SQL/system MCP toolsets
+# Tools — providers + curated SQL/system IBM i toolsets
 # =============================================================================
 
 GENERALIST_TOOLSETS = [
@@ -77,8 +73,10 @@ GENERALIST_TOOLSETS = [
 ]
 
 tools = collect_tools(
-    *web_tools(agent_model_id=DEFAULT_MODEL_ID),
-    ixora_tools(GENERALIST_TOOLSETS),
+    *web_tools(),
+    # Its skills propose changes (CHG*, GRTOBJAUT, ...) that run_cl runs
+    # once the user confirms.
+    ixora_tools(GENERALIST_TOOLSETS, cl_read_only=False),
 )
 
 # =============================================================================
@@ -123,13 +121,15 @@ def build_ibmi_agent() -> Agent:
 
 def build_ibmi_agent_team_member() -> Agent:
     """Construct the team-member variant (deep copy, inherits base model, no id)."""
-    return build_ibmi_agent().deep_copy(
+    agent = build_ibmi_agent()
+    member = agent.deep_copy(
         update={
             "model": team_model,
             "role": DESCRIPTION,
             "id": None,
         }
     )
+    return team_member_of(member, agent.id)  # type: ignore[arg-type]
 
 
 # =============================================================================

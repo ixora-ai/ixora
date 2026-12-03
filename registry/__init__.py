@@ -4,7 +4,9 @@ Reads project configuration to build a :class:`~agno.registry.Registry` so that
 AgentOS Studio's ``/registry`` endpoint exposes the configured models and
 database connections, and so that DB-backed components rehydrate onto live
 tools: agno resolves each stored tool dict by ``(toolkit, name)`` against the
-registry's toolkits and rebinds its entrypoint, confirmation flag, and hooks.
+registry's toolkits and rebinds its entrypoint and hooks. agno keeps a stored
+dict's confirmation and approval settings; ``app._agent_load`` makes them come
+from the live tool too, so a stored config cannot turn a confirmation off.
 The shared learning machine is declared here too, so a stored
 ``learning: {"name": "ixora"}`` reference resolves to the live instance.
 
@@ -27,8 +29,8 @@ from config import settings
 from learning import get_learning
 from registry.databases import (
     create_db_entries,
-    create_knowledge_entries,
     create_vector_db_entries,
+    knowledge_entries,
 )
 from registry.models import create_model_entries
 
@@ -39,19 +41,18 @@ def create_registry() -> Registry:
     """Build the Agno :class:`Registry` with tools, models, and databases."""
     toolkits: list[Toolkit] = []
 
-    # Register the CLI-backed toolkit when the agent builder is enabled (local
-    # only). Builder-created agents are single-system-scoped and dynamic, so they
-    # run their custom YAML tools through the bundled ``ibmi`` CLI rather than a
-    # persistent MCP connection. It is registered under its own name so the
-    # MCP-backed ``ibmi`` toolkits AgentOS discovers off the static agents cannot
-    # win the binding. The shared instance carries no scope — per-component scope
-    # is applied at runtime from ``run_context.dependencies``; see
-    # :meth:`agents.tools.ibmi.toolkit.IBMiToolkit._resolve_scope`.
-    if settings.features.enable_builder:
-        from agents.tools.ibmi import IBMiToolkit
-        from agents.tools.ibmi_studio_shared import IBMI_CLI_TOOLKIT_NAME
+    # The shared IBM i toolkit every DB-backed (builder-created) agent binds
+    # its stored tools to. It carries no scope — per-component scope is applied
+    # at runtime from the calling agent's own ``dependencies``; see
+    # :func:`agents.tools.ibmi.scope.resolve_scope`. AgentOS also discovers the
+    # static agents' instances under the same ``ibmi`` name. Every instance
+    # registers the same function set, so agno's registry dedupes them against
+    # this declared one, which stays the only ``ibmi`` entry: Platform
+    # Builder's StudioTools refuses a name that matches two entries.
+    from agents.tools.ibmi import IBMiToolkit
+    from agents.tools.ibmi_studio_shared import IBMI_TOOLKIT_NAME
 
-        toolkits.append(IBMiToolkit(backend="cli", name=IBMI_CLI_TOOLKIT_NAME))
+    toolkits.append(IBMiToolkit(name=IBMI_TOOLKIT_NAME))
 
     if settings.tools.slack_token:
         from agents.utils.toolsets import slack_tools
@@ -63,7 +64,7 @@ def create_registry() -> Registry:
     models = create_model_entries()
     dbs = create_db_entries()
     vector_dbs = create_vector_db_entries()
-    knowledge = create_knowledge_entries()
+    knowledge = knowledge_entries()
     # The one named machine every core agent/team shares. AgentOS also walks
     # code-defined components into the registry, but the Studio agent builds
     # its own registry that is never walked — declaring it here keeps both

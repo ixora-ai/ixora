@@ -9,8 +9,8 @@ Combines tools from multiple sources:
   - library_list_all   (8 tools — config + security analysis)
   - security_all       (17 tools — vulnerability assessment + audit +
                         remediation command generation; the write tools that
-                        apply changes are not runnable via run_tool — route
-                        those through run_cl/validate_and_run_sql)
+                        apply changes are refused by run_tool and run through
+                        run_write_tool, which asks the user to confirm)
   - toolkit SQL surface (validate_and_run_sql, validate_sql, describe)
   - introspect_security (pre-built SQL recipes for system value + attack surface inspection)
   - save_finding        (persist findings to security knowledge base)
@@ -46,6 +46,7 @@ from knowledge.security.tools import (
     create_save_finding_tool,
 )
 from learning import get_learning
+from runtime.agents import team_member_of
 
 # =============================================================================
 # Agent Configuration
@@ -84,7 +85,9 @@ INSTRUCTIONS = build_instructions(
 # =============================================================================
 
 tools = collect_tools(
-    ixora_tools(["library_list_all", "security_all"]),
+    # Its skills propose changes (CHG*, GRTOBJAUT, ...) that run_cl runs
+    # once the user confirms.
+    ixora_tools(["library_list_all", "security_all"], cl_read_only=False),
     *web_tools(),
     create_save_finding_tool(security_knowledge),
     create_introspect_security_tool(),
@@ -138,12 +141,15 @@ security_assistant = Agent(
 # Team Member Variant (deep copy — inherits the base model unless overridden)
 # =============================================================================
 
-security_assistant_team_member = security_assistant.deep_copy(
-    update={
-        "model": team_model,
-        "role": DESCRIPTION,
-        "id": None,
-    }
+security_assistant_team_member = team_member_of(
+    security_assistant.deep_copy(
+        update={
+            "model": team_model,
+            "role": DESCRIPTION,
+            "id": None,
+        }
+    ),
+    security_assistant.id,  # type: ignore[arg-type]
 )
 
 if __name__ == "__main__":

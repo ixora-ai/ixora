@@ -167,27 +167,15 @@ def knowledge(
 
 
 # ---------------------------------------------------------------------------
-# Discovery — an explicit import list (built-ins) unioned with a runtime slot.
+# Discovery — an explicit import list of the built-in packs.
 # ---------------------------------------------------------------------------
-
-_RUNTIME_PACKS: list[Pack] = []
-
-
-def register_pack(pack: Pack) -> None:
-    """Register a pack at runtime.
-
-    Seam for future runtime-installable packs (a downloaded pack module would
-    call this, then hot-add its components via AgentOS's Components API). Unused
-    by the built-in, image-baked path today.
-    """
-    _RUNTIME_PACKS.append(pack)
 
 
 def discover_packs() -> tuple[Pack, ...]:
-    """All available packs: the built-in catalog plus any runtime-registered."""
+    """All available packs: the built-in catalog."""
     from app.packs.catalog import ALL_PACKS
 
-    return (*ALL_PACKS, *_RUNTIME_PACKS)
+    return ALL_PACKS
 
 
 # ---------------------------------------------------------------------------
@@ -373,7 +361,7 @@ def load_deployment(config_path: str | Path | None) -> Deployment:
 
 
 # ---------------------------------------------------------------------------
-# Manifest — the CLI reads this out of the image to build its install picker.
+# Manifest — a generated listing of the pack catalog (app/config/deployments/).
 # Emitted from declared metadata only: no component is imported or built, so it
 # stays infra-free and deterministic regardless of build-time env.
 # ---------------------------------------------------------------------------

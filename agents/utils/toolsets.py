@@ -22,7 +22,12 @@ logger = logging.getLogger(__name__)
 ToolType: TypeAlias = Toolkit | Callable[..., Any] | Function | dict[str, Any]
 
 
-def slack_tools() -> Toolkit | None:
+def slack_tools(
+    *,
+    include_tools: list[str] | None = None,
+    exclude_tools: list[str] | None = None,
+    confirm: list[str] | None = None,
+) -> Toolkit | None:
     """Agno SlackTools for Slack workspace integration.
 
     Returns ``None`` when ``SLACK_TOKEN`` is not set so the service can start
@@ -32,6 +37,10 @@ def slack_tools() -> Toolkit | None:
     Slack is a library-only integration with no remote handshake to defer,
     so the cleanest "missing credential" outcome is to omit it entirely
     rather than surface a runtime error later.
+
+    ``include_tools``, ``exclude_tools`` and ``confirm`` narrow the tools the
+    way agno's ``Toolkit`` does (``confirm`` is ``requires_confirmation_tools``);
+    the ``slack`` built-in toolkit passes a manifest's narrowing here.
     """
     secret = settings.tools.slack_token
     if not secret:
@@ -48,6 +57,9 @@ def slack_tools() -> Toolkit | None:
         enable_send_message_thread=True,
         enable_list_channels=True,
         enable_get_channel_history=True,
+        include_tools=include_tools,
+        exclude_tools=exclude_tools,
+        requires_confirmation_tools=confirm,
     )
 
 
@@ -58,34 +70,26 @@ def collect_tools(*tools: ToolType | None) -> list[ToolType]:
 
 def ixora_tools(
     toolset: str | list[str] | None = None,
-    *,
-    url: str | None = None,
     **kwargs: Any,
 ) -> IBMiToolkit:
     """Build an agent's IBM i toolset — a scoped :class:`IBMiToolkit`.
 
     The ``toolset`` names become the toolkit's internal **scope** (used by
     ``list_tools``/``describe_tool``/``run_tool``). The toolkit registers
-    only its own fixed method surface as agent functions — never the
-    server's tools — so the agent's tool count stays small no matter how
-    many toolsets it is granted, and execution runs through ibmi-mcp-server.
-    The MCP url, transport, and per-request ``ibmi``-mode auth are resolved
-    by the toolkit itself.
+    only its own fixed method surface as agent functions, so the agent's
+    tool count stays small no matter how many toolsets it is granted;
+    execution runs in-process over Mapepire on the connection bound to the
+    calling agent's profile, else the caller's default connection.
 
         Simple:  ixora_tools("performance")
         Scoped:  ixora_tools(["performance", "daily_health"])
-        Custom:  ixora_tools("text2sql", url="http://other-mcp:3010/mcp")
 
     ``include_tools`` / ``requires_confirmation_tools`` are accepted for
-    source compatibility during migration but **ignored** — the toolkit
-    owns its method surface and its own HITL set (``validate_and_run_sql``,
-    ``run_cl``).
+    source compatibility but **ignored** — the toolkit owns its method
+    surface and its own HITL set (``validate_and_run_sql``, ``run_cl``,
+    ``run_write_tool``).
     """
     names: list[str] = (
         [toolset] if isinstance(toolset, str) else list(toolset) if toolset else []
     )
-    # Inert for a fixed-surface toolkit — drop so they don't reach MCPTools.
-    kwargs.pop("include_tools", None)
-    kwargs.pop("requires_confirmation_tools", None)
-    kwargs.setdefault("timeout_seconds", settings.mcp.tool_timeout_seconds)
-    return IBMiToolkit(toolsets=names or None, url=url, **kwargs)
+    return IBMiToolkit(toolsets=names or None, **kwargs)

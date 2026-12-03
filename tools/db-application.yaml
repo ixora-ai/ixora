@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   list_sql_error_log:
-    source: ibmi-system
     description: "Query the SQL error log from QSYS2.SQL_ERROR_LOG. Shows SQL errors recorded by the system including SQLCODE, SQLSTATE, program name, statement text, and timestamp. Use this to investigate application SQL failures and recurring error patterns."
     parameters:
       - name: program_library
@@ -41,7 +32,6 @@ tools:
       category: "error-log"
 
   parse_sql_statement:
-    source: ibmi-system
     description: "Parse a SQL statement to extract referenced tables, views, and other objects using QSYS2.PARSE_STATEMENT. Returns the schema, name, and type of each object referenced in the SQL text. Useful for static analysis of SQL embedded in programs."
     parameters:
       - name: sql_statement
@@ -79,7 +69,6 @@ tools:
       category: "sql-analysis"
 
   get_sqlcode_info:
-    source: ibmi-system
     description: "Look up the message information for a given SQLCODE using SYSTOOLS.SQLCODE_INFO. Returns the message ID, message text, severity, and help text for the SQL return code. Essential for diagnosing SQL errors."
     parameters:
       - name: sqlcode
@@ -104,7 +93,6 @@ tools:
       category: "sqlcode-reference"
 
   delimit_name:
-    source: ibmi-system
     description: "Properly delimit a SQL identifier using QSYS2.DELIMIT_NAME. Takes a name and returns it quoted/delimited only if necessary (e.g., when it contains special characters or is a reserved word). Useful for generating safe dynamic SQL."
     parameters:
       - name: name_value

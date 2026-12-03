@@ -12,8 +12,10 @@ interface TraceSpanTreeProps {
   traceCount: number
 }
 
+/** The API's ready-made duration string as is; a number as seconds. */
 function formatDuration(value: unknown): string {
   if (value === null || value === undefined) return ''
+  if (typeof value === 'string') return value
   const seconds = Number(value)
   if (isNaN(seconds)) return ''
   if (seconds < 0.001) return '<1ms'

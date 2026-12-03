@@ -3,17 +3,18 @@ name = "agentos-docker"
 version = "1.0.0"
 requires-python = ">=3.12,<4"
 readme = "README.md"
+license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Agno", email = "hello@agno.com" }]
 
 dependencies = [
   # Agno extras own the floors for AgentOS (os → fastapi/uvicorn/PyJWT/otel/
-  # scheduler), MCP (mcp<2 + fastmcp>=3.4.3), Postgres + pgvector, and the
+  # scheduler), MCP (mcp 2.x + fastmcp 4.x), Postgres + pgvector, and the
   # model SDKs. Direct deps below stay where Ixora imports the package itself.
   # NOTE: do NOT add `agno-infra` — it ships an empty `agno/__init__.py` that
   # clobbers agno's real one (dropping `agno.__version__`) and breaks imports.
   # Its `agno.{aws,cli,docker,infra,...}` deploy tooling is unused here.
-  "agno[os,mcp,postgres,pgvector,anthropic,openai,google,ollama,a2a]>=3.0.0,<4",
+  "agno[os,mcp,postgres,pgvector,anthropic,openai,google,ollama,a2a]>=3.2.1,<4",
   # API
   "fastapi[standard]",
   # Models
@@ -34,12 +35,23 @@ dependencies = [
   # Config (typed env-var loading)
   "pydantic-settings",
   "python-dotenv",
-  # Multi-user auth
+  # IBM i execution: the in-process Mapepire wire client (mapepire/) needs the
+  # asyncio implementation, InvalidStatus and the connect() proxy option
+  # (websockets >= 15).
+  "websockets>=15",
+  # Vault (AES-256-GCM)
   "cryptography",
   "httpx",
   "ollama>=0.6.1",
   "google-genai>=1.68.0",
-  "a2a-sdk>=0.3.25",
+  # Embedders (agents.base.get_embedder): Cohere, and AWS Bedrock (aioboto3
+  # for agno's async ingest path).
+  "cohere",
+  "boto3",
+  "aioboto3",
+  "a2a-sdk>=1.2.2,<2",
+  # YAML tool parameter `pattern`s match with a timeout (`re` has none).
+  "regex>=2026.9.10",
 ]
 
 [project.optional-dependencies]
@@ -49,15 +61,13 @@ dev = [
   "pytest",
   "pytest-asyncio",
   "pytest-cov",
+  "pytest-xdist",
   "coverage[toml]",
   "jsonschema",
 ]
 
 [project.scripts]
 learning = "learning.cli:main"
-apikeys = "auth.cli:main"
-connections = "auth.connections_cli:main"
-setup-auth = "scripts.setup_multi_auth:main"
 
 [build-system]
 requires = ["setuptools"]
@@ -81,7 +91,7 @@ plugins = ["pydantic.mypy"]
 exclude = [".venv*", "tmp/", "tests/", "_archive/", "services/", ".agents/"]
 
 [[tool.mypy.overrides]]
-module = ["pgvector.*", "setuptools.*", "agno.*", "yaml", "yaml.*", "slack_sdk.*", "cryptography.*", "optimum.*", "transformers.*", "opensearchpy.*"]
+module = ["pgvector.*", "setuptools.*", "agno.*", "yaml", "yaml.*", "regex", "slack_sdk.*", "cryptography.*", "optimum.*", "transformers.*", "opensearchpy.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -96,12 +106,12 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 markers = [
   "slow: tests that intentionally sleep or run real-clock waits",
-  "requires_mcp: integration tests that require a reachable ibmi-mcp-server",
+  "requires_ibmi: live tests that require a reachable Mapepire daemon (DB2i_HOST/USER/PASS)",
 ]
 addopts = "-ra --strict-markers"
 
 [tool.coverage.run]
-source = ["app", "auth", "config", "db", "learning", "skills", "parse_mcp_tools", "agents.utils.context", "agents.utils.web_context"]
+source = ["app", "auth", "config", "connections", "db", "providers", "runtime", "vault", "learning", "skills", "toolkits", "parse_mcp_tools", "agents.utils.context", "agents.utils.web_context", "mapepire", "agents.tools.ibmi"]
 omit = [
   "*/__init__.py",
   "*/_archive/*",

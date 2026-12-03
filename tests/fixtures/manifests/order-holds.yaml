@@ -1,0 +1,22 @@
+# order-holds.yaml — a complete single-file agent
+kind: Agent
+id: order-holds
+name: Order Holds
+instructions: |
+  Report orders on credit hold more than 3 days, oldest first.
+profiles:
+  inspect:
+    requires:
+      objects:
+        - { object: ORDLIB,        type: "*LIB",  authority: "*EXECUTE" }
+        - { object: ORDLIB/ORDHDR, type: "*FILE", authority: "*USE" }
+tools:
+  ibmi:
+    list_holds:
+      description: "Orders on credit hold, oldest first."
+      statement: |
+        SELECT ORDNO, CUSNO, AMOUNT, HOLD_SINCE
+          FROM ORDLIB.ORDHDR
+         WHERE STATUS = 'H' AND HOLD_CODE = 'CR'
+         ORDER BY HOLD_SINCE
+      security: { readOnly: true }

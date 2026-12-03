@@ -3,8 +3,9 @@ IBM i Sys Admin Agent
 
 Reference sys admin agent for IBM i. Investigates jobs, job logs, errors,
 performance issues, and configuration concerns (PTFs, CVEs, hardware,
-software). Combines curated YAML-defined MCP toolsets with a web context
-provider, plus ad-hoc SQL scoped to operational QSYS2 services. Business-data
+software). Combines curated YAML-defined toolsets from the in-process IBM i
+toolkit with a web context provider, plus ad-hoc SQL scoped to operational
+QSYS2 services. Business-data
 schema exploration and general text-to-SQL belong to the generalist
 IBM i Agent.
 
@@ -24,12 +25,7 @@ from agno.agent import Agent
 from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
-from agents.config import (
-    DEFAULT_MODEL_ID,
-    SKILLS_DIR,
-    system_agent_id,
-    system_agent_name,
-)
+from agents.config import SKILLS_DIR, system_agent_id, system_agent_name
 from agents.utils.common import (
     DOMAIN_RULES,
     FORMATTING,
@@ -44,6 +40,7 @@ from agents.utils.toolsets import collect_tools, ixora_tools
 from agents.utils.web_context import web_tools
 from learning import get_learning
 from learning.schemas.health import HEALTH_LEARNING_CONFIG
+from runtime.agents import team_member_of
 
 # =============================================================================
 # Agent Configuration
@@ -55,7 +52,7 @@ NAME = system_agent_name("IBM i Sys Admin Agent")
 DESCRIPTION = """\
 Reference sys admin agent for IBM i. Investigates jobs, job logs, errors, \
 performance issues, and configuration concerns (PTFs, CVEs, hardware, \
-software). Uses curated YAML-defined MCP toolsets plus a web research \
+software). Uses curated YAML-defined IBM i toolsets plus a web research \
 sub-agent, and writes ad-hoc SQL scoped to operational QSYS2 services. \
 Route business-data schema exploration and general text-to-SQL to the \
 IBM i Agent.\
@@ -77,7 +74,7 @@ INSTRUCTIONS = build_instructions(
 )
 
 # =============================================================================
-# Tools — curated MCP toolsets + ad-hoc QSYS2 SQL + web provider
+# Tools — curated IBM i toolsets + ad-hoc QSYS2 SQL + web provider
 # =============================================================================
 # system_actions is deliberately absent: its only tool (execute_cl_command)
 # is write-capable and refused by run_tool — CL execution goes through run_cl.
@@ -96,8 +93,10 @@ SYSADMIN_TOOLSETS = [
 ]
 
 tools = collect_tools(
-    *web_tools(agent_model_id=DEFAULT_MODEL_ID),
-    ixora_tools(SYSADMIN_TOOLSETS),
+    *web_tools(),
+    # Its skills propose changes (CHG*, GRTOBJAUT, ...) that run_cl runs
+    # once the user confirms.
+    ixora_tools(SYSADMIN_TOOLSETS, cl_read_only=False),
 )
 
 # =============================================================================
@@ -135,12 +134,15 @@ sysadmin_agent = Agent(
 # Team Member Variant (deep copy — inherits the base model unless overridden)
 # =============================================================================
 
-sysadmin_team_member = sysadmin_agent.deep_copy(
-    update={
-        "model": team_model,
-        "role": DESCRIPTION,
-        "id": None,
-    }
+sysadmin_team_member = team_member_of(
+    sysadmin_agent.deep_copy(
+        update={
+            "model": team_model,
+            "role": DESCRIPTION,
+            "id": None,
+        }
+    ),
+    sysadmin_agent.id,  # type: ignore[arg-type]
 )
 
 if __name__ == "__main__":

@@ -6,18 +6,16 @@ Run `python parse_mcp_tools.py` to regenerate tools/toolsets.json after
 editing any YAML file.
 
 Usage:
-    from agents.utils.tools import get_toolset, get_toolsets
+    from agents.utils.toolsets import ixora_tools
 
-    # Single toolset
-    MCPTools(include_tools=get_toolset("performance"))
+    # Single toolset (the toolkit resolves names through this catalog)
+    ixora_tools("performance")
 
-    # Combine multiple toolsets (deduplicated, order-preserving)
-    MCPTools(include_tools=get_toolsets("security_vulnerability_assessment", "security_audit"))
+    # Combine multiple toolsets
+    ixora_tools(["security_vulnerability_assessment", "security_audit"])
 
 The module-level functions are a thin facade over the process-wide
-:data:`CATALOG` singleton. Use :class:`ToolsetCatalog` directly (e.g.
-``ToolsetCatalog.from_dict(...)``) when you need an isolated catalog, such
-as in tests.
+:data:`CATALOG` singleton.
 """
 
 import json
@@ -56,8 +54,7 @@ class ToolsetCatalog:
     """Read-only, in-memory view over the compiled ``tools/toolsets.json``.
 
     The JSON is produced by ``parse_mcp_tools.py`` from the YAML in ``tools/``.
-    Construct via :meth:`from_file` (default manifest path) or
-    :meth:`from_dict` (tests / alternate manifests).
+    Construct via :meth:`from_file` (default manifest path).
 
     All lookups raise ``KeyError`` for an unknown toolset name; the combine
     helpers deduplicate first-occurrence-wins while preserving input order.
@@ -79,11 +76,6 @@ class ToolsetCatalog:
                 "Run `uv run python parse_mcp_tools.py` to generate it from the "
                 "YAML files in tools/."
             ) from exc
-        return cls(toolsets=data)
-
-    @classmethod
-    def from_dict(cls, data: dict[str, _ToolsetEntry]) -> "ToolsetCatalog":
-        """Build a catalog from an already-loaded mapping (e.g. in tests)."""
         return cls(toolsets=data)
 
     # --- single toolset ---
@@ -186,16 +178,6 @@ CATALOG = ToolsetCatalog.from_file()
 # --- Backward-compatible facade: existing call sites import these unchanged. ---
 
 
-def get_toolset(name: str) -> list[str]:
-    """Get tool names for a toolset. Raises KeyError if not found."""
-    return CATALOG.tools(name)
-
-
-def get_toolset_inventory(name: str) -> list[ToolInventoryEntry]:
-    """Get tool entries (name + description) for a toolset."""
-    return CATALOG.inventory(name)
-
-
 def get_toolsets(*names: str) -> list[str]:
     """Combine multiple toolsets into a single deduplicated tool list."""
     return CATALOG.combine(*names)
@@ -209,11 +191,6 @@ def get_toolsets_inventory(*names: str) -> list[ToolInventoryEntry]:
 def list_toolsets() -> list[str]:
     """Return all available toolset names."""
     return CATALOG.names()
-
-
-def get_toolset_metadata(name: str) -> dict[str, Any]:
-    """Return ``{name, title, description, tool_count}`` for a toolset."""
-    return CATALOG.metadata(name)
 
 
 def get_toolset_raw(name: str) -> dict[str, Any]:

@@ -34,8 +34,7 @@ export default function ConfigPageClient() {
     agents,
     teams,
     setMode,
-    setMessages,
-    setSelectedModel
+    setMessages
   } = useStore()
 
   const [config, setConfig] = useState<AgentFullConfig | null>(null)
@@ -77,7 +76,6 @@ export default function ConfigPageClient() {
   function handleOpenInChat() {
     if (!configEntityId) return
     setMode(configEntityType === 'team' ? 'team' : 'agent')
-    setSelectedModel(currentEntity?.model?.model || '')
     setMessages([])
     const param = configEntityType === 'team' ? 'team' : 'agent'
     router.push(`/chat?${param}=${encodeURIComponent(configEntityId)}`)

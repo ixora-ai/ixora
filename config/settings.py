@@ -11,15 +11,14 @@ from __future__ import annotations
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from .api_keys import ApiKeys
 from .auth import AuthSettings
 from .database import DatabaseSettings
 from .features import FeatureFlags
-from .mcp import McpSettings
 from .models import ModelSettings
 from .runtime import RuntimeSettings
 from .system import SystemSettings
 from .tools import ToolSettings
+from .vault import VaultSettings
 
 
 class Settings(BaseSettings):
@@ -32,10 +31,9 @@ class Settings(BaseSettings):
 
     models: ModelSettings = Field(default_factory=ModelSettings)
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
-    mcp: McpSettings = Field(default_factory=McpSettings)
     auth: AuthSettings = Field(default_factory=AuthSettings)
     features: FeatureFlags = Field(default_factory=FeatureFlags)
     system: SystemSettings = Field(default_factory=SystemSettings)
     tools: ToolSettings = Field(default_factory=ToolSettings)
     runtime: RuntimeSettings = Field(default_factory=RuntimeSettings)
-    api_keys: ApiKeys = Field(default_factory=ApiKeys)
+    vault: VaultSettings = Field(default_factory=VaultSettings)

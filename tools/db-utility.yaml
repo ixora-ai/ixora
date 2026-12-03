@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   list_sysfiles:
-    source: ibmi-system
     description: |
       Inventory database files in a library. Returns file name,
       library, file type, text description, record length, REUSEDLT
@@ -44,7 +35,6 @@ tools:
       category: "file-inventory"
 
   get_member_statistics:
-    source: ibmi-system
     description: |
       Per-member storage and activity statistics. Returns row count,
       deleted row count, data size in bytes, last-used timestamp,
@@ -84,7 +74,6 @@ tools:
       category: "member-statistics"
 
   analyze_catalog:
-    source: ibmi-system
     description: |
       Check the SQL catalog for internal inconsistencies via
       QSYS2.ANALYZE_CATALOG. The DBXREF option verifies that
@@ -124,7 +113,6 @@ tools:
       category: "catalog-analysis"
 
   compare_file:
-    source: ibmi-system
     description: |
       Diff two copies of a database file across libraries using
       QSYS2.COMPARE_FILE. Returns one row per attribute or data
@@ -173,7 +161,6 @@ tools:
       category: "file-comparison"
 
   find_related_objects:
-    source: ibmi-system
     description: |
       Impact analysis for a database file via
       SYSTOOLS.RELATED_OBJECTS. Recursively walks the catalog to
@@ -212,7 +199,6 @@ tools:
       category: "dependency-analysis"
 
   validate_data:
-    source: ibmi-system
     description: |
       Scan a file for invalid packed/zoned numeric data using
       SYSTOOLS.VALIDATE_DATA. Returns the relative record number,

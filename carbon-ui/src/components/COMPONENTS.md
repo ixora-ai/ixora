@@ -1,108 +1,95 @@
-# Component Inventory — iXora Carbon UI
+# Components
 
-> All React components in `src/components/`, organized by domain.
+Every React component under `src/components/`, by folder. Props are in each file's `…Props` interface. Hooks live in `src/hooks/`.
 
----
+## shell
 
-## Shell
+| Component | Purpose |
+|---|---|
+| `AppHeader.tsx` | Top bar. Shows `ChatHeaderControls` on `/chat`, `StudioHeaderControls` on `/studio`, `AgentOSDropdown` on `/`, `/sessions`, `/traces`, and `/knowledge`, and `UserMenu` everywhere. Opens `AgentConfigModal`. |
+| `AppSideNav.tsx` | Left rail: Home, Chat, Knowledge, Sessions, Traces (plus Studio and Memory when their flags are on), and the light/dark toggle |
+| `AuthGate.tsx` | Runs the sign-in refresher for the active endpoint. Renders the page once the bearer is resolved, or routes to `/login`. |
+| `UserMenu.tsx` | The caller's name and role from `GET /auth/me`, and **Sign out** |
+| `AgentOSDropdown.tsx` | Saved AgentOS endpoints: add, edit, delete, select, each with its credential |
+| `ChatHeaderControls.tsx` | Chat header: endpoint, agent/team mode, agent or team picker, config, sessions panel, new chat |
+| `StudioHeaderControls.tsx` | Studio header: endpoint, mode, agent or team picker |
+| `AgentConfigModal.tsx` | Configuration of the selected agent or team |
+| `CarbonThemeWrapper.tsx` | Maps the `next-themes` theme to Carbon `<Theme>`: `white` or `g100` |
 
-| Component | Purpose | Key Props |
-|-----------|---------|-----------|
-| `shell/CarbonThemeWrapper.tsx` | Bridges `next-themes` to Carbon `<Theme>` (`white` / `g90`) | `children` |
-| `shell/AppHeader.tsx` | Top nav bar with endpoint selector, panel toggles, theme toggle | `isSideNavExpanded`, `onClickSideNavExpand` |
-| `shell/AppSideNav.tsx` | Left rail navigation (Home, Chat, Studio, Knowledge, Memory, Sessions, Traces, Metrics) | `isSideNavExpanded`, `onSideNavBlur?` |
-| `shell/EndpointSelector.tsx` | AgentOS endpoint management panel (add/edit/delete/select) | None (Zustand) |
+## home
 
----
+| Component | Purpose |
+|---|---|
+| `CollapsibleSection.tsx` | Accordion section with a count badge for a group of tiles |
+| `EntityTile.tsx` | Agent or team tile. Opens `/chat`; its config action opens `/config`. |
 
-## Home
+## chat
 
-| Component | Purpose | Key Props |
-|-----------|---------|-----------|
-| `home/CollapsibleSection.tsx` | Accordion section with count badge for entity groups | `title`, `count?`, `children` |
-| `home/EntityTile.tsx` | Clickable tile for an agent/team; navigates to `/chat` on click | `entity`, `type` |
+| Component | Purpose |
+|---|---|
+| `ChatPage.tsx` | Page: chat area plus the side panels |
+| `ChatArea.tsx` | Scrolling message list and the input |
+| `ChatBlankState.tsx` | Empty state before the first message |
+| `ChatInput.tsx` | Message input. Enter sends; a stop button cancels a streaming run. |
+| `MessageList.tsx` | Renders store messages as `MessageItem`s and scrolls to the end |
+| `MessageItem.tsx` | One message: `UserMessage` or `AgentMessage` |
+| `MarkdownRenderer.tsx` | Markdown with GFM and sanitizing (`react-markdown`) |
+| `CodeBlock.tsx` | Highlighted code block with copy and copy-as-Markdown |
+| `AgentThinkingLoader.tsx` | "Thinking..." indicator |
+| `InlineToolCalls.tsx` | Tool-call cards in the message. Collects Approve / Reject for every pending call, then continues the run. |
+| `SessionsPanel.tsx` | Right panel listing the selected agent's or team's sessions |
+| `SessionItem.tsx` | One session row: select or delete (delete needs `sessions:delete`) |
+| `DeleteSessionModal.tsx` | Confirms a session delete |
+| `multimedia/Images.tsx`, `Videos.tsx`, `Audios.tsx` | Media attachments in a message |
 
----
+## config
 
-## Chat
+| Component | Purpose |
+|---|---|
+| `ConfigBreadcrumb.tsx` | Breadcrumb for the config page |
+| `ConfigSection.tsx` | Accordion item grouping config rows |
 
-| Component | Purpose | Key Props |
-|-----------|---------|-----------|
-| `chat/ChatPage.tsx` | Top-level chat orchestrator; composes ChatArea + side panels | None |
-| `chat/ChatArea.tsx` | Scrollable message list + sticky input | None |
-| `chat/MessageList.tsx` | Maps store messages to `MessageItem`; auto-scrolls | None |
-| `chat/MessageItem.tsx` | Single message — delegates to UserMessage or AgentMessage | `message`, `isLast` |
-| `chat/MarkdownRenderer.tsx` | Renders markdown via `react-markdown` with GFM + sanitization | `content` |
-| `chat/AgentThinkingLoader.tsx` | Animated "Thinking..." indicator (`InlineLoading`) | None |
-| `chat/ChatBlankState.tsx` | Empty state tile when no messages exist | None |
-| `chat/ChatInput.tsx` | Message input with Enter-to-send, stop button during streaming | None |
-| `chat/InlineToolCalls.tsx` | Inline tool call cards with HITL approve/reject | `toolCalls` |
-| `chat/InlineToolCallCard.tsx` | Single tool call card with name, args, result, approval buttons | `toolCall`, `isInProgress`, `isPendingConfirmation`, `onApprove`, `onReject` |
-| `chat/ToolCallPanel.tsx` | Right-side 380px panel listing all session tool calls | None |
-| `chat/ToolCallItem.tsx` | Single `AccordionItem` for a tool call in the panel | `toolCall`, `index` |
-| `chat/SessionsPanel.tsx` | Right-side 320px panel listing chat sessions for current entity | None |
-| `chat/SessionItem.tsx` | Single session row with name, date, delete button | `session`, `isActive`, `onSelect`, `onDelete` |
-| `chat/DeleteSessionModal.tsx` | Confirmation modal for session deletion | `open`, `onClose`, `onConfirm`, `sessionName?` |
-| `chat/multimedia/Images.tsx` | Renders image attachments | `images` |
-| `chat/multimedia/Videos.tsx` | Renders video attachments | `videos` |
-| `chat/multimedia/Audios.tsx` | Renders audio attachments | `audios` |
+## knowledge
 
----
+| Component | Purpose |
+|---|---|
+| `KnowledgePage.tsx` | Page: knowledge bases, content, pagination. Adding content needs `knowledge:write`. |
+| `KnowledgeFilterBar.tsx` | Knowledge base picker and sort |
+| `KnowledgeTable.tsx` | Content table with batch delete (needs `knowledge:delete`) |
+| `KnowledgeDetailPanel.tsx` | Right panel for one item. Save needs `knowledge:write`, delete `knowledge:delete`. |
+| `KnowledgeDetailForm.tsx` | Edit form for one item |
+| `AddContentModal.tsx` | Two steps: pick file, web, or text, then fill it in |
 
-## Config
+## sessions
 
-| Component | Purpose | Key Props |
-|-----------|---------|-----------|
-| `config/ConfigBreadcrumb.tsx` | Breadcrumb navigation for config page | `entityType`, `entityName` |
-| `config/ConfigSection.tsx` | Accordion wrapper for a config section with key-value rows | `title`, `badge?`, `children` |
+| Component | Purpose |
+|---|---|
+| `SessionsPage.tsx` | Page: sessions across agents or teams |
+| `SessionsFilterBar.tsx` | Agent/team switch and sort, kept in the URL |
+| `SessionsTable.tsx` | Session table with batch delete (needs `sessions:delete`) |
+| `SessionDetailPanel.tsx` | Right panel with Details, Runs, and Metrics tabs. Delete needs `sessions:delete`. |
+| `tabs/DetailsTab.tsx` | Session metadata |
+| `tabs/RunsTab.tsx`, `tabs/RunItem.tsx` | The session's runs, each with its messages and tool calls |
+| `tabs/MetricsTab.tsx` | Token counts and durations |
 
----
+## traces
 
-## Knowledge
+| Component | Purpose |
+|---|---|
+| `TracesPage.tsx` | Page: database and time-range filters (24 h, 7 days, 30 days, all), pagination |
+| `TracesTable.tsx` | One row per session: trace count, agent/team/workflow, first and last trace. A row opens the detail view. |
+| `TraceDetailView.tsx` | One session's traces: copyable ids and the span tree |
+| `TraceSpanTree.tsx` | Collapsible span tree |
+| `SpanDetailPanel.tsx` | One span's properties and attributes |
 
-| Component | Purpose | Key Props |
-|-----------|---------|-----------|
-| `knowledge/KnowledgePage.tsx` | Page orchestrator — fetches DB configs, content, pagination | None |
-| `knowledge/KnowledgeFilterBar.tsx` | Database selector + sort dropdown | `databases`, `selectedDbId`, `onDbChange` |
-| `knowledge/KnowledgeTable.tsx` | DataTable with batch delete, skeleton loading, row click | `content`, `loading`, `totalCount`, `dbId`, `onDeleteComplete` |
-| `knowledge/KnowledgeDetailPanel.tsx` | Right-side 400px edit panel for selected knowledge item | `dbId`, `onDeleteComplete`, `onSaveComplete` |
-| `knowledge/KnowledgeDetailForm.tsx` | Edit form for a knowledge content item | `item`, `dbId`, `onSave`, `onDelete` |
-| `knowledge/AddContentModal.tsx` | Two-step modal: choose type (text/URL/file), then fill form | `open`, `onClose`, `dbId`, `onUploadComplete` |
+## studio
 
----
+The Studio page is off (`STUDIO_PAGE_ENABLED` in `src/lib/features.ts`).
 
-## Sessions
+| Component | Purpose |
+|---|---|
+| `StudioPage.tsx` | Resizable split: agent graph and chat |
+| `AgentGraph.tsx` | ReactFlow graph of the agent, its tools, and the live run state |
+| `StudioChat.tsx` | Chat panel with streamed content and tool-call history |
 
-| Component | Purpose | Key Props |
-|-----------|---------|-----------|
-| `sessions/SessionsPage.tsx` | Page orchestrator — aggregates sessions across agents/teams | None |
-| `sessions/SessionsFilterBar.tsx` | ContentSwitcher (Agent/Team) + sort dropdown | None (nuqs URL state) |
-| `sessions/SessionsTable.tsx` | DataTable with batch delete, skeleton loading, row click | `sessions`, `loading`, `totalCount`, `onDeleteComplete` |
-| `sessions/SessionDetailPanel.tsx` | Right-side 480px tabbed panel (Details, Runs, Metrics) | `sessions`, `onDeleteComplete` |
-| `sessions/tabs/DetailsTab.tsx` | Session metadata as StructuredList | `sessionData` |
-| `sessions/tabs/RunsTab.tsx` | Accordion list of runs in a session | `sessionData` |
-| `sessions/tabs/RunItem.tsx` | Single run AccordionItem with messages + tool calls | `run`, `index` |
-| `sessions/tabs/MetricsTab.tsx` | Token counts and duration as StructuredList | `sessionData` |
-
----
-
-## Traces
-
-| Component | Purpose | Key Props |
-|-----------|---------|-----------|
-| `traces/TracesPage.tsx` | Page orchestrator — DB/time-range filters, pagination | None |
-| `traces/TracesTable.tsx` | DataTable showing session-level trace stats | `sessions`, `loading`, `totalCount?` |
-| `traces/TraceDetailView.tsx` | Detail view with copyable metadata tags + span tree | `dbId` |
-| `traces/TraceSpanTree.tsx` | Recursive tree renderer for trace spans | `nodes`, `depth?` |
-| `traces/SpanDetailPanel.tsx` | Right-side panel with span attributes + CodeSnippet | `span`, `onClose` |
-
----
-
-## Studio
-
-| Component | Purpose | Key Props |
-|-----------|---------|-----------|
-| `studio/StudioPage.tsx` | Resizable split pane: ReactFlow graph + chat | None |
-| `studio/AgentGraph.tsx` | ReactFlow graph with PillNode, AgentNode, ToolCallNode | `nodeStates`, `toolNodes`, `activeEdge`, `completedEdges`, `agentName?` |
-| `studio/StudioChat.tsx` | Chat panel with streaming content, tool call history, input | `content`, `status`, `statusDetail?`, `toolCallHistory`, `error?`, `onSend`, `disabled?` |
-| `studio/useStudioStream.ts` | Hook: SSE streaming, node states, tool call accumulation | Returns: `nodeStates`, `activeEdge`, `completedEdges`, `toolCallHistory`, `content`, `status`, `error`, `sendMessage` |
+The streaming state comes from `src/hooks/useStudioStream.ts`.

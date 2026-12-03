@@ -14,6 +14,7 @@ import {
   Tag
 } from '@carbon/react'
 import { useStore } from '@/store'
+import { formatDateTime } from '@/lib/utils'
 import type { TraceSessionStats } from '@/types/traces'
 
 const TABLE_HEADERS = [
@@ -24,21 +25,6 @@ const TABLE_HEADERS = [
   { key: 'first_trace_at', header: 'First Trace' },
   { key: 'last_trace_at', header: 'Last Trace' }
 ]
-
-function formatDate(timestamp: string | undefined | null) {
-  if (!timestamp) return '-'
-  const date = new Date(timestamp)
-  if (isNaN(date.getTime())) return '-'
-  return (
-    date.toLocaleDateString('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric'
-    }) +
-    ', ' +
-    date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-  )
-}
 
 /** Props for TracesTable */
 interface TracesTableProps {
@@ -210,7 +196,7 @@ export function TracesTable({ sessions, loading, totalCount }: TracesTableProps)
                             ) : cell.info.header === 'first_trace_at' ||
                               cell.info.header === 'last_trace_at' ? (
                               <span style={{ color: 'var(--cds-text-secondary)', fontSize: '0.875rem' }}>
-                                {formatDate(cell.value as string)}
+                                {formatDateTime(cell.value as string)}
                               </span>
                             ) : (
                               <span style={{ color: 'var(--cds-text-secondary)' }}>

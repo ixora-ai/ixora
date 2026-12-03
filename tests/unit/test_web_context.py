@@ -5,8 +5,9 @@ Covers:
 - The underlying backend is registered on ``context_registry`` exactly once
 - ``web_tools`` returns a non-empty tool list (default ``query_web`` mode)
 - ``web_instructions`` returns a non-empty string
-- The sub-agent model inherits the caller's model by default (``DEFAULT_MODEL_ID``)
-- An explicit ``agent_model_id`` is honored when no env override is set
+- The sub-agent model is the platform default when no caller model is given,
+  and follows a change of the default; an explicit ``agent_model_id`` is
+  honored when no env override is set, and does not follow
 - ``_reset_for_tests`` clears the singleton so the next call rebuilds
 """
 
@@ -15,6 +16,7 @@ from __future__ import annotations
 import pytest
 from agno.context.web import ParallelMCPBackend, WebContextProvider
 
+from agents.base import get_model
 from agents.config import DEFAULT_MODEL_ID
 from agents.utils import web_context
 from agents.utils.context import context_registry
@@ -87,7 +89,7 @@ def test_web_instructions_returns_non_empty_string() -> None:
 
 def test_sub_agent_model_inherits_caller_default() -> None:
     """With no env override and no caller-supplied model_id, the sub-agent
-    inherits ``DEFAULT_MODEL_ID`` (the calling agent's model)."""
+    runs on the platform default (``DEFAULT_MODEL_ID`` when none is stored)."""
     provider = web_context.web_context_provider()
     assert provider.model is not None
     expected_id = DEFAULT_MODEL_ID.split(":", 1)[-1]
@@ -102,6 +104,26 @@ def test_sub_agent_model_honors_explicit_agent_model_id() -> None:
     )
     assert provider.model is not None
     assert getattr(provider.model, "id", None) == "claude-haiku-4-5"
+
+
+def test_a_provider_on_the_default_follows_a_change() -> None:
+    provider = web_context.web_context_provider()
+    sub_agent = provider._ensure_agent()
+
+    web_context.follow_default_model(lambda: get_model("anthropic:claude-haiku-4-5"))
+
+    assert provider.model.id == "claude-haiku-4-5"
+    assert provider._ensure_agent() is not sub_agent  # rebuilt on the new model
+
+
+def test_a_provider_on_an_explicit_model_keeps_it() -> None:
+    provider = web_context.web_context_provider(
+        agent_model_id="anthropic:claude-haiku-4-5"
+    )
+
+    web_context.follow_default_model(lambda: get_model("anthropic:claude-x"))
+
+    assert provider.model.id == "claude-haiku-4-5"
 
 
 # ---------------------------------------------------------------------------

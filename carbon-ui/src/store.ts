@@ -1,5 +1,9 @@
 import { create } from 'zustand'
-import { persist, createJSONStorage } from 'zustand/middleware'
+import {
+  persist,
+  type PersistStorage,
+  type StorageValue
+} from 'zustand/middleware'
 
 import {
   AgentDetails,
@@ -9,23 +13,48 @@ import {
   ToolCall,
   type ChatMessage
 } from '@/types/os'
+import type { AuthMe, AuthMode, AuthStatus } from '@/types/auth'
+import { constructEndpointUrl } from '@/lib/constructEndpointUrl'
 
 export interface EndpointConfig {
   id: string
   name: string
   url: string
-  authToken: string
+  /**
+   * A sign-in key (`ixp_`) or a bearer used as-is (`agno_pat_`); null when
+   * signed out. Kept in memory and this tab's sessionStorage, never in
+   * localStorage (see `endpointStorage`).
+   */
+  credential: string | null
 }
 
+/** The release compose file's default host port for the API. */
+export const DEFAULT_API_PORT = '18000'
+
+/**
+ * The host port the API was published on, as the UI server read it from
+ * IXORA_API_PORT when it served the page (see app/layout.tsx). Falls back to
+ * the compose default when unset and during server rendering.
+ */
+export function apiPort(): string {
+  const port =
+    typeof window === 'undefined' ? undefined : window.__IXORA_API_PORT__
+  return port ?? DEFAULT_API_PORT
+}
+
+/** The API a new browser starts on: the API this stack started with. */
+export const DEFAULT_ENDPOINT = `http://localhost:${apiPort()}`
+
+/** The active endpoint's sign-in state before the refresher has resolved it. */
+const UNRESOLVED_AUTH = {
+  authToken: '',
+  authTokenExpiresAt: null,
+  authMode: null,
+  authMe: null,
+  authStatus: 'pending'
+} as const
+
 interface Store {
-  // Tool Call Panel State
-  toolCallPanelOpen: boolean
-  setToolCallPanelOpen: (open: boolean) => void
-  selectedToolCalls: ToolCall[]
-  setSelectedToolCalls: (toolCalls: ToolCall[]) => void
-  // Streaming tool calls (live updates during streaming)
-  streamingToolCalls: ToolCall[]
-  setStreamingToolCalls: (toolCalls: ToolCall[]) => void
   // Track which tool calls are in progress (started but not completed)
   inProgressToolCallIds: Set<string>
   setInProgressToolCallIds: (
@@ -35,16 +64,6 @@ interface Store {
   setHydrated: () => void
   streamingErrorMessage: string
   setStreamingErrorMessage: (streamingErrorMessage: string) => void
-  endpoints: {
-    endpoint: string
-    id__endpoint: string
-  }[]
-  setEndpoints: (
-    endpoints: {
-      endpoint: string
-      id__endpoint: string
-    }[]
-  ) => void
   isStreaming: boolean
   setIsStreaming: (isStreaming: boolean) => void
   isPaused: boolean
@@ -66,9 +85,19 @@ interface Store {
   ) => void
   chatInputRef: React.RefObject<HTMLTextAreaElement | null>
   selectedEndpoint: string
-  setSelectedEndpoint: (selectedEndpoint: string) => void
+  // Bearer for the active endpoint, resolved from its credential (not persisted)
   authToken: string
-  setAuthToken: (authToken: string) => void
+  authTokenExpiresAt: number | null
+  setAuthToken: (authToken: string, expiresAt: number | null) => void
+  authMode: AuthMode | null
+  setAuthMode: (mode: AuthMode) => void
+  authMe: AuthMe | null
+  setAuthMe: (me: AuthMe | null) => void
+  authStatus: AuthStatus
+  setAuthStatus: (status: AuthStatus) => void
+  setEndpointCredential: (id: string, credential: string | null) => void
+  /** Store a new credential for `url` (adding the endpoint if needed) and make it active */
+  signIn: (url: string, credential: string) => void
 
   // Named endpoints
   savedEndpoints: EndpointConfig[]
@@ -87,8 +116,6 @@ interface Store {
   setTeams: (teams: TeamDetails[]) => void
   teamsFetchedAt: number | null
   setTeamsFetchedAt: (ts: number | null) => void
-  selectedModel: string
-  setSelectedModel: (model: string) => void
   mode: 'agent' | 'team'
   setMode: (mode: 'agent' | 'team') => void
   sessionsData: SessionEntry[] | null
@@ -101,18 +128,8 @@ interface Store {
   setIsSessionsLoading: (isSessionsLoading: boolean) => void
 
   // Sessions page state (separate from existing sidebar sessions)
-  sessionsPageData: SessionEntry[] | null
-  setSessionsPageData: (
-    data:
-      | SessionEntry[]
-      | ((prev: SessionEntry[] | null) => SessionEntry[] | null)
-  ) => void
   sessionsPageLoading: boolean
   setSessionsPageLoading: (loading: boolean) => void
-  selectedSessionIds: Set<string>
-  setSelectedSessionIds: (
-    ids: Set<string> | ((prev: Set<string>) => Set<string>)
-  ) => void
   sessionDetailOpen: boolean
   setSessionDetailOpen: (open: boolean) => void
   activeSessionId: string | null
@@ -129,8 +146,6 @@ interface Store {
   setTracesView: (view: 'sessions' | 'detail') => void
   tracesActiveSessionId: string | null
   setTracesActiveSessionId: (id: string | null) => void
-  tracesActiveTraceId: string | null
-  setTracesActiveTraceId: (id: string | null) => void
   tracesActiveSpanId: string | null
   setTracesActiveSpanId: (id: string | null) => void
 
@@ -149,23 +164,60 @@ interface Store {
   ) => void
 }
 
+type Persisted = Pick<
+  Store,
+  'selectedEndpoint' | 'savedEndpoints' | 'activeEndpointId'
+>
+
+/** sessionStorage key for the saved endpoints' credentials, by endpoint id. */
+export const CREDENTIALS_KEY = 'endpoint-credentials'
+
+/**
+ * Endpoint metadata persists in localStorage; credentials never do. A
+ * credential (a 7-day sign-in key or a bearer token) lives in memory and in
+ * this tab's sessionStorage: a reload keeps the tab signed in, and closing
+ * the tab or the browser forgets it. The access JWT is memory only.
+ */
+export const endpointStorage: PersistStorage<Persisted> = {
+  getItem: (name) => {
+    const raw = localStorage.getItem(name)
+    if (!raw) return null
+    const value = JSON.parse(raw) as StorageValue<Persisted>
+    const credentials: Record<string, string> = JSON.parse(
+      sessionStorage.getItem(CREDENTIALS_KEY) ?? '{}'
+    )
+    const savedEndpoints = (value.state?.savedEndpoints ?? []).map((e) => ({
+      ...e,
+      credential: credentials[e.id] ?? null
+    }))
+    return { ...value, state: { ...value.state, savedEndpoints } }
+  },
+  setItem: (name, value) => {
+    const { savedEndpoints } = value.state
+    const credentials = Object.fromEntries(
+      savedEndpoints.flatMap((e) => (e.credential ? [[e.id, e.credential]] : []))
+    )
+    sessionStorage.setItem(CREDENTIALS_KEY, JSON.stringify(credentials))
+    localStorage.setItem(
+      name,
+      JSON.stringify({
+        ...value,
+        state: {
+          ...value.state,
+          savedEndpoints: savedEndpoints.map((e) => ({ ...e, credential: null }))
+        }
+      })
+    )
+  },
+  removeItem: (name) => {
+    localStorage.removeItem(name)
+    sessionStorage.removeItem(CREDENTIALS_KEY)
+  }
+}
+
 export const useStore = create<Store>()(
   persist(
     (set) => ({
-      // Tool Call Panel State
-      toolCallPanelOpen: false,
-      setToolCallPanelOpen: (open) =>
-        set(() => ({
-          toolCallPanelOpen: open,
-          ...(open ? { chatSessionsPanelOpen: false } : {})
-        })),
-      selectedToolCalls: [],
-      setSelectedToolCalls: (toolCalls) =>
-        set({ selectedToolCalls: toolCalls }),
-      // Streaming tool calls (live updates during streaming)
-      streamingToolCalls: [],
-      setStreamingToolCalls: (toolCalls) =>
-        set({ streamingToolCalls: toolCalls }),
       // Track which tool calls are in progress (started but not completed)
       inProgressToolCallIds: new Set<string>(),
       setInProgressToolCallIds: (ids) =>
@@ -179,8 +231,6 @@ export const useStore = create<Store>()(
       streamingErrorMessage: '',
       setStreamingErrorMessage: (streamingErrorMessage) =>
         set(() => ({ streamingErrorMessage })),
-      endpoints: [],
-      setEndpoints: (endpoints) => set(() => ({ endpoints })),
       isStreaming: false,
       setIsStreaming: (isStreaming) => set(() => ({ isStreaming })),
       isPaused: false,
@@ -203,11 +253,43 @@ export const useStore = create<Store>()(
             typeof messages === 'function' ? messages(state.messages) : messages
         })),
       chatInputRef: { current: null },
-      selectedEndpoint: 'http://localhost:8000',
-      setSelectedEndpoint: (selectedEndpoint) =>
-        set(() => ({ selectedEndpoint })),
-      authToken: '',
-      setAuthToken: (authToken) => set(() => ({ authToken })),
+      selectedEndpoint: DEFAULT_ENDPOINT,
+      ...UNRESOLVED_AUTH,
+      setAuthToken: (authToken, authTokenExpiresAt) =>
+        set({ authToken, authTokenExpiresAt }),
+      setAuthMode: (authMode) => set({ authMode }),
+      setAuthMe: (authMe) => set({ authMe }),
+      setAuthStatus: (authStatus) => set({ authStatus }),
+      setEndpointCredential: (id, credential) =>
+        set((state) => ({
+          savedEndpoints: state.savedEndpoints.map((e) =>
+            e.id === id ? { ...e, credential } : e
+          )
+        })),
+      signIn: (url, credential) =>
+        set((state) => {
+          const existing = state.savedEndpoints.find(
+            (e) => constructEndpointUrl(e.url).replace(/\/+$/, '') === url
+          )
+          const endpoint: EndpointConfig = existing
+            ? { ...existing, credential }
+            : {
+                id: Math.random().toString(36).slice(2, 9),
+                name: new URL(url).host,
+                url,
+                credential
+              }
+          return {
+            savedEndpoints: existing
+              ? state.savedEndpoints.map((e) =>
+                  e.id === endpoint.id ? endpoint : e
+                )
+              : [...state.savedEndpoints, endpoint],
+            activeEndpointId: endpoint.id,
+            selectedEndpoint: endpoint.url,
+            ...UNRESOLVED_AUTH
+          }
+        }),
 
       // Named endpoints
       savedEndpoints: [],
@@ -216,23 +298,18 @@ export const useStore = create<Store>()(
       setActiveEndpointId: (id) =>
         set((state) => {
           const endpoint = state.savedEndpoints.find((e) => e.id === id)
-          if (endpoint) {
-            return {
-              activeEndpointId: id,
-              selectedEndpoint: endpoint.url,
-              authToken: endpoint.authToken
-            }
+          return {
+            activeEndpointId: id,
+            ...(endpoint ? { selectedEndpoint: endpoint.url } : {}),
+            // A different endpoint: drop the old bearer before any page fetches with it
+            ...(id !== state.activeEndpointId ? UNRESOLVED_AUTH : {})
           }
-          return { activeEndpointId: id }
         }),
 
       // Chat sessions panel
       chatSessionsPanelOpen: false,
       setChatSessionsPanelOpen: (open) =>
-        set(() => ({
-          chatSessionsPanelOpen: open,
-          ...(open ? { toolCallPanelOpen: false } : {})
-        })),
+        set(() => ({ chatSessionsPanelOpen: open })),
       agents: [],
       setAgents: (agents) => set({ agents }),
       agentsFetchedAt: null,
@@ -241,8 +318,6 @@ export const useStore = create<Store>()(
       setTeams: (teams) => set({ teams }),
       teamsFetchedAt: null,
       setTeamsFetchedAt: (ts) => set({ teamsFetchedAt: ts }),
-      selectedModel: '',
-      setSelectedModel: (selectedModel) => set(() => ({ selectedModel })),
       mode: 'agent',
       setMode: (mode) => set(() => ({ mode })),
       sessionsData: null,
@@ -258,21 +333,9 @@ export const useStore = create<Store>()(
         set(() => ({ isSessionsLoading })),
 
       // Sessions page
-      sessionsPageData: null,
-      setSessionsPageData: (data) =>
-        set((state) => ({
-          sessionsPageData:
-            typeof data === 'function' ? data(state.sessionsPageData) : data
-        })),
       sessionsPageLoading: false,
       setSessionsPageLoading: (loading) =>
         set({ sessionsPageLoading: loading }),
-      selectedSessionIds: new Set<string>(),
-      setSelectedSessionIds: (ids) =>
-        set((state) => ({
-          selectedSessionIds:
-            typeof ids === 'function' ? ids(state.selectedSessionIds) : ids
-        })),
       sessionDetailOpen: false,
       setSessionDetailOpen: (open) => set({ sessionDetailOpen: open }),
       activeSessionId: null,
@@ -289,8 +352,6 @@ export const useStore = create<Store>()(
       setTracesView: (view) => set({ tracesView: view }),
       tracesActiveSessionId: null,
       setTracesActiveSessionId: (id) => set({ tracesActiveSessionId: id }),
-      tracesActiveTraceId: null,
-      setTracesActiveTraceId: (id) => set({ tracesActiveTraceId: id }),
       tracesActiveSpanId: null,
       setTracesActiveSpanId: (id) => set({ tracesActiveSpanId: id }),
 
@@ -310,39 +371,12 @@ export const useStore = create<Store>()(
     }),
     {
       name: 'endpoint-storage',
-      storage: createJSONStorage(() => localStorage, {
-        reviver: (key, value) => {
-          // Revive Set objects from arrays
-          if (key === 'inProgressToolCallIds' || key === 'selectedSessionIds' || key === 'selectedKnowledgeIds') {
-            return new Set(Array.isArray(value) ? value : [])
-          }
-          return value
-        },
-        replacer: (key, value) => {
-          // Convert Set objects to arrays for serialization
-          if (value instanceof Set) {
-            return Array.from(value)
-          }
-          // Filter out non-serializable values (functions, AbortController, refs, DOM elements, etc.)
-          if (
-            typeof value === 'function' ||
-            value instanceof AbortController ||
-            key === 'abortController' ||
-            key === 'continueRunFn' ||
-            key === 'chatInputRef' ||
-            (value && typeof value === 'object' && 'current' in value && value.current instanceof HTMLElement)
-          ) {
-            return undefined
-          }
-          return value
-        }
-      }),
+      // No storage during server rendering; persist then only warns.
+      storage: typeof window === 'undefined' ? undefined : endpointStorage,
       partialize: (state) => ({
         selectedEndpoint: state.selectedEndpoint,
         savedEndpoints: state.savedEndpoints,
-        activeEndpointId: state.activeEndpointId,
-        // Explicitly exclude non-serializable fields
-        // chatInputRef, continueRunFn, abortController are excluded by default
+        activeEndpointId: state.activeEndpointId
       }),
       onRehydrateStorage: () => (state) => {
         state?.setHydrated?.()

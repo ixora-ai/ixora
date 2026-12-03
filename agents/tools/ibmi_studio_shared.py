@@ -1,15 +1,15 @@
 """Class-free helpers shared by the IBM i Studio toolkit and the apply router.
 
 These build the agno component ``config`` dict, validate SQL-tool YAML against
-the official ``sql-tools-config`` schema, inject the default ``sources`` block,
-and derive per-agent IBM i tool scope. They are deliberately Toolkit-free so
-both ``IBMiStudioTools`` (the LLM-facing builder) and the manifest compiler
-(``app/manifest/compile.py``, behind ``POST /components:compile``) produce
-**byte-identical** configs from the same inputs.
+the official ``sql-tools-config`` schema, and derive per-agent IBM i tool
+scope. They are deliberately Toolkit-free so both ``IBMiStudioTools`` (the
+LLM-facing builder) and the manifest compiler (``app/manifest/compile.py``,
+behind ``POST /manifests:apply``) build configs the same way.
 """
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 from pathlib import Path
@@ -19,6 +19,7 @@ import jsonschema  # type: ignore[import-untyped]
 import yaml
 
 from agents.config import USER_TOOLS_DIR
+from app.yaml_safe import load_no_aliases
 from learning import LEARNING_MACHINE_NAME
 
 logger = logging.getLogger(__name__)
@@ -28,26 +29,28 @@ logger = logging.getLogger(__name__)
 # store's — so a config never carries both (see ``_apply_learning``).
 _LEGACY_MEMORY_KEYS: tuple[str, ...] = ("enable_agentic_memory", "update_memory_on_run")
 
-# Keys in `config` that the builder owns outright — they wire the IBM i CLI
+# Keys in `config` that the builder owns outright — they wire the IBM i
 # toolkit, the per-component tool scope, and the registry db, and agno's
 # registry rehydration depends on them being byte-for-byte. Never let
 # config_overrides clobber these.
 _PROTECTED_CONFIG_KEYS: tuple[str, ...] = ("tools", "dependencies", "db")
 
-# Registry name of the builder's CLI-backed IBMiToolkit. Deliberately distinct
-# from "ibmi": the MCP-backed instances AgentOS discovers off the static agents
-# claim that name, and agno binds a stored tool by (toolkit, name), so sharing
-# a name would bind builder agents to the wrong backend.
-IBMI_CLI_TOOLKIT_NAME = "ibmi-cli"
+# Registry name of the IBMiToolkit stored agents bind to. Every instance
+# (the registry's shared one and the static agents' own) runs the same
+# in-process Mapepire backend and resolves scope per call, so they all share
+# the ``ibmi`` identity agno binds a stored tool's (toolkit, name) against.
+IBMI_TOOLKIT_NAME = "ibmi"
 
 # The fixed IBM i toolkit surface every builder-created (database) agent gets.
 # ``discover_services`` is deliberately left off — builder agents reach SQL
-# through validate_and_run_sql. ORDER AND CONTENTS ARE PART OF THE REHYDRATION
-# CONTRACT.
-_IBMI_CLI_TOOL_NAMES: tuple[str, ...] = (
+# through validate_and_run_sql. A YAML tool with ``security.readOnly: false``
+# runs only through run_write_tool (with confirmation). ORDER AND CONTENTS ARE
+# PART OF THE REHYDRATION CONTRACT.
+_IBMI_TOOL_NAMES: tuple[str, ...] = (
     "validate_and_run_sql",
     "run_cl",
     "run_tool",
+    "run_write_tool",
     "describe_tool",
     "list_tools",
     "list_schemas",
@@ -58,8 +61,8 @@ _IBMI_CLI_TOOL_NAMES: tuple[str, ...] = (
 )
 
 
-def _build_ibmi_cli_tools() -> list[dict[str, Any]]:
-    """Serialize the fixed CLI toolkit surface for a stored agent config.
+def _build_ibmi_tools() -> list[dict[str, Any]]:
+    """Serialize the fixed IBM i toolkit surface for a stored agent config.
 
     Full ``Function.to_dict()`` payloads (description, parameter schema,
     confirmation flag) tagged with their owning toolkit: agno resolves a stored
@@ -71,14 +74,14 @@ def _build_ibmi_cli_tools() -> list[dict[str, Any]]:
     """
     from agents.tools.ibmi import IBMiToolkit
 
-    toolkit = IBMiToolkit(backend="cli", name=IBMI_CLI_TOOLKIT_NAME)
+    toolkit = IBMiToolkit(name=IBMI_TOOLKIT_NAME)
     return [
-        {**toolkit.functions[name].to_dict(), "toolkit": IBMI_CLI_TOOLKIT_NAME}
-        for name in _IBMI_CLI_TOOL_NAMES
+        {**toolkit.functions[name].to_dict(), "toolkit": IBMI_TOOLKIT_NAME}
+        for name in _IBMI_TOOL_NAMES
     ]
 
 
-_IBMI_CLI_TOOLS: list[dict[str, Any]] = _build_ibmi_cli_tools()
+_IBMI_TOOLS: list[dict[str, Any]] = _build_ibmi_tools()
 
 # Known-good model ids the builder offers in addition to the registry-registered
 # defaults. Any other "provider:model-id" string is also accepted — it's validated
@@ -104,7 +107,6 @@ _TOOLS_SCHEMA: dict[str, Any] = (
 _YAML_TOOL_EXAMPLE = """
 tools:
   my_tool:
-    source: default
     description: "Clear description for AI agent consumption"
     statement: |
       SELECT col
@@ -153,35 +155,14 @@ _COMMON_YAML_MISTAKES: list[str] = [
         "default is a number literal, not a quoted string."
     ),
     (
-        "Every tool needs a 'source' key — usually 'default' when using "
-        "the injected sources block that create_tool_yaml adds."
+        "Tools carry no connection details: no 'sources' block and no "
+        "'source' key. The IBM i connection is bound to the agent."
     ),
     (
         "SQL placeholders in 'statement' use the :param_name syntax "
         "and must match parameter names declared in 'parameters'."
     ),
 ]
-
-
-def _inject_sources(data: dict[str, Any]) -> dict[str, Any]:
-    """Add the default ``sources`` block in-place if the YAML omits one.
-
-    Env-var placeholders (``${DB2i_*}``) are expanded by the ibmi-mcp-server /
-    ``ibmi`` CLI at tool-execution time, not by Python — so the stored YAML never
-    carries real credentials.
-    """
-    # TODO: multi-system support — resolve source per SYSTEM_ID instead of a
-    # single default.
-    if "sources" not in data:
-        data["sources"] = {
-            "default": {
-                "host": "${DB2i_HOST}",
-                "user": "${DB2i_USER}",
-                "password": "${DB2i_PASS}",
-                "port": 8076,
-            }
-        }
-    return data
 
 
 def _render_schema_props(
@@ -295,9 +276,7 @@ def _canonicalize_tools_dict(
     """Validate a tools mapping and re-dump it to a canonical YAML string.
 
     Returns ``(canonical_yaml, [])`` on success or ``(None, errors)`` on schema
-    failure. The default ``sources`` block is **not** injected here — it carries
-    ``${DB2i_*}`` placeholders that stay out of the stored config and are added
-    at materialization time instead (see the CLI backend).
+    failure.
     """
     errors = _validate_tools_yaml(data)
     if errors:
@@ -312,12 +291,19 @@ def _canonicalize_tools_yaml(tools_yaml: str) -> tuple[str | None, list[str]]:
     to validate before storing the YAML in ``config.dependencies.ibmi_tools``.
     """
     try:
-        data = yaml.safe_load(tools_yaml)
-    except yaml.YAMLError as exc:
+        data = load_no_aliases(tools_yaml)
+    except (yaml.YAMLError, RecursionError) as exc:  # too deeply nested
         return None, [f"Invalid YAML: {exc}"]
     if not isinstance(data, dict):
         return None, ["YAML must be a mapping"]
     return _canonicalize_tools_dict(data)
+
+
+# The most schema errors _validate_tools_yaml reports for one document, and the
+# most of each it keeps: jsonschema writes the offending value into the message
+# (a 200 KB parameters string made one line of 200 KB).
+_MAX_ERRORS = 20
+_MAX_ERROR_TEXT = 512
 
 
 def _validate_tools_yaml(data: dict[str, Any]) -> list[str]:
@@ -331,11 +317,20 @@ def _validate_tools_yaml(data: dict[str, Any]) -> list[str]:
         )
         return []
 
-    errors: list[str] = []
+    # Only the first errors are built: each is a few KB, and a document with
+    # many invalid entries would otherwise hold one per entry before any is
+    # reported (21,000 empty parameters in each of 64 tools: 7 GiB).
     validator = jsonschema.Draft7Validator(_TOOLS_SCHEMA)
-    for error in sorted(validator.iter_errors(data), key=lambda e: list(e.path)):
+    found = list(itertools.islice(validator.iter_errors(data), _MAX_ERRORS + 1))
+    errors: list[str] = []
+    for error in sorted(found[:_MAX_ERRORS], key=lambda e: list(e.path)):
         path = ".".join(str(p) for p in error.absolute_path) or "(root)"
-        errors.append(f"{path}: {error.message}")
+        line = f"{path}: {error.message}"
+        errors.append(
+            line if len(line) <= _MAX_ERROR_TEXT else line[:_MAX_ERROR_TEXT] + "..."
+        )
+    if len(found) > _MAX_ERRORS:
+        errors.append(f"and more: only the first {_MAX_ERRORS} errors are listed")
     return errors
 
 
@@ -405,13 +400,14 @@ def _build_dependencies(
 
     When ``ibmi_tools_yaml`` (a validated, canonical YAML string) is given, the
     custom tools travel **in the config** under ``ibmi_tools`` — version-
-    snapshotted and portable across hosts — and the CLI backend materializes
-    them to a RAM-backed path just-in-time. The scope extras
+    snapshotted and portable across hosts — and the Mapepire backend parses
+    them from the calling agent's own ``dependencies`` at call time (never the
+    run's, which a caller can override; DECISIONS #13). The scope extras
     (``ibmi_extra_tools`` / ``ibmi_extra_inventory``) are derived from that
     string. With no custom tools, only the curated toolsets are scoped.
     """
     if ibmi_tools_yaml:
-        data = yaml.safe_load(ibmi_tools_yaml) or {}
+        data = load_no_aliases(ibmi_tools_yaml) or {}
         extra_tools, extra_inventory = _derive_scope_from_yaml(data)
         return {
             "ibmi_toolsets": list(toolsets),
@@ -484,11 +480,11 @@ def _build_agent_config(
     """Assemble the ``/components`` ``config`` dict for a new agent.
 
     Starts from the base config (name/description/instructions/model/db/
-    dependencies + the fixed ``_IBMI_CLI_TOOLS`` list), layers in each optional
+    dependencies + the fixed ``_IBMI_TOOLS`` list), layers in each optional
     Studio-form knob only when it was provided (learning via
     :func:`_apply_learning`), then merges ``config_overrides`` last — after
     stripping ``_PROTECTED_CONFIG_KEYS`` so an override can't break the IBM i
-    CLI wiring. Returns ``(config, stripped_keys)``.
+    toolkit wiring. Returns ``(config, stripped_keys)``.
     """
     config: dict[str, Any] = {
         "name": name,
@@ -500,9 +496,9 @@ def _build_agent_config(
         # /continue route can find the run by ID on resume.
         "db": {"id": db_id},
         "dependencies": dependencies,
-        # See _IBMI_CLI_TOOLS — serialized Functions tagged with their owning
-        # toolkit; the registry rebinds them to the live CLI-backed toolkit.
-        "tools": [dict(t) for t in _IBMI_CLI_TOOLS],
+        # See _IBMI_TOOLS — serialized Functions tagged with their owning
+        # toolkit; the registry rebinds them to the live Mapepire-backed toolkit.
+        "tools": [dict(t) for t in _IBMI_TOOLS],
     }
 
     optional = {

@@ -1,9 +1,8 @@
-"""Execution backends for :class:`~agents.tools.ibmi.toolkit.IBMiToolkit`."""
+"""Execution backend for :class:`~agents.tools.ibmi.toolkit.IBMiToolkit`."""
 
 from __future__ import annotations
 
 from .base import IBMiBackend
-from .cli import CLIBackend
-from .mcp import MCPBackend
+from .mapepire import MapepireBackend
 
-__all__ = ["IBMiBackend", "MCPBackend", "CLIBackend"]
+__all__ = ["IBMiBackend", "MapepireBackend"]

@@ -215,7 +215,7 @@ def cmd_stats(_args: argparse.Namespace) -> None:
 
     console.print(
         Panel(
-            "Active namespace: [cyan]ibmi[/cyan] (resolve_namespace())\n"
+            "Active namespace: [cyan]ibmi[/cyan] (LEARNING_NAMESPACE)\n"
             "Rows under other namespaces are pre-rebuild residue — harmless.",
             border_style="dim",
         )

@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import { ContentSwitcher, Switch, Dropdown } from '@carbon/react'
 import { useQueryState, parseAsStringLiteral } from 'nuqs'
 

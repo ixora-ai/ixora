@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   get_database_monitor_info:
-    source: ibmi-system
     description: |
       Inventory of database monitors and plan cache event monitors
       from QSYS2.DATABASE_MONITOR_INFO. Returns monitor ID,
@@ -50,7 +41,6 @@ tools:
       category: "database-monitors"
 
   get_query_supervisor_thresholds:
-    source: ibmi-system
     description: |
       Lists Query Supervisor threshold rules from
       QSYS2.QUERY_SUPERVISOR. Returns threshold name, type
@@ -83,7 +73,6 @@ tools:
       category: "query-supervisor"
 
   get_active_query_info:
-    source: ibmi-system
     description: |
       Real-time view of currently executing SQL statements via
       QSYS2.ACTIVE_QUERY_INFO(). Returns qualified job name,
@@ -122,7 +111,6 @@ tools:
       category: "active-queries"
 
   get_mti_info:
-    source: ibmi-system
     description: |
       Maintained Temporary Index (MTI) analysis for a specific
       table via QSYS2.MTI_INFO(). Returns MTI state, key count,
