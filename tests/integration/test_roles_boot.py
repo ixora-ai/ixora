@@ -424,14 +424,9 @@ def test_a_template_bump_adds_only_its_new_scopes(
 
     assert store.get_role_scopes(slug) == sorted([*edited, "filesystem:read"])
     with bound_engine.connect() as conn:
-        assert (
-            conn.scalar(
-                select(role_templates.c.version).where(
-                    role_templates.c.role == "member"
-                )
-            )
-            == 4
-        )
+        assert conn.scalar(
+            select(role_templates.c.version).where(role_templates.c.role == "member")
+        ) == len(roles.TEMPLATES["member"].added)
     # One new row, written by boot. The admin's edit above can share its
     # created_at second, and rows within one second have no stable order, so
     # compare by content, not position.
@@ -453,14 +448,9 @@ def test_a_deleted_member_stays_deleted(
 
     assert store.get_role(role_slug("member")) is None
     with bound_engine.connect() as conn:
-        assert (
-            conn.scalar(
-                select(role_templates.c.version).where(
-                    role_templates.c.role == "member"
-                )
-            )
-            == 4
-        )
+        assert conn.scalar(
+            select(role_templates.c.version).where(role_templates.c.role == "member")
+        ) == len(roles.TEMPLATES["member"].added)
 
 
 def test_a_boot_that_stopped_between_its_writes_records_the_version(
