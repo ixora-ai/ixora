@@ -75,14 +75,18 @@ def on_default(model: Any) -> bool:
 
 
 def _endpoint_model(prefix: str, model_id: str, endpoint: EndpointConfig) -> Any:
-    """Build an OpenAIChat against a named endpoint from IXORA_ENDPOINTS.
+    """Build an OpenAILike against a named endpoint from IXORA_ENDPOINTS.
+
+    ``OpenAILike``, not ``OpenAIChat``: it sends the system message as
+    ``system``. ``OpenAIChat`` sends ``developer``, which servers other than
+    OpenAI's can refuse (SubQ answers 400).
 
     Identity (``name``/``provider``) is stamped with the stable endpoint name —
     never anything URL-derived — because agno's Registry matches stored model
     dicts exactly on (id, provider, name); a URL-embedded identity would orphan
     every stored dict the moment the base URL changes.
     """
-    from agno.models.openai import OpenAIChat
+    from agno.models.openai import OpenAILike
 
     api_key = "sk-not-required"
     if endpoint.api_key_var:
@@ -96,7 +100,7 @@ def _endpoint_model(prefix: str, model_id: str, endpoint: EndpointConfig) -> Any
                 prefix,
                 endpoint.api_key_var,
             )
-    model = OpenAIChat(id=model_id, base_url=endpoint.base_url, api_key=api_key)
+    model = OpenAILike(id=model_id, base_url=endpoint.base_url, api_key=api_key)
     model.name = prefix
     model.provider = prefix
     return model
@@ -111,7 +115,7 @@ def _resolve_model_id(mid: str) -> Any:
        provider (then agno reads its variables).
     3. Another agno provider (``ollama``, ``vllm``, ...): agno's factory,
        untagged.
-    4. Any other prefix that is a valid provider name: an ``OpenAIChat`` for
+    4. Any other prefix that is a valid provider name: an ``OpenAILike`` for
        the stored OpenAI-compatible provider of that name, tagged.
 
     A tagged model gets its key and URL from the stored provider on each client
@@ -132,9 +136,9 @@ def _resolve_model_id(mid: str) -> Any:
                 return model
             return refresh.tag(model, prefix)
         if kinds.NAME_RE.match(prefix) and not kinds.is_agno_provider(prefix):
-            from agno.models.openai import OpenAIChat
+            from agno.models.openai import OpenAILike
 
-            model = OpenAIChat(id=rest, api_key=refresh.PLACEHOLDER_KEY)
+            model = OpenAILike(id=rest, api_key=refresh.PLACEHOLDER_KEY)
             model.name = prefix
             model.provider = prefix
             return refresh.tag(model, prefix)

@@ -214,11 +214,11 @@ def test_a_builtin_the_environment_holds_is_untagged(
 def test_an_unknown_valid_prefix_is_an_openai_compatible_provider(
     no_provider_env: None, no_engine: None
 ) -> None:
-    from agno.models.openai import OpenAIChat
+    from agno.models.openai import OpenAILike
 
     model = base.get_model("vllm-lab:meta-llama/Llama-3.1-8B")
 
-    assert type(model) is OpenAIChat
+    assert type(model) is OpenAILike
     assert (model.id, model.name, model.provider) == (
         "meta-llama/Llama-3.1-8B",
         "vllm-lab",
@@ -227,6 +227,29 @@ def test_an_unknown_valid_prefix_is_an_openai_compatible_provider(
     assert model.api_key == "sk-not-required"
     assert model.base_url is None
     assert _tag(model) == "vllm-lab"
+
+
+def _sent_role(model: object, role: str) -> str:
+    from agno.models.message import Message
+
+    return model._format_message(Message(role=role, content="x"))["role"]  # type: ignore[attr-defined]
+
+
+def test_an_openai_compatible_provider_gets_the_system_role(
+    no_provider_env: None, no_engine: None
+) -> None:
+    # agno's OpenAIChat default is "developer", which servers other than
+    # OpenAI's refuse (SubQ: 400 "messages/0/role: must be equal to one of
+    # the allowed values").
+    model = base.get_model("vllm-lab:meta-llama/Llama-3.1-8B")
+
+    assert _sent_role(model, "system") == "system"
+
+
+def test_an_endpoint_gets_the_system_role(vllm_endpoint: EndpointConfig) -> None:
+    model = base.get_model("vllm:meta-llama/Llama-3.1-8B-Instruct")
+
+    assert _sent_role(model, "system") == "system"
 
 
 def test_a_custom_provider_builds_agnos_class_tagged(
