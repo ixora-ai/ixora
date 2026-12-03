@@ -1,6 +1,8 @@
 ---
 name: build-dash-agent
 description: Scaffold a dash domain, a Leader, Analyst, and Engineer data team over one IBM i library, on the Ixora repo's `agents/dash` template (`DashDomainConfig`, `make_dash_team`). The template exists only on the unmerged `feat/dash-agent-template` branch, not on main. Use when the user asks for a dash agent, dash team, or dash domain for an IBM i library or schema, a new dash example like toystore or employees, or to register a DashDomainConfig team. Covers exploring the library with the `ibmi` CLI, the knowledge files (tables, queries, business), choosing the ibmi or postgres storage backend, and registering the team in `TEAMS` in `app/registry.py`.
+metadata:
+  internal: true
 ---
 
 # Build a dash domain

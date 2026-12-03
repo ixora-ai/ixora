@@ -1,6 +1,8 @@
 ---
 name: ixora-release
 description: Cut a versioned release of the Ixora platform (the ixora-ai/ixora repo) by dispatching its release.yml workflow, then follow the image build and check the versions.json manifest. Use when the user asks to cut, tag, publish or ship an Ixora release, bump the platform version, or find out why a release has no images or no versions.json. For the ixora CLI (@ibm/ixora on npm), use release-ixora-cli.
+metadata:
+  internal: true
 ---
 
 # Ixora release

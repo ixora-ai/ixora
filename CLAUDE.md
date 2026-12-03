@@ -65,7 +65,7 @@ Each rule names the doc that explains it.
 - `config.settings` is a frozen singleton that reads the environment once at startup. Do not instantiate or change config elsewhere.
 - Tests never read the repo-root `.env`. A test sets what it needs with `monkeypatch.setenv`.
 - Prefer sync code. agno's auto-init usually makes async unnecessary.
-- `.agents/skills/` holds skills for coding agents that work on this repo. `.skills/` holds the skills shipped to the platform's own agents.
+- `.agents/skills/` holds skills for coding agents that work on this repo. Each one sets `metadata.internal: true`, so `npx skills` does not offer it to users. `.skills/` holds the skills shipped to the platform's own agents.
 - `_archive/` is excluded from lint and coverage. `.project/` is gitignored scratch.
 
 ## Docs

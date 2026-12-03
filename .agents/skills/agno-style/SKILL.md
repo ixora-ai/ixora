@@ -1,6 +1,8 @@
 ---
 name: agno-style
 description: Write Ixora platform code the agno way. Find the agno 3.1 API that already covers a need before writing code, extend Ixora's existing wiring instead of adding a parallel path, patch agno narrowly where it falls short, and skip agno patterns that are overkill at Ixora's scale. Use when adding or changing code under app/, auth/, runtime/, registry/, db/, knowledge/, learning/, skills/, vault/, connections/ or agents/utils/; when wiring an agent, team, workflow, route, middleware, model, toolkit, database or knowledge base into AgentOS; when reviewing such a change; when asking "does agno already do this?"; or when upgrading agno.
+metadata:
+  internal: true
 ---
 
 # agno-style

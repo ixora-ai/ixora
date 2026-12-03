@@ -1,6 +1,8 @@
 ---
 name: ixora-railway
 description: Operate Ixora's internal test deployment on Railway. Deploy or update the API and its Postgres with railway_up.sh, redeploy from a checkout, check health and logs, connect auto-deploy from main, and troubleshoot a failed build or boot. Railway is for internal testing only and is not a way to deploy Ixora; users deploy with Docker or Podman from the release compose file. Use when the user mentions the Railway test deployment, the ixora or pgvector Railway services, a Railway environment such as v1, railway_up.sh or .env.railway. For general Railway operations, use use-railway.
+metadata:
+  internal: true
 ---
 
 # Ixora on Railway (internal test)

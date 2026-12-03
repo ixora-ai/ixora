@@ -1,6 +1,8 @@
 ---
 name: ibmi-cli
 description: Explore and query an IBM i from the shell with the `ibmi` CLI (@ibm/ibmi-cli), a host-side dev tool with its own system profiles. List schemas or libraries, list tables, describe columns, generate DDL, find dependent indexes, views and keys, validate or run SQL against Db2 for i, run the repo's tools/*.yaml SQL tools outside an agent, and manage `ibmi system` profiles. Use when the user says "list tables in LIBRARY", "what's in schema X", "show columns of TABLE", "run this SQL on the IBM i", "generate DDL", "validate this SQL", "try the tool YAML", or mentions the ibmi CLI. To read the IBM i as a stored Ixora connection, the way an agent does, use `ixora explore` (use-ixora skill) instead.
+metadata:
+  internal: true
 ---
 
 # ibmi CLI
