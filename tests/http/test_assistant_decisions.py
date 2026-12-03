@@ -18,9 +18,10 @@ Company on, and a recording sink where AgentOS puts the decision sink.
 - With the app running: turning a Routine's auto-accept off records the
   Routine's ``PATCH`` route, allowed for the member's own Routine and
   ``not_owner`` for another person's.
-- A role that runs Ixora Assistant but lacks ``routines:write``: turning
-  auto-accept on or off is refused before any handler, with one denied row
-  (``insufficient_scope``) for the Routine's ``PATCH``.
+- A role that runs Ixora Assistant but lacks ``routines:write`` (or
+  ``goals:read``, to turn auto-accept on): turning auto-accept on or off is
+  refused before any handler, with one denied row (``insufficient_scope``)
+  for the Routine's ``PATCH``.
 - The same change over REST gets no row with the mark.
 """
 
@@ -340,8 +341,16 @@ def test_with_the_app_running_auto_accept_and_pause_are_recorded(
     )
 
 
+ROUTE = ["routines:write", "schedules:write"]
+
+
 @pytest.mark.parametrize(
-    "tool", ["turn_off_routine_auto_accept", "turn_on_routine_auto_accept"]
+    ("tool", "lacking", "required"),
+    [
+        ("turn_off_routine_auto_accept", "routines:write", ROUTE),
+        ("turn_on_routine_auto_accept", "routines:write", [*ROUTE, "goals:read"]),
+        ("turn_on_routine_auto_accept", "goals:read", [*ROUTE, "goals:read"]),
+    ],
 )
 def test_auto_accept_refused_for_a_missing_scope_is_recorded(
     build: Callable[..., FastAPI],
@@ -349,11 +358,13 @@ def test_auto_accept_refused_for_a_missing_scope_is_recorded(
     roles: Authorization,
     monkeypatch: pytest.MonkeyPatch,
     tool: str,
+    lacking: str,
+    required: list[str],
 ) -> None:
-    """A role that runs Ixora Assistant but lacks ``routines:write``: the tool
-    refuses before any handler, and the refusal has its row. Turning
-    auto-accept on asks the person first; the refusal comes after the
-    confirmation."""
+    """A role that runs Ixora Assistant but lacks ``routines:write``, or
+    ``goals:read`` to turn auto-accept on: the tool refuses before any
+    handler, and the refusal has its row. Turning auto-accept on asks the
+    person first; the refusal comes after the confirmation."""
     app = _running_company(build, callers, monkeypatch)
     member = callers.headers(MEMBER)
 
@@ -362,7 +373,7 @@ def test_auto_accept_refused_for_a_missing_scope_is_recorded(
         template = TEMPLATES["member"]
         roles.set_role_scopes(
             role_slug(template.name),
-            [s for s in template.scopes if s != "routines:write"],
+            [s for s in template.scopes if s != lacking],
             name=template.name,
         )
         sink = _sink(app)
@@ -394,8 +405,8 @@ def test_auto_accept_refused_for_a_missing_scope_is_recorded(
         assert ran["status"] == "COMPLETED", ran
 
     [(_, result)] = model.results
-    assert result == "Not done: Permission required: routines:write", result
+    assert result == f"Not done: Permission required: {lacking}", result
     target = f"PATCH /company/routines/{mine['id']} {ASSISTANT}"
     assert _marked(sink) == [("access.denied", "devuser", target, "insufficient_scope")]
     [event] = [e for e in sink.events if e.target == target]
-    assert event.metadata["required"] == ["routines:write", "schedules:write"]
+    assert event.metadata["required"] == required

@@ -222,7 +222,8 @@ def _scope_refusals_recorded(function: Callable[..., Any]) -> Callable[..., Any]
     tools call first. It raises ``PermissionError`` only for a scope the
     person lacks, checked before it reads the Routine: that refusal records
     ``access.denied`` for the Routine's ``PATCH``, as the REST call's 403
-    would be."""
+    would be. Turning auto-accept on (a ``goal_name``) also needs
+    ``goals:read``, so the row's required scopes name it."""
 
     @functools.wraps(function)
     async def named_routine(
@@ -231,18 +232,19 @@ def _scope_refusals_recorded(function: Callable[..., Any]) -> Callable[..., Any]
         authority: Any,
         user_id: Any,
         routine_id: str,
-        *args: Any,
-        **kwargs: Any,
+        routine_name: str,
+        goal_name: Any,
     ) -> Any:
         try:
             return await function(
-                self, agent_os, authority, user_id, routine_id, *args, **kwargs
+                self, agent_os, authority, user_id, routine_id, routine_name, goal_name
             )
         except PermissionError:
             request = self._routine_request(
                 agent_os, authority, user_id, "PATCH", routine_id
             )
             state = request.scope["state"]
+            required = required_scopes(route_policy("PATCH", request.url.path))
             await _record(
                 request.app,
                 request.method,
@@ -251,6 +253,7 @@ def _scope_refusals_recorded(function: Callable[..., Any]) -> Callable[..., Any]
                 principal=state.get("user_id"),
                 scopes=state.get("scopes"),
                 claims=state.get("claims"),
+                required=required if goal_name is None else [*required, "goals:read"],
                 reason="insufficient_scope",
             )
             raise
