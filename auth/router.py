@@ -46,10 +46,15 @@ from starlette.concurrency import run_in_threadpool
 
 from app.errors import ApiError, ApiRoute
 from auth import issuer
+from auth.control_plane import (
+    Connection,
+    ControlPlaneStore,
+    get_control_plane_store,
+)
 from auth.decisions import bearer_token
 from auth.dependencies import current_principal, require_person
 from auth.principals import (
-    AccessRequest,
+    UNSET,
     Binding,
     Client,
     KeyKind,
@@ -60,6 +65,7 @@ from auth.principals import (
     Status,
     User,
     get_principal_service,
+    normalize_email,
     validate_principal_name,
 )
 from auth.rate_limit import RateLimiter
@@ -270,8 +276,8 @@ class Me(BaseModel):
     service_account: ServiceAccountRef | None
     sign_in_key: SignInKeyRef | None
     default_connection: str | None
-    # The linked os.agno.com account (its ``sub``), for a person.
-    control_plane: str | None = None
+    # A person's os.agno.com account (by email), if set.
+    email: str | None = None
 
 
 class ScopeCell(BaseModel):
@@ -299,30 +305,52 @@ class LoginLink(BaseModel):
 class InviteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: str
+    # Default: made from the email (``name_from_email``).
+    name: str | None = None
     # Any existing role; default: the store's default role.
     role: str | None = None
     expires_in_hours: int = Field(default=72, ge=1, le=720)
-    # A pending os.agno.com access request to link to the new user.
-    request: int | None = None
+    # The os.agno.com account (by email) the user signs in as.
+    email: str | None = None
 
     @field_validator("name")
     @classmethod
-    def _valid_name(cls, value: str) -> str:
-        return validate_principal_name(value)
+    def _valid_name(cls, value: str | None) -> str | None:
+        return None if value is None else validate_principal_name(value)
+
+    @model_validator(mode="after")
+    def _name_or_email(self) -> InviteRequest:
+        if self.name is None and self.email is None:
+            raise ValueError("Give name, email, or both.")
+        return self
+
+    @field_validator("email")
+    @classmethod
+    def _valid_email(cls, value: str | None) -> str | None:
+        return None if value is None else normalize_email(value)
 
 
-class LinkRequest(BaseModel):
+class ControlPlaneConnect(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    # The pending access request's id (``GET /auth/access-requests``).
-    request: int
+    # The AgentOS id in os.agno.com (Settings → AgentOS → General).
+    os_id: str = Field(min_length=1, max_length=200)
+    # The PEM RSA public key os.agno.com shows for the OS (Security).
+    public_key: str = Field(min_length=1, max_length=10_000)
+    join_mode: Literal["invite", "auto"] = "invite"
 
 
-class Linked(BaseModel):
-    name: str
-    # The os.agno.com account (its ``sub``) now linked, or just unlinked.
-    subject: str
+class ControlPlaneStatus(BaseModel):
+    connected: bool
+    os_id: str | None = None
+    fingerprint: str | None = None
+    join_mode: Literal["invite", "auto"] | None = None
+    connected_by: str | None = None
+    connected_at: datetime | None = None
+
+
+class ControlPlaneDisconnected(BaseModel):
+    revoked_sign_in_keys: int
 
 
 class Invited(BaseModel):
@@ -333,10 +361,24 @@ class Invited(BaseModel):
     expires_at: datetime
 
 
-class RoleRequest(BaseModel):
+class UserEdit(BaseModel):
+    """At least one field. ``email: null`` clears the email."""
+
     model_config = ConfigDict(extra="forbid")
 
-    role: str
+    role: str | None = None
+    # The os.agno.com account (by email) the user signs in as.
+    email: str | None = None
+    # Whether an admin may sign in through os.agno.com.
+    allow_control_plane: bool | None = None
+
+    @model_validator(mode="after")
+    def _some_field(self) -> UserEdit:
+        if not self.model_fields_set:
+            raise ValueError("Give role, email or allow_control_plane.")
+        if "role" in self.model_fields_set and self.role is None:
+            raise ValueError("role cannot be null.")
+        return self
 
 
 class RoleChanged(BaseModel):
@@ -556,9 +598,7 @@ def me(
         service_account=account,
         sign_in_key=key,
         default_connection=None if default is None else default.name,
-        control_plane=service.linked_account(principal.name)
-        if key is not None
-        else None,
+        email=service.email_of(principal.name) if key is not None else None,
     )
 
 
@@ -610,7 +650,7 @@ def invite(
         body.role,
         hours=body.expires_in_hours,
         created_by=principal.id,
-        request=body.request,
+        email=body.email,
     )
     assert issued.role is not None  # an invite always assigns one
     return Invited(
@@ -622,20 +662,32 @@ def invite(
 
 
 @auth_router.patch("/users/{name}", response_model=RoleChanged)
-def set_role(
+def edit_user(
     name: str,
-    body: RoleRequest,
+    body: UserEdit,
     request: Request,
     principal: Principal = Depends(current_principal),
     service: PrincipalService = Depends(get_principal_service),
 ) -> RoleChanged:
-    """Give ``name`` an existing role; their service accounts are resynced to
-    it (and evicted from agno's verifier cache), never revoked."""
+    """Change ``name``'s role, email or os.agno.com allowance. A new role
+    resyncs their service accounts (and evicts them from agno's verifier
+    cache), never revokes them. A changed or cleared email revokes their
+    os.agno.com sign-in."""
     require_person(principal, _PEOPLE_MANAGE_USERS)
-    change = service.set_role(name, body.role)
-    return RoleChanged(
-        user=change.user, resynced_service_accounts=evict(request, change.resynced)
-    )
+    fields = body.model_fields_set
+    user = None
+    if fields & {"email", "allow_control_plane"}:
+        user = service.edit(
+            name,
+            email=body.email if "email" in fields else UNSET,
+            control_plane_allowed=body.allow_control_plane,
+        )
+    resynced: list[str] = []
+    if body.role is not None:
+        change = service.set_role(name, body.role)
+        user, resynced = change.user, evict(request, change.resynced)
+    assert user is not None
+    return RoleChanged(user=user, resynced_service_accounts=resynced)
 
 
 @auth_router.post("/users/{name}:disable", response_model=DisabledUser)
@@ -665,38 +717,54 @@ def disable(
     )
 
 
-@auth_router.get("/access-requests", response_model=list[AccessRequest])
-def access_requests(
-    service: PrincipalService = Depends(get_principal_service),
-) -> list[AccessRequest]:
-    """os.agno.com accounts that signed in with no link, most recent first."""
-    return service.access_requests()
+# --------------------------------------------------------------------------
+# os.agno.com (agent_os:admin; writes by people only)
+# --------------------------------------------------------------------------
 
 
-@auth_router.post("/users/{name}:link", response_model=Linked)
-def link(
-    name: str,
-    body: LinkRequest,
-    principal: Principal = Depends(current_principal),
-    service: PrincipalService = Depends(get_principal_service),
-) -> Linked:
-    """Link a pending os.agno.com access request to ``name``: that account
-    then signs in as them."""
-    require_person(principal, _PEOPLE_MANAGE_USERS)
-    return Linked(
-        name=name, subject=service.link(name, body.request, linked_by=principal.id)
+def _status(connection: Connection | None) -> ControlPlaneStatus:
+    if connection is None:
+        return ControlPlaneStatus(connected=False)
+    return ControlPlaneStatus(
+        connected=True,
+        os_id=connection.os_id,
+        fingerprint=connection.fingerprint,
+        join_mode=connection.join_mode,
+        connected_by=connection.connected_by,
+        connected_at=connection.connected_at,
     )
 
 
-@auth_router.post("/users/{name}:unlink", response_model=Linked)
-def unlink(
-    name: str,
+@auth_router.get("/control-plane", response_model=ControlPlaneStatus)
+def control_plane_status(
+    store: ControlPlaneStore = Depends(get_control_plane_store),
+) -> ControlPlaneStatus:
+    return _status(store.get())
+
+
+@auth_router.put("/control-plane", response_model=ControlPlaneStatus)
+def control_plane_connect(
+    body: ControlPlaneConnect,
     principal: Principal = Depends(current_principal),
-    service: PrincipalService = Depends(get_principal_service),
-) -> Linked:
-    """Remove ``name``'s os.agno.com link; its sign-ins get 403 again."""
-    require_person(principal, _PEOPLE_MANAGE_USERS)
-    return Linked(name=name, subject=service.unlink(name))
+    store: ControlPlaneStore = Depends(get_control_plane_store),
+) -> ControlPlaneStatus:
+    """Connect os.agno.com: its tokens for AgentOS ``os_id``, signed with
+    ``public_key``, sign people in by email. Applies at the next request."""
+    require_person(principal, "Only people connect os.agno.com")
+    return _status(
+        store.connect(
+            body.os_id, body.public_key, body.join_mode, actor_id=principal.id
+        )
+    )
+
+
+@auth_router.delete("/control-plane", response_model=ControlPlaneDisconnected)
+def control_plane_disconnect(
+    principal: Principal = Depends(current_principal),
+    store: ControlPlaneStore = Depends(get_control_plane_store),
+) -> ControlPlaneDisconnected:
+    require_person(principal, "Only people disconnect os.agno.com")
+    return ControlPlaneDisconnected(revoked_sign_in_keys=store.disconnect())
 
 
 @auth_router.post("/users/{name}:enable", response_model=UserOnly)

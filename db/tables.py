@@ -50,6 +50,7 @@ from sqlalchemy import (
     inspect,
     select,
     text,
+    true,
 )
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
@@ -107,6 +108,16 @@ principals = Table(
     # Set when the principal's first credential is created; null means invited.
     Column("activated_at", DateTime(timezone=True)),
     Column("created_by", ForeignKey("ixora.principals.id")),
+    # Lowercase and trimmed; the os.agno.com account this user signs in as
+    # (auth.control_plane). Null: none.
+    Column("email", Text),
+    # A user who holds agent_os:admin signs in through os.agno.com only when
+    # an admin allowed it: an os.agno.com email is only as safe as that
+    # service keeps it.
+    Column("control_plane_allowed", Boolean, nullable=False, server_default=false()),
+    # The last os.agno.com sign-in, at most once per five minutes.
+    Column("control_plane_seen_at", DateTime(timezone=True)),
+    UniqueConstraint("email", name="principals_email_key"),
 )
 
 sign_in_keys = Table(
@@ -140,21 +151,24 @@ sign_in_keys = Table(
 # makes that account sign in as the principal. ``id`` is the number an admin
 # types. ``display`` is the token's name or email claim: untrusted text, shown
 # only to admins.
-control_plane_accounts = Table(
-    "control_plane_accounts",
+# The os.agno.com connection (auth.control_plane): at most one row. Set with
+# PUT /auth/control-plane, read on each os.agno.com request, so a change
+# applies without a restart.
+control_plane = Table(
+    "control_plane",
     ixora_metadata,
-    Column("id", Integer, Identity(always=True), primary_key=True),
-    Column("subject", Text, nullable=False, unique=True),
-    Column("display", Text),
-    Column(
-        "principal_id",
-        ForeignKey(principals.c.id, ondelete="CASCADE"),
-        unique=True,
-    ),
-    Column("linked_by", ForeignKey(principals.c.id, ondelete="SET NULL")),
-    Column("linked_at", DateTime(timezone=True)),
-    _created_at(),
-    Column("last_seen_at", DateTime(timezone=True), nullable=False),
+    Column("id", Boolean, primary_key=True, server_default=true()),
+    # The AgentOS id in os.agno.com: the tokens' aud.
+    Column("os_id", Text, nullable=False),
+    # PEM RSA public key os.agno.com signs this OS's tokens with.
+    Column("public_key", Text, nullable=False),
+    # 'invite': only users with a matching email sign in; 'auto': an unknown
+    # email from the org becomes a user holding the default role.
+    Column("join_mode", Text, nullable=False),
+    Column("connected_by", ForeignKey(principals.c.id, ondelete="SET NULL")),
+    Column("connected_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint("id", name="control_plane_one_row"),
+    CheckConstraint("join_mode IN ('invite', 'auto')", name="control_plane_join_check"),
 )
 
 one_time_codes = Table(

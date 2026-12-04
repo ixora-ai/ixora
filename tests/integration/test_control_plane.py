@@ -3,8 +3,9 @@
 The ``stack`` fixture's app (agno's ``AuthMiddleware`` with ixora's
 authorization, and ixora's caller middleware), with
 :class:`~auth.control_plane.ControlPlaneExchange` outside it, as
-``install_control_plane`` puts it. Tokens are signed here with a test RSA key
-standing in for os.agno.com's.
+``install_control_plane`` puts it. The instance is connected through
+``PUT /auth/control-plane``; tokens are signed here with a test RSA key standing
+in for os.agno.com's.
 """
 
 from __future__ import annotations
@@ -18,15 +19,16 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
-from sqlalchemy import func, select
+from sqlalchemy import delete, select
 
 import auth.control_plane as control_plane
-import auth.principals as principals_module
-import config
-from auth.control_plane import ControlPlaneExchange, check_settings
-from db.tables import control_plane_accounts, sign_in_keys
+import auth.router as router_mod
+from auth.control_plane import ISSUER, ControlPlaneExchange, ControlPlaneStore
+from auth.principals import name_from_email
+from db.tables import control_plane as control_plane_table
+from db.tables import sign_in_keys
 
-AUDIENCE = "ixora-test-os"
+OS_ID = "ixora-test-os"
 
 
 def _pem(key: Any) -> str:
@@ -51,22 +53,38 @@ def cp(
     rsa_key: rsa.RSAPrivateKey,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[SimpleNamespace]:
-    """The stack with control-plane sign-in on; ``token(sub)`` signs a
-    control-plane token, ``admin`` is the bootstrap admin's access header."""
-    monkeypatch.setenv("IXORA_CONTROL_PLANE_PUBLIC_KEY", _pem(rsa_key))
-    monkeypatch.setenv("IXORA_CONTROL_PLANE_AUDIENCE", AUDIENCE)
-    config.reload()
+    """The stack with the exchange installed and the instance connected;
+    ``token(sub)`` signs a control-plane token, ``admin`` is the bootstrap
+    admin's access header, ``connect(**body)`` re-runs the connect route."""
+    store = ControlPlaneStore(stack.engine)
     monkeypatch.setattr(control_plane, "get_principal_service", lambda: stack.service)
+    monkeypatch.setattr(control_plane, "get_control_plane_store", lambda: store)
+    stack.app.dependency_overrides[router_mod.get_control_plane_store] = lambda: store
     stack.app.add_middleware(ControlPlaneExchange)
-
-    def token(sub: str, **claims: Any) -> dict[str, str]:
-        now = int(time.time())
-        body = {"sub": sub, "aud": AUDIENCE, "iat": now, "exp": now + 300, **claims}
-        return _bearer(jwt.encode(body, rsa_key, algorithm="RS256"))
-
     admin = _access(stack, stack.admin_key)
-    yield SimpleNamespace(**vars(stack), token=token, admin=admin)
-    config.reload()
+
+    def connect(**body: Any) -> Any:
+        body = {"os_id": OS_ID, "public_key": _pem(rsa_key), **body}
+        return stack.client.put("/auth/control-plane", json=body, headers=admin)
+
+    def token(sub: str, key: Any = rsa_key, **claims: Any) -> dict[str, str]:
+        now = int(time.time())
+        body = {
+            "sub": sub,
+            "aud": OS_ID,
+            "iss": ISSUER,
+            "iat": now,
+            "exp": now + 300,
+            **claims,
+        }
+        return _bearer(jwt.encode(body, key, algorithm="RS256"))
+
+    assert connect().status_code == 200
+    yield SimpleNamespace(
+        **vars(stack), token=token, admin=admin, connect=connect, store=store
+    )
+    with stack.engine.begin() as conn:
+        conn.execute(delete(control_plane_table))
 
 
 def _bearer(token: str) -> dict[str, str]:
@@ -79,186 +97,229 @@ def _access(stack: SimpleNamespace, key: str) -> dict[str, str]:
     return _bearer(response.json()["access_token"])
 
 
-def _request_id(cp: SimpleNamespace, sub: str) -> int:
-    refused = cp.client.get("/auth/me", headers=cp.token(sub, name="William Smith"))
-    assert refused.status_code == 403, refused.text
-    assert refused.json()["error_id"] == "not_linked"
-    [pending] = [
-        r
-        for r in cp.client.get("/auth/access-requests", headers=cp.admin).json()
-        if r["subject"] == sub
-    ]
-    assert pending["display"] == "William Smith"
-    return pending["id"]
-
-
-def test_unlinked_account_is_refused_and_recorded(cp: SimpleNamespace) -> None:
-    request = _request_id(cp, "user_unlinked")
-    response = cp.client.get("/auth/me", headers=cp.token("user_unlinked"))
-    assert response.status_code == 403
-    assert f"request {request}" in response.json()["detail"]
-    # A second sign-in refreshes the one request.
-    with cp.engine.connect() as conn:
-        assert (
-            conn.scalar(select(func.count()).select_from(control_plane_accounts)) == 1
-        )
-
-
-def test_linked_admin_is_the_same_user_as_the_cli(cp: SimpleNamespace) -> None:
-    request = _request_id(cp, "user_admin")
-    linked = cp.client.post(
-        "/auth/users/admin:link", json={"request": request}, headers=cp.admin
+def _invite(cp: SimpleNamespace, name: str, email: str, role: str = "member") -> None:
+    response = cp.client.post(
+        "/auth/users",
+        json={"name": name, "role": role, "email": email},
+        headers=cp.admin,
     )
-    assert linked.status_code == 200, linked.text
-    assert linked.json() == {"name": "admin", "subject": "user_admin"}
+    assert response.status_code == 201, response.text
 
-    me = cp.client.get("/auth/me", headers=cp.token("user_admin")).json()
-    assert (me["user_id"], me["name"], me["role"]) == ("admin", "admin", "admin")
-    assert me["control_plane"] == "user_admin"
+
+def _error(response: Any) -> tuple[int, str]:
+    return response.status_code, response.json().get("error_id")
+
+
+def test_connect_status_disconnect(cp: SimpleNamespace, rsa_key: Any) -> None:
+    status = cp.client.get("/auth/control-plane", headers=cp.admin).json()
+    assert status["connected"] is True
+    assert status["os_id"] == OS_ID
+    assert status["join_mode"] == "invite"
+    assert status["connected_by"] == "admin"
+    assert status["fingerprint"].startswith("SHA256:")
+
+    # The one-line PEM os.agno.com shows is accepted.
+    one_line = _pem(rsa_key).replace("\n", "\\n")
+    assert cp.connect(public_key=one_line).status_code == 200
+    assert _error(cp.connect(public_key="not a key")) == (422, "invalid_public_key")
+    ec_key = _pem(ec.generate_private_key(ec.SECP256R1()))
+    assert _error(cp.connect(public_key=ec_key)) == (422, "invalid_public_key")
+
+    gone = cp.client.delete("/auth/control-plane", headers=cp.admin)
+    assert gone.status_code == 200, gone.text
+    assert cp.client.get("/auth/control-plane", headers=cp.admin).json() == {
+        "connected": False,
+        "os_id": None,
+        "fingerprint": None,
+        "join_mode": None,
+        "connected_by": None,
+        "connected_at": None,
+    }
+    again = cp.client.delete("/auth/control-plane", headers=cp.admin)
+    assert _error(again) == (404, "not_connected")
+
+
+def test_member_cannot_connect(cp: SimpleNamespace) -> None:
+    _invite(cp, "mem", "mem@example.com")
+    member = cp.token("mem@example.com")
+    assert cp.client.get("/auth/me", headers=member).status_code == 200
+    assert cp.client.get("/auth/control-plane", headers=member).status_code == 403
+    put = cp.client.put(
+        "/auth/control-plane", json={"os_id": "x", "public_key": "y"}, headers=member
+    )
+    assert put.status_code == 403
+
+
+def test_invited_email_is_the_same_user_as_the_cli(cp: SimpleNamespace) -> None:
+    _invite(cp, "william.smith", "William.Smith@IBM.com ")
+    me = cp.client.get("/auth/me", headers=cp.token("william.smith@ibm.com")).json()
+    assert (me["user_id"], me["name"], me["role"]) == (
+        "william.smith",
+        "william.smith",
+        "member",
+    )
+    assert me["email"] == "william.smith@ibm.com"
     assert me["sign_in_key"]["kind"] == "control_plane"
 
-    # A run from os.agno.com and one from the CLI belong to the same user.
-    web = cp.client.post("/agents/a1/runs", headers=cp.token("user_admin")).json()
-    cli = cp.client.post("/agents/a1/runs", headers=cp.admin).json()
-    assert web["user_id"] == cli["user_id"] == "admin"
+    run = cp.client.post(
+        "/agents/a1/runs", headers=cp.token("william.smith@ibm.com")
+    ).json()
+    assert run["user_id"] == "william.smith"
 
     users = {
         u["name"]: u for u in cp.client.get("/auth/users", headers=cp.admin).json()
     }
-    assert users["admin"]["control_plane"] == "user_admin"
-    # The request is no longer pending.
-    assert cp.client.get("/auth/access-requests", headers=cp.admin).json() == []
+    assert users["william.smith"]["email"] == "william.smith@ibm.com"
+    assert users["william.smith"]["control_plane_seen_at"] is not None
+    # An os.agno.com sign-in activates an invited user.
+    assert users["william.smith"]["status"] == "active"
 
 
-def test_invite_with_request_links_in_one_step(cp: SimpleNamespace) -> None:
-    request = _request_id(cp, "user_william")
-    invited = cp.client.post(
+def test_unknown_email_is_refused(cp: SimpleNamespace) -> None:
+    refused = cp.client.get("/auth/me", headers=cp.token("nobody@example.com"))
+    assert _error(refused) == (403, "not_invited")
+    assert "ixora users invite nobody@example.com" in refused.json()["detail"]
+
+
+def test_auto_join_makes_a_member(cp: SimpleNamespace) -> None:
+    assert cp.connect(join_mode="auto").status_code == 200
+    me = cp.client.get("/auth/me", headers=cp.token("Jane.Doe@example.com")).json()
+    assert (me["name"], me["role"], me["email"]) == (
+        "jane.doe",
+        "member",
+        "jane.doe@example.com",
+    )
+    # Another org's jane.doe gets a free name.
+    other = cp.client.get("/auth/me", headers=cp.token("jane.doe@other.com")).json()
+    assert other["name"] == "jane.doe-2"
+
+
+def test_admin_needs_the_allowance(cp: SimpleNamespace) -> None:
+    edit = cp.client.patch(
+        "/auth/users/admin", json={"email": "boss@example.com"}, headers=cp.admin
+    )
+    assert edit.status_code == 200, edit.text
+    refused = cp.client.get("/auth/me", headers=cp.token("boss@example.com"))
+    assert _error(refused) == (403, "control_plane_admin")
+
+    allowed = cp.client.patch(
+        "/auth/users/admin", json={"allow_control_plane": True}, headers=cp.admin
+    )
+    assert allowed.json()["user"]["control_plane_allowed"] is True
+    me = cp.client.get("/auth/me", headers=cp.token("boss@example.com")).json()
+    assert (me["name"], me["role"]) == ("admin", "admin")
+
+    # Taking it away stops the next request.
+    cp.client.patch(
+        "/auth/users/admin", json={"allow_control_plane": False}, headers=cp.admin
+    )
+    again = cp.client.get("/auth/me", headers=cp.token("boss@example.com"))
+    assert _error(again) == (403, "control_plane_admin")
+
+
+def test_email_change_revokes_the_old_account(cp: SimpleNamespace) -> None:
+    _invite(cp, "eve", "eve@example.com")
+    first = cp.client.get("/auth/me", headers=cp.token("eve@example.com")).json()
+    key_id = first["sign_in_key"]["id"]
+    # A token for the old email stops at its next request.
+    held = cp.token("eve@example.com")
+
+    cp.client.patch(
+        "/auth/users/eve", json={"email": "eve@new.example.com"}, headers=cp.admin
+    )
+    with cp.engine.connect() as conn:
+        revoked = conn.scalar(
+            select(sign_in_keys.c.revoked_at).where(sign_in_keys.c.id == key_id)
+        )
+    assert revoked is not None
+    assert _error(cp.client.get("/auth/me", headers=held)) == (403, "not_invited")
+    now = cp.client.get("/auth/me", headers=cp.token("eve@new.example.com")).json()
+    assert now["name"] == "eve"
+    assert now["sign_in_key"]["id"] != key_id
+
+    cleared = cp.client.patch("/auth/users/eve", json={"email": None}, headers=cp.admin)
+    assert cleared.json()["user"]["email"] is None
+    assert _error(
+        cp.client.get("/auth/me", headers=cp.token("eve@new.example.com"))
+    ) == (403, "not_invited")
+
+
+def test_email_is_unique_and_validated(cp: SimpleNamespace) -> None:
+    _invite(cp, "ann", "ann@example.com")
+    taken = cp.client.post(
         "/auth/users",
-        json={"name": "william", "role": "member", "request": request},
+        json={"name": "ann2", "role": "member", "email": "ANN@example.com"},
         headers=cp.admin,
     )
-    assert invited.status_code == 201, invited.text
-    me = cp.client.get("/auth/me", headers=cp.token("user_william")).json()
-    assert (me["name"], me["role"]) == ("william", "member")
-    users = {
-        u["name"]: u for u in cp.client.get("/auth/users", headers=cp.admin).json()
-    }
-    assert users["william"]["status"] == "active"
-
-
-def test_link_refusals(cp: SimpleNamespace) -> None:
-    missing = cp.client.post(
-        "/auth/users/admin:link", json={"request": 999}, headers=cp.admin
+    assert _error(taken) == (409, "email_taken")
+    bad = cp.client.patch(
+        "/auth/users/ann", json={"email": "not-an-email"}, headers=cp.admin
     )
-    assert missing.status_code == 404
-    assert missing.json()["error_id"] == "request_not_found"
-    first = _request_id(cp, "user_one")
-    second = _request_id(cp, "user_two")
+    assert _error(bad) == (422, "invalid_email")
+    empty = cp.client.patch("/auth/users/ann", json={}, headers=cp.admin)
+    assert empty.status_code == 422
+
+
+def test_disconnect_and_key_change_revoke_sign_ins(
+    cp: SimpleNamespace, rsa_key: Any
+) -> None:
+    _invite(cp, "rev", "rev@example.com")
     assert (
-        cp.client.post(
-            "/auth/users/admin:link", json={"request": first}, headers=cp.admin
-        ).status_code
+        cp.client.get("/auth/me", headers=cp.token("rev@example.com")).status_code
         == 200
     )
-    again = cp.client.post(
-        "/auth/users/admin:link", json={"request": second}, headers=cp.admin
-    )
-    assert again.status_code == 409
-    assert again.json()["error_id"] == "already_linked"
-    # Linking needs users:write: the token of a linked member is refused.
-    member_request = _request_id(cp, "user_member")
-    cp.client.post(
-        "/auth/users",
-        json={"name": "mem", "role": "member", "request": member_request},
-        headers=cp.admin,
-    )
-    by_member = cp.client.post(
-        "/auth/users/admin:link",
-        json={"request": second},
-        headers=cp.token("user_member"),
-    )
-    assert by_member.status_code == 403
 
+    # A new key: old-key tokens fail, the user's key is revoked, new-key ones work.
+    new_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    assert cp.connect(public_key=_pem(new_key)).status_code == 200
+    old = cp.client.get("/auth/me", headers=cp.token("rev@example.com"))
+    assert _error(old) == (401, "invalid_token")
+    assert "control-plane connect" in old.json()["detail"]
+    fresh = cp.client.get("/auth/me", headers=cp.token("rev@example.com", key=new_key))
+    assert fresh.status_code == 200
 
-def test_unlink_revokes_the_sign_in(cp: SimpleNamespace) -> None:
-    request = _request_id(cp, "user_gone")
-    cp.client.post(
-        "/auth/users/admin:link", json={"request": request}, headers=cp.admin
-    )
-    assert cp.client.get("/auth/me", headers=cp.token("user_gone")).status_code == 200
-    unlinked = cp.client.post("/auth/users/admin:unlink", headers=cp.admin)
-    assert unlinked.json() == {"name": "admin", "subject": "user_gone"}
-    after = cp.client.get("/auth/me", headers=cp.token("user_gone"))
-    assert after.json()["error_id"] == "not_linked"
-    with cp.engine.connect() as conn:
-        live = conn.scalar(
-            select(func.count())
-            .select_from(sign_in_keys)
-            .where(
-                sign_in_keys.c.kind == "control_plane",
-                sign_in_keys.c.revoked_at.is_(None),
-            )
-        )
-    assert live == 0
-    again = cp.client.post("/auth/users/admin:unlink", headers=cp.admin)
-    assert again.status_code == 404
+    gone = cp.client.delete("/auth/control-plane", headers=cp.admin).json()
+    assert gone["revoked_sign_in_keys"] == 1
+    off = cp.client.get("/auth/me", headers=cp.token("rev@example.com", key=new_key))
+    assert _error(off) == (401, "invalid_token")
+    # The CLI still works.
+    assert cp.client.get("/auth/me", headers=cp.admin).status_code == 200
 
 
 def test_disabled_user_is_refused(cp: SimpleNamespace) -> None:
-    request = _request_id(cp, "user_dis")
-    cp.client.post(
-        "/auth/users",
-        json={"name": "dis", "role": "member", "request": request},
-        headers=cp.admin,
-    )
+    _invite(cp, "dis", "dis@example.com")
     assert (
         cp.client.post("/auth/users/dis:disable", headers=cp.admin).status_code == 200
     )
-    refused = cp.client.get("/auth/me", headers=cp.token("user_dis"))
-    assert refused.status_code == 401
-    assert refused.json()["error_id"] == "account_disabled"
-
-
-def test_disable_revokes_the_key_and_a_later_sign_in_makes_one(
-    cp: SimpleNamespace,
-) -> None:
-    request = _request_id(cp, "user_reset")
-    cp.client.post(
-        "/auth/users",
-        json={"name": "res", "role": "member", "request": request},
-        headers=cp.admin,
-    )
-    first = cp.client.get("/auth/me", headers=cp.token("user_reset")).json()
-    cp.service.disable("res")
-    cp.service.enable("res")
-    second = cp.client.get("/auth/me", headers=cp.token("user_reset")).json()
-    assert second["name"] == "res"
-    assert second["sign_in_key"]["id"] != first["sign_in_key"]["id"]
+    refused = cp.client.get("/auth/me", headers=cp.token("dis@example.com"))
+    assert _error(refused) == (401, "account_disabled")
 
 
 @pytest.mark.parametrize(
     "claims",
     [
         {"aud": "another-os"},
+        {"iss": "someone-else"},
         {"exp": int(time.time()) - 10},
     ],
-    ids=["wrong-audience", "expired"],
+    ids=["wrong-audience", "wrong-issuer", "expired"],
 )
 def test_bad_control_plane_token_is_401(cp: SimpleNamespace, claims: dict) -> None:
-    response = cp.client.get("/auth/me", headers=cp.token("user_x", **claims))
-    assert response.status_code == 401
-    assert response.json()["error_id"] == "invalid_token"
+    _invite(cp, "bad", "bad@example.com")
+    response = cp.client.get("/auth/me", headers=cp.token("bad@example.com", **claims))
+    assert _error(response) == (401, "invalid_token")
+
+
+def test_sub_must_be_an_email(cp: SimpleNamespace) -> None:
+    response = cp.client.get("/auth/me", headers=cp.token("user_123"))
+    assert _error(response) == (401, "invalid_token")
 
 
 def test_token_from_another_key_is_401(cp: SimpleNamespace) -> None:
+    _invite(cp, "fk", "fk@example.com")
     other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    now = int(time.time())
-    forged = jwt.encode(
-        {"sub": "user_admin", "aud": AUDIENCE, "exp": now + 60},
-        other,
-        algorithm="RS256",
-    )
-    assert cp.client.get("/auth/me", headers=_bearer(forged)).status_code == 401
+    response = cp.client.get("/auth/me", headers=cp.token("fk@example.com", key=other))
+    assert _error(response) == (401, "invalid_token")
 
 
 def test_public_key_as_hs256_secret_is_refused(
@@ -266,12 +327,9 @@ def test_public_key_as_hs256_secret_is_refused(
 ) -> None:
     """The algorithm-confusion forgery: an HS256 token keyed with the public
     key. The exchange leaves it alone (not RS256) and agno refuses it."""
-    request = _request_id(cp, "user_conf")
-    cp.client.post(
-        "/auth/users/admin:link", json={"request": request}, headers=cp.admin
-    )
+    _invite(cp, "conf", "conf@example.com")
     now = int(time.time())
-    claims = {"sub": "user_conf", "aud": AUDIENCE, "exp": now + 60}
+    claims = {"sub": "conf@example.com", "aud": OS_ID, "iss": ISSUER, "exp": now + 60}
     forged = _hs256(claims, _pem(rsa_key).encode())
     assert cp.client.get("/auth/me", headers=_bearer(forged)).status_code == 401
     unsigned = jwt.encode(claims, None, algorithm="none")
@@ -294,68 +352,72 @@ def _hs256(claims: dict[str, Any], secret: bytes) -> str:
     return f"{head}.{body}.{b64(sig)}"
 
 
-def test_pending_requests_are_capped(
-    cp: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(principals_module, "MAX_PENDING_REQUESTS", 2)
-    for sub in ("user_a", "user_b", "user_c"):
-        cp.client.get("/auth/me", headers=cp.token(sub))
-    subjects = {
-        r["subject"]
-        for r in cp.client.get("/auth/access-requests", headers=cp.admin).json()
-    }
-    assert subjects == {"user_b", "user_c"}
-
-
-def test_off_without_settings(
-    stack: SimpleNamespace, rsa_key: rsa.RSAPrivateKey
-) -> None:
-    """No exchange installed: agno refuses an RS256 token."""
-    now = int(time.time())
-    token = jwt.encode(
-        {"sub": "user_admin", "aud": AUDIENCE, "exp": now + 60},
-        rsa_key,
-        algorithm="RS256",
-    )
-    assert stack.client.get("/auth/me", headers=_bearer(token)).status_code == 401
-
-
-def test_check_settings(
-    monkeypatch: pytest.MonkeyPatch, rsa_key: rsa.RSAPrivateKey
-) -> None:
-    monkeypatch.setenv("IXORA_AUTH", "token")
-    monkeypatch.setenv("IXORA_CONTROL_PLANE_PUBLIC_KEY", _pem(rsa_key))
-    monkeypatch.delenv("IXORA_CONTROL_PLANE_AUDIENCE", raising=False)
-    config.reload()
-    with pytest.raises(RuntimeError, match="both"):
-        check_settings()
-    monkeypatch.setenv("IXORA_CONTROL_PLANE_AUDIENCE", AUDIENCE)
-    monkeypatch.setenv(
-        "IXORA_CONTROL_PLANE_PUBLIC_KEY", _pem(ec.generate_private_key(ec.SECP256R1()))
-    )
-    config.reload()
-    with pytest.raises(RuntimeError, match="RSA"):
-        check_settings()
-    monkeypatch.setenv(
-        "IXORA_CONTROL_PLANE_PUBLIC_KEY", _pem(rsa_key).replace("\n", "\\n")
-    )
-    config.reload()
-    check_settings()  # one env line with literal \n is a valid PEM
-    config.reload()
+def test_not_connected_is_401(cp: SimpleNamespace) -> None:
+    _invite(cp, "nc", "nc@example.com")
+    cp.client.delete("/auth/control-plane", headers=cp.admin)
+    response = cp.client.get("/auth/me", headers=cp.token("nc@example.com"))
+    assert _error(response) == (401, "invalid_token")
+    assert "control-plane connect" in response.json()["detail"]
 
 
 def test_parallel_first_sign_ins_make_one_key(cp: SimpleNamespace) -> None:
     from concurrent.futures import ThreadPoolExecutor
 
-    request = _request_id(cp, "user_burst")
-    cp.client.post(
-        "/auth/users/admin:link", json={"request": request}, headers=cp.admin
-    )
+    _invite(cp, "burst", "burst@example.com")
     with ThreadPoolExecutor(8) as pool:
-        codes = list(
+        keys = list(
             pool.map(
-                lambda _: cp.service.control_plane_sign_in("user_burst", None).key_id,
+                lambda _: (
+                    cp.service.control_plane_sign_in(
+                        "burst@example.com", join=False
+                    ).key_id
+                ),
                 range(8),
             )
         )
-    assert len(set(codes)) == 1
+    assert len(set(keys)) == 1
+
+
+def test_parallel_auto_joins_make_one_user(cp: SimpleNamespace) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(8) as pool:
+        names = list(
+            pool.map(
+                lambda _: (
+                    cp.service.control_plane_sign_in(
+                        "crowd@example.com", join=True
+                    ).name
+                ),
+                range(8),
+            )
+        )
+    assert set(names) == {"crowd"}
+
+
+@pytest.mark.parametrize(
+    ("email", "name"),
+    [
+        ("local@example.com", "local-user"),
+        ("...@example.com", "user"),
+        ("a+b c@example.com", "a-b-c"),
+        (f"{'x' * 80}@example.com", "x" * 60),
+    ],
+)
+def test_name_from_email(stack: SimpleNamespace, email: str, name: str) -> None:
+    with stack.engine.connect() as conn:
+        assert name_from_email(conn, email) == name
+
+
+def test_invite_by_email_alone_names_the_user(cp: SimpleNamespace) -> None:
+    invited = cp.client.post(
+        "/auth/users", json={"email": "Mary.Jones@ibm.com"}, headers=cp.admin
+    )
+    assert invited.status_code == 201, invited.text
+    assert invited.json()["name"] == "mary.jones"
+    again = cp.client.post(
+        "/auth/users", json={"email": "mary.jones@other.com"}, headers=cp.admin
+    )
+    assert again.json()["name"] == "mary.jones-2"
+    neither = cp.client.post("/auth/users", json={}, headers=cp.admin)
+    assert neither.status_code == 422

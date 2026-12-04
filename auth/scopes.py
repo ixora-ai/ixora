@@ -170,8 +170,11 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "GET /interfaces": ["vault:read"],
     "PUT /interfaces/*": ["vault:write"],
     "DELETE /interfaces/*": ["vault:delete"],
+    # os.agno.com: its key decides who signs in as each user.
+    "GET /auth/control-plane": [ADMIN_SCOPE],
+    "PUT /auth/control-plane": [ADMIN_SCOPE],
+    "DELETE /auth/control-plane": [ADMIN_SCOPE],
     "GET /auth/users": ["users:read"],
-    "GET /auth/access-requests": ["users:read"],
     "POST /auth/users": ["users:write"],
     "PATCH /auth/users/*": ["users:write"],
     "POST /auth/users/*": ["users:write"],

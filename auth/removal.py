@@ -77,7 +77,6 @@ from db.tables import (
     agent_bindings,
     agent_wiring,
     connections,
-    control_plane_accounts,
     ixora_metadata,
     one_time_codes,
     principals,
@@ -97,7 +96,6 @@ PURPOSE = "user.remove"
 # foreign key to principals only records who did something: it becomes NULL.
 _OWNED = (
     sign_in_keys.c.principal_id,
-    control_plane_accounts.c.principal_id,
     one_time_codes.c.principal_id,
     vault_secrets.c.owner_id,
     connections.c.owner_id,
@@ -304,7 +302,7 @@ def _remove(
                 outcome="ok",
             )
         )
-    for table in (sign_in_keys, one_time_codes, control_plane_accounts):
+    for table in (sign_in_keys, one_time_codes):
         count(
             table.fullname,
             tx.execute(delete(table).where(table.c.principal_id == user_id)).rowcount,

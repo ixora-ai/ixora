@@ -47,7 +47,6 @@ from sqlalchemy import (
     ColumnElement,
     Select,
     and_,
-    delete,
     exists,
     func,
     or_,
@@ -78,7 +77,6 @@ from db.tables import (
     LOCAL_PRINCIPAL_ID,
     agent_bindings,
     connections,
-    control_plane_accounts,
     one_time_codes,
     principals,
     sign_in_keys,
@@ -114,10 +112,17 @@ _BODY_LEN = 43  # 32 bytes: 62**43 > 2**256
 _CHECKSUM_LEN = 6  # CRC32: 62**6 > 2**32
 _DISPLAY_LEN = 12
 _LAST_USED_INTERVAL = timedelta(minutes=5)
-# Pending control-plane access requests kept: any valid token can add one.
-MAX_PENDING_REQUESTS = 200
-# Longest stored display text (a token's name or email claim) and key label.
-_MAX_DISPLAY = 200
+
+
+class _Unset:
+    """A keyword argument not passed (``None`` means clear)."""
+
+
+UNSET = _Unset()
+
+# Longest stored email (RFC 5321's path limit).
+_MAX_EMAIL = 254
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
 @dataclass(frozen=True)
@@ -167,8 +172,12 @@ class User:
     last_sign_in_at: datetime | None
     service_accounts: int
     invited_by: str | None
-    # The linked os.agno.com account (its ``sub``), if any.
-    control_plane: str | None = None
+    # The os.agno.com account (by email) this user signs in as, if any.
+    email: str | None = None
+    # An admin signs in through os.agno.com only when allowed.
+    control_plane_allowed: bool = False
+    # The last os.agno.com sign-in; None: not seen yet.
+    control_plane_seen_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -203,19 +212,6 @@ class KeyHolder:
     name: str
     role: str
     key_id: UUID
-
-
-@dataclass(frozen=True)
-class AccessRequest:
-    """A control-plane account that signed in with no link: ``id`` is the
-    number an admin approves; ``display`` is the token's name or email,
-    untrusted text."""
-
-    id: int
-    subject: str
-    display: str | None
-    created_at: datetime
-    last_seen_at: datetime
 
 
 @dataclass(frozen=True)
@@ -462,47 +458,72 @@ def _new_key(
     return key, key_id, expires_at
 
 
-def _link(
-    tx: Connection,
-    principal_id: UUID,
-    name: str,
-    request_id: int,
-    linked_by: UUID | None,
-) -> str:
-    """Link pending request ``request_id`` to the principal (its row locked by
-    the caller); returns the subject. ``404 request_not_found`` for no such
-    pending request, ``409 already_linked`` when the user has a link."""
-    taken = tx.scalar(
-        select(control_plane_accounts.c.subject).where(
-            control_plane_accounts.c.principal_id == principal_id
+def normalize_email(email: str) -> str:
+    """``email`` trimmed and lowercase; ``ValueError`` unless it looks like
+    one address."""
+    value = email.strip().lower()
+    if len(value) > _MAX_EMAIL or not _EMAIL.fullmatch(value):
+        raise ValueError(f"Invalid email {email[:_MAX_EMAIL]!r}")
+    return value
+
+
+def name_from_email(conn: Connection, email: str) -> str:
+    """A free user name from ``email``'s local part: lowercase, other
+    characters as ``-``, at most 64 characters, never ``local``; a taken name
+    gets ``-2``, ``-3`` and so on."""
+    local = re.sub(r"[^a-z0-9._-]+", "-", email.split("@", 1)[0].lower())
+    base = local.lstrip("._-")[:60].rstrip("._-") or "user"
+    if base == LOCAL_PRINCIPAL.name:
+        base = "local-user"
+    taken = set(
+        conn.scalars(
+            select(principals.c.name).where(
+                or_(principals.c.name == base, principals.c.name.like(f"{base}-%"))
+            )
         )
     )
-    if taken is not None:
-        raise ApiError(
-            409,
-            "already_linked",
-            f"{name} is linked to os.agno.com account {taken}. Unlink it first: "
-            f"`ixora users unlink {name}`.",
+    name, n = base, 1
+    while name in taken:
+        n += 1
+        name = f"{base}-{n}"
+    return validate_principal_name(name)
+
+
+def _set_email(tx: Connection, principal_id: UUID, name: str, email: str) -> None:
+    """Store ``email`` (normalized) for the principal; ``409 email_taken``
+    when another user has it. Clears ``control_plane_seen_at``."""
+    try:
+        value = normalize_email(email)
+    except ValueError as exc:
+        raise ApiError(422, "invalid_email", str(exc)) from None
+    owner = tx.scalar(
+        select(principals.c.name).where(
+            principals.c.email == value, principals.c.id != principal_id
         )
-    subject = tx.execute(
-        update(control_plane_accounts)
-        .where(
-            control_plane_accounts.c.id == request_id,
-            control_plane_accounts.c.principal_id.is_(None),
-        )
-        .values(principal_id=principal_id, linked_by=linked_by, linked_at=func.now())
-        .returning(control_plane_accounts.c.subject)
-    ).scalar_one_or_none()
-    if subject is None:
-        raise ApiError(
-            404,
-            "request_not_found",
-            f"No pending access request {request_id}. List them with "
-            "`ixora users requests`.",
-        )
-    record(tx, "control_plane.link", target=name, detail={"subject": subject})
-    logger.info("Linked %s to control-plane account %s", name, subject)
-    return subject
+    )
+    if owner is not None:
+        raise ApiError(409, "email_taken", f"{owner} already has the email {value}.")
+    tx.execute(
+        update(principals)
+        .where(principals.c.id == principal_id)
+        .values(email=value, control_plane_seen_at=None)
+    )
+    record(tx, "user.email", target=name, detail={"email": value})
+
+
+def revoke_control_plane_keys(tx: Connection, principal_id: UUID | None) -> int:
+    """Revoke the principal's ``control_plane`` sign-in keys, or everyone's
+    for ``None``; a login link's key made from one stops with it."""
+    query = update(sign_in_keys).where(
+        sign_in_keys.c.kind == "control_plane", sign_in_keys.c.revoked_at.is_(None)
+    )
+    if principal_id is not None:
+        query = query.where(sign_in_keys.c.principal_id == principal_id)
+    return len(
+        tx.execute(
+            query.values(revoked_at=func.now()).returning(sign_in_keys.c.id)
+        ).all()
+    )
 
 
 def _new_code(
@@ -931,72 +952,79 @@ class PrincipalService:
         return IssuedCode(principal.name, principal.role, "login", code, expires_at)
 
     # ------------------------------------------------------------------
-    # agno's control plane (auth/control_plane.py)
+    # os.agno.com (auth/control_plane.py)
     # ------------------------------------------------------------------
 
-    def control_plane_sign_in(
-        self, subject: str, display: str | None
-    ) -> KeyHolder | AccessRequest:
-        """Who control-plane account ``subject`` signs in as: the linked
-        user and their ``control_plane`` sign-in key, made on first use and
-        again after a reset or sign-out revoked it. An account with no link is
-        a pending :class:`AccessRequest`, recorded or refreshed here; at most
-        :data:`MAX_PENDING_REQUESTS` are kept, the least recently seen go.
-        Parallel first sign-ins make one key: the account row is locked
-        before a key is made.
-        A disabled user is ``401 account_disabled``; one who holds no role
-        ``403 no_role``. Writes ``last_seen_at`` and the key's
-        ``last_used_at`` at most once per five minutes."""
+    def control_plane_sign_in(self, email: str, *, join: bool) -> KeyHolder:
+        """Who the os.agno.com account ``email`` signs in as: the user with
+        that email, on their ``control_plane`` sign-in key (made on first use,
+        and again after an email change or disable revoked it).
+
+        No user has the email: with ``join``, a new user named after it
+        (:func:`name_from_email`) holding the default role; else
+        ``403 not_invited``. A disabled user is ``401 account_disabled``; an
+        admin not allowed (``control_plane_allowed``) ``403
+        control_plane_admin``; one who holds no role ``403 no_role``. Writes
+        ``control_plane_seen_at`` and the key's ``last_used_at`` at most once
+        per five minutes. Parallel first sign-ins make one key: the principal
+        row is locked before a key is made."""
+        email = normalize_email(email)
         now = _now()
-        display = None if display is None else display[:_MAX_DISPLAY]
-        with self._engine.begin() as tx:
-            account = tx.execute(
-                select(
-                    control_plane_accounts.c.id,
-                    control_plane_accounts.c.principal_id,
-                    control_plane_accounts.c.created_at,
-                    control_plane_accounts.c.last_seen_at,
-                ).where(control_plane_accounts.c.subject == subject)
-            ).one_or_none()
-            if account is None or account.principal_id is None:
-                if account is not None and (
-                    now - account.last_seen_at < _LAST_USED_INTERVAL
-                ):
-                    return AccessRequest(
-                        account.id,
-                        subject,
-                        display,
-                        account.created_at,
-                        account.last_seen_at,
-                    )
-                return self._pending(tx, subject, display, now)
-            if now - account.last_seen_at >= _LAST_USED_INTERVAL:
-                tx.execute(
-                    update(control_plane_accounts)
-                    .where(control_plane_accounts.c.id == account.id)
-                    .values(last_seen_at=now, display=display)
+        if join:
+            with self._engine.begin() as tx:
+                known = tx.scalar(
+                    select(principals.c.id).where(principals.c.email == email)
                 )
+                if known is None:
+                    self._join(tx, email)
+        with self._engine.begin() as tx:
             person = tx.execute(
                 _with_role(
                     select(
                         principals.c.id,
                         principals.c.name,
                         principals.c.disabled_at,
+                        principals.c.control_plane_allowed,
+                        principals.c.control_plane_seen_at,
                         _role(),
                     )
-                ).where(principals.c.id == account.principal_id)
-            ).one()
+                ).where(principals.c.email == email)
+            ).one_or_none()
+            if person is None:
+                raise ApiError(
+                    403,
+                    "not_invited",
+                    f"{email} has no Ixora user on this instance. Ask an Ixora "
+                    f"admin to run `ixora users invite {email}`, or `ixora users "
+                    f"edit <name> --email {email}` for an existing user.",
+                )
             if person.disabled_at is not None:
                 raise ApiError(
                     401,
                     "account_disabled",
-                    f"The Ixora user {person.name!r} linked to this os.agno.com "
-                    "account is disabled.",
+                    f"The Ixora user {person.name!r} for {email} is disabled.",
                     headers={"WWW-Authenticate": "Bearer"},
                 )
             role = role_name(person.role_slug)
             if role is None:
                 raise no_role(person.name)
+            if role == "admin" and not person.control_plane_allowed:
+                raise ApiError(
+                    403,
+                    "control_plane_admin",
+                    f"{person.name!r} is an admin, and admins sign in through "
+                    "os.agno.com only when allowed: `ixora users edit "
+                    f"{person.name} --allow-control-plane`.",
+                )
+            if (
+                person.control_plane_seen_at is None
+                or now - person.control_plane_seen_at >= _LAST_USED_INTERVAL
+            ):
+                tx.execute(
+                    update(principals)
+                    .where(principals.c.id == person.id)
+                    .values(control_plane_seen_at=now)
+                )
             live_key = select(sign_in_keys.c.id, sign_in_keys.c.last_used_at).where(
                 sign_in_keys.c.principal_id == person.id,
                 sign_in_keys.c.kind == "control_plane",
@@ -1004,21 +1032,16 @@ class PrincipalService:
             )
             key = tx.execute(live_key).first()
             if key is None:
-                # Parallel first requests (a page load) must make one key: lock
-                # the account row, then look again.
+                # Parallel first requests (a page load) must make one key.
                 tx.execute(
-                    select(control_plane_accounts.c.id)
-                    .where(control_plane_accounts.c.id == account.id)
+                    select(principals.c.id)
+                    .where(principals.c.id == person.id)
                     .with_for_update()
                 )
                 key = tx.execute(live_key).first()
             if key is None:
                 _, key_id, _ = _new_key(
-                    tx,
-                    person.id,
-                    "control_plane",
-                    f"os.agno.com {subject}"[:_MAX_DISPLAY],
-                    lifetime=None,
+                    tx, person.id, "control_plane", "os.agno.com", lifetime=None
                 )
                 tx.execute(
                     update(principals)
@@ -1030,6 +1053,7 @@ class PrincipalService:
                     "control_plane.sign_in",
                     target=person.name,
                     credential_id=key_id,
+                    detail={"email": email},
                 )
             else:
                 key_id = key.id
@@ -1045,93 +1069,100 @@ class PrincipalService:
         return KeyHolder(person.name, role, key_id)
 
     @staticmethod
-    def _pending(
-        tx: Connection, subject: str, display: str | None, now: datetime
-    ) -> AccessRequest:
-        row = tx.execute(
-            insert(control_plane_accounts)
-            .values(subject=subject, display=display, last_seen_at=now)
-            .on_conflict_do_update(
-                index_elements=[control_plane_accounts.c.subject],
-                set_={"display": display, "last_seen_at": now},
+    def _join(tx: Connection, email: str) -> None:
+        """Make a user for ``email`` holding the default role (``join``
+        mode). A name already taken gets a number; a parallel join of the same
+        email keeps the first."""
+        lock_roles(tx)
+        store = role_store()
+        role = role_name(store.default_role())
+        if role is None:
+            raise ApiError(
+                403,
+                "not_invited",
+                f"{email} has no Ixora user, and this instance has no default "
+                "role to give one. Ask an Ixora admin to invite you.",
             )
-            .returning(
-                control_plane_accounts.c.id,
-                control_plane_accounts.c.created_at,
-            )
-        ).one()
-        stale = (
-            select(control_plane_accounts.c.id)
-            .where(control_plane_accounts.c.principal_id.is_(None))
-            .order_by(control_plane_accounts.c.last_seen_at.desc())
-            .offset(MAX_PENDING_REQUESTS)
+        name = name_from_email(tx, email)
+        principal_id = tx.execute(
+            insert(principals)
+            .values(id=uuid4(), name=name, email=email)
+            .on_conflict_do_nothing()
+            .returning(principals.c.id)
+        ).scalar_one_or_none()
+        if principal_id is None:
+            return  # a parallel request made them
+        sa.revoke_owned(tx, name)
+        record(
+            tx,
+            "control_plane.join",
+            target=name,
+            actor=name,
+            detail={"email": email, "role": role},
         )
-        tx.execute(
-            delete(control_plane_accounts).where(
-                control_plane_accounts.c.id.in_(stale.scalar_subquery())
-            )
-        )
-        return AccessRequest(row.id, subject, display, row.created_at, now)
+        store.set_role(name, role_slug(role), actor=name)
+        logger.info("os.agno.com account %s joined as %s (%s)", email, name, role)
 
-    def access_requests(self) -> list[AccessRequest]:
-        """Pending requests, most recently seen first."""
-        with self._engine.connect() as conn:
-            return [
-                AccessRequest(r.id, r.subject, r.display, r.created_at, r.last_seen_at)
-                for r in conn.execute(
-                    select(control_plane_accounts)
-                    .where(control_plane_accounts.c.principal_id.is_(None))
-                    .order_by(control_plane_accounts.c.last_seen_at.desc())
-                )
-            ]
-
-    def linked_account(self, name: str) -> str | None:
-        """The os.agno.com subject linked to ``name``, if any."""
+    def email_of(self, name: str) -> str | None:
         with self._engine.connect() as conn:
             return conn.scalar(
-                select(control_plane_accounts.c.subject)
-                .join(
-                    principals,
-                    principals.c.id == control_plane_accounts.c.principal_id,
-                )
-                .where(principals.c.name == name)
+                select(principals.c.email).where(principals.c.name == name)
             )
 
-    def link(self, name: str, request_id: int, *, linked_by: UUID | None) -> str:
-        """Link pending request ``request_id`` to ``name``; returns the subject."""
+    def edit(
+        self,
+        name: str,
+        *,
+        email: str | None | _Unset = UNSET,
+        control_plane_allowed: bool | None = None,
+    ) -> User:
+        """Set or clear (``None``) ``name``'s email, and whether an admin may
+        sign in through os.agno.com. A changed or cleared email, and taking the
+        allowance away, revoke their ``control_plane`` sign-in key (and so the
+        keys made from it): the old account stops at its next request."""
         with self._engine.begin() as tx:
             lock_roles(tx)
             row = self._row(tx, name)
-            return _link(tx, row.id, name, request_id, linked_by)
-
-    def unlink(self, name: str) -> str:
-        """Remove ``name``'s link and revoke their ``control_plane`` sign-in
-        key (and the login-link keys made from it); returns the subject.
-        ``404 not_linked`` when there is none."""
-        with self._engine.begin() as tx:
-            lock_roles(tx)
-            row = self._row(tx, name)
-            subject = tx.execute(
-                delete(control_plane_accounts)
-                .where(control_plane_accounts.c.principal_id == row.id)
-                .returning(control_plane_accounts.c.subject)
-            ).scalar_one_or_none()
-            if subject is None:
-                raise ApiError(
-                    404, "not_linked", f"{name} has no linked os.agno.com account."
+            current = tx.execute(
+                select(principals.c.email, principals.c.control_plane_allowed).where(
+                    principals.c.id == row.id
                 )
-            tx.execute(
-                update(sign_in_keys)
-                .where(
-                    sign_in_keys.c.principal_id == row.id,
-                    sign_in_keys.c.kind == "control_plane",
-                    sign_in_keys.c.revoked_at.is_(None),
+            ).one()
+            revoke = False
+            if not isinstance(email, _Unset):
+                try:
+                    new = None if email is None else normalize_email(email)
+                except ValueError as exc:
+                    raise ApiError(422, "invalid_email", str(exc)) from None
+                if new != current.email:
+                    if new is None:
+                        tx.execute(
+                            update(principals)
+                            .where(principals.c.id == row.id)
+                            .values(email=None, control_plane_seen_at=None)
+                        )
+                        record(tx, "user.email", target=name, detail={"email": None})
+                    else:
+                        _set_email(tx, row.id, name, new)
+                    revoke = current.email is not None
+            if control_plane_allowed is not None and (
+                control_plane_allowed != current.control_plane_allowed
+            ):
+                tx.execute(
+                    update(principals)
+                    .where(principals.c.id == row.id)
+                    .values(control_plane_allowed=control_plane_allowed)
                 )
-                .values(revoked_at=func.now())
-            )
-            record(tx, "control_plane.unlink", target=name, detail={"subject": subject})
-        logger.info("Unlinked %s from control-plane account %s", name, subject)
-        return subject
+                record(
+                    tx,
+                    "user.control_plane_allowed",
+                    target=name,
+                    detail={"allowed": control_plane_allowed},
+                )
+                revoke = revoke or not control_plane_allowed
+            if revoke:
+                revoke_control_plane_keys(tx, row.id)
+            return self._user(tx, name)
 
     # ------------------------------------------------------------------
     # Users (admins)
@@ -1154,14 +1185,12 @@ class PrincipalService:
                     principals.c.disabled_at,
                     last_sign_in.label("last_sign_in_at"),
                     inviter.c.name.label("invited_by"),
-                    control_plane_accounts.c.subject.label("control_plane"),
+                    principals.c.email,
+                    principals.c.control_plane_allowed,
+                    principals.c.control_plane_seen_at,
                 )
             )
             .outerjoin(inviter, inviter.c.id == principals.c.created_by)
-            .outerjoin(
-                control_plane_accounts,
-                control_plane_accounts.c.principal_id == principals.c.id,
-            )
             .where(principals.c.id != LOCAL_PRINCIPAL.id)
             .order_by(principals.c.created_at, principals.c.name)
         )
@@ -1178,7 +1207,9 @@ class PrincipalService:
                 last_sign_in_at=row.last_sign_in_at,
                 service_accounts=counts.get(row.name, 0),
                 invited_by=row.invited_by,
-                control_plane=row.control_plane,
+                email=row.email,
+                control_plane_allowed=row.control_plane_allowed,
+                control_plane_seen_at=row.control_plane_seen_at,
             )
             for row in conn.execute(query)
         ]
@@ -1218,22 +1249,29 @@ class PrincipalService:
 
     def invite(
         self,
-        name: str,
+        name: str | None,
         role: str | None,
         *,
         hours: int,
         created_by: UUID | None,
         actor: str | None = None,
-        request: int | None = None,
+        email: str | None = None,
     ) -> IssuedCode:
-        """Create the invited user ``name`` holding ``role`` (default: the
-        store's default role), and their invite code. ``request``: link that
-        pending control-plane access request to them in the same step.
-        ``actor`` (default: the request's) is the change trail's."""
-        validate_principal_name(name)
+        """Create the invited user ``name`` (default: made from ``email``
+        with :func:`name_from_email`) holding ``role`` (default: the store's
+        default role), and their invite code. ``email`` (normalized
+        with :func:`normalize_email`) is the os.agno.com account they sign in
+        as; ``409 email_taken`` when another user has it. ``actor`` (default:
+        the request's) is the change trail's."""
+        if name is not None:
+            validate_principal_name(name)
         store = role_store()
         with self._engine.begin() as tx:
             lock_roles(tx)
+            if name is None:
+                if email is None:
+                    raise ValueError("invite needs a name or an email")
+                name = name_from_email(tx, normalize_email(email))
             if role is None:
                 role = role_name(store.default_role())
                 if role is None:
@@ -1261,8 +1299,8 @@ class PrincipalService:
             code, expires_at = _new_code(
                 tx, principal_id, "invite", timedelta(hours=hours), created_by
             )
-            if request is not None:
-                _link(tx, principal_id, name, request, created_by)
+            if email is not None:
+                _set_email(tx, principal_id, name, email)
             record(tx, "invite.issue", target=name, detail={"role": role})
             store.set_role(name, role_slug(role), actor=actor or _actor())
         logger.info("Invited %s (%s)", name, role)

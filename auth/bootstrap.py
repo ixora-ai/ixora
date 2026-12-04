@@ -9,7 +9,6 @@ import os
 from auth.principals import get_principal_service
 from auth.roles import reconcile_templates
 from auth.service_accounts import resync_service_accounts
-from auth.control_plane import check_settings
 from config import settings
 from db.engine import get_engine
 
@@ -35,7 +34,6 @@ def bootstrap_auth() -> None:
     without it revokes every bootstrap key. In token mode, when no admin can sign in, the
     log says how to invite one.
     """
-    check_settings()
     if settings.auth.mode == "token":
         planted = [name for name in _REFUSED_ENV if os.environ.get(name)]
         if planted:

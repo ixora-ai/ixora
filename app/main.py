@@ -47,8 +47,8 @@ base_app = ixora_base_app()
 # unreached-decision recorder and the explore response hold go outside those,
 # so the order, outermost first (inside Starlette's ServerErrorMiddleware), is:
 # explore response hold → unreached recorder → CORS → body limit → MCP routing
-# → trailing slash → agno run authorization → control-plane exchange (only
-# with IXORA_CONTROL_PLANE_*) → agno auth (credential, agno's route scopes) → caller (principal, ixora's route scopes) → knowledge URL
+# → trailing slash → agno run authorization → control-plane exchange (token
+# mode only) → agno auth (credential, agno's route scopes) → caller (principal, ixora's route scopes) → knowledge URL
 # guard → definition guard → run guard → continue claim → gzip
 # (ixora_base_app) → routes. With CORS_ORIGINS=* or IXORA_AUTH=none
 # restore_cors moves CORS outermost, outside the explore response hold; the
@@ -108,7 +108,7 @@ restore_cors(app, settings.runtime.cors_origins)
 # body is limited before anything reads it, signed in or not (app.body_limit).
 install_body_limit(app)
 # Just outside agno's auth: swaps an os.agno.com token for an ixora access JWT
-# of the linked user, when IXORA_CONTROL_PLANE_* is set (auth.control_plane).
+# of the user with its email, in token mode (auth.control_plane).
 install_control_plane(app)
 
 # Add ixora's model catalog routes (GET, POST and DELETE /models) and the team

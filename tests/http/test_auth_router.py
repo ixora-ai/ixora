@@ -117,7 +117,7 @@ class FakeService:
         self.calls.append(("logout", key))
         self.keys.pop(key, None)
 
-    def linked_account(self, name: str) -> str | None:
+    def email_of(self, name: str) -> str | None:
         return None
 
     def sign_in_key(self, key_id: UUID) -> SignInKeyInfo | None:
@@ -136,7 +136,7 @@ class FakeService:
         *,
         hours: int,
         created_by: UUID | None,
-        request: int | None = None,
+        email: str | None = None,
     ) -> IssuedCode:
         self.calls.append(("invite", (name, role, hours, created_by)))
         if role == "owner":
@@ -739,7 +739,7 @@ def test_me_for_a_person(client: TestClient, service: FakeService) -> None:
             "expires_at": "2026-09-23T14:00:00Z",
         },
         "default_connection": "prod-ro",
-        "control_plane": None,
+        "email": None,
     }
 
 
@@ -797,7 +797,7 @@ def test_me_for_a_service_account(
         },
         "sign_in_key": None,
         "default_connection": "prod-ro",
-        "control_plane": None,
+        "email": None,
     }
 
 
@@ -948,7 +948,9 @@ def test_list_users(client: TestClient, service: FakeService) -> None:
         "last_sign_in_at",
         "service_accounts",
         "invited_by",
-        "control_plane",
+        "email",
+        "control_plane_allowed",
+        "control_plane_seen_at",
     }
 
 
