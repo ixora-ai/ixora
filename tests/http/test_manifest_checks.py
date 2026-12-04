@@ -60,7 +60,7 @@ _PARSED: dict[str, list[dict[str, Any]]] = {
         _row("PROC", "ORDER_MANAGEMENT", "RELEASE", "TARGET PROCEDURE")
     ],
     # A delimited lower-case schema: CALL keeps its quotes, a function does not
-    # (both as returned live on common1).
+    # (both as returned by a live IBM i).
     'CALL "mylib".RELEASE_HOLD': [
         _row("PROC", '"mylib"', "RELEASE_HOLD", "TARGET PROCEDURE")
     ],

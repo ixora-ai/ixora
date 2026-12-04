@@ -39,11 +39,11 @@ def test_ixora_info_lines_are_printed_once_with_their_fields(
     factory.configure_logging("INFO")  # a second call adds no second handler
 
     logging.getLogger(name).info(
-        "ibmi.explore", extra={"ref": "adam@common1", "ok": False}
+        "ibmi.explore", extra={"ref": "adam@acmedev", "ok": False}
     )
 
     assert stream.getvalue() == (
-        f"INFO {name}: ibmi.explore ref='adam@common1' ok=False\n"
+        f"INFO {name}: ibmi.explore ref='adam@acmedev' ok=False\n"
     )
 
 
