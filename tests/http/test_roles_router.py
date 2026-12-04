@@ -33,7 +33,7 @@ def app(
     callers: Callers, roles: Authorization, monkeypatch: pytest.MonkeyPatch
 ) -> FastAPI:
     roles.set_role_scopes("role:ops", ["agents:read", "connections:read"], name="ops")
-    roles.set_role_scopes("role:wide", ["registry:read"], name="wide")
+    roles.set_role_scopes("role:wide", ["approvals:delete"], name="wide")
     roles.set_role_scopes("role:reader", ["agents:read"], name="reader")
     monkeypatch.setattr(
         roles_router,

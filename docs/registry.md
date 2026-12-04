@@ -3,7 +3,7 @@
 The agno `Registry` holds the live objects that stored components reference by name. AgentOS uses it for two things:
 
 - **Rehydration:** when AgentOS loads a stored agent (a manifest or Studio agent) from Postgres, it resolves the agent's tools, model, knowledge base, learning machine, and database against the registry.
-- **Discovery:** `GET /registry` (`ixora registries list`) lists what the registry holds. It needs `registry:read`, which only admins hold.
+- **Discovery:** `GET /registry` (`ixora registries list`) lists what the registry holds. It needs `registry:read`, which the `member` role holds (template version 5): os.agno.com Studio's builder lists the registry to offer tools, models and knowledge bases. The response shows class paths, model ids, provider names and tool schemas, never a base URL or a key.
 
 `app/factory.py` calls `create_registry()` at startup and passes the result to `AgentOS(registry=...)`.
 

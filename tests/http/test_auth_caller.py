@@ -100,6 +100,7 @@ def _routes(app: FastAPI) -> None:
         ("POST", "/eval-runs"),
         ("GET", "/metrics"),
         ("POST", "/metrics/refresh"),
+        ("DELETE", "/approvals/{approval_id}"),
         ("POST", "/knowledge/content"),
         ("DELETE", "/learnings/{learning_id}"),
         ("POST", "/databases/all/migrate"),
@@ -200,9 +201,8 @@ def test_a_member_jwt_resolves_the_person(client: TestClient, store: FakeStore) 
 @pytest.mark.parametrize(
     ("method", "path", "error_id"),
     [
-        ("GET", "/registry", None),  # agno refuses: registry:read
+        ("DELETE", "/approvals/x", None),  # agno refuses: approvals:delete
         ("DELETE", "/teams/x", None),  # teams:delete
-        ("POST", "/metrics/refresh", None),  # metrics:write
         ("POST", "/databases/all/migrate", None),
         ("PATCH", "/teams/x/model", None),  # teams:write
         ("GET", "/secrets", "insufficient_scope"),  # ixora refuses: vault:read
@@ -242,6 +242,9 @@ def test_the_member_bundle_reaches_run_read_and_connection_routes(
 
     assert client.get("/agents", headers=headers).status_code == 200
     assert client.post("/agents/a/runs", headers=headers).status_code == 200
+    # Template version 5: Studio's builder lists the registry.
+    assert client.get("/registry", headers=headers).status_code == 200
+    assert client.post("/metrics/refresh", headers=headers).status_code == 200
     assert client.post("/agents/a/runs/r/resume", headers=headers).status_code == 200
     assert client.get("/connections", headers=headers).status_code == 200
     explore = client.post("/connections/bob/prod-ro/explore", headers=headers)
