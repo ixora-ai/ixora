@@ -1,9 +1,11 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ixora-ai/assets/main/ixora-banner-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/ixora-ai/assets/main/ixora-banner-light.svg">
-    <img src="https://raw.githubusercontent.com/ixora-ai/assets/main/ixora-banner-light.svg" alt="ixora: a multi-agent runtime for IBM i" width="100%">
-  </picture>
+  <a href="https://ixora-docs.mintlify.app/home/what-is-ixora">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ixora-ai/assets/main/ixora-banner-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/ixora-ai/assets/main/ixora-banner-light.svg">
+      <img src="https://raw.githubusercontent.com/ixora-ai/assets/main/ixora-banner-light.svg" alt="ixora: a multi-agent runtime for IBM i" width="100%">
+    </picture>
+  </a>
 </p>
 
 Ixora is a multi-agent runtime for IBM i, built on [Agno AgentOS](https://docs.agno.com/agent-os/introduction). Its agents query and manage an IBM i through Db2 for i, over [Mapepire](https://mapepire-ibmi.github.io/).
