@@ -27,7 +27,7 @@ gh api "repos/ixora-ai/ixora/compare/$LAST...main" -q '.commits[].commit.message
 gh run list --workflow=tests.yml --branch main --limit 1
 ```
 
-For a major release, the images go first and the CLI second. The CLI's version gate warns on a server of another major and refuses sign-in to a pre-v1 one, so publish the images and release assets first, then the CLI. Publish the CLI on the npm `next` dist-tag, rehearse an install against the new images, and move npm `latest` only when the user says the release is live.
+For a major release, the images go first and the CLI second. The CLI's version gate warns on a server of another major and refuses sign-in to a pre-v1 one, so publish the images and release assets first, then the CLI. The CLI goes straight to npm `latest`, like every release (release-ixora-cli).
 
 ## Release
 
