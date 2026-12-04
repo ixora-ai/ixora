@@ -511,6 +511,21 @@ def _set_email(tx: Connection, principal_id: UUID, name: str, email: str) -> Non
     record(tx, "user.email", target=name, detail={"email": value})
 
 
+def _gate_control_plane_admin(tx: Connection, principal_id: UUID, role: str) -> None:
+    """A user who becomes admin without ``control_plane_allowed`` loses their
+    os.agno.com sign-in, and the login-link keys made from it: the exchange
+    gates only new os.agno.com tokens."""
+    if role != "admin":
+        return
+    allowed = tx.scalar(
+        select(principals.c.control_plane_allowed).where(
+            principals.c.id == principal_id
+        )
+    )
+    if not allowed:
+        revoke_control_plane_keys(tx, principal_id)
+
+
 def revoke_control_plane_keys(tx: Connection, principal_id: UUID | None) -> int:
     """Revoke the principal's ``control_plane`` sign-in keys, or everyone's
     for ``None``; a login link's key made from one stops with it."""
@@ -1318,6 +1333,7 @@ class PrincipalService:
                 raise role_not_found(role)
             if role != "admin":
                 _refuse_last_admin(tx, row, name)
+            _gate_control_plane_admin(tx, row.id, role)
             resynced = sa.resync(tx, owner=name, pending_owner_role=role)
             record(
                 tx,
@@ -1494,6 +1510,7 @@ class PrincipalService:
                 target=name,
                 detail={"role": role},
             )
+            _gate_control_plane_admin(tx, row.id, role)
             sa.resync(tx, owner=name, pending_owner_role=role)
             store.set_role(name, role_slug(role), actor=CONTAINER_EXEC)
         logger.info("Issued an operator %s code for %s (%s)", purpose, name, role)

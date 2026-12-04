@@ -233,7 +233,7 @@ verified token is then matched by email:
 These events revoke `control_plane` sign-in keys, which stops the access JWTs
 made from them at their next request:
 
-- a change or removal of a user's email, or of an admin's allowance (that user's key);
+- a change or removal of a user's email, a withdrawn admin allowance, and a promotion to admin without the allowance (that user's key; a login-link key made from it stops with it);
 - a connect with another key or AgentOS id, and a disconnect (every user's key).
 
 Service accounts, CLI keys and emails are left alone. Every bearer that is not
@@ -467,6 +467,8 @@ own refusals carry `detail` only, for example
 | 403 | `service_account_mint_moved` | agno's `POST /service-accounts`: mint at `POST /auth/service-accounts` with a role. |
 | 403 | `schedule_owner_denied` | A schedule fired for an owner whose role (or account) no longer holds the route's scopes. |
 | 403 | `loopback_only` | `IXORA_AUTH=none`: the request's `Host` or `Origin` is not on this machine. |
+| 403 | `not_invited` | os.agno.com: no Ixora user has the token's email. An admin runs `ixora users invite <email>` or `ixora users edit <name> --email <email>`. |
+| 403 | `control_plane_admin` | os.agno.com: the user is an admin without `ixora users edit <name> --allow-control-plane`. |
 | 403 | `no_role` | The person (or a service account's owner) holds no role. An admin sets one: `ixora users role <name> <role>`. |
 | 403 | `authz_read_only` | A write to agno's `/authz` API: change roles through ixora's routes. |
 | 403 | `filesystem_disabled` | agno's `/filesystem` routes are not enabled on this instance. Every caller is refused, admins included. |
@@ -713,7 +715,9 @@ transaction of the change: `at`, `actor` (the principal, `container-exec` for
 `sign_in`, `sign_in.failed`, `token.refused` (a known sign-in key that is
 revoked, expired or whose user is disabled), `invite.issue`, `reset.issue`,
 `login.issue`, `invite.redeem`, `reset.redeem`, `login.redeem`, `role.change`,
-`user.disable`, `user.enable`, `user.remove`, `service_account.mint`
+`user.email`, `user.control_plane_allowed`, `control_plane.connect`,
+`control_plane.disconnect`, `control_plane.sign_in` (a new `control_plane`
+sign-in key), `control_plane.join` (an `auto` join), `user.disable`, `user.enable`, `user.remove`, `service_account.mint`
 (`POST /auth/service-accounts`), `service_account.revoke` (agno's route,
 recorded once agno answers 2xx), `bootstrap.register` and
 `bootstrap.revoke`. `role.change` carries the role and the

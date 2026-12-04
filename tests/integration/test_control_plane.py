@@ -421,3 +421,60 @@ def test_invite_by_email_alone_names_the_user(cp: SimpleNamespace) -> None:
     assert again.json()["name"] == "mary.jones-2"
     neither = cp.client.post("/auth/users", json={}, headers=cp.admin)
     assert neither.status_code == 422
+
+
+def test_promotion_to_admin_revokes_the_login_link_key(cp: SimpleNamespace) -> None:
+    """A member's os.agno.com session mints a login link; once they become an
+    admin without the allowance, the key the link gave stops too."""
+    _invite(cp, "climber", "climber@example.com")
+    member = cp.token("climber@example.com")
+    link = cp.client.post("/auth/login-links", headers=member)
+    assert link.status_code == 201, link.text
+    signed_in = cp.client.post(
+        "/auth/login",
+        json={"code": link.json()["code"], "client": "browser", "label": "ui"},
+    )
+    assert signed_in.status_code == 200, signed_in.text
+    browser_key = signed_in.json()["sign_in_key"]
+    assert (
+        cp.client.post("/auth/token", headers=_bearer(browser_key)).status_code == 200
+    )
+
+    promoted = cp.client.patch(
+        "/auth/users/climber", json={"role": "admin"}, headers=cp.admin
+    )
+    assert promoted.status_code == 200, promoted.text
+    assert (
+        cp.client.post("/auth/token", headers=_bearer(browser_key)).status_code == 401
+    )
+    refused = cp.client.get("/auth/me", headers=cp.token("climber@example.com"))
+    assert _error(refused) == (403, "control_plane_admin")
+
+
+def test_invite_code_still_redeems_after_an_os_agno_sign_in(
+    cp: SimpleNamespace,
+) -> None:
+    """CLI first: a user who signed in from os.agno.com before redeeming their
+    invite code still redeems it, as the same user."""
+    invited = cp.client.post(
+        "/auth/users",
+        json={"name": "late", "role": "member", "email": "late@example.com"},
+        headers=cp.admin,
+    )
+    code = invited.json()["code"]
+    assert (
+        cp.client.get("/auth/me", headers=cp.token("late@example.com")).status_code
+        == 200
+    )
+
+    redeemed = cp.client.post(
+        "/auth/login",
+        json={
+            "code": code,
+            "password": "a-long-test-password",
+            "client": "cli",
+            "label": "t",
+        },
+    )
+    assert redeemed.status_code == 200, redeemed.text
+    assert redeemed.json()["user"]["name"] == "late"
