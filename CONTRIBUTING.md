@@ -58,8 +58,8 @@ After a Python edit, run `docker compose restart agentos-api`. There is no hot r
 
 ### Connect os.agno.com
 
-1. Use an address the browser can reach, such as your LAN IP. `localhost` does not work from os.agno.com. Compose publishes the API on `127.0.0.1` only; set `IXORA_PUBLISH_ADDRESS=0.0.0.0` in `.env` and run `docker compose up -d` to publish it on your LAN. Traffic on that address is plain HTTP: sign-in keys and tokens cross the network in clear text, so do this only on a network you trust.
-2. On [os.agno.com](https://os.agno.com), add the endpoint `http://<your-ip>:8000`.
+1. On [os.agno.com](https://os.agno.com), add the endpoint `http://localhost:8000`. The browser reaches the local API directly; Chrome may ask once to allow access to the local network. To use the instance from another computer, publish it on your LAN with `IXORA_PUBLISH_ADDRESS=0.0.0.0` in `.env` and `docker compose up -d`, and add `http://<your-ip>:8000` instead. That traffic is plain HTTP, so sign-in keys and tokens cross the network in clear text: do this only on a network you trust.
+2. To sign in there as your own Ixora user, turn on JWT for the OS in os.agno.com, then run `ixora control-plane connect` and give your user your os.agno.com email: [docs/auth/operations.md → Sign in from os.agno.com](docs/auth/operations.md#sign-in-from-osagnocom).
 
 No CORS setup is needed. The default `CORS_ORIGINS=*` echoes any origin with credentials enabled. An explicit `CORS_ORIGINS` list locks the API down: it must then include every UI origin you use, and it blocks UI access from other LAN IPs or remapped ports.
 

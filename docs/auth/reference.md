@@ -17,8 +17,9 @@ Paths are relative to the AgentOS mount. The scope column is the scope the route
 | `GET /auth/scopes` | any caller | The scope matrix: per resource and action, `{scope, privileged, reserved, held}`. `reserved`: only the admin role holds it. |
 | `POST /auth/login-links` | any caller | A 60-second browser sign-in code. Service accounts and scheduled runs get `403 people_only`. |
 | `GET /auth/users` | `users:read` | List users. |
-| `POST /auth/users` | `users:write` | Invite `{name, role?, expires_in_hours?}`: any existing role, or the default role; returns the `ixc_` code. |
-| `PATCH /auth/users/{name}` | `users:write` | Set `{role}`: any existing role. Resyncs the user's service accounts to it and revokes nothing; returns `{user, resynced_service_accounts}`. |
+| `POST /auth/users` | `users:write` | Invite `{name?, email?, role?, expires_in_hours?}`: any existing role, or the default role; without a name, one is made from the email. Returns the `ixc_` code. |
+| `PATCH /auth/users/{name}` | `users:write` | Set `{role?, email?, allow_control_plane?}`. A role resyncs the user's service accounts and revokes nothing. A changed or cleared email, `allow_control_plane: false`, and a promotion to admin without the allowance revoke the user's os.agno.com sign-in. Returns `{user, resynced_service_accounts}`. |
+| `GET`, `PUT`, `DELETE /auth/control-plane` | `agent_os:admin` | Read, set `{os_id, public_key, join_mode?}`, or remove the os.agno.com connection ([operations](operations.md#sign-in-from-osagnocom)). |
 | `POST /auth/users/{name}:disable` | `users:write` | Sign out everywhere, void unused codes, revoke service accounts. Idempotent. |
 | `POST /auth/users/{name}:enable` | `users:write` | Clear `disabled_at` and, for a disabled user, the password; an enabled user is unchanged. Returns no credential. |
 | `POST /auth/users/{name}:reset` | `users:write` | Issue an invite code (not yet activated) or a reset code. |

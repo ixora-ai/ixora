@@ -255,6 +255,31 @@ Every instance serves MCP over streamable HTTP at `<api-url>/mcp`: agno's eight 
 
 Per-command reference: `docs/runtime/mcp.md` in the ixora-cli repo.
 
+## Sign in from os.agno.com
+
+Ixora works without os.agno.com. To let people use the instance from the os.agno.com control plane as their own Ixora users, rather than through a shared service account, connect it once and give each person's Ixora user their os.agno.com email. Nothing restarts.
+
+1. In os.agno.com, turn on token-based authorization (JWT) for the OS and save the public key it shows to a file. Do not set it as `JWT_VERIFICATION_KEY`, even though os.agno.com says to: in token mode the boot refuses that setting.
+2. Connect, with the AgentOS id from the OS settings:
+
+   ```bash
+   ixora control-plane connect --os-id <AgentOS id> --public-key-file os.pem
+   ```
+
+3. Give each person's user the email they sign in to os.agno.com with:
+
+   ```bash
+   ixora users invite william.smith@ibm.com            # a new user, named william.smith
+   ixora users edit devuser --email dev.user@ibm.com   # an existing user
+   ixora users edit admin --email me@ibm.com --allow-control-plane
+   ```
+
+From then on the person's os.agno.com sessions, runs and approvals belong to their Ixora user, the same one the CLI signs in as. Their Ixora role decides what they can do; os.agno.com org roles do not. An admin needs `--allow-control-plane`, because whoever controls their os.agno.com account controls the instance ([security model](security-model.md)). Inviting someone to the os.agno.com org gives them no access until their Ixora user has their email, unless the instance was connected with `--join auto`.
+
+`ixora users list -o wide` shows each email and the last os.agno.com sign-in. `ixora users edit <name> --no-email` ends one person's access; `ixora control-plane disconnect` ends everyone's and keeps the emails. If os.agno.com makes a new key for the OS, run `connect` again with it.
+
+Service accounts remain for MCP servers and other programs. A service account pasted into os.agno.com earlier can be revoked with `ixora sa revoke <name>` once people sign in this way.
+
 ## Disable and enable
 
 ```bash

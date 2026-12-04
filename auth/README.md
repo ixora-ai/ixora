@@ -177,7 +177,8 @@ downstream (schedules, approvals) read them.
 | Credential | Format | Lifetime | Accepted by |
 |---|---|---|---|
 | Password | PBKDF2-HMAC-SHA256, 600,000 iterations, 12 to 1024 characters | until reset | `POST /auth/login` |
-| Sign-in key | `ixp_` + 43 base62 characters + a 6-character CRC32 checksum | bootstrap: never; `cli`: 90 days; `browser`: 7 days; from a login link: no later than its parent key | `POST /auth/token`, `POST /auth/logout` |
+| Sign-in key | `ixp_` + 43 base62 characters + a 6-character CRC32 checksum | bootstrap: never; `cli`: 90 days; `browser`: 7 days; from a login link: no later than its parent key; `control_plane`: until an email change, disable, reset, a new os.agno.com key or a disconnect revokes it | `POST /auth/token`, `POST /auth/logout` (a `control_plane` key is never shown: only its access JWTs are) |
+| os.agno.com token | RS256, signed with the key the instance is connected with; needs `exp`, `sub` (an email), `aud` (the AgentOS id) and `iss` `agent-os-api` | 24 h, set by os.agno.com | every route that takes an access JWT, while the instance is [connected](#control-plane-sign-in-osagnocom) |
 | One-time code | `ixc_` + the same body and checksum | invite 72 h, reset 24 h (1 to 720 h per call); login link 60 s | `POST /auth/login` |
 | Access JWT | HS256; claims `sub`, `scopes` (`["agent_os:admin"]` for an admin, else empty), `role` (the role's name), `sid`, `jti` (`<sid>.<12 hex>`), `aud`, `iat`, `exp` | 15 minutes | every other route |
 | Service-account token | agno's `agno_pat_…`, minted at `POST /auth/service-accounts` holding a role | 90 days by default; an admin's 1 to 3650 days, or never; a member's at most 90 days | every other route |
@@ -199,6 +200,62 @@ downstream (schedules, approvals) read them.
   vault refuses all three as instance-secret names.
 - There are no cookies. Every credential travels in the `Authorization`
   header, which keeps the wildcard CORS configuration safe (`app/cors.py`).
+
+## Control-plane sign-in (os.agno.com)
+
+A person signed in to os.agno.com can use the instance as their own Ixora
+user, with the same `user_id`, sessions, runs and approvals as from the CLI.
+The link is the email: os.agno.com puts the person's sign-in email in the
+token's `sub`, and the Ixora user whose `email` matches signs in.
+
+An admin connects the instance once, in token mode
+(`ixora control-plane connect`, `PUT /auth/control-plane`), with the AgentOS
+id and the RSA public key that os.agno.com shows for the OS. The connection
+is stored in `ixora.control_plane`, and `ControlPlaneExchange`
+(`control_plane.py`) reads it on every os.agno.com request, so connecting,
+changing the key and disconnecting take effect without a restart.
+
+The exchange sits just outside agno's `AuthMiddleware`. It handles a bearer
+whose JWT header says `RS256`, and verifies it against the stored key: RS256
+only, `aud` equal to the AgentOS id, `iss` equal to `agent-os-api`, and `exp`,
+`sub`, `aud` and `iss` required. A token that fails, a `sub` that is not an
+email, or an instance that is not connected gets `401 invalid_token`. A
+verified token is then matched by email:
+
+- **A user has the email.** The middleware replaces the bearer with an ixora
+  access JWT for that user, on their `control_plane` sign-in key. The key is
+  made on first use, and made again after something revoked it. Everything
+  inside sees an ordinary ixora user, so the user's Ixora role decides what
+  they can do; os.agno.com's org roles and scopes count for nothing.
+- **No user has the email.** In the default `invite` join mode the answer is
+  `403 not_invited`, so membership of the os.agno.com org gives no access on
+  its own. In `auto` join mode the instance makes a user holding the default
+  role, named from the part of the email before the `@`
+  (`name_from_email`: lowercase, other characters as `-`, never `local`, and
+  `-2`, `-3` and so on when the name is taken).
+- **The user is an admin.** An admin signs in through os.agno.com only after
+  `ixora users edit <name> --allow-control-plane`; until then the answer is
+  `403 control_plane_admin`. The email is the whole link, so the instance
+  trusts os.agno.com to keep each account's email its owner's. That trust is
+  acceptable for a member but is a choice for an admin
+  ([security model](../docs/auth/security-model.md)).
+- **The user is disabled**: `401 account_disabled`. **The user holds no
+  role**: `403 no_role`.
+
+These events revoke `control_plane` sign-in keys, which stops the access JWTs
+made from them at their next request:
+
+- a change or removal of a user's email, a withdrawn admin allowance, and a promotion to admin without the allowance (that user's key; a login-link key made from it stops with it);
+- a connect with another key or AgentOS id, and a disconnect (every user's key).
+
+Service accounts, CLI keys and emails are left alone. Every bearer that is not
+RS256 (ixora's HS256 JWTs, service-account tokens) passes the middleware
+untouched. With `IXORA_AUTH=none` the middleware is not installed and the
+connect route answers `409 auth_disabled`.
+
+The exchange handles HTTP only. A WebSocket upgrade is refused in token mode
+whatever its credential ([WebSockets](#websockets)), so an os.agno.com user
+gets no WebSocket either.
 
 ## Route policy
 
@@ -342,12 +399,15 @@ command.
 | `POST /auth/login` `{name, password}` or `{code, password?}`, plus `client` (`cli` or `browser`) and `label` | public | `200 {access_token, token_type, expires_in, sign_in_key, sign_in_key_id, sign_in_key_expires_at, user}`. An invite or reset code without a password answers `400 password_required` and stays usable. A reset revokes every sign-in key and service account. A `name` that is not a valid user name answers `422 invalid_request` before any password check. |
 | `POST /auth/token` with `Bearer ixp_…` | public | `200 {access_token, token_type, expires_in, user}` with the user's current role. A user with no role gets `403 no_role`. |
 | `POST /auth/logout` with `Bearer ixp_…` | public | `204`; revokes that key. Idempotent. |
-| `GET /auth/me` | any caller | `{user_id, name, kind, role, scopes, service_account, sign_in_key, default_connection}`. `kind` is `user`, `service_account` or `scheduler`. `role` is the person's (an account's owner's); `service_account.role` is the account's own, `null` for one minted before roles. |
+| `GET /auth/me` | any caller | `{user_id, name, kind, role, scopes, service_account, sign_in_key, default_connection, email}`; `email` is a person's os.agno.com email, else `null`. `kind` is `user`, `service_account` or `scheduler`. `role` is the person's (an account's owner's); `service_account.role` is the account's own, `null` for one minted before roles. |
 | `GET /auth/scopes` | any caller | The scope matrix: per resource, each action with `{scope, privileged, reserved, held}`. `reserved`: only the admin role holds it. |
 | `POST /auth/login-links` | people | `201 {code, expires_at}`, a 60-second browser sign-in code. |
-| `GET /auth/users` | `users:read` | `[{name, role, status, created_at, activated_at, last_sign_in_at, service_accounts, invited_by}]` |
-| `POST /auth/users` `{name, role?, expires_in_hours?}` | `users:write`, people | `201 {name, role, status, code, expires_at}`. `role` is any existing role (`404 role_not_found`); without it, the default role (`400 role_required` when none is set). |
-| `PATCH /auth/users/{name}` `{role}` | `users:write`, people | `200 {user, resynced_service_accounts}`. Any existing role. Resyncs the user's service accounts to it (also when the role is unchanged) and revokes none. |
+| `GET /auth/users` | `users:read` | `[{name, role, status, created_at, activated_at, last_sign_in_at, service_accounts, invited_by, email, control_plane_allowed, control_plane_seen_at}]`. `control_plane_seen_at` is the last os.agno.com sign-in, to five minutes; `null` means not seen yet. |
+| `POST /auth/users` `{name?, email?, role?, expires_in_hours?}` | `users:write`, people | `201 {name, role, status, code, expires_at}`. Give a name, an email, or both; without a name the server makes one from the email (`name_from_email`). `role` is any existing role (`404 role_not_found`); without it, the default role (`400 role_required` when none is set). `409 email_taken` when another user has the email. |
+| `PATCH /auth/users/{name}` `{role?, email?, allow_control_plane?}` | `users:write`, people | `200 {user, resynced_service_accounts}`. At least one field. A role is any existing role; it resyncs the user's service accounts (also when the role is unchanged) and revokes none. `email: null` clears the email. A changed or cleared email, and `allow_control_plane: false`, revoke the user's os.agno.com sign-in. `409 email_taken`, `422 invalid_email`. |
+| `GET /auth/control-plane` | `agent_os:admin` | `200 {connected, os_id, fingerprint, join_mode, connected_by, connected_at}`; all but `connected` are `null` when not connected. `fingerprint` is `SHA256:` and the base64 SHA-256 of the key's DER. |
+| `PUT /auth/control-plane` `{os_id, public_key, join_mode?}` | `agent_os:admin`, people | `200`, the status. `join_mode` is `invite` (default) or `auto`. `public_key` is a PEM RSA public key; the one-line form os.agno.com shows is accepted (`422 invalid_public_key`). A different key or AgentOS id revokes every `control_plane` sign-in key. `409 auth_disabled` with `IXORA_AUTH=none`. |
+| `DELETE /auth/control-plane` | `agent_os:admin`, people | `200 {revoked_sign_in_keys}`; revokes every `control_plane` sign-in key and keeps the emails. `404 not_connected`. |
 | `POST /auth/users/{name}:disable` | `users:write`, people | `200 {user, revoked_sign_in_keys, revoked_service_accounts, bindings, connections, schedule_owners}`. Idempotent. |
 | `POST /auth/users/{name}:enable` | `users:write`, people | `200 {user}`; a disabled user's password is cleared and no credential comes back; an enabled user is unchanged. |
 | `POST /auth/users/{name}:reset` `{expires_in_hours?}` | `users:write`, people | `201 {name, purpose, code, expires_at}`: an invite code before activation (72 h), a reset code after (24 h). |
@@ -419,6 +479,8 @@ own refusals carry `detail` only, for example
 | 403 | `service_account_mint_moved` | agno's `POST /service-accounts`: mint at `POST /auth/service-accounts` with a role. |
 | 403 | `schedule_owner_denied` | A schedule fired for an owner whose role (or account) no longer holds the route's scopes. |
 | 403 | `loopback_only` | `IXORA_AUTH=none`: the request's `Host` or `Origin` is not on this machine. |
+| 403 | `not_invited` | os.agno.com: no Ixora user has the token's email. An admin runs `ixora users invite <email>` or `ixora users edit <name> --email <email>`. |
+| 403 | `control_plane_admin` | os.agno.com: the user is an admin without `ixora users edit <name> --allow-control-plane`. |
 | 403 | `no_role` | The person (or a service account's owner) holds no role. An admin sets one: `ixora users role <name> <role>`. |
 | 403 | `authz_read_only` | A write to agno's `/authz` API: change roles through ixora's routes. |
 | 403 | `filesystem_disabled` | agno's `/filesystem` routes are not enabled on this instance. Every caller is refused, admins included. |
@@ -665,7 +727,9 @@ transaction of the change: `at`, `actor` (the principal, `container-exec` for
 `sign_in`, `sign_in.failed`, `token.refused` (a known sign-in key that is
 revoked, expired or whose user is disabled), `invite.issue`, `reset.issue`,
 `login.issue`, `invite.redeem`, `reset.redeem`, `login.redeem`, `role.change`,
-`user.disable`, `user.enable`, `user.remove`, `service_account.mint`
+`user.email`, `user.control_plane_allowed`, `control_plane.connect`,
+`control_plane.disconnect`, `control_plane.sign_in` (a new `control_plane`
+sign-in key), `control_plane.join` (an `auto` join), `user.disable`, `user.enable`, `user.remove`, `service_account.mint`
 (`POST /auth/service-accounts`), `service_account.revoke` (agno's route,
 recorded once agno answers 2xx), `bootstrap.register` and
 `bootstrap.revoke`. `role.change` carries the role and the
@@ -762,6 +826,7 @@ the request's principal.
 | `scopes.py` | Route policy, `holds`, `missing_scopes`, the scope catalog |
 | `service_accounts.py` | ixora's SQL against agno's service-account and schedule tables: the owner check, the listing, the mint insert, `resync` |
 | `caller.py` | `CallerMiddleware` |
+| `control_plane.py` | os.agno.com sign-in: the stored connection (`ControlPlaneStore`), the RS256 verifier and `ControlPlaneExchange` |
 | `router.py` | The `/auth` routes: sign-in, who am I, the scope catalog, users |
 | `roles_router.py` | The `/auth/roles` routes |
 | `sa_router.py` | The `/auth/service-accounts` routes |
