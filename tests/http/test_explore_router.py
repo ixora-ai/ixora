@@ -45,11 +45,11 @@ ADAM = Principal(id=UUID(int=1), name="adam", role="member", is_admin=False)
 CONN_ID = UUID(int=7)
 TARGET = ConnectionTarget(
     connection_id=CONN_ID,
-    name="adam@common1",
+    name="adam@acmedev",
     user="ADAM",
-    system_name="COMMON1",
+    system_name="ACMEDEV",
     server=DaemonServer(
-        host="common1.example.com",
+        host="acmedev.example.com",
         user="ADAM",
         password=SecretStr("pw"),
         fingerprint="sha256:" + "0" * 64,
@@ -59,7 +59,7 @@ TARGET = ConnectionTarget(
     pool_key=f"conn:{CONN_ID}:v1:explore",
     owner="adam",
 )
-REF = "adam@common1"
+REF = "adam@acmedev"
 URL = f"/connections/{REF}/explore"
 
 
@@ -157,8 +157,8 @@ def post(client: TestClient) -> Post:
 
 def _stamped(env: dict[str, Any]) -> None:
     assert env["meta"]["via"] == "explore"
-    assert env["meta"]["ran_as"] == "ADAM@COMMON1"
-    assert env["meta"]["connection"] == "adam@common1"
+    assert env["meta"]["ran_as"] == "ADAM@ACMEDEV"
+    assert env["meta"]["connection"] == "adam@acmedev"
 
 
 # ---------------------------------------------------------------------------
@@ -774,7 +774,7 @@ def test_an_unreachable_host_says_no_more_than_that(
             messages.append(env["error"]["message"])
 
     assert len(set(messages)) == 1, messages
-    assert "adam@common1" in messages[0]
+    assert "adam@acmedev" in messages[0]
     assert "Errno" not in messages[0] and "nodename" not in messages[0]
     assert "127.0.0.1" not in messages[0]
     assert "Errno" in caplog.text
@@ -836,7 +836,7 @@ def test_a_busy_lookup_says_try_again_and_nothing_more(
 
     assert env["error"]["code"] == "RUNTIME_MAPEPIRE_UNREACHABLE"
     assert env["error"]["message"] == (
-        "Could not open a job on connection adam@common1: the server is busy "
+        "Could not open a job on connection adam@acmedev: the server is busy "
         "looking up other addresses; try again in a moment."
     )
 

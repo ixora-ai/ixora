@@ -247,17 +247,17 @@ async def test_no_requirements_no_findings(ibmi: _IBMi) -> None:
 def test_findings_checked_as_allobj_carry_a_note() -> None:
     """CHKOBJ passes every object for *ALLOBJ, so its findings prove nothing."""
     developer = SimpleNamespace(
-        user="ASHEDIVY",
-        name="ashedivy@common1",
+        user="DEVUSER",
+        name="devuser@acmedev",
         special_authorities=["*ALLOBJ", "*JOBCTL"],
     )
     assert allobj_note("inspect", developer) == (  # type: ignore[arg-type]
-        "profile 'inspect' was checked as ASHEDIVY (ashedivy@common1), which has "
+        "profile 'inspect' was checked as DEVUSER (devuser@acmedev), which has "
         "*ALLOBJ: every object check passes, so these findings say nothing about "
         "least privilege. Check it under a profile without *ALLOBJ."
     )
     service = SimpleNamespace(
-        user="MWJOBS", name="mwjobs@common1", special_authorities=["*JOBCTL"]
+        user="MWJOBS", name="mwjobs@acmedev", special_authorities=["*JOBCTL"]
     )
     assert allobj_note("jobs", service) is None  # type: ignore[arg-type]
 

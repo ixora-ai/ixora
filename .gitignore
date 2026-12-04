@@ -94,6 +94,7 @@ artifacts/*.jsonl
 
 docs/superpowers/
 .project
+.planning
 
 # =========================
 # IBM i CLI credentials (v1.1 Phase 4)
