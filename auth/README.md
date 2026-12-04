@@ -165,7 +165,8 @@ downstream (schedules, approvals) read them.
 | Credential | Format | Lifetime | Accepted by |
 |---|---|---|---|
 | Password | PBKDF2-HMAC-SHA256, 600,000 iterations, 12 to 1024 characters | until reset | `POST /auth/login` |
-| Sign-in key | `ixp_` + 43 base62 characters + a 6-character CRC32 checksum | bootstrap: never; `cli`: 90 days; `browser`: 7 days; from a login link: no later than its parent key | `POST /auth/token`, `POST /auth/logout` |
+| Sign-in key | `ixp_` + 43 base62 characters + a 6-character CRC32 checksum | bootstrap: never; `cli`: 90 days; `browser`: 7 days; from a login link: no later than its parent key; `control_plane`: until unlink, disable or reset revokes it | `POST /auth/token`, `POST /auth/logout` (a `control_plane` key is never shown: only its access JWTs are) |
+| os.agno.com token | RS256, signed by the control plane; needs `exp`, `sub`, and `aud` equal to `IXORA_CONTROL_PLANE_AUDIENCE` | set by os.agno.com | every route that takes an access JWT, when [control-plane sign-in](#control-plane-sign-in-osagnocom) is on |
 | One-time code | `ixc_` + the same body and checksum | invite 72 h, reset 24 h (1 to 720 h per call); login link 60 s | `POST /auth/login` |
 | Access JWT | HS256; claims `sub`, `scopes` (`["agent_os:admin"]` for an admin, else empty), `role` (the role's name), `sid`, `jti` (`<sid>.<12 hex>`), `aud`, `iat`, `exp` | 15 minutes | every other route |
 | Service-account token | agno's `agno_pat_…`, minted at `POST /auth/service-accounts` holding a role | 90 days by default; an admin's 1 to 3650 days, or never; a member's at most 90 days | every other route |
@@ -187,6 +188,39 @@ downstream (schedules, approvals) read them.
   vault refuses all three as instance-secret names.
 - There are no cookies. Every credential travels in the `Authorization`
   header, which keeps the wildcard CORS configuration safe (`app/cors.py`).
+
+## Control-plane sign-in (os.agno.com)
+
+Off by default. With `IXORA_CONTROL_PLANE_PUBLIC_KEY` (the PEM RSA public key
+os.agno.com signs with; literal `\n` in one env line is accepted) and
+`IXORA_CONTROL_PLANE_AUDIENCE` (the OS id set in os.agno.com) both set, a
+person signed in to os.agno.com runs as their own Ixora user: the same
+`user_id`, sessions, runs and approvals as from the CLI. The boot stops when
+only one is set, when the key is not an RSA public key, or under
+`IXORA_AUTH=none`. The `IXORA_` prefix keeps both out of instance secrets.
+
+`ControlPlaneExchange` (`control_plane.py`) sits just outside agno's
+`AuthMiddleware`. A bearer whose JWT header says `RS256` is verified (RS256
+only, the configured key and audience, `exp`, `sub` and `aud` required;
+otherwise `401 invalid_token`), and its `sub` is looked up in
+`ixora.control_plane_accounts`:
+
+- **Linked**: the middleware replaces the bearer with an ixora access JWT for
+  the linked user, on their `control_plane` sign-in key (made on first use,
+  and again after unlink, disable or reset revoked it). Everything inside
+  sees an ordinary ixora user. The user's Ixora role decides what they can
+  do; os.agno.com's org roles and scopes count for nothing.
+- **Not linked**: `403 not_linked`, and the account is recorded (or
+  refreshed) as a pending access request. Any valid token can add one, so at
+  most 200 are kept; the least recently seen go first. Being a member of the
+  os.agno.com org gives no access on its own.
+- **Linked user disabled**: `401 account_disabled`.
+
+An admin approves a request with `POST /auth/users` `{…, request}` (a new
+user) or `POST /auth/users/{name}:link` (an existing one, such as `admin`).
+Removing a user deletes their link. Every other bearer (ixora's HS256 JWTs,
+service-account tokens) passes the middleware untouched; with the settings
+unset it is not installed and agno refuses an RS256 token.
 
 ## Route policy
 
@@ -333,8 +367,11 @@ command.
 | `GET /auth/me` | any caller | `{user_id, name, kind, role, scopes, service_account, sign_in_key, default_connection}`. `kind` is `user`, `service_account` or `scheduler`. `role` is the person's (an account's owner's); `service_account.role` is the account's own, `null` for one minted before roles. |
 | `GET /auth/scopes` | any caller | The scope matrix: per resource, each action with `{scope, privileged, reserved, held}`. `reserved`: only the admin role holds it. |
 | `POST /auth/login-links` | people | `201 {code, expires_at}`, a 60-second browser sign-in code. |
-| `GET /auth/users` | `users:read` | `[{name, role, status, created_at, activated_at, last_sign_in_at, service_accounts, invited_by}]` |
-| `POST /auth/users` `{name, role?, expires_in_hours?}` | `users:write`, people | `201 {name, role, status, code, expires_at}`. `role` is any existing role (`404 role_not_found`); without it, the default role (`400 role_required` when none is set). |
+| `GET /auth/users` | `users:read` | `[{name, role, status, created_at, activated_at, last_sign_in_at, service_accounts, invited_by, control_plane}]`. `control_plane` is the linked os.agno.com account's `sub`, or `null`. |
+| `POST /auth/users` `{name, role?, expires_in_hours?, request?}` | `users:write`, people | `201 {name, role, status, code, expires_at}`. `role` is any existing role (`404 role_not_found`); without it, the default role (`400 role_required` when none is set). `request` links that pending os.agno.com access request to the new user in the same step (`404 request_not_found`). |
+| `GET /auth/access-requests` | `users:read` | `200 [{id, subject, display, created_at, last_seen_at}]`: os.agno.com accounts that signed in with no link, most recently seen first. `display` is the token's `name` or `email` claim, unverified. |
+| `POST /auth/users/{name}:link` `{request}` | `users:write`, people | `200 {name, subject}`. `404 request_not_found`; `409 already_linked` when the user has a link. |
+| `POST /auth/users/{name}:unlink` | `users:write`, people | `200 {name, subject}`; revokes the user's `control_plane` sign-in key. `404 not_linked`. |
 | `PATCH /auth/users/{name}` `{role}` | `users:write`, people | `200 {user, resynced_service_accounts}`. Any existing role. Resyncs the user's service accounts to it (also when the role is unchanged) and revokes none. |
 | `POST /auth/users/{name}:disable` | `users:write`, people | `200 {user, revoked_sign_in_keys, revoked_service_accounts, bindings, connections, schedule_owners}`. Idempotent. |
 | `POST /auth/users/{name}:enable` | `users:write`, people | `200 {user}`; a disabled user's password is cleared and no credential comes back; an enabled user is unchanged. |
@@ -750,6 +787,7 @@ the request's principal.
 | `scopes.py` | Route policy, `holds`, `missing_scopes`, the scope catalog |
 | `service_accounts.py` | ixora's SQL against agno's service-account and schedule tables: the owner check, the listing, the mint insert, `resync` |
 | `caller.py` | `CallerMiddleware` |
+| `control_plane.py` | os.agno.com sign-in: the settings check, the RS256 verifier and `ControlPlaneExchange` |
 | `router.py` | The `/auth` routes: sign-in, who am I, the scope catalog, users |
 | `roles_router.py` | The `/auth/roles` routes |
 | `sa_router.py` | The `/auth/service-accounts` routes |

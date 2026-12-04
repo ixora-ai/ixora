@@ -49,6 +49,7 @@ from auth import issuer
 from auth.decisions import bearer_token
 from auth.dependencies import current_principal, require_person
 from auth.principals import (
+    AccessRequest,
     Binding,
     Client,
     KeyKind,
@@ -300,11 +301,26 @@ class InviteRequest(BaseModel):
     # Any existing role; default: the store's default role.
     role: str | None = None
     expires_in_hours: int = Field(default=72, ge=1, le=720)
+    # A pending os.agno.com access request to link to the new user.
+    request: int | None = None
 
     @field_validator("name")
     @classmethod
     def _valid_name(cls, value: str) -> str:
         return validate_principal_name(value)
+
+
+class LinkRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # The pending access request's id (``GET /auth/access-requests``).
+    request: int
+
+
+class Linked(BaseModel):
+    name: str
+    # The os.agno.com account (its ``sub``) now linked, or just unlinked.
+    subject: str
 
 
 class Invited(BaseModel):
@@ -585,7 +601,11 @@ def invite(
     role); their one-time code is shown once."""
     require_person(principal, _PEOPLE_MANAGE_USERS)
     issued = service.invite(
-        body.name, body.role, hours=body.expires_in_hours, created_by=principal.id
+        body.name,
+        body.role,
+        hours=body.expires_in_hours,
+        created_by=principal.id,
+        request=body.request,
     )
     assert issued.role is not None  # an invite always assigns one
     return Invited(
@@ -638,6 +658,40 @@ def disable(
         connections=done.connections,
         schedule_owners=done.schedule_owners,
     )
+
+
+@auth_router.get("/access-requests", response_model=list[AccessRequest])
+def access_requests(
+    service: PrincipalService = Depends(get_principal_service),
+) -> list[AccessRequest]:
+    """os.agno.com accounts that signed in with no link, most recent first."""
+    return service.access_requests()
+
+
+@auth_router.post("/users/{name}:link", response_model=Linked)
+def link(
+    name: str,
+    body: LinkRequest,
+    principal: Principal = Depends(current_principal),
+    service: PrincipalService = Depends(get_principal_service),
+) -> Linked:
+    """Link a pending os.agno.com access request to ``name``: that account
+    then signs in as them."""
+    require_person(principal, _PEOPLE_MANAGE_USERS)
+    return Linked(
+        name=name, subject=service.link(name, body.request, linked_by=principal.id)
+    )
+
+
+@auth_router.post("/users/{name}:unlink", response_model=Linked)
+def unlink(
+    name: str,
+    principal: Principal = Depends(current_principal),
+    service: PrincipalService = Depends(get_principal_service),
+) -> Linked:
+    """Remove ``name``'s os.agno.com link; its sign-ins get 403 again."""
+    require_person(principal, _PEOPLE_MANAGE_USERS)
+    return Linked(name=name, subject=service.unlink(name))
 
 
 @auth_router.post("/users/{name}:enable", response_model=UserOnly)

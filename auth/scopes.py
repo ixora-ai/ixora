@@ -171,6 +171,7 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "PUT /interfaces/*": ["vault:write"],
     "DELETE /interfaces/*": ["vault:delete"],
     "GET /auth/users": ["users:read"],
+    "GET /auth/access-requests": ["users:read"],
     "POST /auth/users": ["users:write"],
     "PATCH /auth/users/*": ["users:write"],
     "POST /auth/users/*": ["users:write"],

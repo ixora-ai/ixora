@@ -127,7 +127,13 @@ class FakeService:
         return [_user("admin", "admin"), _user("bob")]
 
     def invite(
-        self, name: str, role: str | None, *, hours: int, created_by: UUID | None
+        self,
+        name: str,
+        role: str | None,
+        *,
+        hours: int,
+        created_by: UUID | None,
+        request: int | None = None,
     ) -> IssuedCode:
         self.calls.append(("invite", (name, role, hours, created_by)))
         if role == "owner":
@@ -937,6 +943,7 @@ def test_list_users(client: TestClient, service: FakeService) -> None:
         "last_sign_in_at",
         "service_accounts",
         "invited_by",
+        "control_plane",
     }
 
 

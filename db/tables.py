@@ -129,8 +129,32 @@ sign_in_keys = Table(
     # outlives that key, and stops working once that key is revoked.
     Column("parent_id", ForeignKey("ixora.sign_in_keys.id", ondelete="CASCADE")),
     CheckConstraint(
-        "kind IN ('bootstrap', 'cli', 'browser')", name="sign_in_keys_kind_check"
+        "kind IN ('bootstrap', 'cli', 'browser', 'control_plane')",
+        name="sign_in_keys_kind_check",
     ),
+)
+
+# Accounts of agno's control plane (os.agno.com) that presented a token here
+# (auth/control_plane.py). A row with no principal is a pending access request,
+# which an admin approves by linking it (``ixora users link``); a linked row
+# makes that account sign in as the principal. ``id`` is the number an admin
+# types. ``display`` is the token's name or email claim: untrusted text, shown
+# only to admins.
+control_plane_accounts = Table(
+    "control_plane_accounts",
+    ixora_metadata,
+    Column("id", Integer, Identity(always=True), primary_key=True),
+    Column("subject", Text, nullable=False, unique=True),
+    Column("display", Text),
+    Column(
+        "principal_id",
+        ForeignKey(principals.c.id, ondelete="CASCADE"),
+        unique=True,
+    ),
+    Column("linked_by", ForeignKey(principals.c.id, ondelete="SET NULL")),
+    Column("linked_at", DateTime(timezone=True)),
+    _created_at(),
+    Column("last_seen_at", DateTime(timezone=True), nullable=False),
 )
 
 one_time_codes = Table(

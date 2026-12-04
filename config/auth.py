@@ -35,6 +35,16 @@ class AuthSettings(BaseSettings):
     audit_retention_days: int = Field(
         default=30, ge=1, le=3650, alias="IXORA_AUDIT_RETENTION_DAYS"
     )
+    # agno's control plane (os.agno.com): the PEM RSA public key its tokens
+    # are signed with, and the audience they carry (the OS id set there). Both
+    # set turns on control-plane sign-in (auth/control_plane.py); neither set
+    # leaves it off. The IXORA_ prefix keeps both out of instance secrets.
+    control_plane_public_key: str | None = Field(
+        default=None, alias="IXORA_CONTROL_PLANE_PUBLIC_KEY"
+    )
+    control_plane_audience: str | None = Field(
+        default=None, alias="IXORA_CONTROL_PLANE_AUDIENCE"
+    )
 
     @field_validator("admin_token_sha256", mode="before")
     @classmethod
@@ -43,6 +53,22 @@ class AuthSettings(BaseSettings):
         if isinstance(value, str):
             return value.strip().lower() or None
         return value
+
+    @field_validator(
+        "control_plane_public_key", "control_plane_audience", mode="before"
+    )
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        if isinstance(value, str):
+            # A PEM passed through one env line may carry literal \n.
+            return value.strip().replace("\\n", "\n") or None
+        return value
+
+    @property
+    def control_plane(self) -> bool:
+        """Whether control-plane sign-in is on: the key or the audience set.
+        The boot stops when only one is (auth.control_plane.check_settings)."""
+        return bool(self.control_plane_public_key or self.control_plane_audience)
 
     @property
     def rate_limit_parsed(self) -> tuple[int, int]:

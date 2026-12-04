@@ -354,6 +354,7 @@ def stack(
     key = generate_token()
     service.ensure_bootstrap_admin(hash_token(key))
     yield SimpleNamespace(
+        app=app,
         client=TestClient(app),
         service=service,
         admin_key=key,

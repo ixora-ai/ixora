@@ -255,6 +255,30 @@ Every instance serves MCP over streamable HTTP at `<api-url>/mcp`: agno's eight 
 
 Per-command reference: `docs/runtime/mcp.md` in the ixora-cli repo.
 
+## Sign in from os.agno.com
+
+Ixora works without os.agno.com. To let people use the instance from the os.agno.com control plane as their own Ixora users, rather than through a shared service account:
+
+1. Set both settings in the instance environment and restart the API. The boot stops if only one is set.
+
+   ```bash
+   IXORA_CONTROL_PLANE_PUBLIC_KEY='-----BEGIN PUBLIC KEY-----\n…\n-----END PUBLIC KEY-----'
+   IXORA_CONTROL_PLANE_AUDIENCE=<the OS id in os.agno.com>
+   ```
+
+2. The person opens the instance in os.agno.com. The first request answers `403 not_linked` and records an access request.
+3. An admin lists the requests and approves one. A new person is invited and linked in one step; an existing user, such as yourself as `admin`, is linked:
+
+   ```bash
+   ixora users requests
+   ixora users invite william --role member --request 1
+   ixora users link admin 2
+   ```
+
+From then on the person's os.agno.com sessions, runs and approvals belong to their Ixora user, the same one the CLI signs in as. Their Ixora role decides what they can do; os.agno.com org roles do not. `ixora users unlink <name>` ends it, and disabling the user cuts it at once. Inviting someone to the os.agno.com org gives them no access to an instance until an admin links them.
+
+Service accounts remain for MCP servers and other programs. A service account pasted into os.agno.com earlier can be revoked with `ixora sa revoke <name>` once people are linked.
+
 ## Disable and enable
 
 ```bash

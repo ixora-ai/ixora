@@ -43,7 +43,17 @@ from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4
 
 from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID
-from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    and_,
+    delete,
+    exists,
+    func,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Connection, Engine, Row
 
@@ -68,6 +78,7 @@ from db.tables import (
     LOCAL_PRINCIPAL_ID,
     agent_bindings,
     connections,
+    control_plane_accounts,
     one_time_codes,
     principals,
     sign_in_keys,
@@ -81,7 +92,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 Status = Literal["active", "invited", "disabled"]
-KeyKind = Literal["bootstrap", "cli", "browser"]
+KeyKind = Literal["bootstrap", "cli", "browser", "control_plane"]
 Client = Literal["cli", "browser"]
 Purpose = Literal["invite", "reset", "login"]
 
@@ -103,6 +114,10 @@ _BODY_LEN = 43  # 32 bytes: 62**43 > 2**256
 _CHECKSUM_LEN = 6  # CRC32: 62**6 > 2**32
 _DISPLAY_LEN = 12
 _LAST_USED_INTERVAL = timedelta(minutes=5)
+# Pending control-plane access requests kept: any valid token can add one.
+MAX_PENDING_REQUESTS = 200
+# Longest stored display text (a token's name or email claim) and key label.
+_MAX_DISPLAY = 200
 
 
 @dataclass(frozen=True)
@@ -152,6 +167,8 @@ class User:
     last_sign_in_at: datetime | None
     service_accounts: int
     invited_by: str | None
+    # The linked os.agno.com account (its ``sub``), if any.
+    control_plane: str | None = None
 
 
 @dataclass(frozen=True)
@@ -186,6 +203,19 @@ class KeyHolder:
     name: str
     role: str
     key_id: UUID
+
+
+@dataclass(frozen=True)
+class AccessRequest:
+    """A control-plane account that signed in with no link: ``id`` is the
+    number an admin approves; ``display`` is the token's name or email,
+    untrusted text."""
+
+    id: int
+    subject: str
+    display: str | None
+    created_at: datetime
+    last_seen_at: datetime
 
 
 @dataclass(frozen=True)
@@ -430,6 +460,49 @@ def _new_key(
         )
     )
     return key, key_id, expires_at
+
+
+def _link(
+    tx: Connection,
+    principal_id: UUID,
+    name: str,
+    request_id: int,
+    linked_by: UUID | None,
+) -> str:
+    """Link pending request ``request_id`` to the principal (its row locked by
+    the caller); returns the subject. ``404 request_not_found`` for no such
+    pending request, ``409 already_linked`` when the user has a link."""
+    taken = tx.scalar(
+        select(control_plane_accounts.c.subject).where(
+            control_plane_accounts.c.principal_id == principal_id
+        )
+    )
+    if taken is not None:
+        raise ApiError(
+            409,
+            "already_linked",
+            f"{name} is linked to os.agno.com account {taken}. Unlink it first: "
+            f"`ixora users unlink {name}`.",
+        )
+    subject = tx.execute(
+        update(control_plane_accounts)
+        .where(
+            control_plane_accounts.c.id == request_id,
+            control_plane_accounts.c.principal_id.is_(None),
+        )
+        .values(principal_id=principal_id, linked_by=linked_by, linked_at=func.now())
+        .returning(control_plane_accounts.c.subject)
+    ).scalar_one_or_none()
+    if subject is None:
+        raise ApiError(
+            404,
+            "request_not_found",
+            f"No pending access request {request_id}. List them with "
+            "`ixora users requests`.",
+        )
+    record(tx, "control_plane.link", target=name, detail={"subject": subject})
+    logger.info("Linked %s to control-plane account %s", name, subject)
+    return subject
 
 
 def _new_code(
@@ -858,6 +931,176 @@ class PrincipalService:
         return IssuedCode(principal.name, principal.role, "login", code, expires_at)
 
     # ------------------------------------------------------------------
+    # agno's control plane (auth/control_plane.py)
+    # ------------------------------------------------------------------
+
+    def control_plane_sign_in(
+        self, subject: str, display: str | None
+    ) -> KeyHolder | AccessRequest:
+        """Who control-plane account ``subject`` signs in as: the linked
+        user and their ``control_plane`` sign-in key, made on first use and
+        again after a reset or sign-out revoked it. An account with no link is
+        a pending :class:`AccessRequest`, recorded or refreshed here; at most
+        :data:`MAX_PENDING_REQUESTS` are kept, the least recently seen go.
+        A disabled user is ``401 account_disabled``; one who holds no role
+        ``403 no_role``. Writes ``last_seen_at`` and the key's
+        ``last_used_at`` at most once per five minutes."""
+        now = _now()
+        display = None if display is None else display[:_MAX_DISPLAY]
+        with self._engine.begin() as tx:
+            account = tx.execute(
+                select(
+                    control_plane_accounts.c.id,
+                    control_plane_accounts.c.principal_id,
+                    control_plane_accounts.c.last_seen_at,
+                ).where(control_plane_accounts.c.subject == subject)
+            ).one_or_none()
+            if account is None or account.principal_id is None:
+                return self._pending(tx, subject, display, now)
+            if now - account.last_seen_at >= _LAST_USED_INTERVAL:
+                tx.execute(
+                    update(control_plane_accounts)
+                    .where(control_plane_accounts.c.id == account.id)
+                    .values(last_seen_at=now, display=display)
+                )
+            person = tx.execute(
+                _with_role(
+                    select(
+                        principals.c.id,
+                        principals.c.name,
+                        principals.c.disabled_at,
+                        _role(),
+                    )
+                ).where(principals.c.id == account.principal_id)
+            ).one()
+            if person.disabled_at is not None:
+                raise ApiError(
+                    401,
+                    "account_disabled",
+                    f"The Ixora user {person.name!r} linked to this os.agno.com "
+                    "account is disabled.",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            role = role_name(person.role_slug)
+            if role is None:
+                raise no_role(person.name)
+            key = tx.execute(
+                select(sign_in_keys.c.id, sign_in_keys.c.last_used_at).where(
+                    sign_in_keys.c.principal_id == person.id,
+                    sign_in_keys.c.kind == "control_plane",
+                    sign_in_keys.c.revoked_at.is_(None),
+                )
+            ).first()
+            if key is None:
+                _, key_id, _ = _new_key(
+                    tx,
+                    person.id,
+                    "control_plane",
+                    f"os.agno.com {subject}"[:_MAX_DISPLAY],
+                    lifetime=None,
+                )
+                tx.execute(
+                    update(principals)
+                    .where(principals.c.id == person.id)
+                    .values(activated_at=func.coalesce(principals.c.activated_at, now))
+                )
+                record(
+                    tx,
+                    "control_plane.sign_in",
+                    target=person.name,
+                    credential_id=key_id,
+                )
+            else:
+                key_id = key.id
+                if (
+                    key.last_used_at is None
+                    or now - key.last_used_at >= _LAST_USED_INTERVAL
+                ):
+                    tx.execute(
+                        update(sign_in_keys)
+                        .where(sign_in_keys.c.id == key_id)
+                        .values(last_used_at=now)
+                    )
+        return KeyHolder(person.name, role, key_id)
+
+    @staticmethod
+    def _pending(
+        tx: Connection, subject: str, display: str | None, now: datetime
+    ) -> AccessRequest:
+        row = tx.execute(
+            insert(control_plane_accounts)
+            .values(subject=subject, display=display, last_seen_at=now)
+            .on_conflict_do_update(
+                index_elements=[control_plane_accounts.c.subject],
+                set_={"display": display, "last_seen_at": now},
+            )
+            .returning(
+                control_plane_accounts.c.id,
+                control_plane_accounts.c.created_at,
+            )
+        ).one()
+        stale = (
+            select(control_plane_accounts.c.id)
+            .where(control_plane_accounts.c.principal_id.is_(None))
+            .order_by(control_plane_accounts.c.last_seen_at.desc())
+            .offset(MAX_PENDING_REQUESTS)
+        )
+        tx.execute(
+            delete(control_plane_accounts).where(
+                control_plane_accounts.c.id.in_(stale.scalar_subquery())
+            )
+        )
+        return AccessRequest(row.id, subject, display, row.created_at, now)
+
+    def access_requests(self) -> list[AccessRequest]:
+        """Pending requests, most recently seen first."""
+        with self._engine.connect() as conn:
+            return [
+                AccessRequest(r.id, r.subject, r.display, r.created_at, r.last_seen_at)
+                for r in conn.execute(
+                    select(control_plane_accounts)
+                    .where(control_plane_accounts.c.principal_id.is_(None))
+                    .order_by(control_plane_accounts.c.last_seen_at.desc())
+                )
+            ]
+
+    def link(self, name: str, request_id: int, *, linked_by: UUID | None) -> str:
+        """Link pending request ``request_id`` to ``name``; returns the subject."""
+        with self._engine.begin() as tx:
+            lock_roles(tx)
+            row = self._row(tx, name)
+            return _link(tx, row.id, name, request_id, linked_by)
+
+    def unlink(self, name: str) -> str:
+        """Remove ``name``'s link and revoke their ``control_plane`` sign-in
+        key (and the login-link keys made from it); returns the subject.
+        ``404 not_linked`` when there is none."""
+        with self._engine.begin() as tx:
+            lock_roles(tx)
+            row = self._row(tx, name)
+            subject = tx.execute(
+                delete(control_plane_accounts)
+                .where(control_plane_accounts.c.principal_id == row.id)
+                .returning(control_plane_accounts.c.subject)
+            ).scalar_one_or_none()
+            if subject is None:
+                raise ApiError(
+                    404, "not_linked", f"{name} has no linked os.agno.com account."
+                )
+            tx.execute(
+                update(sign_in_keys)
+                .where(
+                    sign_in_keys.c.principal_id == row.id,
+                    sign_in_keys.c.kind == "control_plane",
+                    sign_in_keys.c.revoked_at.is_(None),
+                )
+                .values(revoked_at=func.now())
+            )
+            record(tx, "control_plane.unlink", target=name, detail={"subject": subject})
+        logger.info("Unlinked %s from control-plane account %s", name, subject)
+        return subject
+
+    # ------------------------------------------------------------------
     # Users (admins)
     # ------------------------------------------------------------------
 
@@ -878,9 +1121,14 @@ class PrincipalService:
                     principals.c.disabled_at,
                     last_sign_in.label("last_sign_in_at"),
                     inviter.c.name.label("invited_by"),
+                    control_plane_accounts.c.subject.label("control_plane"),
                 )
             )
             .outerjoin(inviter, inviter.c.id == principals.c.created_by)
+            .outerjoin(
+                control_plane_accounts,
+                control_plane_accounts.c.principal_id == principals.c.id,
+            )
             .where(principals.c.id != LOCAL_PRINCIPAL.id)
             .order_by(principals.c.created_at, principals.c.name)
         )
@@ -897,6 +1145,7 @@ class PrincipalService:
                 last_sign_in_at=row.last_sign_in_at,
                 service_accounts=counts.get(row.name, 0),
                 invited_by=row.invited_by,
+                control_plane=row.control_plane,
             )
             for row in conn.execute(query)
         ]
@@ -942,10 +1191,12 @@ class PrincipalService:
         hours: int,
         created_by: UUID | None,
         actor: str | None = None,
+        request: int | None = None,
     ) -> IssuedCode:
         """Create the invited user ``name`` holding ``role`` (default: the
-        store's default role), and their invite code. ``actor`` (default: the
-        request's) is the change trail's."""
+        store's default role), and their invite code. ``request``: link that
+        pending control-plane access request to them in the same step.
+        ``actor`` (default: the request's) is the change trail's."""
         validate_principal_name(name)
         store = role_store()
         with self._engine.begin() as tx:
@@ -977,6 +1228,8 @@ class PrincipalService:
             code, expires_at = _new_code(
                 tx, principal_id, "invite", timedelta(hours=hours), created_by
             )
+            if request is not None:
+                _link(tx, principal_id, name, request, created_by)
             record(tx, "invite.issue", target=name, detail={"role": role})
             store.set_role(name, role_slug(role), actor=actor or _actor())
         logger.info("Invited %s (%s)", name, role)
