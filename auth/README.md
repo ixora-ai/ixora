@@ -222,6 +222,10 @@ Removing a user deletes their link. Every other bearer (ixora's HS256 JWTs,
 service-account tokens) passes the middleware untouched; with the settings
 unset it is not installed and agno refuses an RS256 token.
 
+The exchange handles HTTP only. A WebSocket upgrade is refused in token mode
+whatever its credential ([WebSockets](#websockets)), so an os.agno.com user
+gets no WebSocket either.
+
 ## Route policy
 
 Every route has one policy (`auth/scopes.py:route_policy`), looked up in order:
@@ -364,7 +368,7 @@ command.
 | `POST /auth/login` `{name, password}` or `{code, password?}`, plus `client` (`cli` or `browser`) and `label` | public | `200 {access_token, token_type, expires_in, sign_in_key, sign_in_key_id, sign_in_key_expires_at, user}`. An invite or reset code without a password answers `400 password_required` and stays usable. A reset revokes every sign-in key and service account. A `name` that is not a valid user name answers `422 invalid_request` before any password check. |
 | `POST /auth/token` with `Bearer ixp_…` | public | `200 {access_token, token_type, expires_in, user}` with the user's current role. A user with no role gets `403 no_role`. |
 | `POST /auth/logout` with `Bearer ixp_…` | public | `204`; revokes that key. Idempotent. |
-| `GET /auth/me` | any caller | `{user_id, name, kind, role, scopes, service_account, sign_in_key, default_connection}`. `kind` is `user`, `service_account` or `scheduler`. `role` is the person's (an account's owner's); `service_account.role` is the account's own, `null` for one minted before roles. |
+| `GET /auth/me` | any caller | `{user_id, name, kind, role, scopes, service_account, sign_in_key, default_connection, control_plane}`; `control_plane` is a person's linked os.agno.com `sub`, else `null`. `kind` is `user`, `service_account` or `scheduler`. `role` is the person's (an account's owner's); `service_account.role` is the account's own, `null` for one minted before roles. |
 | `GET /auth/scopes` | any caller | The scope matrix: per resource, each action with `{scope, privileged, reserved, held}`. `reserved`: only the admin role holds it. |
 | `POST /auth/login-links` | people | `201 {code, expires_at}`, a 60-second browser sign-in code. |
 | `GET /auth/users` | `users:read` | `[{name, role, status, created_at, activated_at, last_sign_in_at, service_accounts, invited_by, control_plane}]`. `control_plane` is the linked os.agno.com account's `sub`, or `null`. |

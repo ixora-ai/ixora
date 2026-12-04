@@ -942,6 +942,8 @@ class PrincipalService:
         again after a reset or sign-out revoked it. An account with no link is
         a pending :class:`AccessRequest`, recorded or refreshed here; at most
         :data:`MAX_PENDING_REQUESTS` are kept, the least recently seen go.
+        Parallel first sign-ins make one key: the account row is locked
+        before a key is made.
         A disabled user is ``401 account_disabled``; one who holds no role
         ``403 no_role``. Writes ``last_seen_at`` and the key's
         ``last_used_at`` at most once per five minutes."""
@@ -952,10 +954,21 @@ class PrincipalService:
                 select(
                     control_plane_accounts.c.id,
                     control_plane_accounts.c.principal_id,
+                    control_plane_accounts.c.created_at,
                     control_plane_accounts.c.last_seen_at,
                 ).where(control_plane_accounts.c.subject == subject)
             ).one_or_none()
             if account is None or account.principal_id is None:
+                if account is not None and (
+                    now - account.last_seen_at < _LAST_USED_INTERVAL
+                ):
+                    return AccessRequest(
+                        account.id,
+                        subject,
+                        display,
+                        account.created_at,
+                        account.last_seen_at,
+                    )
                 return self._pending(tx, subject, display, now)
             if now - account.last_seen_at >= _LAST_USED_INTERVAL:
                 tx.execute(
@@ -984,13 +997,21 @@ class PrincipalService:
             role = role_name(person.role_slug)
             if role is None:
                 raise no_role(person.name)
-            key = tx.execute(
-                select(sign_in_keys.c.id, sign_in_keys.c.last_used_at).where(
-                    sign_in_keys.c.principal_id == person.id,
-                    sign_in_keys.c.kind == "control_plane",
-                    sign_in_keys.c.revoked_at.is_(None),
+            live_key = select(sign_in_keys.c.id, sign_in_keys.c.last_used_at).where(
+                sign_in_keys.c.principal_id == person.id,
+                sign_in_keys.c.kind == "control_plane",
+                sign_in_keys.c.revoked_at.is_(None),
+            )
+            key = tx.execute(live_key).first()
+            if key is None:
+                # Parallel first requests (a page load) must make one key: lock
+                # the account row, then look again.
+                tx.execute(
+                    select(control_plane_accounts.c.id)
+                    .where(control_plane_accounts.c.id == account.id)
+                    .with_for_update()
                 )
-            ).first()
+                key = tx.execute(live_key).first()
             if key is None:
                 _, key_id, _ = _new_key(
                     tx,
@@ -1063,6 +1084,18 @@ class PrincipalService:
                     .order_by(control_plane_accounts.c.last_seen_at.desc())
                 )
             ]
+
+    def linked_account(self, name: str) -> str | None:
+        """The os.agno.com subject linked to ``name``, if any."""
+        with self._engine.connect() as conn:
+            return conn.scalar(
+                select(control_plane_accounts.c.subject)
+                .join(
+                    principals,
+                    principals.c.id == control_plane_accounts.c.principal_id,
+                )
+                .where(principals.c.name == name)
+            )
 
     def link(self, name: str, request_id: int, *, linked_by: UUID | None) -> str:
         """Link pending request ``request_id`` to ``name``; returns the subject."""

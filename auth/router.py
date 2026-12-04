@@ -270,6 +270,8 @@ class Me(BaseModel):
     service_account: ServiceAccountRef | None
     sign_in_key: SignInKeyRef | None
     default_connection: str | None
+    # The linked os.agno.com account (its ``sub``), for a person.
+    control_plane: str | None = None
 
 
 class ScopeCell(BaseModel):
@@ -554,6 +556,9 @@ def me(
         service_account=account,
         sign_in_key=key,
         default_connection=None if default is None else default.name,
+        control_plane=service.linked_account(principal.name)
+        if key is not None
+        else None,
     )
 
 

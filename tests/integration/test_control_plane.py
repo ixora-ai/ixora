@@ -114,6 +114,7 @@ def test_linked_admin_is_the_same_user_as_the_cli(cp: SimpleNamespace) -> None:
 
     me = cp.client.get("/auth/me", headers=cp.token("user_admin")).json()
     assert (me["user_id"], me["name"], me["role"]) == ("admin", "admin", "admin")
+    assert me["control_plane"] == "user_admin"
     assert me["sign_in_key"]["kind"] == "control_plane"
 
     # A run from os.agno.com and one from the CLI belong to the same user.
@@ -341,3 +342,20 @@ def test_check_settings(
     config.reload()
     check_settings()  # one env line with literal \n is a valid PEM
     config.reload()
+
+
+def test_parallel_first_sign_ins_make_one_key(cp: SimpleNamespace) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    request = _request_id(cp, "user_burst")
+    cp.client.post(
+        "/auth/users/admin:link", json={"request": request}, headers=cp.admin
+    )
+    with ThreadPoolExecutor(8) as pool:
+        codes = list(
+            pool.map(
+                lambda _: cp.service.control_plane_sign_in("user_burst", None).key_id,
+                range(8),
+            )
+        )
+    assert len(set(codes)) == 1

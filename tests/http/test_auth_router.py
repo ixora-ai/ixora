@@ -117,6 +117,9 @@ class FakeService:
         self.calls.append(("logout", key))
         self.keys.pop(key, None)
 
+    def linked_account(self, name: str) -> str | None:
+        return None
+
     def sign_in_key(self, key_id: UUID) -> SignInKeyInfo | None:
         return SignInKeyInfo(key_id, "cli", "bob-thinkpad", "ixp_2mWcAbCd", NOW)
 
@@ -736,6 +739,7 @@ def test_me_for_a_person(client: TestClient, service: FakeService) -> None:
             "expires_at": "2026-09-23T14:00:00Z",
         },
         "default_connection": "prod-ro",
+        "control_plane": None,
     }
 
 
@@ -793,6 +797,7 @@ def test_me_for_a_service_account(
         },
         "sign_in_key": None,
         "default_connection": "prod-ro",
+        "control_plane": None,
     }
 
 
