@@ -18,6 +18,7 @@ from auth.roles import (
     MEMBER_V2,
     MEMBER_V3,
     MEMBER_V4,
+    MEMBER_V5,
     ROLE_NAME,
     TEMPLATES,
     Template,
@@ -278,9 +279,11 @@ def test_the_shipped_templates() -> None:
         True,
         False,
     )
-    assert (member.version, member.locked, member.default) == (4, False, True)
-    assert member.scopes == sorted({*MEMBER, *MEMBER_V2, *MEMBER_V3, *MEMBER_V4})
-    assert len(member.scopes) == 71
+    assert (member.version, member.locked, member.default) == (5, False, True)
+    assert member.scopes == sorted(
+        {*MEMBER, *MEMBER_V2, *MEMBER_V3, *MEMBER_V4, *MEMBER_V5}
+    )
+    assert len(member.scopes) == 73
 
 
 def test_members_reach_agnos_built_in_components_by_name() -> None:
@@ -312,24 +315,28 @@ def test_a_built_in_component_is_added_only_while_its_type_is_held() -> None:
     ``agents:read``) from does not get that action on a built-in component."""
     member = TEMPLATES["member"]
     earlier = sorted({*MEMBER, *MEMBER_V2, *MEMBER_V3})
-    assert member.additions(3, earlier) == sorted(MEMBER_V4)
+    assert member.additions(3, earlier) == sorted({*MEMBER_V4, *MEMBER_V5})
     assert member.additions(1, list(MEMBER)) == sorted(
-        {*MEMBER_V2, *MEMBER_V3, *MEMBER_V4}
+        {*MEMBER_V2, *MEMBER_V3, *MEMBER_V4, *MEMBER_V5}
     )
-    assert member.additions(4, earlier) == []
+    assert member.additions(5, earlier) == []
 
     no_team_runs = [s for s in earlier if s != "teams:run"]
     assert member.additions(3, no_team_runs) == sorted(
-        s for s in MEMBER_V4 if s != "teams:superagent:run"
+        {*MEMBER_V5, *(s for s in MEMBER_V4 if s != "teams:superagent:run")}
     )
     no_agents = [s for s in earlier if not s.startswith("agents:")]
-    assert member.additions(3, no_agents) == [
-        "teams:superagent:read",
-        "teams:superagent:run",
-    ]
+    assert member.additions(3, no_agents) == sorted(
+        {*MEMBER_V5, "teams:superagent:read", "teams:superagent:run"}
+    )
     # A scope that names no component is added whatever the role holds.
     assert member.additions(2, ["agents:read"]) == sorted(
-        {*MEMBER_V3, "agents:miniagent:read", "agents:platform-builder:read"}
+        {
+            *MEMBER_V3,
+            *MEMBER_V5,
+            "agents:miniagent:read",
+            "agents:platform-builder:read",
+        }
     )
 
 
@@ -357,6 +364,31 @@ def test_members_write_the_company_records_that_have_an_owner() -> None:
         for scope in member
     )
     assert set(MEMBER_V3).isdisjoint({*MEMBER_V1, *MEMBER_V2})
+
+
+def test_members_read_the_registry_and_nothing_admin_level() -> None:
+    """Template version 5: Studio's builder lists the registry, and a member
+    refreshes metrics. The agents, teams and workflows writes and deletes,
+    and every admin-level scope, stay out of the member role."""
+    member = TEMPLATES["member"].scopes
+
+    assert sorted(MEMBER_V5) == ["metrics:write", "registry:read"]
+    assert validate_scopes(MEMBER_V5) == sorted(MEMBER_V5)
+    assert missing(member, list(MEMBER_V5)) == []
+    admin_level = [
+        "agents:write",
+        "teams:write",
+        "teams:delete",
+        "workflows:write",
+        "workflows:delete",
+        "approvals:delete",
+        "company:write",
+        "decisions:write",
+        "users:read",
+        "vault:read",
+        *ADMIN_ONLY_SCOPES,
+    ]
+    assert missing(member, admin_level) == admin_level
 
 
 def test_a_template_version_counts_its_additions() -> None:

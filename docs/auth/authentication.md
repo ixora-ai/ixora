@@ -118,7 +118,11 @@ The shipped roles:
     took `teams:run` from does not get `teams:superagent:run`.
     A custom role is not changed at upgrade: the boot
     log names each role without these scopes, and
-    `ixora roles edit <role> --add <scope>` adds them.
+    `ixora roles edit <role> --add <scope>` adds them;
+  - `registry:read` and `metrics:write` (template version 5).
+    `registry:read` lets os.agno.com Studio's builder and Platform Builder
+    list the registry's tools, models and knowledge bases (`GET /registry`),
+    which shows no URL or key. `metrics:write` refreshes the metrics.
 
 Members do not hold:
 
@@ -126,9 +130,13 @@ Members do not hold:
 - `vault:*` (`/secrets`, `/vault/status`, `/vault/rotate`);
 - `config:write` (the model catalog writes, the default model writes, and
   every `/model-providers` route, `GET` included);
-- `registry:read`, `metrics:write`;
-- `approvals:delete`, `teams:delete`, `workflows:delete`;
-- agent, team and workflow writes through agno's own routes;
+- `approvals:delete`;
+- `agents:write`, `teams:write`, `teams:delete`, `workflows:write` and
+  `workflows:delete`. Studio builds agents, teams and workflows through
+  `/components`, which members hold; agno serves no create, edit or delete
+  route under `/agents`, `/teams` or `/workflows`. `teams:write` guards only
+  `PATCH /teams/{id}/model`, which switches a code-defined team's model for
+  every caller;
 - `company:write` and `decisions:write`. These Company records have no
   owner to check
   ([auth/README.md](../../auth/README.md#company-os-and-ixora-assistant)).

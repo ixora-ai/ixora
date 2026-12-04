@@ -376,6 +376,20 @@ MEMBER_V4: tuple[str, ...] = tuple(
 )
 
 
+# Template version 5: Studio building. registry:read is what os.agno.com
+# Studio's builder and Platform Builder's list tools (agno.tools.studio) need
+# to list the registry's tools, models and knowledge bases; GET /registry
+# shows class paths, model ids and provider names, never a URL or a key.
+# metrics:write only refreshes the metrics members already read. The agents,
+# teams and workflows write and delete scopes stay out: agno 3.3 serves no
+# route they guard except ixora's PATCH /teams/{id}/model (teams:write),
+# which swaps a shared team's model for every caller, an admin action.
+MEMBER_V5: tuple[str, ...] = (
+    "registry:read",
+    "metrics:write",
+)
+
+
 @dataclass(frozen=True)
 class Template:
     """A shipped role. ``added[i]`` holds the scopes template version ``i + 1``
@@ -418,7 +432,7 @@ TEMPLATES: dict[str, Template] = {
     "member": Template(
         "member",
         "Builds and runs agents on their own connections.",
-        (MEMBER_V1, MEMBER_V2, MEMBER_V3, MEMBER_V4),
+        (MEMBER_V1, MEMBER_V2, MEMBER_V3, MEMBER_V4, MEMBER_V5),
         default=True,
     ),
 }

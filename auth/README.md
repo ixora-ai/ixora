@@ -130,11 +130,23 @@ The shipped roles:
     an admin wrote is not changed: the boot log names each role without
     these scopes and the `ixora roles edit <role> --add <scope>` command
     that adds them. Until then its members cannot chat with Ixora
-    Assistant, and their Routines and Tasks on Mini Agent are refused.
+    Assistant, and their Routines and Tasks on Mini Agent are refused;
+  - `registry:read` and `metrics:write` (template version 5).
+    `registry:read` lets os.agno.com Studio's builder and Platform Builder
+    list the registry's tools, models and knowledge bases (`GET /registry`).
+    The registry shows class paths, model ids and provider names, never a
+    URL or a key. `metrics:write` refreshes the metrics members read.
 
-  Members do not hold agent, team or workflow writes through agno's routes,
-  team or workflow deletes, `metrics:write`, `registry:read`, `config:write`,
-  `company:write`, `decisions:write`, `users:*` or `vault:*`.
+  Members do not hold `agents:write`, `teams:write`, `teams:delete`,
+  `workflows:write`, `workflows:delete`, `approvals:delete`, `config:write`,
+  `company:write`, `decisions:write`, `users:*` or `vault:*`. A member builds
+  agents, teams and workflows in Studio through `/components`
+  (`components:write`), so the agents, teams and workflows write and delete
+  scopes guard no route a member needs: agno 3.3 lists create, edit and
+  delete routes for them in its scope map but serves none. The one route
+  `teams:write` guards is `PATCH /teams/{id}/model`, which switches a
+  code-defined team's model for every caller, as the instance default model
+  does.
 
 A person with no role (only a direct database edit, or a failed write, leaves
 one) cannot sign in or call anything: `403 no_role`. A person with two
@@ -379,7 +391,7 @@ Behind a proxy, set `FORWARDED_ALLOW_IPS` so the server sees client addresses.
 
 ixora's refusals are `{"detail": "<message>", "error_id": "<id>", …}`. agno's
 own refusals carry `detail` only, for example
-`Insufficient permissions. Required scope(s): registry:read`.
+`Insufficient permissions. Required scope(s): approvals:delete`.
 
 | Status | `error_id` | Meaning |
 |---|---|---|

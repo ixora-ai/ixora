@@ -37,7 +37,7 @@ def _routes(app: FastAPI) -> None:
     for method, path in [
         ("GET", "/agents"),
         ("GET", "/sessions"),
-        ("GET", "/registry"),
+        ("DELETE", "/approvals/{approval_id}"),
         ("GET", "/connections"),
     ]:
         app.add_api_route(path, ok, methods=[method])
@@ -167,10 +167,11 @@ def test_a_person_refused_by_agno_has_agnos_row_alone(
 ) -> None:
     client, sink = served
 
-    assert client.get("/registry", headers=callers.headers(MEMBER)).status_code == 403
+    refused = client.delete("/approvals/a1", headers=callers.headers(MEMBER))
+    assert refused.status_code == 403
 
     assert [(d[0], d[1], d[2]) for d in sink.decisions()] == [
-        ("access.denied", "bob", "GET /registry")
+        ("access.denied", "bob", "DELETE /approvals/a1")
     ]
 
 
