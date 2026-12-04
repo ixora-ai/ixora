@@ -203,7 +203,7 @@ def test_a_member_sees_the_roles_they_may_grant_and_changes_none(
     client: TestClient = stack.client
     admin = _admin(stack)
     _create(client, admin, "ops", OPS)
-    _create(client, admin, "wide", ["registry:read"])
+    _create(client, admin, "wide", ["approvals:delete"])
     bob = _join(client, admin, "bob")
 
     listed = client.get("/auth/roles", headers=bob).json()
@@ -220,8 +220,12 @@ def test_a_member_sees_the_roles_they_may_grant_and_changes_none(
         )
     for method, path, body in (
         ("POST", "/auth/roles", {"name": "mine", "scopes": ["agents:read"]}),
-        ("PATCH", "/auth/roles/ops", {"scopes": ["registry:read"]}),
-        ("PATCH", "/auth/roles/member", {"scopes": [*MEMBER_V1, "registry:read"]}),
+        ("PATCH", "/auth/roles/ops", {"scopes": ["approvals:delete"]}),
+        (
+            "PATCH",
+            "/auth/roles/member",
+            {"scopes": [*MEMBER_V1, "approvals:delete"]},
+        ),
         ("DELETE", "/auth/roles/ops", None),
         ("POST", "/auth/roles/member:reset", None),
     ):
@@ -490,7 +494,7 @@ def test_a_member_cannot_reach_past_their_role_through_an_account(
     client: TestClient = stack.client
     admin = _admin(stack)
     _create(client, admin, "ops", OPS)
-    _create(client, admin, "wide", ["agents:read", "registry:read"])
+    _create(client, admin, "wide", ["agents:read", "approvals:delete"])
     bob = _join(client, admin, "bob")
     carol = _join(client, admin, "carol")
 
@@ -518,7 +522,7 @@ def test_a_member_cannot_reach_past_their_role_through_an_account(
         "/auth/service-accounts/ci", json={"role": "wide"}, headers=admin
     )
     assert _refusal(to_wide) == (403, "role_exceeds_owner")
-    assert to_wide.json()["missing"] == ["registry:read"]
+    assert to_wide.json()["missing"] == ["approvals:delete"]
     assert "Role 'wide' grants scopes bob's role does not" in to_wide.json()["detail"]
     assert _stored(stack.engine, "ci") == OPS
     # Another person's account is not there for carol; agno's mint is gone.
