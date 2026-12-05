@@ -194,7 +194,7 @@ def roles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Authoriza
 
 
 def _add_auth(app: FastAPI, *, verifier: Any = None) -> FastAPI:
-    from app.factory import authorization, ungate_disabled_paths
+    from app.factory import authorization, ungate_filesystem_paths
     from auth.caller import CallerMiddleware
     from auth.scopes import AGNO_PUBLIC_PATHS, PUBLIC_PATHS
 
@@ -205,9 +205,9 @@ def _add_auth(app: FastAPI, *, verifier: Any = None) -> FastAPI:
     # OR the role store.
     app.state.authorization_provider = authz.provider
     # What ``get_app()`` leaves on app state: the route map its middleware
-    # reads, which ``ungate_disabled_paths`` edits.
+    # reads, which ``ungate_filesystem_paths`` edits.
     app.state.scope_mappings = get_default_scope_mappings(company=True)
-    ungate_disabled_paths(app)
+    ungate_filesystem_paths(app)
     app.add_middleware(CallerMiddleware)
     app.add_middleware(
         AuthMiddleware,
@@ -357,7 +357,7 @@ def build(
             name="routes", deployment_config_path=None, base_app=base, **kwargs
         )
         app = agent_os.get_app()
-        factory.ungate_disabled_paths(app)
+        factory.ungate_filesystem_paths(app)
         install_models_routes(app, agent_os)
         app.state.test_agent_os = agent_os  # for a test that reads it
         return app

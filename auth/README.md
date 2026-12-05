@@ -261,18 +261,15 @@ gets no WebSocket either.
 
 Every route has one policy (`auth/scopes.py:route_policy`), looked up in order:
 
-1. **Disabled**: agno's `/filesystem` and `/filesystem/*`. `CallerMiddleware`
-   refuses them for every caller, admins and service accounts included
-   (`403 filesystem_disabled`): they browse agent files and, since agno 3.3,
-   the Company files, which stay behind the `/company` routes. agno's
-   `AuthMiddleware` still authenticates the request, but asks no scope there
-   (`AGNO_SCOPE_OVERRIDES`).
-2. **Public**: `/auth/login`, `/auth/token`, `/auth/logout`, `/healthz`,
+1. **Public**: `/auth/login`, `/auth/token`, `/auth/logout`, `/healthz`,
    `/favicon.ico`, and agno's own public paths (`/`, `/health`,
    `/info`, `/docs`, `/redoc`, `/openapi.json`, `/docs/oauth2-redirect`,
    `/mcp/server-card`).
-3. **ixora's map** (`IXORA_SCOPE_MAPPINGS`): connections, bindings, the model
-   override, versions, manifests, toolsets, skills, toolkits, the vault, users,
+2. **ixora's map** (`IXORA_SCOPE_MAPPINGS`): connections, bindings, the model
+   override, versions, manifests, toolsets, skills, toolkits, shared file
+   stores, agno's `/filesystem` browser (`agents:read`; agno filters what it
+   returns by agent, user and Company access, and its own gate asks no scope
+   there: `AGNO_SCOPE_OVERRIDES`), the vault, users,
    role writes (`agent_os:admin`), `/auth/service-accounts`
    (`service_accounts:read` and `:write`), reads of agno's `/authz` role API
    (`agent_os:admin`), and agno routes that agno's map leaves out (resume,
@@ -283,13 +280,13 @@ Every route has one policy (`auth/scopes.py:route_policy`), looked up in order:
    their role's scopes. `GET /agents:runtime` also admits a caller who may
    read only some agents (`agents:<id>:read`) and lists only those, as agno's
    `GET /agents` does.
-4. **agno's default map**: agno's `AuthMiddleware` has already checked it, on
+3. **agno's default map**: agno's `AuthMiddleware` has already checked it, on
    the token's scopes or the caller's role.
-5. **Any caller**: `GET /auth/me`, `GET /auth/scopes`, `GET /auth/roles`,
+4. **Any caller**: `GET /auth/me`, `GET /auth/scopes`, `GET /auth/roles`,
    `GET /auth/roles/{name}`, `POST /auth/login-links`, `/mcp` (agno checks
    each MCP tool's scope itself), and `/a2a/*` (agno checks each A2A method's
    scope inside the route).
-6. **Unmapped**: admins only; everyone else gets `403 route_unmapped`.
+5. **Unmapped**: admins only; everyone else gets `403 route_unmapped`.
 
 Before any of these, `CallerMiddleware` refuses, for every caller, every
 method other than GET, HEAD and OPTIONS on `/authz` and `/authz/*`
@@ -483,7 +480,6 @@ own refusals carry `detail` only, for example
 | 403 | `control_plane_admin` | os.agno.com: the user is an admin without `ixora users edit <name> --allow-control-plane`. |
 | 403 | `no_role` | The person (or a service account's owner) holds no role. An admin sets one: `ixora users role <name> <role>`. |
 | 403 | `authz_read_only` | A write to agno's `/authz` API: change roles through ixora's routes. |
-| 403 | `filesystem_disabled` | agno's `/filesystem` routes are not enabled on this instance. Every caller is refused, admins included. |
 | 404 | `user_not_found` | No such user. |
 | 404 | `role_not_found` | No such role, or one the caller may not see. |
 | 404 | `service_account_not_found` | No active account of that name is the caller's (an admin's: anyone's). |

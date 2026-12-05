@@ -1,5 +1,5 @@
 """Finish DB-backed agents when agno loads them: refused keys, skills, model,
-toolkits, Company tools, surface, author; drop refused keys from DB-backed teams and mark them stored; run every stored
+file systems, toolkits, Company tools, surface, author; drop refused keys from DB-backed teams and mark them stored; run every stored
 component on the OS database; and give one agent run the model it picked.
 
 This patch wraps ``agno.agent._storage.from_dict``: ``Agent.from_dict`` calls
@@ -61,6 +61,12 @@ After the original builds the agent:
   definition guard refuses a forged ``metadata.ixora``. The agent id comes
   from the config (the compiler writes it), because agno sets ``agent.id``
   only after ``from_dict`` returns.
+- **File systems.** A manifest agent's ``dependencies.filesystem`` (the
+  manifest's ``filesystem``) gives it agno's Company file tools and an agno
+  ``FileSystem`` store's tools (:mod:`filesystems.attach`), before its
+  toolkits, so the store keeps its tool names. A shared store private to
+  another owner is left off. With Company file tools it also gets agno's
+  Routine result guardrail, as agno's AgentOS gives the agents it serves.
 - **Company.** While ``IXORA_COMPANY`` is on, a manifest agent gets a fresh
   :class:`app.company_tools.IxoraCompanyTools` appended to ``agent.tools``
   (read Goals, Projects and Tasks; propose a Project or Task), unless its
@@ -85,7 +91,7 @@ After the original builds the agent:
   set to ``True``, replacing any value the config carries: its leader's tools
   follow the instance default approval mode (``app._approval_mode``).
 
-A failure in the skills, toolkits, Company, or model step is logged and never
+A failure in the skills, file systems, toolkits, Company, or model step is logged and never
 breaks the load.
 
 **The OS database.** ``agno.agent._storage``, ``agno.team._storage`` and
@@ -197,6 +203,46 @@ def _attach_company(agent: Any, data: dict[str, Any]) -> None:
         agent.tools = [*(agent.tools or []), IxoraCompanyTools()]
     except Exception:  # noqa: BLE001 — a bad toolkit must not break the load
         logger.exception("Could not attach Company tools to agent %r", data.get("name"))
+
+
+def _agent_owner(agent_id: str | None) -> str | None:
+    """agno's ``components.user_id`` of the stored agent ``agent_id``."""
+    from db.session import get_postgres_db
+
+    if not agent_id:
+        return None
+    component = get_postgres_db().get_component(agent_id)
+    return None if component is None else component.get("user_id")
+
+
+def _attach_filesystems(agent: Any, data: dict[str, Any]) -> None:
+    from runtime.agents import is_manifest_managed
+
+    marker = ((data or {}).get("dependencies") or {}).get("filesystem")
+    if not isinstance(marker, dict) or not is_manifest_managed(
+        (data or {}).get("metadata")
+    ):
+        return
+    try:
+        if agent.tools is not None and not isinstance(agent.tools, list):
+            raise TypeError("the agent's tools are not a list")
+        from agno.company.routines import _RoutineResultGuardrail
+
+        from filesystems.attach import file_tools
+
+        agent_id = data.get("id") or getattr(agent, "id", None)
+        tools = file_tools(marker, str(agent_id), lambda: _agent_owner(agent_id))
+        agent.tools = [*(agent.tools or []), *tools]
+        if marker.get("company") and tools:
+            # As agno's AgentOS binder does for an agent it serves: a Company
+            # write a Routine run is refused fails the run, not just the call.
+            hooks = list(agent.post_hooks or [])
+            if not any(isinstance(h, _RoutineResultGuardrail) for h in hooks):
+                agent.post_hooks = [*hooks, _RoutineResultGuardrail()]
+    except Exception:  # noqa: BLE001 — a bad store must not break the load
+        logger.exception(
+            "Could not attach file systems to agent %r", (data or {}).get("name")
+        )
 
 
 def _without_refused(kind: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -315,6 +361,7 @@ def _install() -> None:
         config = _with_live_roles(_with_live_model(_without_refused("agent", data)))
         agent = original(cls, config, *args, **kwargs)
         _attach_skills(agent, data)
+        _attach_filesystems(agent, data)
         _attach_toolkits(agent, data)
         _attach_company(agent, data)
         dependencies = {

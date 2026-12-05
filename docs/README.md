@@ -52,6 +52,7 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 | [Registry](registry.md) | The Agno registry for DB-backed components |
 | [Platform skills](skills.md) | SKILL.md bundles stored on the instance: scopes (builtin, instance, personal), name resolution, secret scan |
 | [Interfaces](interfaces.md) | Slack bots: one per agent or team, who a Slack message runs as, setup |
+| [File systems](filesystems.md) | Files a manifest agent keeps across runs: the Company files and agent, user or shared stores; when to use memory instead |
 | [Toolkits](toolkits.md) | External MCP servers stored on the instance: scopes, credential lending, URL rule |
 | [Knowledge](knowledge.md) | Curated knowledge bases |
 | [Learning](learning.md) | The shared learning system |

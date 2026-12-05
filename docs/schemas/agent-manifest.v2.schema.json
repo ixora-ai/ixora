@@ -16,6 +16,37 @@
       "title": "FileRef",
       "type": "object"
     },
+    "FileSystemSpec": {
+      "additionalProperties": false,
+      "description": "The agent's file systems: the shared Company files and its own store.",
+      "properties": {
+        "company": {
+          "default": "none",
+          "description": "The Company file tree (wiki/, goals/, tasks/), under agno's rules. Everyone on the instance reads what the agent writes there.",
+          "enum": [
+            "none",
+            "read",
+            "read_write"
+          ],
+          "title": "Company",
+          "type": "string"
+        },
+        "store": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StoreSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An agno FileSystem store; omit for none."
+        }
+      },
+      "title": "FileSystemSpec",
+      "type": "object"
+    },
     "ManifestTools": {
       "additionalProperties": false,
       "properties": {
@@ -302,6 +333,51 @@
       "title": "SqlPrivilege",
       "type": "object"
     },
+    "StoreSpec": {
+      "additionalProperties": false,
+      "description": "An agno FileSystem for the agent: one store, by scope.",
+      "properties": {
+        "scope": {
+          "description": "agent: this agent's own store, in every run. user: this agent's store for the run's user (a run with no user is refused). shared: the store `name`, reached by every agent that attaches the name.",
+          "enum": [
+            "agent",
+            "user",
+            "shared"
+          ],
+          "title": "Scope",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The shared store's name, lowercase and URL-safe; only for scope: shared.",
+          "title": "Name"
+        },
+        "access": {
+          "default": "read_write",
+          "description": "read registers the read tools only.",
+          "enum": [
+            "read",
+            "read_write"
+          ],
+          "title": "Access",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "title": "StoreSpec",
+      "type": "object"
+    },
     "ToolkitRef": {
       "additionalProperties": false,
       "description": "A toolkit by name, narrowed for this agent. Options only narrow what the\nstored toolkit offers; its URL and credentials are never the manifest's.",
@@ -531,6 +607,10 @@
       "description": "Company tools: read Goals, Projects and Tasks and propose a Project or Task. false leaves them off.",
       "title": "Company",
       "type": "boolean"
+    },
+    "filesystem": {
+      "$ref": "#/$defs/FileSystemSpec",
+      "description": "Files the agent reads and writes across runs: the shared Company files and an agno FileSystem store."
     },
     "options": {
       "additionalProperties": true,

@@ -1032,3 +1032,95 @@ def test_a_refused_manifest_lists_at_most_20_errors(client) -> None:
     problems = resp.json()["detail"].split("; ")
     assert len(problems) == 21
     assert problems[-1] == "and 280 more errors"
+
+
+# --------------------------------------------------------------------------
+# filesystem.store: shared stores, their owner and privacy
+# --------------------------------------------------------------------------
+
+
+def _with_store(store: dict[str, Any], **edit: str) -> dict[str, Any]:
+    body = edited(**edit) if edit else load_bundle(ORDER_HOLDS_DIR)
+    body["manifest"]["filesystem"] = {"company": "read", "store": store}
+    return body
+
+
+SHARED = {"scope": "shared", "name": "common1-perf"}
+
+
+def test_the_first_apply_makes_the_agents_owner_the_stores(
+    client, agno_db, caller
+) -> None:
+    from filesystems import stores
+
+    caller.state = _scoped("adam")
+    apply(client, _with_store(SHARED), dry_run=True)
+    assert stores.get("common1-perf") is None  # a diff records nothing
+
+    apply(client, _with_store(SHARED))
+    store = stores.get("common1-perf")
+    assert store is not None
+    assert (store.owner, store.private) == ("adam", False)
+
+
+def test_a_private_store_refuses_another_owners_agent(client, agno_db, caller) -> None:
+    from filesystems import stores
+
+    stores.claim("common1-perf", "perf-watch", "eve")
+    stores.set_private("common1-perf", True, "eve")
+
+    caller.state = _scoped("adam")
+    for path in ("/manifests:diff", "/manifests:apply"):
+        refused = client.post(path, json=_with_store(SHARED))
+        assert (refused.status_code, refused.json()["error_id"]) == (
+            403,
+            "file_store_private",
+        )
+    assert agno_db.get_component(AGENT) is None
+
+    # Open again, the same apply goes through and the owner stays eve.
+    stores.set_private("common1-perf", False, None)
+    apply(client, _with_store(SHARED))
+    assert stores.get("common1-perf").owner == "eve"  # type: ignore[union-attr]
+
+
+def test_the_stored_agent_loads_with_its_file_tools(client, agno_db) -> None:
+    from agno.fs.toolkit import FileSystemTools
+    from agno.tools.company_files import CompanyFileTools
+
+    from filesystems import stores
+    from registry import create_registry
+
+    apply(client, _with_store({**SHARED, "access": "read"}))
+    agent = get_agent_by_id(agno_db, AGENT, registry=create_registry())
+    assert agent is not None
+    kinds = {type(tool) for tool in agent.tools or []}
+    assert {CompanyFileTools, FileSystemTools} <= kinds
+    [(fs, read_only)] = agent.filesystems
+    assert (fs.namespace, read_only) == ("shared/common1-perf", True)
+
+    # Made private to someone else, the next load leaves the store off.
+    stores.set_private("common1-perf", True, None)
+    from sqlalchemy import update
+
+    from db.engine import get_engine
+    from db.tables import file_stores
+
+    with get_engine().begin() as conn:
+        conn.execute(update(file_stores).values(owner="eve"))
+    reloaded = get_agent_by_id(agno_db, AGENT, registry=create_registry())
+    assert reloaded is not None
+    assert not any(isinstance(t, FileSystemTools) for t in reloaded.tools or [])
+
+
+def test_only_the_owner_or_an_admin_changes_a_store(agno_db) -> None:
+    from filesystems import stores
+
+    stores.claim("common1-perf", "perf-watch", "adam")
+
+    with pytest.raises(stores.NotStoreOwner):
+        stores.set_private("common1-perf", True, "eve")
+    assert stores.set_private("common1-perf", True, "adam").private is True
+    assert stores.set_private("common1-perf", False, None).private is False
+    with pytest.raises(stores.StoreNotFound):
+        stores.set_private("nobody-applied-this", True, None)

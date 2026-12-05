@@ -16,7 +16,10 @@ Both run one pipeline; diff stops before the write:
    not part of the digest, so an identical re-apply by someone else is
    ``unchanged`` and keeps the author). The first apply makes the creator the
    component's owner (agno's ``user_id``): the person's name, or ``sa:<name>``
-   for a service account;
+   for a service account. An agent that attaches a shared file store is
+   refused (403 ``file_store_private``) when the store is private to another
+   owner, a diff included, and the first apply with a store's name makes the
+   agent's owner the store's (:mod:`filesystems.stores`);
 7. classify the changes against the current definition;
 8. report the unbound slots, static checks of the slots' tools with the
    ``requires`` they suggest, and — for slots whose authority changed, and on
@@ -73,6 +76,7 @@ from connections.service import (
     get_connections_service,
 )
 from db import get_postgres_db
+from filesystems.stores import check_attach, claim
 from runtime.agents import (
     code_components,
     definition_surface,
@@ -270,6 +274,10 @@ def _decide(
             f"but {actual}.",
             current.version,
         )
+    # Who owns the agent, for its shared file store (filesystems.stores).
+    agent_owner = current.owner if current.exists else creator
+    if compiled.shared_store is not None:
+        check_attach(compiled.shared_store, compiled.agent_id, agent_owner)
     if current.exists and current.digest == compiled.digest:
         return _Outcome(
             "unchanged",
@@ -287,6 +295,8 @@ def _decide(
         if write
         else None
     )
+    if write and compiled.shared_store is not None:
+        claim(compiled.shared_store, compiled.agent_id, agent_owner)
     surface = definition_surface(compiled.config)
     if not current.exists:
         return _Outcome(

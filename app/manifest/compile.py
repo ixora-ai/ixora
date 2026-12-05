@@ -11,7 +11,8 @@ the manifest against its own profile slots and the platform catalogs
   (``ibmi_profiles`` — a list, so slots keep the manifest's order through
   JSONB — ``ibmi_tool_profiles``, ``ibmi_default_profile``), the skill and
   toolkit markers the load hook attaches (``skills``, ``toolkits``), the
-  Company opt-out it reads (``company: false``, stored only then), and
+  Company opt-out it reads (``company: false``, stored only then), the file
+  systems it attaches (``filesystem``, :mod:`filesystems.attach`), and
   ``metadata.ixora`` stamps the version (manifest, digest, git source, model
   preference). agno projects that metadata onto the component row, which is
   where the definition guard reads ``managed_by``. ``id`` is the agent's id,
@@ -121,6 +122,8 @@ class Compiled:
     # order, with the scope each name resolved to.
     toolkits: list[ToolkitUse] = field(default_factory=list)
     skills: list[SkillUse] = field(default_factory=list)
+    # The shared file store the agent attaches (``filesystem.store.name``).
+    shared_store: str | None = None
 
 
 def canonical_json(value: Any) -> str:
@@ -336,6 +339,44 @@ def _resolve_toolkits(
         )
         uses.append(use)
     return markers, uses
+
+
+def _filesystem(manifest: AgentManifest) -> tuple[dict[str, Any] | None, list[str]]:
+    """``(dependencies.filesystem, warnings)``: the setting as the load hook
+    reads it (:mod:`filesystems.attach`), ``None`` when it turns nothing on.
+
+    A toolkit narrowed to a tool name the store registers is refused: agno
+    keeps the first tool registered under a name, so the two would split the
+    agent's reads and writes between them.
+    """
+    from agno.fs.toolkit import FileSystemTools
+
+    from config import settings
+
+    spec = manifest.filesystem
+    marker: dict[str, Any] = {}
+    warnings: list[str] = []
+    if spec.company != "none":
+        marker["company"] = spec.company
+        if not settings.features.company:
+            warnings.append(
+                f"filesystem.company {spec.company!r}: Company is off on this "
+                "instance (IXORA_COMPANY), so the agent gets no Company file tools."
+            )
+    if spec.store is not None:
+        marker["store"] = spec.store.model_dump(exclude_none=True)
+        store_tools = set(FileSystemTools.FULL_TOOLS)
+        for ref in manifest.tools.toolkits:
+            if isinstance(ref, str):
+                continue
+            clash = sorted(store_tools.intersection(ref.include_tools or []))
+            if clash:
+                raise ManifestError(
+                    f"tools.toolkits: {ref.name!r} offers {', '.join(clash)}, "
+                    "which the file store registers too; an agent with "
+                    "filesystem.store holds no other file tools."
+                )
+    return marker or None, warnings
 
 
 def _split_options(
@@ -607,12 +648,22 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
                 # Only the opt-out is written: a manifest that keeps the
                 # Company tools compiles to the digest it had without the field.
                 **({} if manifest.company else {"company": False}),
+                # Written only when set, so an agent without file systems
+                # keeps the digest it had before the field.
+                **(
+                    {"filesystem": filesystem}
+                    if (filesystem := manifest.filesystem.model_dump(exclude_none=True))
+                    != {"company": "none"}
+                    else {}
+                ),
             }
         )
     )
     digest = hashlib.sha256(canonical_json(definition).encode()).hexdigest()
 
     model_dict, warnings = _model(manifest.model)
+    file_marker, file_warnings = _filesystem(manifest)
+    warnings += file_warnings
     warnings += _roles(manifest)
     warnings += _not_queries(tools)
     extra_tools, extra_inventory = _derive_scope_from_yaml({"tools": tools})
@@ -635,6 +686,8 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
         dependencies["toolkits"] = toolkits
     if not manifest.company:
         dependencies["company"] = False
+    if file_marker is not None:
+        dependencies["filesystem"] = file_marker
 
     stamp = {
         "manifest": API_VERSION,
@@ -676,4 +729,10 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
         warnings=warnings,
         toolkits=toolkit_uses,
         skills=skill_uses,
+        shared_store=(
+            store.name
+            if (store := manifest.filesystem.store) is not None
+            and store.scope == "shared"
+            else None
+        ),
     )

@@ -296,6 +296,7 @@ def ixora_base_app() -> FastAPI:
     from auth.router import auth_router
     from auth.sa_router import service_accounts_router
     from connections.router import connections_router
+    from filesystems.router import file_stores_router
     from interfaces import interfaces_router
     from knowledge.router import knowledge_bases_router
     from providers.router import providers_router
@@ -320,6 +321,7 @@ def ixora_base_app() -> FastAPI:
         manifest_router,
         skills_router,
         toolkits_router,
+        file_stores_router,
         interfaces_router,
         knowledge_bases_router,
         agents_builder_router,
@@ -366,11 +368,11 @@ def authorization() -> Authorization:
     return authz
 
 
-def ungate_disabled_paths(app: FastAPI) -> None:
-    """In token mode, have agno's ``AuthMiddleware`` ask no scope on the
-    disabled paths (:data:`auth.scopes.AGNO_SCOPE_OVERRIDES`), so the caller
-    middleware refuses every caller there alike, while agno still
-    authenticates the request.
+def ungate_filesystem_paths(app: FastAPI) -> None:
+    """In token mode, have agno's ``AuthMiddleware`` ask no scope on its file
+    browser (:data:`auth.scopes.AGNO_SCOPE_OVERRIDES`), whose
+    ``filesystem:read`` only admins hold, so the caller middleware's
+    ``agents:read`` decides, while agno still authenticates the request.
 
     Call it on the app ``AgentOS.get_app()`` returns: agno's
     ``Authorization`` takes no scope mappings, and its middleware reads the

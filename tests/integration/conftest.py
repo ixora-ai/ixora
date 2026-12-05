@@ -176,6 +176,7 @@ _TRUNCATE_TABLES = (
     "ixora.auth_audit",
     "ixora.connections",
     "ixora.toolkits",
+    "ixora.file_stores",
     "ixora.agent_bindings",
     "ixora.agent_wiring",
     "ixora.model_providers",

@@ -392,6 +392,56 @@ class ManifestTools(_Strict):
         return value
 
 
+StoreName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,62}$")]
+
+
+class StoreSpec(_Strict):
+    """An agno FileSystem for the agent: one store, by scope."""
+
+    scope: Literal["agent", "user", "shared"] = Field(
+        description=(
+            "agent: this agent's own store, in every run. user: this agent's "
+            "store for the run's user (a run with no user is refused). shared: "
+            "the store `name`, reached by every agent that attaches the name."
+        )
+    )
+    name: StoreName | None = Field(
+        default=None,
+        description=(
+            "The shared store's name, lowercase and URL-safe; only for scope: shared."
+        ),
+    )
+    access: Literal["read", "read_write"] = Field(
+        default="read_write", description="read registers the read tools only."
+    )
+
+    @model_validator(mode="after")
+    def _name_for_shared(self) -> StoreSpec:
+        if self.scope == "shared" and self.name is None:
+            raise ValueError("scope: shared needs a name")
+        if self.scope != "shared" and self.name is not None:
+            raise ValueError(
+                f"a {self.scope} store's name is derived from the agent; name "
+                "applies to scope: shared only"
+            )
+        return self
+
+
+class FileSystemSpec(_Strict):
+    """The agent's file systems: the shared Company files and its own store."""
+
+    company: Literal["none", "read", "read_write"] = Field(
+        default="none",
+        description=(
+            "The Company file tree (wiki/, goals/, tasks/), under agno's rules. "
+            "Everyone on the instance reads what the agent writes there."
+        ),
+    )
+    store: StoreSpec | None = Field(
+        default=None, description="An agno FileSystem store; omit for none."
+    )
+
+
 class AgentManifest(_Strict):
     """``kind: Agent`` — an IBM i agent: instructions, skills, and SQL tools."""
 
@@ -457,6 +507,13 @@ class AgentManifest(_Strict):
         description=(
             "Company tools: read Goals, Projects and Tasks and propose a "
             "Project or Task. false leaves them off."
+        ),
+    )
+    filesystem: FileSystemSpec = Field(
+        default_factory=FileSystemSpec,
+        description=(
+            "Files the agent reads and writes across runs: the shared Company "
+            "files and an agno FileSystem store."
         ),
     )
     options: dict[str, Any] = Field(

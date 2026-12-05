@@ -63,6 +63,15 @@ from auth.principals import Principal
 from auth.scopes import holds, readable
 from connections.service import Connection, ConnectionNotFound
 from db.session import get_postgres_db
+from filesystems.stores import FileStore
+from filesystems.stores import list_stores as list_file_stores
+from filesystems.views import (
+    AttachedAgent,
+    FileSystemView,
+    attachments,
+    filesystem_view,
+    marker_of,
+)
 from runtime.agents import (
     CodeComponent,
     NotAgentOwner,
@@ -298,6 +307,9 @@ class RuntimeView(BaseModel):
     model: ModelInfo
     approval: ApprovalInfo
     schedules: list[ScheduleInfo]
+    filesystem: FileSystemView = Field(
+        description="The Company file access and the store the agent attaches."
+    )
 
 
 def _agent_not_found(agent_id: str) -> ApiError:
@@ -650,6 +662,7 @@ def _runtime_views(
         set(mode_ids.values()), _run_user_id(principal)
     )
     schedules = _schedules(definitions, scoped_user_id)
+    stores, attached = _file_stores(definitions, scoped_user_id)
     return [
         _runtime_view(
             agent_id,
@@ -660,9 +673,31 @@ def _runtime_views(
             schedules.get(agent_id, []),
             scoped_user_id,
             shown,
+            filesystem_view(
+                agent_id,
+                definition.config if isinstance(definition, StoredAgent) else None,
+                stores,
+                attached,
+            ),
         )
         for agent_id, definition in definitions.items()
     ]
+
+
+def _file_stores(
+    definitions: Mapping[str, Definition], scoped_user_id: str | None
+) -> tuple[dict[str, FileStore], dict[str, list[AttachedAgent]]]:
+    """The shared stores the agents attach, and the agents the caller may see
+    that attach each; read only when one of ``definitions`` attaches one."""
+    if not any(
+        (marker_of(d.config).get("store") or {}).get("scope") == "shared"
+        for d in definitions.values()
+        if isinstance(d, StoredAgent)
+    ):
+        return {}, {}
+    visible = stored_agents(scoped_user_id, exclude=())
+    stores = {store.name: store for store in list_file_stores()}
+    return stores, attachments((agent.id, agent.config) for agent in visible)
 
 
 def _runtime_view(
@@ -674,6 +709,7 @@ def _runtime_view(
     schedules: list[ScheduleInfo],
     scoped_user_id: str | None,
     shown: Shown,
+    filesystem: FileSystemView,
 ) -> RuntimeView:
     if isinstance(definition, StoredAgent):
         stored, name = definition, definition.name
@@ -712,6 +748,7 @@ def _runtime_view(
         model=ModelInfo(id=model[0], rule=model[1]),
         approval=ApprovalInfo(mode=approval.mode, rule=approval.rule),
         schedules=schedules,
+        filesystem=filesystem,
     )
 
 

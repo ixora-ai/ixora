@@ -28,7 +28,7 @@ import config
 from app.models_router import install_models_routes
 from auth.caller import _authz_write
 from auth.principals import Principal
-from auth.scopes import route_policy
+from auth.scopes import Policy, route_policy
 from providers.service import ProviderResult
 from runtime.models import CatalogEntry, DefaultModel
 from tests.http.conftest import Callers
@@ -136,8 +136,8 @@ def test_company_and_queue_routes_have_their_own_policies(
 
 def test_the_routes_served_without_sign_in(build: Callable[..., FastAPI]) -> None:
     """The whole set, with everything on: an agno bump that serves a new
-    route without a credential fails here. ``/filesystem`` is refused for
-    every caller, its 3.3 ``namespaces`` route included."""
+    route without a credential fails here. ``/filesystem`` asks
+    ``agents:read``, its 3.3 ``namespaces`` route included."""
     routes = _http_routes(
         build(
             scheduler=True,
@@ -162,7 +162,9 @@ def test_the_routes_served_without_sign_in(build: Callable[..., FastAPI]) -> Non
     }
     filesystem = {p for _, p in routes if p.startswith("/filesystem")}
     assert "/filesystem/namespaces" in filesystem
-    assert {route_policy("GET", p).kind for p in filesystem} == {"disabled"}
+    assert {route_policy("GET", p) for p in filesystem} == {
+        Policy("ixora", ("agents:read",))
+    }
 
 
 def test_token_mode_wires_agnos_auth_outside_ixoras(

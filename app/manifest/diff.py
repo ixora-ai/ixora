@@ -7,7 +7,9 @@
 - ``surface`` — what the agent can call: a tool added, removed, or moved to
   another slot, its parameters or ``readOnly``, the toolsets, the default slot,
   a toolkit added or removed, resolved to another scope, or its filters
-  changed, the Company tools turned on or off (``company``). Needs review.
+  changed, the Company tools turned on or off (``company``), the file
+  systems (``filesystem``: Company file access, the store's scope, name or
+  access). Needs review.
 - ``authority`` — a profile added or removed, a ``requires`` entry added or
   removed. Needs a grant on each bound connection.
 
@@ -145,6 +147,26 @@ def _content(
     return out
 
 
+def _store(store: Mapping[str, Any] | None) -> str:
+    """``shared common1-perf (read)``, ``agent (read_write)``; ``(none)``."""
+    if not store:
+        return "(none)"
+    name = f" {store['name']}" if store.get("name") else ""
+    return f"{store['scope']}{name} ({store.get('access', 'read_write')})"
+
+
+def _filesystem(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
+    """A definition carries ``filesystem`` only when it turns something on."""
+    out: list[Change] = []
+    was, now = old.get("company", "none"), new.get("company", "none")
+    if was != now:
+        out.append(_change("surface", f"filesystem.company {was} → {now}"))
+    was_store, now_store = _store(old.get("store")), _store(new.get("store"))
+    if was_store != now_store:
+        out.append(_change("surface", f"filesystem.store {was_store} → {now_store}"))
+    return out
+
+
 def _tools(
     old: Mapping[str, Any], new: Mapping[str, Any], budget: list[int]
 ) -> list[Change]:
@@ -165,6 +187,7 @@ def _tools(
     was, now = old.get("company", True), new.get("company", True)
     if was != now:
         out.append(_change("surface", f"company {was} → {now}"))
+    out += _filesystem(old.get("filesystem") or {}, new.get("filesystem") or {})
 
     old_kits = {t["name"]: t for t in before.get("toolkits") or []}
     new_kits = {t["name"]: t for t in after.get("toolkits") or []}

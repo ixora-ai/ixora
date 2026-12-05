@@ -6,14 +6,13 @@ grants lives in agno's role store (:mod:`auth.roles`).
 
 Every route has exactly one policy, looked up in this order:
 
-1. **disabled** (:data:`DISABLED_PATHS`): refused for every caller;
-2. **public** (:data:`PUBLIC_PATHS` and agno's own public paths, the API
+1. **public** (:data:`PUBLIC_PATHS` and agno's own public paths, the API
    description and ``/info`` included): no caller;
-3. **ixora** (:data:`IXORA_SCOPE_MAPPINGS`): ixora's caller middleware checks
+2. **ixora** (:data:`IXORA_SCOPE_MAPPINGS`): ixora's caller middleware checks
    the scopes, since agno's ``Authorization`` takes no extra mappings;
-4. **agno** (agno's default map): agno's ``AuthMiddleware`` checked them;
-5. **any caller** (:data:`ANY_CALLER`): authenticated, no scope at the gate;
-6. **unmapped**: admins only (``403 route_unmapped`` for everyone else).
+3. **agno** (agno's default map): agno's ``AuthMiddleware`` checked them;
+4. **any caller** (:data:`ANY_CALLER`): authenticated, no scope at the gate;
+5. **unmapped**: admins only (``403 route_unmapped`` for everyone else).
 
 Map lookups follow agno's rules: an exact ``METHOD /path`` key first, then
 fnmatch patterns in insertion order, where ``*`` also matches ``/``. Paths are
@@ -84,14 +83,13 @@ AGNO_PUBLIC_PATHS: tuple[str, ...] = (
 )
 
 
-# agno mounts these on every instance, and the caller middleware refuses every
-# caller there alike (``403 filesystem_disabled``; agno's gate asks no scope,
-# :data:`AGNO_SCOPE_OVERRIDES`). They browse the files of agents (a stored
-# agent with a filesystem is refused, ``runtime.agents``) and, since agno 3.3,
-# the Company files (wiki, Goal, Task and notes folders). Those stay behind
-# the ``/company`` routes, where ``app.company_access`` holds each record to
-# its owner; opening ``/filesystem`` needs its own review.
-DISABLED_PATHS: tuple[str, ...] = ("/filesystem", "/filesystem/*")
+# agno's read-only file browser: the stores of the agents a caller may read
+# (a manifest agent's ``filesystem``, filesystems.attach) and the Company files.
+# agno gates it on ``filesystem:read``, which only ``admin`` holds; ixora gates
+# it on ``agents:read`` (:data:`IXORA_SCOPE_MAPPINGS`) and leaves the rest to
+# agno's router: only agents the caller may read, a user store in the caller's
+# own partition, Company files within the caller's Company access.
+FILESYSTEM_PATHS: tuple[str, ...] = ("/filesystem", "/filesystem/*")
 
 _HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 
@@ -126,6 +124,15 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "GET /skills/*": ["skills:read"],
     "POST /skills": ["skills:write"],
     "DELETE /skills/*": ["skills:delete"],
+    # agno's file browser (FILESYSTEM_PATHS): agno filters by agent, user and
+    # Company access.
+    "GET /filesystem/*": ["agents:read"],
+    "GET /filesystem": ["agents:read"],
+    # Shared file stores (filesystems.router): the handler lets only a store's
+    # owner or an admin make it private or open.
+    "GET /file-stores": ["agents:read"],
+    "GET /file-stores/*": ["agents:read"],
+    "PUT /file-stores/*": ["components:write"],
     # External MCP servers. The handlers enforce ownership, and that only an
     # admin shares one or points it at a private address.
     "GET /toolkits": ["toolkits:read"],
@@ -276,7 +283,7 @@ CATALOG_RESOURCES: tuple[str, ...] = (
 )
 CATALOG_ACTIONS: tuple[str, ...] = ("read", "write", "delete", "run")
 
-PolicyKind = Literal["disabled", "public", "ixora", "agno", "any_caller", "unmapped"]
+PolicyKind = Literal["public", "ixora", "agno", "any_caller", "unmapped"]
 
 
 @dataclass(frozen=True)
@@ -296,15 +303,14 @@ def _matches(path: str, patterns: Sequence[str]) -> bool:
 
 
 # Written into ``app.state.scope_mappings``, the map agno's ``AuthMiddleware``
-# reads, over its own entries (``app.factory.ungate_disabled_paths``): no
-# scope on agno's routes under the disabled paths. agno gates
-# ``GET /filesystem/*`` on ``filesystem:read``, which only ``admin`` holds, so
-# its gate would refuse everyone else first, with its own 403. agno still
-# authenticates the request.
+# reads, over its own entries (``app.factory.ungate_filesystem_paths``): no
+# scope at agno's gate on its file browser (:data:`FILESYSTEM_PATHS`), whose
+# ``filesystem:read`` only ``admin`` holds; ixora's caller middleware asks
+# ``agents:read`` there instead. agno still authenticates the request.
 AGNO_SCOPE_OVERRIDES: dict[str, list[str]] = {
     route: []
     for route in _AGNO_SCOPE_MAPPINGS
-    if _matches(route.split(" ", 1)[1], DISABLED_PATHS)
+    if _matches(route.split(" ", 1)[1], FILESYSTEM_PATHS)
 }
 
 
@@ -318,8 +324,6 @@ def is_public(path: str) -> bool:
 
 def route_policy(method: str, path: str) -> Policy:
     """The policy of ``method path`` (see the module docs)."""
-    if _matches(path, DISABLED_PATHS):
-        return Policy("disabled")
     if is_public(path):
         return Policy("public")
     if required := get_required_scopes_for_route(IXORA_SCOPE_MAPPINGS, method, path):
