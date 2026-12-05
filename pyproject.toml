@@ -98,6 +98,13 @@ ignore_missing_imports = true
 module = ["tools.rag.*"]
 ignore_errors = true
 
+[tool.uv]
+# ppc64le: PyPI has no fastavro wheel for it, and the IBM wheel index the image
+# build uses (PPC64LE_WHEELS in docker-images.yml) stops at 1.12.2. Hold that
+# platform to a version the index has, so the build installs a wheel and
+# compiles nothing under QEMU.
+constraint-dependencies = ["fastavro<=1.12.2 ; platform_machine == 'ppc64le'"]
+
 [tool.uv.pip]
 no-annotate = true
 
