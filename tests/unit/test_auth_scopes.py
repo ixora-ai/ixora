@@ -162,14 +162,18 @@ def test_per_resource_scopes_are_grantable_from_the_member_role() -> None:
         ("GET", "/mcp/sse", "any_caller", ()),
         ("GET", "/somewhere/new", "unmapped", ()),
         ("POST", "/auth/me", "unmapped", ()),
-        ("GET", "/filesystem", "disabled", ()),
-        ("GET", "/filesystem/", "disabled", ()),
-        ("GET", "/filesystem/files", "disabled", ()),
-        ("GET", "/filesystem/entries", "disabled", ()),
-        ("GET", "/filesystem/content", "disabled", ()),
-        ("GET", "/filesystem/search", "disabled", ()),
-        ("POST", "/filesystem/files/x/y", "disabled", ()),
+        ("GET", "/filesystem", "ixora", ("agents:read",)),
+        ("GET", "/filesystem/", "ixora", ("agents:read",)),
+        ("GET", "/filesystem/files", "ixora", ("agents:read",)),
+        ("GET", "/filesystem/entries", "ixora", ("agents:read",)),
+        ("GET", "/filesystem/content", "ixora", ("agents:read",)),
+        ("GET", "/filesystem/search", "ixora", ("agents:read",)),
+        ("GET", "/filesystem/namespaces", "ixora", ("agents:read",)),
+        ("POST", "/filesystem/files/x/y", "unmapped", ()),
         ("GET", "/filesystems", "unmapped", ()),
+        ("GET", "/file-stores", "ixora", ("agents:read",)),
+        ("GET", "/file-stores/common1-perf", "ixora", ("agents:read",)),
+        ("PUT", "/file-stores/common1-perf", "ixora", ("components:write",)),
     ],
 )
 def test_route_policy(
@@ -178,9 +182,9 @@ def test_route_policy(
     assert route_policy(method, path) == Policy(kind, scopes)  # type: ignore[arg-type]
 
 
-def test_agnos_gate_asks_no_scope_on_the_disabled_paths() -> None:
-    """agno's own map gates them on ``filesystem:read``, which only ``admin``
-    holds; the override leaves every caller to the caller middleware."""
+def test_agnos_gate_asks_no_scope_on_the_file_browser() -> None:
+    """agno's own map gates it on ``filesystem:read``, which only ``admin``
+    holds; the override leaves the caller middleware's ``agents:read``."""
     assert get_default_scope_mappings()["GET /filesystem/*"] == ["filesystem:read"]
     assert AGNO_SCOPE_OVERRIDES == {"GET /filesystem/*": []}
 

@@ -15,7 +15,7 @@ import app._instance_secrets as _instance_secrets  # noqa: F401  # Secrets → e
 from app._boot import boot, warn_pinned_jobs
 from app.body_limit import install_body_limit
 from app.cors import add_cors, restore_cors
-from app.factory import create_agent_os, ixora_base_app, ungate_disabled_paths
+from app.factory import create_agent_os, ixora_base_app, ungate_filesystem_paths
 from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
 from app.run_claims import ContinueClaimMiddleware, install_continue_claim
@@ -87,9 +87,9 @@ app = agent_os.get_app()
 # Knowledge bases created from now on join agent_os's knowledge list and
 # registry (knowledge.bases).
 attach_knowledge_bases(agent_os)
-# agno's gate asks no scope on /filesystem: the caller middleware refuses every
-# caller there alike.
-ungate_disabled_paths(app)
+# agno's gate asks no scope on /filesystem: the caller middleware asks
+# agents:read, and agno's router filters by agent, user and Company access.
+ungate_filesystem_paths(app)
 # The knowledge bases agno serves, for the knowledge URL guard.
 app.state.knowledge = agent_os.knowledge_instances
 # Outside agno's auth: records the refusals it answers for service accounts

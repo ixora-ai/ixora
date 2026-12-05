@@ -58,6 +58,7 @@ from runtime.agents import (
     ixora_metadata,
     require_owner,
 )
+from filesystems.stores import StorePrivate
 from runtime.bindings import get_bindings_service
 from runtime.models import MODEL_ROLES
 
@@ -80,6 +81,8 @@ async def _run(
         )
     except NotAgentOwner as exc:
         raise ApiError(403, "not_agent_owner", str(exc)) from exc
+    except StorePrivate as exc:
+        raise ApiError(403, "file_store_private", str(exc)) from exc
     except ManifestError as exc:
         raise ApiError(400, "manifest_invalid", exc.detail) from exc
     except ApplyConflict as exc:

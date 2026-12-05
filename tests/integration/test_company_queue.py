@@ -237,7 +237,7 @@ def serve(
         assert agent_os._mini_agent is not None
         agent_os._mini_agent.model = echo
         app = agent_os.get_app()
-        factory.ungate_disabled_paths(app)
+        factory.ungate_filesystem_paths(app)
         client = stack.enter_context(TestClient(app, base_url="http://localhost:8000"))
         admin: dict[str, str] = {}
         if mode == "token":

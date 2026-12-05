@@ -81,6 +81,9 @@ skills: [ibmi, {name: ops-runbook, version: 3}, {name: ibmi-shop, scope: instanc
 knowledge: User Documents                   # knowledge base name or id
 learning: true                              # the shared learning machine
 company: false                              # leave the Company tools off (default: on)
+filesystem:                                 # files kept across runs (filesystems.md)
+  company: read                             # the shared Company files: none (default), read, read_write
+  store: { scope: shared, name: acmedev-perf, access: read_write }   # scope agent, user or shared
 options: { num_history_runs: 3 }            # raw agno Agent fields under agno's names
 metadata: { team: ops }
 ```
@@ -104,6 +107,7 @@ Rules:
 - **Chat history tools.** `options.read_chat_history: true` gives the agent a tool that reads the earlier turns of the current session. `options.search_chat_history: true` gives it `search_chat_history`, which finds literal text in those turns (`pattern`, with `|` between alternatives, and `context_lines`). Both read only the session the run is in. They never read another session, the person's own included; for that, set `search_past_sessions`. A caller who is not an admin cannot run in a session that someone else owns (`404`). An admin can, but agno loads the session by the admin's own user id, so the tools read none of the owner's turns. The admin's turn is stored in that session, and the owner's tools read it as they read the owner's own turns. In `agents diff`, a change to either key is a content change.
 - **`options.compaction`** is stored but has no effect: agno 3.3 does not restore `compaction` when it loads a stored agent.
 - **`company`** defaults to `true`: the agent loads with the Company tools while `IXORA_COMPANY` is on (read Goals, Projects and Tasks; propose a Project or a Task). `company: false` leaves them off. Changing it is a surface change in `agents diff`. See [agents.md](agents.md#company-tools).
+- **`filesystem`** gives the agent the Company files (`company`) and one store of files of its own (`store`), kept across runs. A store's `scope` is `agent` (the agent's files), `user` (each user's files) or `shared` (the files of every agent that names the store). Apply refuses a shared store that its owner made private to another owner's agent (`403 file_store_private`), and a toolkit reference whose `include_tools` names one of agno's file tools beside a store. Changing it is a surface change in `agents diff`. See [filesystems.md](filesystems.md).
 - **`metadata.ixora`** is reserved for the apply stamp.
 
 ### Limits

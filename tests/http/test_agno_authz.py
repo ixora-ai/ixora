@@ -9,9 +9,9 @@ hands out meet them:
 - a member's token carries no scopes: agno decides by their role, and agno's
   gates that read ``request.state.scopes`` see the role's;
 - agno's ``/authz`` role API is mounted, admin-only to read, refused to write;
-- ``/filesystem/*`` is refused for every caller alike, by ixora's caller
-  middleware (agno's gate asks no scope there), and never reaches agno's
-  handlers;
+- ``/filesystem/*`` asks ``agents:read`` at ixora's caller middleware (agno's
+  gate, ``filesystem:read``, asks nothing there), so a member reaches agno's
+  handlers, which filter by agent, user and Company access;
 - an eval needs ``run`` on its target agent or team, besides ``evals:write``;
 - ``GET /config`` lists only the agents the caller may read;
 - an A2A method needs ``read`` (``tasks/get``) or ``run`` (``message/send``)
@@ -125,7 +125,7 @@ def test_agnos_role_api_reads_for_admins_and_refuses_writes(
 
 
 # --------------------------------------------------------------------------
-# /filesystem: refused for every caller, and agno's handler never runs
+# /filesystem: agents:read at the gate, then agno's handler decides
 # --------------------------------------------------------------------------
 
 FILESYSTEM_ROUTES = [
@@ -149,16 +149,24 @@ def handlers(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     calls: list[str] = []
 
-    async def _agent_ids(*args: object) -> list[str]:
+    async def _agent_ids(*args: object, **kwargs: object) -> list[str]:
         calls.append("agent_ids")
         return []
 
-    async def _resolve(*args: object) -> None:
+    async def _resolve(*args: object, **kwargs: object) -> None:
+        from fastapi import HTTPException
+
         calls.append("resolve")
+        raise HTTPException(status_code=404, detail="Filesystem not found")
 
     monkeypatch.setattr(filesystem, "_get_global_filesystem_agent_ids", _agent_ids)
     monkeypatch.setattr(filesystem, "_resolve_filesystem", _resolve)
     return calls
+
+
+def _reached(response: object, handlers: list[str]) -> None:
+    assert response.status_code not in (401, 403)  # type: ignore[attr-defined]
+    assert handlers
 
 
 @pytest.mark.parametrize("route", FILESYSTEM_ROUTES)
@@ -172,7 +180,7 @@ def handlers(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     ],
     ids=["admin", "admin service account", "member", "member service account"],
 )
-def test_every_caller_is_refused_the_filesystem(
+def test_a_caller_who_reads_agents_reaches_the_filesystem(
     client: TestClient,
     callers: Callers,
     handlers: list[str],
@@ -180,15 +188,24 @@ def test_every_caller_is_refused_the_filesystem(
     principal: Principal,
     scopes: tuple[str, ...],
 ) -> None:
-    """A member holds no ``filesystem:read``, but agno's gate asks none there,
-    so the caller middleware answers every caller with the same refusal."""
+    """A member holds no ``filesystem:read``; agno's gate asks none there,
+    and ixora's asks ``agents:read``, which every role holds."""
     response = client.get(route, headers=_as(callers, principal, *scopes))
 
-    assert response.status_code == 403
-    assert response.json() == {
-        "detail": "agno's filesystem routes are not enabled on this instance.",
-        "error_id": "filesystem_disabled",
-    }
+    _reached(response, handlers)
+
+
+def test_an_account_without_agents_read_is_refused_the_filesystem(
+    client: TestClient, callers: Callers, handlers: list[str]
+) -> None:
+    response = client.get(
+        "/filesystem/files", headers=_as(callers, ACCOUNT, "sessions:read")
+    )
+
+    assert (response.status_code, response.json()["error_id"]) == (
+        403,
+        "insufficient_scope",
+    )
     assert handlers == []
 
 
@@ -200,7 +217,7 @@ def test_the_filesystem_still_needs_a_credential(
     assert handlers == []
 
 
-def test_a_mounted_instance_refuses_the_filesystem(
+def test_a_mounted_instance_serves_the_filesystem(
     build: Callable[..., FastAPI], callers: Callers, handlers: list[str]
 ) -> None:
     """An AgentOS app mounted under a path prefix (``/full/filesystem/files``)."""
@@ -211,14 +228,10 @@ def test_a_mounted_instance_refuses_the_filesystem(
         "/full/filesystem/files", headers=_as(callers, MEMBER)
     )
 
-    assert (response.status_code, response.json()["error_id"]) == (
-        403,
-        "filesystem_disabled",
-    )
-    assert handlers == []
+    _reached(response, handlers)
 
 
-def test_none_mode_refuses_the_filesystem(
+def test_none_mode_serves_the_filesystem(
     build: Callable[..., FastAPI],
     handlers: list[str],
     monkeypatch: pytest.MonkeyPatch,
@@ -229,11 +242,7 @@ def test_none_mode_refuses_the_filesystem(
 
     response = TestClient(app, base_url="http://localhost").get("/filesystem/files")
 
-    assert (response.status_code, response.json()["error_id"]) == (
-        403,
-        "filesystem_disabled",
-    )
-    assert handlers == []
+    _reached(response, handlers)
 
 
 # --------------------------------------------------------------------------

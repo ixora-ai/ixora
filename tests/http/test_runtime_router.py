@@ -36,6 +36,7 @@ import runtime.router as router_mod
 from auth.principals import SCHEDULER_PRINCIPAL, Principal
 from auth.roles import role_slug
 from connections.service import Connection, ConnectionNotFound
+from filesystems.stores import FileStore
 from runtime.agents import CodeComponent, StoredAgent
 from runtime.authority import Finding
 from runtime.bindings import (
@@ -1149,6 +1150,101 @@ def test_runtime_view_of_a_code_agent(
     assert (view["runnable"], view["schedulable"]) == (True, False)
     assert view["profiles"][0]["effective"]["via"] == "default"
     assert view["unbound"] == ["default"]
+    assert view["filesystem"] == {"company": "none", "store": None}
+
+
+def _with_files(agent: StoredAgent, marker: dict[str, Any]) -> StoredAgent:
+    return replace(
+        agent, config={**agent.config, "dependencies": {"filesystem": marker}}
+    )
+
+
+def test_runtime_view_shows_a_shared_store_and_the_agents_attaching_it(
+    client: TestClient,
+    agents: dict[str, Any],
+    drafts: set[str],
+    callers: Callers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shared = {"scope": "shared", "name": "acmedev-perf", "access": "read_write"}
+    agents["order-holds"] = _with_files(
+        MANIFEST_AGENT, {"company": "read", "store": shared}
+    )
+    agents["perf-watch"] = _with_files(
+        replace(MANIFEST_AGENT, id="perf-watch"),
+        {"company": "none", "store": {**shared, "access": "read"}},
+    )
+    # eve's draft attaches it too, and adam may not see it.
+    agents["eve-draft"] = _with_files(
+        replace(MANIFEST_AGENT, id="eve-draft", owner="eve"),
+        {"company": "none", "store": shared},
+    )
+    drafts.add("eve-draft")
+    store = FileStore("acmedev-perf", "adam", True, NOW, NOW)
+    monkeypatch.setattr(router_mod, "list_file_stores", lambda: [store])
+
+    view = client.get("/agents/order-holds/runtime").json()
+
+    assert view["filesystem"] == {
+        "company": "read",
+        "store": {
+            "scope": "shared",
+            "name": "acmedev-perf",
+            "namespace": "shared/acmedev-perf",
+            "access": "read_write",
+            "owner": "adam",
+            "private": True,
+            "agents": [
+                {"id": "order-holds", "access": "read_write"},
+                {"id": "perf-watch", "access": "read"},
+            ],
+        },
+    }
+
+    _call_as(client, callers, ADMIN)
+    view = client.get("/agents/order-holds/runtime").json()
+    assert [a["id"] for a in view["filesystem"]["store"]["agents"]] == [
+        "order-holds",
+        "perf-watch",
+        "eve-draft",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("store", "namespace"),
+    [
+        ({"scope": "agent", "access": "read"}, "agent/order-holds"),
+        ({"scope": "user", "access": "read_write"}, "agent/order-holds/{user_id}"),
+    ],
+)
+def test_runtime_view_shows_an_agent_or_user_store_without_reading_stores(
+    client: TestClient,
+    agents: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    store: dict[str, Any],
+    namespace: str,
+) -> None:
+    agents["order-holds"] = _with_files(MANIFEST_AGENT, {"store": store})
+
+    def unread() -> list[FileStore]:
+        raise AssertionError("no shared store: the stores are not read")
+
+    monkeypatch.setattr(router_mod, "list_file_stores", unread)
+
+    view = client.get("/agents/order-holds/runtime").json()
+
+    assert view["filesystem"] == {
+        "company": "none",
+        "store": {
+            "scope": store["scope"],
+            "name": None,
+            "namespace": namespace,
+            "access": store["access"],
+            "owner": None,
+            "private": None,
+            "agents": None,
+        },
+    }
 
 
 def test_a_code_agent_on_the_default_reports_the_stored_default(

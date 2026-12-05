@@ -1179,3 +1179,99 @@ def test_a_tool_defined_twice_is_refused() -> None:
 def test_structural_refusals(body) -> None:
     with pytest.raises(ValidationError):
         Bundle.model_validate(copy.deepcopy(body))
+
+
+# --------------------------------------------------------------------------
+# filesystem: the Company files and an agno FileSystem store
+# --------------------------------------------------------------------------
+
+
+def test_no_filesystem_keeps_the_digest_and_stores_nothing() -> None:
+    """A manifest without the key, or with its defaults, compiles to the
+    definition it had before the key existed."""
+    bare, defaults = compile_manifest(), compile_manifest(filesystem={})
+
+    assert "filesystem" not in bare.definition
+    assert "filesystem" not in bare.config["dependencies"]
+    assert bare.digest == defaults.digest
+    assert bare.shared_store is None
+
+
+def test_filesystem_compiles_to_the_definition_and_the_load_marker(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("IXORA_COMPANY", "true")
+    compiled = compile_manifest(
+        filesystem={
+            "company": "read_write",
+            "store": {"scope": "shared", "name": "common1-perf"},
+        }
+    )
+
+    assert compiled.definition["filesystem"] == {
+        "company": "read_write",
+        "store": {"scope": "shared", "name": "common1-perf", "access": "read_write"},
+    }
+    assert compiled.config["dependencies"]["filesystem"] == {
+        "company": "read_write",
+        "store": {"scope": "shared", "name": "common1-perf", "access": "read_write"},
+    }
+    assert compiled.shared_store == "common1-perf"
+
+
+@pytest.mark.parametrize("scope", ["agent", "user"])
+def test_a_derived_store_names_no_shared_store(scope: str) -> None:
+    compiled = compile_manifest(
+        filesystem={"store": {"scope": scope, "access": "read"}}
+    )
+
+    assert compiled.config["dependencies"]["filesystem"] == {
+        "store": {"scope": scope, "access": "read"}
+    }
+    assert compiled.shared_store is None
+
+
+def test_the_filesystem_is_part_of_the_digest() -> None:
+    read = compile_manifest(filesystem={"company": "read"})
+    write = compile_manifest(filesystem={"company": "read_write"})
+
+    assert read.digest != write.digest != compile_manifest().digest
+
+
+def test_company_files_warn_while_company_is_off(monkeypatch) -> None:
+    from config import settings
+
+    monkeypatch.setattr(settings.features, "company", False)
+    compiled = compile_manifest(filesystem={"company": "read"})
+
+    assert any("Company is off" in w for w in compiled.warnings)
+
+
+def test_a_toolkit_offering_a_store_tool_is_refused(toolkits) -> None:
+    body = {
+        "manifest": manifest(
+            tools={"toolkits": [{"name": "wiki", "include_tools": ["read_file"]}]},
+            filesystem={"store": {"scope": "agent"}},
+        )
+    }
+
+    with pytest.raises(ManifestError, match="read_file"):
+        compile_bundle(Bundle.model_validate(body), principal=ALICE)
+
+
+@pytest.mark.parametrize(
+    "filesystem",
+    [
+        {"company": "write"},
+        {"store": {"scope": "shared"}},
+        {"store": {"scope": "agent", "name": "mine"}},
+        {"store": {"scope": "user", "name": "mine"}},
+        {"store": {"scope": "shared", "name": "Common1 Perf"}},
+        {"store": {"scope": "shared", "name": "x", "access": "write"}},
+        {"store": {"scope": "team"}},
+        {"stores": []},
+    ],
+)
+def test_filesystem_refusals(filesystem: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        Bundle.model_validate({"manifest": manifest(filesystem=filesystem)})

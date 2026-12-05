@@ -168,7 +168,7 @@ def served(
         name="AgentOS", deployment_config_path=None, tracing=False, base_app=base
     )
     app = agent_os.get_app()
-    factory.ungate_disabled_paths(app)
+    factory.ungate_filesystem_paths(app)
     key = generate_token()
     service.ensure_bootstrap_admin(hash_token(key))
     try:

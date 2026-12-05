@@ -114,6 +114,7 @@ jobs:
               - '.skills/**'
               - 'teams/**'
               - 'toolkits/**'
+              - 'filesystems/**'
               - 'workflows/**'
               - 'scripts/**'
               - 'tools/**'

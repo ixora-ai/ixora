@@ -249,3 +249,21 @@ def test_model_role_changes_are_content(base) -> None:
     assert summaries(new, dict(new, reasoning_model="openai:o4")) == [
         ("content", "reasoning_model openai:o3 → openai:o4")
     ]
+
+
+def test_the_filesystem_is_surface(base) -> None:
+    old = definition(base)
+    base["manifest"]["filesystem"] = {
+        "company": "read",
+        "store": {"scope": "shared", "name": "common1-perf", "access": "read"},
+    }
+    new = definition(base)
+
+    assert summaries(old, new) == [
+        ("surface", "filesystem.company none → read"),
+        ("surface", "filesystem.store (none) → shared common1-perf (read)"),
+    ]
+    assert summaries(new, old) == [
+        ("surface", "filesystem.company read → none"),
+        ("surface", "filesystem.store shared common1-perf (read) → (none)"),
+    ]

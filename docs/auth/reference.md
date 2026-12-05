@@ -57,7 +57,9 @@ Both take `limit` (1 to 1000, default 100), `page` (from 1), `search` (case-inse
 
 ### agno's filesystem routes (`/filesystem`)
 
-agno mounts `GET /filesystem/namespaces`, `/files`, `/entries`, `/content` and `/search` on every instance. They browse agent files and, since agno 3.3, the Company files (wiki, Goal, Task and notes folders). No stored agent has a filesystem, and Company files are reached through the `/company` routes, where each record is held to its owner, so `CallerMiddleware` refuses `/filesystem` and every path under it, on every method and under any mount prefix, for every caller, admins and service accounts included: `403 filesystem_disabled`. A request without a valid credential gets `401` from agno first. agno's handlers never run.
+agno mounts `GET /filesystem/namespaces`, `/files`, `/entries`, `/content` and `/search` on every instance. They browse the stores of manifest agents and, since agno 3.3, the Company files (wiki, Goal, Task and notes folders). `CallerMiddleware` asks `agents:read` for them (`403 insufficient_scope` without it), and agno's own gate asks no scope there (`AGNO_SCOPE_OVERRIDES`), because agno's map asks `filesystem:read`, which only `admin` holds. agno then filters what it returns: an agent's store only for a caller who may read the agent, each caller's own files of a user store, and the Company files only with `wiki:read` (Task files: `tasks:read` as well). The routes are read-only; no other method is mapped. See [filesystems.md](../filesystems.md).
+
+The shared stores have routes of their own: `GET /file-stores` and `GET /file-stores/{name}` (`agents:read`), and `PUT /file-stores/{name}` (`components:write`; the store's owner or an admin, `403 not_file_store_owner` for anyone else).
 
 ### Service accounts (`auth/sa_router.py`, and agno routes)
 

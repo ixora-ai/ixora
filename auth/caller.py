@@ -20,12 +20,9 @@ middleware then:
   of ixora's own routes, checked against those scopes (a listing of agents
   also admits a caller who may read only some, :data:`auth.scopes.LISTINGS`),
   and default-deny for anything no policy covers;
-- refuses agno's ``/filesystem`` routes (:data:`auth.scopes.DISABLED_PATHS`)
-  for every caller, admins included (``403 filesystem_disabled``): the files
-  they would list, Company's among them, are reached through ``/company``
-  only. agno's gate asks no scope there
-  (:data:`auth.scopes.AGNO_SCOPE_OVERRIDES`), so every caller reaches this
-  refusal;
+- asks ``agents:read`` on agno's file browser (``/filesystem``,
+  :data:`auth.scopes.FILESYSTEM_PATHS`), where agno's own gate asks no scope
+  (:data:`auth.scopes.AGNO_SCOPE_OVERRIDES`);
 - refuses every write to agno's ``/authz`` role API (``403
   authz_read_only``): ixora's own routes change roles; and agno's mint,
   ``POST /service-accounts`` (``403 service_account_mint_moved``): an account
@@ -228,12 +225,6 @@ class CallerMiddleware:
         if recording:
             send = self._decided(scope, send, policy)
         try:
-            if policy.kind == "disabled":
-                raise ApiError(
-                    403,
-                    "filesystem_disabled",
-                    "agno's filesystem routes are not enabled on this instance.",
-                )
             if _authz_write(method, path):
                 raise ApiError(
                     403,

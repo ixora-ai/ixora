@@ -1372,40 +1372,30 @@ def test_a_write_to_agnos_role_api_is_a_denied_row(
     ]
 
 
-@pytest.mark.parametrize(
-    ("credential", "actor"),
-    [
-        (lambda store, verifier: _admin(store), "admin"),
-        (lambda store, verifier: _member(store, "devuser"), "devuser"),
-        (
-            lambda store, verifier: _account(
-                store, verifier, "ci", ["agents:read"], owner="devuser"
-            ),
-            "sa:ci",
-        ),
-    ],
-    ids=["admin", "member", "member service account"],
-)
-def test_a_filesystem_request_is_one_denied_row(
+def test_a_filesystem_request_without_agents_read_is_one_denied_row(
     trail: tuple[TestClient, RecordingSink],
     store: FakeStore,
     verifier: FakeVerifier,
-    credential: Callable[[FakeStore, FakeVerifier], dict[str, str]],
-    actor: str,
 ) -> None:
-    """agno's gate asks no scope there, so it admits every caller and keeps
-    no row; the caller middleware refuses every caller. No scope would do, so
-    the row requires none."""
+    """agno's gate asks no scope there and keeps no row; the caller
+    middleware asks ``agents:read`` and records the refusal."""
     client, sink = trail
+    headers = _account(store, verifier, "ci", ["sessions:read"], owner="devuser")
 
-    response = client.get("/filesystem/files", headers=credential(store, verifier))
+    response = client.get("/filesystem/files", headers=headers)
 
     assert (response.status_code, response.json()["error_id"]) == (
         403,
-        "filesystem_disabled",
+        "insufficient_scope",
     )
     assert sink.decisions() == [
-        ("access.denied", actor, "GET /filesystem/files", [], "filesystem_disabled"),
+        (
+            "access.denied",
+            "sa:ci",
+            "GET /filesystem/files",
+            ["agents:read"],
+            "insufficient_scope",
+        ),
     ]
 
 

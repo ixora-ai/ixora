@@ -4,7 +4,7 @@ Principals (people) with their sign-in keys and one-time codes, the auth audit
 trail, the shipped role templates applied and each service account's role (a
 person's role lives in agno's role store: :mod:`auth.roles`), the vault
 (encrypted secrets and their audit trail), stored IBM i connections, toolkits
-(external MCP servers), per-agent wiring (profile-slot bindings and model
+(external MCP servers), shared file stores, per-agent wiring (profile-slot bindings and model
 overrides), model providers, the models admins add to the catalog, the runtime
 settings admins change without a restart (the default model), the embedder
 that built each knowledge base's vector table, and the knowledge bases people
@@ -388,6 +388,22 @@ toolkits_personal_name = Index(
     toolkits.c.name,
     unique=True,
     postgresql_where=toolkits.c.scope == "personal",
+)
+
+# Shared file stores (``filesystem.store.scope: shared`` in a manifest): the
+# files are agno's (namespace ``shared/<name>``); this row says whose the name
+# is and whether other owners' agents may attach it (filesystems.stores).
+file_stores = Table(
+    "file_stores",
+    ixora_metadata,
+    Column("name", Text, primary_key=True),
+    # agno's ``components.user_id`` of the first agent applied with the name:
+    # a person's name or ``sa:<name>``. NULL when that agent had no owner.
+    Column("owner", Text),
+    # Private: only the owner's agents attach it.
+    Column("private", Boolean, nullable=False, server_default=false()),
+    _created_at(),
+    _updated_at(),
 )
 
 agent_wiring = Table(

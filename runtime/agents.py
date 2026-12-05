@@ -450,7 +450,9 @@ def definition_surface(config: Mapping[str, Any]) -> str:
     decide one thing about where a tool runs: when they leave tools without a
     slot (:func:`unslotted_tools`), dropping them moves those tools onto the
     ``default`` slot's binding. That case alone adds an ``unslotted`` key, so
-    every other definition keeps the surface its bindings recorded.
+    every other definition keeps the surface its bindings recorded. Its file
+    systems (``filesystem``: the Company files and its store) are in it when
+    set: what the agent writes there, others on the instance read.
     """
     tools = config.get("tools")
     dependencies = config.get("dependencies")
@@ -469,6 +471,11 @@ def definition_surface(config: Mapping[str, Any]) -> str:
     }
     if unslotted_tools(deps):
         surface["unslotted"] = True
+    # Company files and a shared store publish what the agent writes to other
+    # people on the instance. Only when set, so an agent without file systems
+    # keeps the surface its bindings recorded.
+    if deps.get("filesystem"):
+        surface["filesystem"] = deps["filesystem"]
     canonical = json.dumps(surface, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode()).hexdigest()
 
