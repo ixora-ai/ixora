@@ -5,7 +5,7 @@ These four agents were Ixora's built-in IBM i agents. They are now example `ixor
 | Agent | What it does | IBM i source |
 |---|---|---|
 | [ibmi-agent](ibmi-agent) | Answers questions about one IBM i and runs SQL and CL on it, with approval for anything that changes the system | `system` |
-| [ibmi-security-agent](ibmi-security-agent) | Investigates security posture: library lists, adopted authority, `*PUBLIC` exposure and security system values. It is the only one with write tools, which pause for approval | `system` |
+| [ibmi-security-agent](ibmi-security-agent) | Investigates security posture: library lists, adopted authority, `*PUBLIC` exposure and security system values. It is the only one whose curated toolsets hold tools marked `confirm: true`, which pause for approval | `system` |
 | [ibmi-sysadmin-agent](ibmi-sysadmin-agent) | Investigates jobs, job logs, performance, PTFs, CVEs and configuration | `system` |
 | [ibmi-knowledge-agent](ibmi-knowledge-agent) | Answers IBM i questions from uploaded documents and the web | none |
 
@@ -20,7 +20,7 @@ ixora agents run ibmi-agent 'Which subsystems are active?'
 
 `ibmi-knowledge-agent` has no IBM i source, so it is applied without `--connection`.
 
-Only an admin can apply these agents under their own ids. The built-in IBM i team (`ibmi-team`) runs every IBM i call on the connection of the applied `ibmi-agent`, and each of its members takes the approval mode of the stored agent with its id, so Ixora reserves the four ids. A member who applies one gets `403 agent_id_reserved`. A member can still use an example by changing its `id:` before applying it.
+Only an admin can apply these agents under their own ids. The built-in IBM i team (`ibmi-team`) runs every IBM i call on the connection of the applied `ibmi-agent`, and each of its members takes the approval mode of the stored agent with its id, so Ixora reserves the four ids. A member who applies one gets `403 agent_id_reserved`. A member can still apply an example after changing its `id:` in `agent.yaml`.
 
 ## What each agent needs from the instance
 
