@@ -1589,3 +1589,46 @@ def test_the_credential_rule_looks_at_the_value() -> None:
     # A Postgres driver option stays readable.
     pg = masked_config({"type": "postgres", "queryParams": {"pool_max_conns": "4"}})
     assert pg["queryParams"] == {"pool_max_conns": "4"}
+
+
+def test_the_host_check_never_prints_a_substituted_secret() -> None:
+    """The message shows the field as the document wrote it, references
+    unresolved; the value is used for the check alone."""
+    from pydantic import SecretStr
+
+    from sources.service import _refuse_internal
+
+    secret = "S3CRETX"
+    mongo = {
+        "type": "mongodb",
+        "uri": "mongodb://app:${MONGO_PW}@db1.example.com:27017,"
+        "db2.example.com:27017/shop",
+    }
+    with pytest.raises(ApiError) as caught:
+        _refuse_internal(
+            "document", mongo, {"MONGO_PW": SecretStr(secret)}, "p1", "personal"
+        )
+    assert caught.value.error_id == "source_host_refused"
+    assert "has no host to check" in caught.value.detail
+    assert "${MONGO_PW}" in caught.value.detail
+    assert secret not in caught.value.detail
+
+    mssql = {"type": "mssql", "connectionString": "Server=h;Password=${P}"}
+    with pytest.raises(ApiError) as caught:
+        _refuse_internal("document", mssql, {"P": SecretStr(secret)}, "p1", "personal")
+    assert caught.value.error_id == "source_host_refused"
+    assert "is not a single host name" in caught.value.detail
+    assert secret not in caught.value.detail
+
+    # A host written as a reference that resolves to loopback is still refused.
+    with pytest.raises(ApiError) as caught:
+        _refuse_internal(
+            "document",
+            {"type": "postgres", "host": "${HOST}"},
+            {"HOST": SecretStr("127.0.0.1")},
+            "p1",
+            "personal",
+        )
+    assert caught.value.error_id == "source_host_refused"
+    assert "'${HOST}'" in caught.value.detail
+    assert "loopback" in caught.value.detail

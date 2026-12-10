@@ -638,15 +638,18 @@ def _refuse_internal(
             value = repr(raw)
         else:
             text = raw
-            if REF.search(text):
+            held_reference = bool(REF.search(text))
+            if held_reference:
                 if not all(n in values for n in REF.findall(text)):
                     continue
+                # The values serve the check alone: the message shows the
+                # field as written, its references unresolved.
                 text = _substitute(text, values)
             host = text if field_name == "host" else _endpoint_host(text)
             reason = (
                 "has no host to check" if host is None else _host_refusal(host, person)
             )
-            value = repr(host if host is not None else text)
+            value = repr(raw if held_reference else host if host is not None else text)
         if reason is not None:
             raise ApiError(
                 400,
