@@ -90,6 +90,13 @@ After the original builds the agent:
   definition guard refuses to forge), and removed otherwise. A tool call
   refuses a stored agent with IBM i tools that no manifest defines
   (:mod:`runtime.resolve`).
+- **Learning.** A manifest agent whose ``dependencies.learning`` is ``own``
+  (the manifest's ``learning: true``) or ``isolated`` runs the learning
+  machine of its own namespace (:func:`learning.factory.learning_for`) in place
+  of the shared one agno resolved from ``{"name": "ixora"}``; ``shared``, or no
+  marker, keeps the shared one. An unknown marker turns learning off, and a
+  machine that cannot be built breaks the load: such an agent never reads or
+  writes the instance base by mistake.
 - **Run check.** A manifest agent gets one ``pre_hooks`` entry
   (:func:`runtime.override.pre_hook`): at the start of every new run, on
   every surface, it refuses a run whose sources cannot run and records the
@@ -222,6 +229,24 @@ def _attach_company(agent: Any, data: dict[str, Any]) -> None:
         agent.tools = [*(agent.tools or []), IxoraCompanyTools()]
     except Exception:  # noqa: BLE001 — a bad toolkit must not break the load
         logger.exception("Could not attach Company tools to agent %r", data.get("name"))
+
+
+def _attach_learning(agent: Any, data: dict[str, Any]) -> None:
+    from learning.factory import LEARNING_MODES, learning_for
+
+    mode = ((data or {}).get("dependencies") or {}).get("learning")
+    if agent.learning is None or agent.learning is False or mode in (None, "shared"):
+        return
+    agent_id = str(data.get("id") or getattr(agent, "id", None))
+    if mode not in LEARNING_MODES:
+        logger.warning(
+            "Agent %r has the unknown learning mode %r; it runs without learning.",
+            agent_id,
+            mode,
+        )
+        agent.learning = None
+        return
+    agent.learning = learning_for(mode, agent_id)
 
 
 def _attach_run_check(agent: Any, data: dict[str, Any]) -> None:
@@ -401,6 +426,7 @@ def _install() -> None:
         dependencies[SURFACE_KEY] = surface
         if is_manifest_managed((data or {}).get("metadata")):
             dependencies[MANIFEST_KEY] = True
+            _attach_learning(agent, data)
             _attach_run_check(agent, data)
         agent.dependencies = dependencies
         return agent

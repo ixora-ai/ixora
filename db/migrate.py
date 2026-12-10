@@ -35,6 +35,10 @@ stack boots without DDL.
 statements a sync would run and exits 1 if there are any, and creates nothing.
 Both use the app's database settings.
 
+After agno's migrations, :func:`rename_learning_namespace` moves the
+learnings of the one namespace every agent shared before learning modes,
+``ibmi``, to the instance base, ``shared``.
+
 Not done here: ``PostgresDb.cleanup_legacy_runs_column()``. The v3.0.0 migration
 keeps the legacy ``agno_sessions.runs`` column as a backup on purpose — drop it
 by hand once ``ai.agno_runs`` looks right.
@@ -63,6 +67,8 @@ from db.tables import (
     sync_ixora_tables,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def migrate_databases() -> None:
     """Migrate every Ixora Postgres schema to the agno 3.0 shape.
@@ -81,6 +87,7 @@ def migrate_databases() -> None:
     # manager does against a sync ``PostgresDb`` is blocking SQLAlchemy anyway.
     with ThreadPoolExecutor(max_workers=1) as pool:
         pool.submit(asyncio.run, _migrate_databases()).result()
+    rename_learning_namespace()
     ensure_authz_tables()
     ensure_metrics_tables()
     ensure_company_tables()
@@ -247,6 +254,127 @@ def migrate_vector_user_id(vector_db: PgVector) -> None:
                 f'CREATE INDEX IF NOT EXISTS "{index}" ON "{schema}"."{table}" (user_id);'
             )
         )
+
+
+# The namespace every agent shared before learning modes, and the instance
+# base it becomes (learning.namespaces.SHARED_NAMESPACE, not imported: the
+# learning package imports this one's).
+OLD_LEARNING_NAMESPACE = "ibmi"
+SHARED_LEARNING_NAMESPACE = "shared"
+# The learned-knowledge tables (learning.knowledge), in the database's schema.
+LEARNED_KNOWLEDGE_TABLE = "ibmi_learned_knowledge"
+
+
+def rename_learning_namespace(db: PostgresDb | None = None) -> dict[str, int]:
+    """Move every learning in namespace ``ibmi`` to ``shared``, in the seven
+    places agno keeps the namespace, and return the counts.
+
+    - ``agno_learnings``: the ``namespace`` column, ``content.namespace``, and
+      the ``learning_id``, which for an entity embeds the namespace
+      (``build_learning_id``). A row whose new id is already taken stays and is
+      logged as a conflict.
+    - ``ibmi_learned_knowledge``: ``meta_data``, ``filters``, and the JSON text
+      in ``content`` when it is valid JSON (a long learning's chunks are not).
+    - ``ibmi_learned_knowledge_contents``: ``metadata``.
+
+    ``content_hash`` and the contents id stay as they were, so a learning
+    saved again after the rename can be stored a second time. Idempotent, and
+    a table that does not exist is skipped.
+    """
+    from agno.learn.utils import build_learning_id
+
+    db = db or get_postgres_db()
+    schema = db.db_schema
+    old, new = OLD_LEARNING_NAMESPACE, SHARED_LEARNING_NAMESPACE
+    counts = {"learnings": 0, "conflicts": 0, "vectors": 0, "contents": 0}
+    with db.db_engine.begin() as conn:
+        # As in ensure_authz_tables: two processes booting together.
+        conn.execute(select(func.pg_advisory_xact_lock(SYNC_LOCK_KEY)))
+        exists = {
+            table: conn.execute(
+                text("SELECT to_regclass(:t) IS NOT NULL"), {"t": f"{schema}.{table}"}
+            ).scalar_one()
+            for table in (
+                db.learnings_table_name,
+                LEARNED_KNOWLEDGE_TABLE,
+                f"{LEARNED_KNOWLEDGE_TABLE}_contents",
+            )
+        }
+        if exists[db.learnings_table_name]:
+            learnings = f'"{schema}"."{db.learnings_table_name}"'
+            rows = conn.execute(
+                text(
+                    "SELECT learning_id, learning_type, user_id, session_id, "
+                    f"entity_id, entity_type FROM {learnings} WHERE namespace = :old"
+                ),
+                {"old": old},
+            ).all()
+            for row in rows:
+                new_id = (
+                    build_learning_id(
+                        row.learning_type,
+                        user_id=row.user_id,
+                        session_id=row.session_id,
+                        entity_id=row.entity_id,
+                        entity_type=row.entity_type,
+                        namespace=new,
+                    )
+                    or row.learning_id
+                )
+                if (
+                    new_id != row.learning_id
+                    and conn.execute(
+                        text(f"SELECT 1 FROM {learnings} WHERE learning_id = :id"),
+                        {"id": new_id},
+                    ).first()
+                ):
+                    logger.warning(
+                        "learning %s stays in namespace %r: %s is already in %r",
+                        row.learning_id,
+                        old,
+                        new_id,
+                        new,
+                    )
+                    counts["conflicts"] += 1
+                    continue
+                conn.execute(
+                    text(
+                        f"UPDATE {learnings} SET learning_id = :new_id, "
+                        "namespace = CAST(:new AS varchar), content = CASE WHEN content ? 'namespace' "
+                        "THEN jsonb_set(content, '{namespace}', to_jsonb(CAST(:new AS text))) "
+                        "ELSE content END WHERE learning_id = :id"
+                    ),
+                    {"new_id": new_id, "new": new, "id": row.learning_id},
+                )
+                counts["learnings"] += 1
+        if exists[LEARNED_KNOWLEDGE_TABLE]:
+            counts["vectors"] = conn.execute(
+                text(
+                    f'UPDATE "{schema}"."{LEARNED_KNOWLEDGE_TABLE}" SET '
+                    "meta_data = jsonb_set(meta_data, '{namespace}', to_jsonb(CAST(:new AS text))), "
+                    "filters = CASE WHEN filters ? 'namespace' THEN "
+                    "jsonb_set(filters, '{namespace}', to_jsonb(CAST(:new AS text))) "
+                    "ELSE filters END, "
+                    "content = CASE WHEN pg_input_is_valid(content, 'jsonb') "
+                    "AND jsonb_typeof(content::jsonb) = 'object' THEN "
+                    "(content::jsonb || jsonb_build_object('namespace', CAST(:new AS text)))::text "
+                    "ELSE content END "
+                    "WHERE meta_data->>'namespace' = :old"
+                ),
+                {"new": new, "old": old},
+            ).rowcount
+        if exists[f"{LEARNED_KNOWLEDGE_TABLE}_contents"]:
+            counts["contents"] = conn.execute(
+                text(
+                    f'UPDATE "{schema}"."{LEARNED_KNOWLEDGE_TABLE}_contents" SET '
+                    "metadata = jsonb_set(metadata, '{namespace}', to_jsonb(CAST(:new AS text))) "
+                    "WHERE metadata->>'namespace' = :old"
+                ),
+                {"new": new, "old": old},
+            ).rowcount
+    if any(counts.values()):
+        log_info(f"Learning namespace {old!r} renamed to {new!r}: {counts}")
+    return counts
 
 
 def main(argv: list[str] | None = None) -> int:

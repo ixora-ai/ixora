@@ -422,6 +422,34 @@ def test_each_version_names_who_applied_it(client, agno_db, caller) -> None:
     assert (_author(agno_db), _author(agno_db, 1)) == ("eve", "adam")
 
 
+def test_a_version_without_its_learning_mode_is_applied_again(
+    client, agno_db, bound_engine
+) -> None:
+    """A version stored before learning modes runs as ``shared``. The same
+    manifest applied again stores its mode, though the digest is the same."""
+    from sqlalchemy import text
+
+    body = load_bundle(ORDER_HOLDS_DIR)
+    body["manifest"]["learning"] = True
+    created = apply(client, body)
+    assert agno_db.get_config(AGENT)["config"]["dependencies"]["learning"] == "own"
+    assert apply(client, body)["action"] == "unchanged"
+    with bound_engine.begin() as conn:
+        conn.execute(
+            text(
+                f"UPDATE {agno_db.db_schema}.{agno_db.component_configs_table_name} "
+                "SET config = config #- '{dependencies,learning}' "
+                "WHERE component_id = :id"
+            ),
+            {"id": AGENT},
+        )
+
+    again = apply(client, body)
+
+    assert (again["action"], again["version"]) == ("updated", created["version"] + 1)
+    assert agno_db.get_config(AGENT)["config"]["dependencies"]["learning"] == "own"
+
+
 def test_the_creator_owns_the_agent_and_agnos_rule_decides_who_changes_it(
     client, agno_db, caller
 ) -> None:

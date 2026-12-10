@@ -152,6 +152,12 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "POST /knowledge-bases/*/embedder": ["knowledge:write"],
     "PATCH /knowledge-bases/*": ["knowledge:write"],
     "DELETE /knowledge-bases/*": ["knowledge:delete"],
+    # Learned knowledge by namespace and promotion into the instance base
+    # (learning.router): agno's learnings scopes; the handlers allow promotion
+    # to admins only and list only what the caller may read.
+    "GET /learnings/knowledge": ["learnings:read"],
+    "POST /learnings/knowledge/*": ["learnings:write"],
+    "POST /learnings/*": ["learnings:write"],
     # Model providers are admin-only on purpose, reading their URLs included.
     "GET /model-providers": ["config:write"],
     "GET /model-providers/supported": ["config:write"],

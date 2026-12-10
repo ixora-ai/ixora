@@ -11,6 +11,6 @@ description: Answers questions about IBM i from user-uploaded documents and web 
 instructions: { file: instructions.md }
 toolkits: [web]
 knowledge: user-knowledge
-learning: true
+learning: shared
 options:
   num_history_runs: 5

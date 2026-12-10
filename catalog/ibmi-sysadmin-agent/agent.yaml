@@ -20,4 +20,4 @@ prebuilt:
                sysadmin_browse, sysadmin_search]
 toolkits: [web]
 skills: [sysadmin]
-learning: true
+learning: shared

@@ -388,7 +388,7 @@ def _filesystem(manifest: AgentManifestV3) -> tuple[dict[str, Any] | None, list[
 
 
 def _split_options(
-    options: dict[str, Any], learning: bool | None, followup_model: str | None
+    options: dict[str, Any], learning: bool | str | None, followup_model: str | None
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """``(builder knobs, raw config overrides)`` from ``options``."""
     refused = [key for key in options if key in _REFUSED_OPTION_KEYS]
@@ -430,6 +430,24 @@ def _split_options(
         known["session_state"] = session_state or None
     overrides = {k: v for k, v in options.items() if k not in _KNOWN_OPTION_KEYS}
     return known, overrides
+
+
+def _learning_mode(manifest: AgentManifestV3) -> str | None:
+    """The stored learning mode of the manifest's ``learning`` (``true`` is
+    ``own``), or ``None`` when it is off. Own namespaces write each ``_`` of
+    the id as ``.`` (``learning.namespaces``), so an id with ``.`` is refused
+    for a mode that has one."""
+    value = manifest.learning
+    if not value:
+        return None
+    mode = "own" if value is True else str(value)
+    if mode != "shared" and "." in manifest.id:
+        raise ManifestError(
+            f"learning: {'true' if value is True else value} needs an agent id "
+            f"without '.', and {manifest.id!r} has one: rename the agent or use "
+            "learning: shared."
+        )
+    return mode
 
 
 _ROLE_OFF = {
@@ -551,6 +569,7 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
     known, overrides = _split_options(
         manifest.options, manifest.learning, manifest.followup_model
     )
+    learning = _learning_mode(manifest)
     if "ixora" in manifest.metadata:
         raise ManifestError("metadata: the key `ixora` is reserved.")
 
@@ -651,6 +670,9 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
         dependencies["filesystem"] = file_marker
     if checked.toolbox is not None:
         dependencies["toolbox"] = checked.toolbox
+    if learning is not None:
+        # Which learning machine the agent runs (app._agent_load).
+        dependencies["learning"] = learning
 
     stamp = {
         "manifest": API_VERSION_V3,
@@ -674,7 +696,7 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
         enable_agentic_memory=known.get("enable_agentic_memory"),
         update_memory_on_run=known.get("update_memory_on_run"),
         learning_name=None,
-        enable_learning=manifest.learning,
+        enable_learning=learning is not None,
         metadata={**manifest.metadata, "ixora": stamp},
         config_overrides=overrides,
     )

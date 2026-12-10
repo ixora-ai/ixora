@@ -18,4 +18,4 @@ prebuilt:
 toolkits: [web]
 skills: [attack-vectors, audit-journal-analysis, authority-exposure, system-audit]
 knowledge: security-knowledge
-learning: true
+learning: shared

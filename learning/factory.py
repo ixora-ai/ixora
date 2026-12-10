@@ -6,15 +6,23 @@ points live in this file:
   - LearningConfig fields       — custom schemas, per-store modes, extra
                                   instructions
   - DEFAULT_CONFIG              — shared default used by every agent/team
-  - LEARNING_NAMESPACE          — the one shared namespace, "ibmi"
 
 Adding a custom schema never requires touching agent code.
 
-The DEFAULT_CONFIG machine is one process-wide instance named
+The DEFAULT_CONFIG machine of the instance base (namespace ``shared``,
+:mod:`learning.namespaces`) is one process-wide instance named
 ``LEARNING_MACHINE_NAME`` and declared on the Ixora registry: a stored
 component references it as ``learning: {"name": "ixora"}`` and gets the live
 instance back on load. A custom-config machine is unnamed and belongs to the
-one agent that built it (agno inlines it in that agent's config).
+one agent that built it (agno inlines it in that agent's config); it saves to
+the base too.
+
+A manifest agent whose ``learning`` is ``true`` or ``isolated`` runs one of
+its own (:func:`learning_for`, attached by ``app._agent_load``): one machine
+per namespace and mode, built once, saving to the agent's own namespace; the
+``true`` one also reads the base. It carries the name ``ixora`` too, so the
+agent's stored config still names the registry's machine, and it is never put
+in the registry.
 
 A machine that extracts with the platform default model follows a change of
 the default in place (:func:`follow_default_model`).
@@ -40,10 +48,20 @@ from agno.learn import (
 from agno.learn.schemas import LearnedKnowledge
 
 from db.session import get_postgres_db
+from learning.namespaces import (
+    SHARED_NAMESPACE,
+    TwoNamespaceEntityDb,
+    TwoNamespaceLearnedKnowledgeStore,
+    agent_namespace,
+)
 
-# Registry name of the shared machine. Distinct from the "ibmi" namespace
+# Registry name of the shared machine. Distinct from the "shared" namespace
 # that list_learning shows beside it; matches the registry's own name.
 LEARNING_MACHINE_NAME = "ixora"
+
+# The stored learning modes of a manifest agent (``dependencies.learning``):
+# ``own`` is the manifest's ``learning: true``.
+LEARNING_MODES = ("own", "shared", "isolated")
 
 # The machine fields that hold a store config, each with its own model.
 _STORE_FIELDS = (
@@ -58,9 +76,12 @@ _STORE_FIELDS = (
 # The machines built on the platform default model (see follow_default_model).
 _on_default: list[LearningMachine] = []
 
-# Every agent and team shares one learning namespace. Per-system scoping
-# depended on the per-request IBM i connection, which agent sources replaced.
-LEARNING_NAMESPACE = "ibmi"
+# Added to the save instructions of both stores that hold an agent's
+# learnings: an agent's learnings cover every database it reaches.
+_NAME_THE_SOURCE = (
+    "Name the database or source a learning is about in its title, because "
+    "the agents that read it may reach other databases."
+)
 
 
 @dataclass
@@ -166,13 +187,14 @@ DEFAULT_CONFIG = LearningConfig(
             "Record IBM i schema facts discovered this turn: which "
             "fully-qualified QSYS2/library objects and columns EXIST or DO NOT "
             "EXIST on this system, and note the OS/TR level when a column is "
-            "absent. Record durable system facts, not row data."
+            "absent. Record durable system facts, not row data. " + _NAME_THE_SOURCE
         ),
         "learned_knowledge": (
             "Prioritize reusable SQL insights: when a statement failed and was "
             "then corrected, the saved learning should capture the failing "
             "pattern, the SQLCODE/SQLSTATE, the root cause (missing column, "
-            "wrong qualifier, TR-level difference), and the working fix."
+            "wrong qualifier, TR-level difference), and the working fix. "
+            + _NAME_THE_SOURCE
         ),
     },
 )
@@ -197,7 +219,35 @@ def _shared_learning() -> LearningMachine:
     return _build_learning(DEFAULT_CONFIG, name=LEARNING_MACHINE_NAME)
 
 
-def _build_learning(config: LearningConfig, *, name: str | None) -> LearningMachine:
+def learning_for(mode: str, agent_id: str) -> LearningMachine:
+    """The machine of a manifest agent whose stored mode is ``mode``: the
+    shared machine for ``shared``; for ``own`` and ``isolated`` the machine
+    of the agent's own namespace, which for ``own`` also reads the base.
+    Raises ``ValueError`` for any other mode."""
+    if mode == "shared":
+        return get_learning()
+    if mode not in LEARNING_MODES:
+        raise ValueError(f"unknown learning mode {mode!r}")
+    return _agent_learning(agent_namespace(agent_id), mode == "own")
+
+
+@cache
+def _agent_learning(namespace: str, reads_base: bool) -> LearningMachine:
+    return _build_learning(
+        DEFAULT_CONFIG,
+        name=LEARNING_MACHINE_NAME,
+        namespace=namespace,
+        reads_base=reads_base,
+    )
+
+
+def _build_learning(
+    config: LearningConfig,
+    *,
+    name: str | None,
+    namespace: str = SHARED_NAMESPACE,
+    reads_base: bool = False,
+) -> LearningMachine:
     """Assemble a ``LearningMachine`` from a declarative config.
 
     Disabled stores are emitted as ``False`` to LearningMachine so they
@@ -207,8 +257,12 @@ def _build_learning(config: LearningConfig, *, name: str | None) -> LearningMach
     lazily via ``_default_learning_model()``. The resolved model is also
     set on the machine itself so agno never binds a component's model
     into it.
+
+    The machine saves to ``namespace``; with ``reads_base`` its entity memory
+    and learned knowledge also read the base (:mod:`learning.namespaces`).
     """
-    ns = LEARNING_NAMESPACE
+    ns = namespace
+    db = get_postgres_db()
     ei = config.extra_instructions
     model = config.learning_model or _default_learning_model()
 
@@ -241,12 +295,14 @@ def _build_learning(config: LearningConfig, *, name: str | None) -> LearningMach
 
     entity_memory: Any = False
     if config.enable_entity_memory:
+        entity_db: Any = TwoNamespaceEntityDb(db, ns) if reads_base else None
         entity_memory = EntityMemoryConfig(
             mode=config.entity_memory_mode or config.mode,
             schema=config.entity_memory_schema,
             namespace=ns,
             additional_instructions=ei.get("entity_memory"),
             model=model,
+            db=entity_db,
         )
 
     learned_knowledge: Any = False
@@ -265,6 +321,12 @@ def _build_learning(config: LearningConfig, *, name: str | None) -> LearningMach
             additional_instructions=ei.get("learned_knowledge"),
             model=model,
         )
+        if reads_base:
+            # A store instance gets nothing filled in by the machine.
+            learned_knowledge.knowledge = knowledge_obj
+            learned_knowledge = TwoNamespaceLearnedKnowledgeStore(
+                config=learned_knowledge
+            )
 
     decision_log: Any = False
     if config.enable_decision_log:
@@ -276,7 +338,7 @@ def _build_learning(config: LearningConfig, *, name: str | None) -> LearningMach
 
     machine = LearningMachine(
         name=name,
-        db=get_postgres_db(),
+        db=db,
         model=model,
         knowledge=knowledge_obj,
         namespace=ns,
@@ -309,5 +371,7 @@ def follow_default_model(build: Callable[[], Any]) -> None:
         machine.model = model
         for field_name in _STORE_FIELDS:
             store_config: Any = getattr(machine, field_name, None)
+            # A store instance (the two-namespace one) holds its config.
+            store_config = getattr(store_config, "config", store_config)
             if hasattr(store_config, "model"):
                 store_config.model = model

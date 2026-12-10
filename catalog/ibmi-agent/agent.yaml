@@ -21,4 +21,4 @@ prebuilt:
                service_discovery, system_health, application_services, message_queue, ifs_operations]
 toolkits: [web]
 skills: [ibmi]
-learning: true        # S8 changes this line to: learning: shared
+learning: shared

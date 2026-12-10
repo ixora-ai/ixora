@@ -7,8 +7,8 @@ Ixora's learning system is a thin wrapper (`learning/`) over agno 3.0's `Learnin
 | What | agno store | Scope | Mode | Agent tools |
 |---|---|---|---|---|
 | User preferences | `UserProfile`, `UserMemory` | per user | AGENTIC | `update_profile`, `update_user_memory` (present only when the run has a user id) |
-| System facts | `EntityMemory` | shared namespace `ibmi` | AGENTIC | `remember_about`, `link_entities`, `search_entities`, `forget` |
-| Domain insights | `LearnedKnowledge` | shared namespace `ibmi` | AGENTIC | `search_learnings`, `save_learning` |
+| System facts | `EntityMemory` | the agent's namespace (below) | AGENTIC | `remember_about`, `link_entities`, `search_entities`, `forget` |
+| Domain insights | `LearnedKnowledge` | the agent's namespace (below) | AGENTIC | `search_learnings`, `save_learning` |
 | Session continuity | `SessionContext` | per session | ALWAYS | none (extracted after each run) |
 | Decisions | `DecisionLog` | per agent | AGENTIC | `log_decision`, `record_outcome`, `search_decisions` |
 
@@ -17,7 +17,7 @@ Ixora's learning system is a thin wrapper (`learning/`) over agno 3.0's `Learnin
 
 `DEFAULT_CONFIG` in `learning/factory.py` also gives two stores extra extraction instructions: `entity_memory` records which objects and columns exist on this system, and `learned_knowledge` records SQL error-to-fix patterns.
 
-System facts and domain insights are shared across agents and users. A fact the Sys Admin Agent saves about `QHTTPSVR` is visible to the Security Agent and to every user.
+System facts and domain insights are shared across users. Which agents share them depends on each agent's learning mode (see [Namespaces](#namespaces)).
 
 ## Use it in an agent
 
@@ -29,7 +29,7 @@ agent = Agent(..., learning=get_learning())
 
 Every core agent and the IBM i Team call `get_learning()` with no arguments. The Sys Admin Agent is the one exception (see [Specialize one agent](#specialize-one-agent)).
 
-A manifest agent opts in with `learning: true`, which wires the same shared machine. Apply refuses `learning: true` together with `options.enable_agentic_memory` or `options.update_memory_on_run`: the legacy keys register a second `update_user_memory` tool that shadows the store's.
+A manifest agent opts in with `learning: true`, `shared` or `isolated` (see [Namespaces](#namespaces)). Apply refuses `learning` together with `options.enable_agentic_memory` or `options.update_memory_on_run`: the legacy keys register a second `update_user_memory` tool that shadows the store's.
 
 ## One named machine
 
@@ -57,13 +57,20 @@ Other extension points, all in `learning/factory.py`, need no agent changes:
 | A store's mode | `*_mode` fields on `DEFAULT_CONFIG` |
 | Extra extraction instructions | `extra_instructions` on `DEFAULT_CONFIG`, keyed by store name |
 | Turn a store off | `enable_*` fields on `DEFAULT_CONFIG` |
-| The namespace | `LEARNING_NAMESPACE` |
+| The namespaces | `learning/namespaces.py` |
 
-## Namespace
+## Namespaces
 
-Every store that takes a namespace writes under `ibmi` (`LEARNING_NAMESPACE`). Per-system namespaces depended on the per-request IBM i connection that profile bindings replaced. They will be revisited on top of bindings ([agent-runtime/DECISIONS.md](agent-runtime/DECISIONS.md), decision 19).
+Entity memory and learned knowledge are kept by namespace. The namespace `shared` is the instance base, and each agent can also have a namespace of its own, `agent:<id>`, in which every `_` of the id is written as `.`. A manifest's `learning` value decides where the agent saves and what it reads:
 
-One namespace makes cross-domain recall automatic: a security finding often depends on system health or library-list configuration that another agent recorded.
+| `learning` | Saves to | Reads |
+|---|---|---|
+| `true` | `agent:<id>` | `agent:<id>` and `shared`, taken in turn, without a base entry the agent has its own entry for (the same title, or the same entity) |
+| `shared` | `shared` | `shared` |
+| `isolated` | `agent:<id>` | `agent:<id>` |
+| `false` (default) | nothing | nothing |
+
+The four catalog agents, the code team and its members use `shared`. Apply refuses `true` and `isolated` on an agent id that contains `.`, so that two agents never map to one namespace. An admin copies a learning into the base with `POST /learnings/{learning_id}:promote` (entity memory) or `POST /learnings/knowledge/{content_id}:promote` (learned knowledge), and `GET /learnings/knowledge` lists the learned knowledge of one namespace. At boot, `db/migrate.py` moves the learnings of the namespace `ibmi`, which every agent shared before learning modes, to `shared`.
 
 ## Storage
 
@@ -86,7 +93,7 @@ ixora learnings get <learning_id>
 ixora learnings users
 ```
 
-Members read, create, change, and delete their own learnings. A member's `create` without `--user-id` is stamped with theirs, so it never lands as a shared learning. Shared learnings (no owner), including what agents save to the `ibmi` namespace, are readable by everyone and changed or deleted only by an admin. A learning created with `ixora learnings create` (default type `learned_knowledge`) lands in `ai.agno_learnings`, which `search_learnings` does not read, so agents never find it ([ixora#282](https://github.com/ixora-ai/ixora/issues/282)).
+Members read, create, change, and delete their own learnings. A member's `create` without `--user-id` is stamped with theirs, so it never lands as a shared learning. Shared learnings (no owner), including what agents save to a namespace, are readable by everyone and changed or deleted only by an admin. A learning created with `ixora learnings create` (default type `learned_knowledge`) lands in `ai.agno_learnings`, which `search_learnings` does not read, so agents never find it ([ixora#282](https://github.com/ixora-ai/ixora/issues/282)).
 
 Directly against the database, from a checkout:
 

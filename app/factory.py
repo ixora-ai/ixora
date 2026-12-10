@@ -306,6 +306,7 @@ def ixora_base_app() -> FastAPI:
     from filesystems.router import file_stores_router
     from interfaces import interfaces_router
     from knowledge.router import knowledge_bases_router
+    from learning.router import learnings_router
     from providers.router import providers_router
     from runtime.router import runtime_router
     from skills import skills_router
@@ -334,6 +335,7 @@ def ixora_base_app() -> FastAPI:
         file_stores_router,
         interfaces_router,
         knowledge_bases_router,
+        learnings_router,
         agents_builder_router,
     ):
         base_app.include_router(router)

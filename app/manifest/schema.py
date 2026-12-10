@@ -575,8 +575,13 @@ class AgentManifestV3(_Strict):
     knowledge: str | None = Field(
         default=None, description="Knowledge base display name."
     )
-    learning: bool | None = Field(
-        default=None, description="`true` wires the shared learning machine."
+    learning: bool | Literal["shared", "isolated"] | None = Field(
+        default=None,
+        description=(
+            "Where the agent's learnings go. `true`: its own namespace, and it "
+            "also reads the instance base. `shared`: the instance base. "
+            "`isolated`: its own namespace only. `false` (default): off."
+        ),
     )
     company: bool = Field(
         default=True, description="Company tools; false leaves them off."

@@ -55,6 +55,12 @@ def patched(monkeypatch: pytest.MonkeyPatch):
     _RecordingManager.raises = None
     monkeypatch.setattr(migrate, "MigrationManager", _RecordingManager)
     monkeypatch.setattr(migrate, "get_postgres_db", lambda: "main-db")
+    # The learning namespace rename, right after agno's migrations.
+    monkeypatch.setattr(
+        migrate,
+        "rename_learning_namespace",
+        lambda db=None: _RecordingManager.calls.append(("learning", {})),
+    )
     # agno's authorization tables, created after its migrations.
     monkeypatch.setattr(
         migrate,
@@ -98,6 +104,7 @@ def test_runs_from_inside_a_running_event_loop(patched) -> None:
 
     assert patched.calls == [
         ("main-db", {}),
+        ("learning", {}),
         ("authz", {}),
         ("metrics", {}),
         ("company", {}),
@@ -113,6 +120,7 @@ def test_runs_without_a_loop(patched) -> None:
 
     assert patched.calls == [
         ("main-db", {}),
+        ("learning", {}),
         ("authz", {}),
         ("metrics", {}),
         ("company", {}),
@@ -170,6 +178,7 @@ def test_contents_db_is_migrated_as_knowledge(
     assert patched.calls == [
         ("main-db", {}),
         ("contents-db", {"table_type": "knowledge"}),
+        ("learning", {}),
         ("authz", {}),
         ("metrics", {}),
         ("company", {}),
@@ -208,7 +217,8 @@ def test_authz_tables_come_before_the_ixora_schema(
 
     migrate_databases()
 
-    assert patched.calls[-4:] == [
+    assert patched.calls[-5:] == [
+        ("learning", {}),
         ("authz", {}),
         ("metrics", {}),
         ("company", {}),

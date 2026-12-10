@@ -215,8 +215,9 @@ def cmd_stats(_args: argparse.Namespace) -> None:
 
     console.print(
         Panel(
-            "Active namespace: [cyan]ibmi[/cyan] (LEARNING_NAMESPACE)\n"
-            "Rows under other namespaces are pre-rebuild residue — harmless.",
+            "Namespaces: [cyan]shared[/cyan] is the instance base; "
+            "[cyan]agent:<id>[/cyan] is one agent's own (learning: true or "
+            "isolated).",
             border_style="dim",
         )
     )

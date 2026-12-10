@@ -339,6 +339,45 @@ def test_options_knowledge_learning_and_metadata() -> None:
     assert compiled.definition["metadata"] == {"owner": "ops"}
 
 
+@pytest.mark.parametrize(
+    ("value", "mode"),
+    [(True, "own"), ("shared", "shared"), ("isolated", "isolated")],
+)
+def test_each_learning_value_stores_its_mode(value: Any, mode: str) -> None:
+    """``true`` is stored as ``own``; every mode names the registry's machine,
+    and the loader picks the agent's own one from the marker."""
+    compiled = compile_manifest(learning=value)
+    assert compiled.config["learning"] == {"name": LEARNING_MACHINE_NAME}
+    assert compiled.config["dependencies"]["learning"] == mode
+    assert compiled.definition["learning"] == value
+
+
+@pytest.mark.parametrize("value", [False, None])
+def test_learning_off_stores_no_machine_and_no_marker(value: Any) -> None:
+    compiled = compile_manifest(**({} if value is None else {"learning": value}))
+    assert "learning" not in compiled.config
+    assert "learning" not in compiled.config["dependencies"]
+
+
+def test_an_unknown_learning_value_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        compile_manifest(learning="team")
+
+
+@pytest.mark.parametrize("value", [True, "isolated"])
+def test_an_own_namespace_needs_an_id_without_a_dot(value: Any) -> None:
+    """An own namespace writes each ``_`` as ``.``, so ``a.b`` and ``a_b``
+    would share one."""
+    with pytest.raises(ManifestError) as exc:
+        compile_manifest(id="sales.eu", learning=value)
+    assert "without '.'" in exc.value.detail
+
+
+def test_shared_learning_takes_an_id_with_a_dot() -> None:
+    compiled = compile_manifest(id="sales.eu", learning="shared")
+    assert compiled.config["dependencies"]["learning"] == "shared"
+
+
 def test_search_chat_history_is_an_option() -> None:
     """agno 3.3's tool over the run's own session, set like read_chat_history
     (``tests/integration/test_search_chat_history.py`` runs it)."""

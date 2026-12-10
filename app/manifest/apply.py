@@ -138,6 +138,8 @@ class _Current:
     definition: dict[str, Any] | None = None
     # agno's ``components.user_id``.
     owner: str | None = None
+    # The stored learning mode (``dependencies.learning``).
+    learning: str | None = None
 
 
 @dataclass(frozen=True)
@@ -205,6 +207,7 @@ def _load_current(db: Any, agent_id: str, scoped_user_id: str | None) -> _Curren
         digest=stamp.get("digest"),
         definition=config.get(DEFINITION_KEY),
         owner=component.get("user_id"),
+        learning=(config.get("dependencies") or {}).get("learning"),
     )
 
 
@@ -323,7 +326,13 @@ def _decide_write(
 ) -> _Outcome:
     """Steps 5-7 (module docs): unchanged, or write the new version."""
     agent_owner = current.owner if current.exists else creator
-    if current.exists and current.digest == compiled.digest:
+    # A version stored before learning modes had no marker and runs as
+    # ``shared``; the same manifest applied again stores its mode.
+    if (
+        current.exists
+        and current.digest == compiled.digest
+        and current.learning == compiled.config["dependencies"].get("learning")
+    ):
         return _Outcome(
             "unchanged",
             current.version,
