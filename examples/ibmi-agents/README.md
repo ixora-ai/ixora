@@ -1,0 +1,40 @@
+# IBM i agents
+
+These four agents were Ixora's built-in IBM i agents. They are now example `ixora/v3` manifests, and each folder holds the agent's `agent.yaml` and the `instructions.md` it names. The folder has no file outside itself, so you can copy it out of this repository as a unit.
+
+| Agent | What it does | IBM i source |
+|---|---|---|
+| [ibmi-agent](ibmi-agent) | Answers questions about one IBM i and runs SQL and CL on it, with approval for anything that changes the system | `system` |
+| [ibmi-security-agent](ibmi-security-agent) | Investigates security posture: library lists, adopted authority, `*PUBLIC` exposure and security system values. It is the only one with write tools, which pause for approval | `system` |
+| [ibmi-sysadmin-agent](ibmi-sysadmin-agent) | Investigates jobs, job logs, performance, PTFs, CVEs and configuration | `system` |
+| [ibmi-knowledge-agent](ibmi-knowledge-agent) | Answers IBM i questions from uploaded documents and the web | none |
+
+## Apply one
+
+Each agent with an IBM i source declares it as `system: {type: ibmi, connection: system}`. The name `system` is a placeholder, so you name your own stored IBM i connection with `--connection` when you apply. Run these commands from the root of this repository, with `acmedev` replaced by the name of your connection:
+
+```bash
+ixora agents apply examples/ibmi-agents/ibmi-agent --connection system=acmedev
+ixora agents run ibmi-agent 'Which subsystems are active?'
+```
+
+`ibmi-knowledge-agent` has no IBM i source, so it is applied without `--connection`.
+
+Only an admin can apply these agents under their own ids. The built-in IBM i team (`ibmi-team`) runs every IBM i call on the connection of the applied `ibmi-agent`, and each of its members takes the approval mode of the stored agent with its id, so Ixora reserves the four ids. A member who applies one gets `403 agent_id_reserved`. A member can still use an example by changing its `id:` before applying it.
+
+## What each agent needs from the instance
+
+A manifest names toolsets, skills, toolkits and knowledge bases, and the instance has to supply each one. Apply checks every name and stops with an error that lists the available ones when a name is missing, so nothing is half applied.
+
+| Agent | Prebuilt toolsets | Skills | Toolkit | Knowledge base |
+|---|---|---|---|---|
+| `ibmi-agent` | `sql`, `discovery`, `cl` and eight curated toolsets | `ibmi` | `web` | none |
+| `ibmi-security-agent` | `sql`, `discovery`, `cl`, `library_list_all`, `security_all` | `attack-vectors`, `audit-journal-analysis`, `authority-exposure`, `system-audit` | `web` | `security-knowledge` |
+| `ibmi-sysadmin-agent` | `sql`, `discovery`, `cl` and ten curated toolsets | `sysadmin` | `web` | none |
+| `ibmi-knowledge-agent` | none | none | `web` | `user-knowledge` |
+
+- **Toolsets.** The prebuilt toolsets ship in the Ixora image (`tools/*.yaml`), so every instance has them. A toolset that the image no longer ships fails apply with `prebuilt: unknown toolsets`.
+- **Skills.** The agents name built-in skills, which the instance loads at start from its `.skills/` folder. Apply resolves a bare skill name to your personal skill first, then the instance skill, then the built-in one, so a personal skill with the same name takes the built-in one's place. If no skill of that name exists, apply fails with `skills: unknown skill`.
+- **Knowledge bases.** `security-knowledge` and `user-knowledge` are registered by the instance's `ibmi-core` pack, which the default deployment includes. On an instance without that pack, apply fails with `knowledge: unknown knowledge base` until someone creates a knowledge base with that name (`ixora knowledge create`). The security agent's curated content is in `security-knowledge` only after the instance's knowledge loader has run.
+- **The `web` toolkit.** It is built in and searches the web through Parallel, with the instance's `PARALLEL_API_KEY` when one is set and the keyless endpoint otherwise.
+- **An IBM i connection.** The three agents with a `system` source need a stored IBM i connection (`ixora connections add`). The agent runs every call as that connection's user profile, so choose a low-authority, read-only profile.
