@@ -254,9 +254,18 @@ class LearningsGuardMiddleware:
                             await JSONResponse(page)(scope, receive, send)
                             return
         elif method == "DELETE" and (user := _USER.search(path)):
-            # agno deletes every row the user owns, in every namespace.
-            learning_type = Request(scope).query_params.get("learning_type")
-            if await run_in_threadpool(_holds_admin_rows, user["id"], learning_type):
+            # agno deletes every row the user owns, in every namespace. Another
+            # user's id is agno's to refuse; checking it here would tell the
+            # caller whether that user owns rows in the base.
+            request = Request(scope)
+            try:
+                scoped = get_scoped_user_id(request)
+            except HTTPException:
+                scoped = None
+            learning_type = request.query_params.get("learning_type")
+            if scoped in (None, user["id"]) and await run_in_threadpool(
+                _holds_admin_rows, user["id"], learning_type
+            ):
                 refusal = _admin_only()
         elif method in ("GET", "PATCH", "DELETE") and (one := _ONE.search(path)):
             learning_id = one["id"]

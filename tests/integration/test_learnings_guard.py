@@ -63,6 +63,7 @@ def rows(bound_engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
         ("e_bob_shared", "shared", "bob"),
         ("e_bob_global", "global", "bob"),
         ("e_alice", "global", "alice"),
+        ("e_carol_shared", "shared", "carol"),
     ]:
         db.upsert_learning(
             id=learning_id,
@@ -174,10 +175,16 @@ def test_a_member_cannot_delete_their_rows_in_the_base_through_the_user_route(
         "/learnings/users/bob", params={"learning_type": "user_profile"}
     )
     assert other.json() == {"agno": "/learnings/users/bob"}
-    # alice owns rows only in her own namespace.
-    assert client.delete("/learnings/users/alice").json() == {
+    # Another user's id is agno's to refuse, whatever that user owns.
+    assert client.delete("/learnings/users/carol").json() == {
+        "agno": "/learnings/users/carol"
+    }
+    # Unscoped, alice owns rows only in her own namespace.
+    unscoped = _client(MEMBER, isolated=False)
+    assert unscoped.delete("/learnings/users/alice").json() == {
         "agno": "/learnings/users/alice"
     }
+    assert unscoped.delete("/learnings/users/bob").status_code == 403
     admin = _client(ADMIN).delete("/learnings/users/bob")
     assert admin.json() == {"agno": "/learnings/users/bob"}
 
