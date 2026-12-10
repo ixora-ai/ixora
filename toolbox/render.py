@@ -66,6 +66,19 @@ _READ_ONLY_NAMES = {
     "postgres": ("default_transaction_read_only",),
     "mysql": ("transaction_read_only", "tx_read_only"),
 }
+
+
+def _param_name(key: str) -> str:
+    """A ``queryParams`` key as the session variable it names: lowercase,
+    without leading ``@`` or a ``session.``, ``local.`` or ``global.``
+    scope, so ``@@session.tx_read_only`` is ``tx_read_only``."""
+    name = key.lower().lstrip("@")
+    for scope in ("session.", "local.", "global."):
+        if name.startswith(scope):
+            return name.removeprefix(scope)
+    return name
+
+
 # The largest pool of a Postgres source, and the size Ixora writes when the
 # document sets none (Toolbox's default is max(4, CPU count), which differs
 # by host). A document may lower it, never raise it.
@@ -170,7 +183,7 @@ def source_refusal(type_: str, doc: Mapping[str, Any], read_only: bool) -> str |
         for key, value in params.items() if read_only and setting else ():
             assert setting is not None
             names = _READ_ONLY_NAMES[type_]
-            if key.lower() in names:
+            if _param_name(key) in names:
                 if value.strip().lower() not in _READ_ONLY_VALUES:
                     return (
                         f"queryParams.{key}: access: read_only sets "
@@ -582,7 +595,7 @@ def _toolbox_source(name: str, doc: dict[str, Any]) -> dict[str, Any]:
         setting = READ_ONLY_PARAMS.get(type_)
         if read_only and setting and isinstance(params, dict):
             names = _READ_ONLY_NAMES[type_]
-            params = {k: v for k, v in params.items() if k.lower() not in names}
+            params = {k: v for k, v in params.items() if _param_name(k) not in names}
         refusal = source_refusal(type_, {"queryParams": params}, False)
         if refusal is not None:
             raise SourceInvalid(f"Source {name!r}: {refusal}")

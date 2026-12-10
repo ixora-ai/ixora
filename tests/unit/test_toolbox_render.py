@@ -478,7 +478,15 @@ def test_a_read_only_sqlite_mode_is_read_from_the_query_only(
 
 @pytest.mark.parametrize(
     "params",
-    [{"tx_read_only": "0"}, {"TX_READ_ONLY": "off"}, {"init": "1,tx_read_only=0"}],
+    [
+        {"tx_read_only": "0"},
+        {"TX_READ_ONLY": "off"},
+        {"init": "1,tx_read_only=0"},
+        {"@@session.tx_read_only": "0"},
+        {"@@transaction_read_only": "0"},
+        {"@@GLOBAL.transaction_read_only": "off"},
+        {"local.tx_read_only": "0"},
+    ],
 )
 def test_mysql_read_only_refuses_the_tx_read_only_alias(params: dict[str, str]) -> None:
     """MySQL 5.7 and MariaDB read ``tx_read_only`` as the same setting."""
@@ -488,10 +496,13 @@ def test_mysql_read_only_refuses_the_tx_read_only_alias(params: dict[str, str]) 
 
 
 @pytest.mark.parametrize("value", ["0", "1"])
-def test_mysql_read_only_renders_one_name_of_the_setting(value: str) -> None:
+@pytest.mark.parametrize(
+    "key", ["Tx_Read_Only", "@@session.tx_read_only", "@@transaction_read_only"]
+)
+def test_mysql_read_only_renders_one_name_of_the_setting(key: str, value: str) -> None:
     """A read-only source renders only ``transaction_read_only=1``, so the
     order the driver sends its settings in cannot undo it."""
-    doc = {"type": "mysql", "host": "m", "queryParams": {"Tx_Read_Only": value}}
+    doc = {"type": "mysql", "host": "m", "queryParams": {key: value}}
     [source] = _docs(render({"my": doc}, {}, []))
     assert source["queryParams"] == {"timeout": "5s", "transaction_read_only": "1"}
 
