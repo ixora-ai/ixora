@@ -972,6 +972,8 @@ def toolbox_conn(
 
     monkeypatch.setattr(toolbox_service, "get_supervisor", lambda: Supervisor())
     monkeypatch.setattr(toolbox_service, "call_on", call_on)
+    # The fake process lists no schema: every planned argument is sent.
+    monkeypatch.setattr(toolbox_service, "input_schema", lambda *a: None)
     return seen
 
 
