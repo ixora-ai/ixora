@@ -303,8 +303,11 @@ def test_prepare_validates_toolbox_and_signs_on_to_ibmi(env) -> None:
         pins={"prod": PIN},
     )
     prepared = env.service.prepare(compile_bundle(bundle), bundle, ADAM)
-    # Toolbox gets only its own sources' secrets.
-    [validated] = env.validated
+    # Toolbox gets only its own sources' secrets: the inline sources alone
+    # (the applier's sign-on), then the whole configuration.
+    sign_on, validated = env.validated
+    assert sign_on["tools"] == {} and list(sign_on["sources"]) == ["shop"]
+    assert list(validated["tools"]) == ["top_customers"]
     assert list(validated["sources"]) == ["shop"]
     assert validated["env"] == {"IXS0_SHOP_PASSWORD": "pw"}
     assert validated["sources"]["shop"]["password"] == "${IXS0_SHOP_PASSWORD}"
@@ -1481,6 +1484,50 @@ def test_an_inline_source_is_a_sign_on_of_its_applier(env, monkeypatch) -> None:
         env.service.prepare(compile_bundle(bundle), bundle, ADAM)
     assert (caught.value.status_code, caught.value.error_id) == (429, "rate_limited")
     assert len(tries) == SIGN_ON_REJECTIONS
+
+
+def test_a_tool_error_at_apply_is_not_a_rejected_sign_on(env, monkeypatch) -> None:
+    """Only the inline sources' sign-on counts: an author whose tool
+    definition Toolbox rejects keeps getting toolbox_rejected, never 429."""
+    from connections.service import SIGN_ON_REJECTIONS
+
+    def tool_error(sources: Any, tools: Any, prebuilt: Any, env_: Any) -> None:
+        if tools:
+            raise toolbox_service.ToolboxRejected('column "nope" does not exist')
+
+    monkeypatch.setattr(toolbox_service, "validate", tool_error)
+    bundle = _bundle({"shop": PG}, secrets={"SHOP_PASSWORD": "pw"})
+    for _ in range(SIGN_ON_REJECTIONS + 2):
+        with pytest.raises(ApiError) as caught:
+            env.service.prepare(compile_bundle(bundle), bundle, ADAM)
+        assert caught.value.error_id == "toolbox_rejected"
+    assert not env.connections.signing._rejections.full(str(ADAM.id))
+
+
+def test_a_named_sources_rejection_is_not_charged_to_the_applier(
+    env, monkeypatch
+) -> None:
+    """A named source's stored credentials are not the applier's: Toolbox
+    rejecting it beside an inline source is not one of their sign-ons."""
+    from connections.service import SIGN_ON_REJECTIONS
+
+    _named(env, "crm_ro", scope="instance", owner="admin")
+
+    def named_rejected(sources: Any, tools: Any, prebuilt: Any, env_: Any) -> None:
+        if "crm" in sources:
+            raise toolbox_service.ToolboxRejected("password authentication failed")
+
+    monkeypatch.setattr(toolbox_service, "validate", named_rejected)
+    compiled, bundle = _compiled(
+        env,
+        {"shop": PG, "crm": {"type": "postgres", "connection": "crm_ro"}},
+        secrets={"SHOP_PASSWORD": "pw"},
+    )
+    for _ in range(SIGN_ON_REJECTIONS + 1):
+        with pytest.raises(ApiError) as caught:
+            env.service.prepare(compiled, bundle, ADAM)
+        assert caught.value.error_id == "toolbox_rejected"
+    assert not env.connections.signing._rejections.full(str(ADAM.id))
 
 
 def test_a_check_of_an_inline_source_is_a_sign_on_of_its_caller(

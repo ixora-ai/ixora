@@ -54,7 +54,6 @@ import ipaddress
 import logging
 import re
 import socket
-from contextlib import nullcontext
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cache
@@ -1040,32 +1039,41 @@ class SourcesService:
             else:
                 documents[name] = doc
                 own[name] = {n: values[n] for n in _refs(doc)}
-        # An inline source's values come from the applier, so loading it is
-        # one of their sign-ons, held and counted as a connection's is.
-        inline = any(not is_named(d) for d in lowered.toolbox["sources"].values())
-        try:
-            with (
-                self.connections.toolbox_sign_on(principal) if inline else nullcontext()
-            ):
-                self._validate_documents(lowered, documents, own)
-        except SignOnThrottled as exc:
-            from connections.router import _refusal as connection_refusal
+        # An inline source's values come from the applier, so loading the
+        # inline sources alone is one of their sign-ons, held and counted as
+        # a connection's is. The whole configuration (tools, prebuilt entries
+        # and named sources) is loaded after it, uncounted.
+        inline = [n for n, d in lowered.toolbox["sources"].items() if not is_named(d)]
+        if inline:
+            try:
+                with self.connections.toolbox_sign_on(principal):
+                    self._validate_documents(
+                        lowered,
+                        {n: documents[n] for n in inline},
+                        {n: own[n] for n in inline},
+                        sources_only=True,
+                    )
+            except SignOnThrottled as exc:
+                from connections.router import _refusal as connection_refusal
 
-            raise connection_refusal(exc) from None
+                raise connection_refusal(exc) from None
+        self._validate_documents(lowered, documents, own)
 
     @staticmethod
     def _validate_documents(
         lowered: Checked,
         documents: dict[str, dict[str, Any]],
         own: dict[str, dict[str, SecretStr]],
+        *,
+        sources_only: bool = False,
     ) -> None:
         service = _toolbox()
         assert lowered.toolbox is not None
+        tools = {} if sources_only else lowered.toolbox["tools"]
+        prebuilt = [] if sources_only else lowered.toolbox["prebuilt"]
         try:
             rendered, env = child_env_names(documents, own)
-            service.validate(
-                rendered, lowered.toolbox["tools"], lowered.toolbox["prebuilt"], env
-            )
+            service.validate(rendered, tools, prebuilt, env)
         except service.ToolboxNotInstalled as exc:
             raise ApiError(501, "toolbox_not_installed", exc.detail) from None
         except service.ToolboxRejected as exc:
