@@ -29,7 +29,8 @@ applier to hold ``agents:<id>:run`` for every member (403
 member_refusal`); the id must be free or a team a
 manifest defines (409 ``team_id_taken`` / ``team_archived``); a team that
 exists changes only by its owner or an admin (403 ``not_agent_owner``);
-``expected_version`` must be current (409 ``version_conflict``).
+``expected_version`` must be current, and ``0`` means the team must not
+exist yet (409 ``version_conflict``, before the owner check).
 """
 
 from __future__ import annotations
@@ -318,10 +319,17 @@ def _decide(
     db = get_postgres_db()
     team_id = compiled.team_id
     current: _Current = _load_current(db, team_id, scoped_user_id, ComponentType.TEAM)
+    expected = bundle.expected_version
+    if expected == 0 and current.exists:
+        raise ApplyConflict(
+            f"Team '{team_id}' already exists at version {current.version}, and "
+            "this apply creates a team (expected_version 0). Apply it without "
+            "expected_version 0 to change the team, or choose another id.",
+            current.version,
+        )
     if write and current.exists:
         require_owner(team_id, current.owner, scoped_user_id)
-    expected = bundle.expected_version
-    if expected is not None and expected != current.version:
+    if expected not in (None, 0) and expected != current.version:
         actual = (
             f"it is {current.version}: another apply landed first"
             if current.version is not None

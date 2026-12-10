@@ -32,7 +32,7 @@ The schema is narrow on purpose and refuses any other key. The leader has no `so
 
 ### Apply, diff and pins
 
-`POST /teams:apply` and `POST /teams:diff` take `{manifest, files, source, expected_version}`, the agent bundle without its `secrets`, `pins`, `connections` and `confirm_lend`. Both need the same scopes as an agent's apply and diff (`components:write`, `components:read`), so a member may create a team. An apply also needs `agents:<id>:run` for every member, because the team's runs need it ([Runs](#runs)); a diff does not. The first apply makes the caller the team's owner, and afterwards only the owner or an admin may apply to it. The answer is:
+`POST /teams:apply` and `POST /teams:diff` take `{manifest, files, source, expected_version}`, the agent bundle without its `secrets`, `pins`, `connections` and `confirm_lend`. `expected_version` is optional. A version number means the apply replaces that version and is refused with `409 version_conflict` when another one is current. `0` means the apply creates the team: it is refused with `409 version_conflict`, whose `current_version` is the team's current version, when the team already exists, before the owner check. A client that only means to create a team, such as `ixora teams create`, can send `0` so that it never changes a team someone else created first. Both need the same scopes as an agent's apply and diff (`components:write`, `components:read`), so a member may create a team. An apply also needs `agents:<id>:run` for every member, because the team's runs need it ([Runs](#runs)); a diff does not. The first apply makes the caller the team's owner, and afterwards only the owner or an admin may apply to it. The answer is:
 
 ```json
 {
@@ -81,7 +81,7 @@ Every version an apply writes pins each member at the member's current version, 
 | 409 `team_id_reserved` | The id is one of the four agent ids the built-in IBM i team depends on (`ibmi-agent`, `ibmi-knowledge-agent`, `ibmi-security-agent`, `ibmi-sysadmin-agent`). No caller, an admin included, may give a team one of them. |
 | 409 `team_id_taken` | The id belongs to an agent, a code-defined agent or team, or a stored team no team manifest defines. |
 | 409 `team_archived` | The id belongs to an archived team. |
-| 409 `version_conflict` | `expected_version` is not the current version. |
+| 409 `version_conflict` | `expected_version` is not the current version, or it is `0` and the team exists. |
 
 ### Read-only, rollback and delete
 

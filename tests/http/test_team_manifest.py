@@ -532,6 +532,31 @@ def test_expected_version_must_be_current(client, store) -> None:
     assert resp.json()["current_version"] == 1
 
 
+def test_expected_version_zero_creates_only(client, store, callers: Callers) -> None:
+    """``expected_version: 0`` is a create: it lands on a free id and is
+    refused with 409 ``version_conflict`` on a team that exists, before the
+    owner check, so bob learns the id is taken, not that he may not change
+    it."""
+    created = _apply(client, {**_bundle(), "expected_version": 0}, diff=True)
+    assert created["action"] == "created"
+    assert _apply(client, {**_bundle(), "expected_version": 0})["version"] == 1
+
+    _call_as(client, callers, BOB)
+    for path in ("/teams:apply", "/teams:diff"):
+        resp = client.post(path, json={**_bundle(), "expected_version": 0})
+        assert resp.status_code == 409
+        assert resp.json() == {
+            "detail": "Team 'shop-team' already exists at version 1, and this "
+            "apply creates a team (expected_version 0). Apply it without "
+            "expected_version 0 to change the team, or choose another id.",
+            "error_id": "version_conflict",
+            "current_version": 1,
+        }
+    assert len(store.writes) == 1
+    resp = client.post("/teams:apply", json={**_bundle(), "expected_version": -1})
+    assert (resp.status_code, resp.json()["error_id"]) == (422, "invalid_request")
+
+
 # --------------------------------------------------------------------------
 # members route and scopes
 # --------------------------------------------------------------------------

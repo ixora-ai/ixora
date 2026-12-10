@@ -992,8 +992,11 @@ class TeamBundle(_Strict):
     source: SourceInfo = Field(default_factory=SourceInfo)
     expected_version: int | None = Field(
         default=None,
-        ge=1,
-        description="The current version this apply replaces; 409 if another landed.",
+        ge=0,
+        description=(
+            "The current version this apply replaces; 409 if another landed. "
+            "0: the team must not exist yet (a create); 409 if it does."
+        ),
     )
 
 
