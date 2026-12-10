@@ -572,6 +572,49 @@ def test_a_stored_team_no_manifest_defines_lists_its_pins(client, store) -> None
     ]
 
 
+def test_a_member_the_caller_may_not_see_shows_only_its_pin(
+    client, store, callers: Callers
+) -> None:
+    """agno's catalog rule, per member: bob's draft in a team alice may see
+    shows its id and pin, not its name or current version."""
+    store.put("bobs-draft", "agent", _agent_config("bobs-draft"), owner="bob")
+    store.put("bobs-draft", "agent", _agent_config("bobs-draft"), owner="bob")
+    store.components["bobs-draft"]["private"] = True
+    members = ["mysql-support", "bobs-draft"]
+    store.put(
+        "studio-team",
+        "team",
+        {
+            "id": "studio-team",
+            "members": [{"type": "agent", "agent_id": m} for m in members],
+        },
+        links=[
+            {"link_kind": "member", "child_component_id": m, "child_version": 1}
+            for m in members
+        ],
+    )
+    listed = client.get("/teams/studio-team/members").json()
+    assert listed[1] == {
+        "agent_id": "bobs-draft",
+        "name": None,
+        "pinned_version": 1,
+        "previous_pinned_version": None,
+        "current_version": None,
+        "state": "hidden",
+    }
+    assert (listed[0]["name"], listed[0]["state"]) == ("Mysql-Support", "current")
+
+    # Its owner and an admin see it.
+    for principal in (BOB, ADMIN):
+        _call_as(client, callers, principal)
+        seen = client.get("/teams/studio-team/members").json()[1]
+        assert (seen["name"], seen["current_version"], seen["state"]) == (
+            "Bobs-Draft",
+            2,
+            "stale",
+        )
+
+
 def test_the_scopes_each_route_needs(client, store, callers: Callers) -> None:
     _call_as(client, callers, ALICE_SA, ["components:read"])
     assert client.post("/teams:diff", json=_bundle()).status_code == 200

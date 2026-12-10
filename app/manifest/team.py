@@ -234,15 +234,34 @@ def member_pins(
     members: list[str],
     pins: dict[str, int | None],
     previous: dict[str, int | None] | None = None,
+    scoped_user_id: str | None = None,
 ) -> list[MemberPin]:
     """Each member of a team version with ``pins``, its current version and
     the state the team runs it in; ``previous`` are the pins an apply
-    replaced."""
+    replaced. A member that ``scoped_user_id`` (agno's scoped user id) may
+    not see under agno's catalog rule shows only its id and pins, in state
+    ``hidden``."""
     db = get_postgres_db()
     out: list[MemberPin] = []
     for agent_id in members:
         component = db.get_component(agent_id)
         pinned = pins.get(agent_id)
+        if (
+            component is not None
+            and scoped_user_id is not None
+            and db.get_component(agent_id, user_id=scoped_user_id) is None
+        ):
+            out.append(
+                MemberPin(
+                    agent_id=agent_id,
+                    name=None,
+                    pinned_version=pinned,
+                    previous_pinned_version=(previous or {}).get(agent_id),
+                    current_version=None,
+                    state="hidden",
+                )
+            )
+            continue
         out.append(
             MemberPin(
                 agent_id=agent_id,
@@ -284,6 +303,7 @@ def team_members(team_id: str, scoped_user_id: str | None) -> list[MemberPin] | 
         team_id,
         _agent_members(row.get("config")),
         _pins(db, team_id, row.get("version")),
+        scoped_user_id=scoped_user_id,
     )
 
 

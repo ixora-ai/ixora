@@ -68,6 +68,7 @@ Every version an apply writes pins each member at the member's current version, 
 | `stale` | The team pins an older version, which still runs. |
 | `blocked` | The pinned version declares other Toolbox sources or tools than the current one, so the team's runs are refused with `409 sources_changed`. |
 | `gone` | The member is archived. |
+| `hidden` | The caller may not see the member under agno's catalog rule (another person's draft, for example), so the entry shows only its `agent_id` and pins; `name` and `current_version` are null. |
 
 ### Refusals
 

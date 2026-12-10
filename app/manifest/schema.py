@@ -997,14 +997,16 @@ class TeamBundle(_Strict):
     )
 
 
-MemberState = Literal["current", "stale", "blocked", "gone"]
+MemberState = Literal["current", "stale", "blocked", "gone", "hidden"]
 
 
 class MemberPin(BaseModel):
     """One member of a team, and the version the team runs it at."""
 
     agent_id: str
-    name: str | None
+    name: str | None = Field(
+        description="The member's name; null when it is gone or hidden."
+    )
     pinned_version: int | None = Field(
         description=(
             "The member version the team version pins (a diff's would-be pin); "
@@ -1016,7 +1018,9 @@ class MemberPin(BaseModel):
         description="The version the team's current version pins, before an apply.",
     )
     current_version: int | None = Field(
-        description="The member's current version; null when it is archived."
+        description=(
+            "The member's current version; null when it is archived or hidden."
+        )
     )
     state: MemberState = Field(
         description=(
@@ -1024,7 +1028,9 @@ class MemberPin(BaseModel):
             "older version is pinned and still runs. `blocked`: the pinned "
             "version declares other Toolbox sources or tools than the current "
             "one, so the team's runs are refused (409 sources_changed). "
-            "`gone`: the member is archived."
+            "`gone`: the member is archived. `hidden`: the caller may not see "
+            "the member (agno's catalog rule), so its name and current version "
+            "are left out."
         )
     )
 
