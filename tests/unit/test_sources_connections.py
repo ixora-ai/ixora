@@ -234,8 +234,11 @@ def test_forget_sources_drops_the_wiring_then_the_sources(monkeypatch) -> None:
         "get_sources_service",
         lambda: SimpleNamespace(forget=order.append),
     )
+    monkeypatch.setattr(
+        "runtime.override.forget_agent", lambda agent_id: order.append("overrides")
+    )
     sources_mod.forget_sources("sales")
-    assert order == ["wiring", "sales"]
+    assert order == ["wiring", "overrides", "sales"]
     [statement] = [
         call.args[0]
         for call in engine.begin.return_value.__enter__.return_value.execute.call_args_list

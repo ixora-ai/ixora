@@ -1,0 +1,108 @@
+"""Record which connection a tool call ran on, as whom, and for whom.
+
+:func:`record_call` sets the attributes below on the current OpenTelemetry
+span, which during a tool call is agno's tool span (stored in
+``ai.agno_spans`` while tracing is on, ``AGNO_TRACING``), and writes one log
+line ``tool.call`` with the same fields:
+
+- ``ixora.source``: the agent's source the call ran on;
+- ``ixora.connection`` and ``ixora.connection_id``: the connection's name
+  and id;
+- ``ixora.ran_as``: the login (``USER@SYSTEM`` on IBM i); never a secret;
+- ``ixora.via``: ``agent`` (the agent's own connection), ``override`` (a
+  connection the run's caller named) or ``explore``;
+- ``ixora.caller``: the acting principal's name, ``sa:<name>`` for a service
+  account, ``__scheduler__`` for a schedule.
+
+agno's trace routes show only a few span attributes, so :func:`install`
+adds every ``ixora.*`` attribute of a span to the ``extra_data`` of its
+``TraceNode`` (``GET /traces/{id}``, ``ixora traces get <id> --json``).
+"""
+
+from __future__ import annotations
+
+import functools
+import logging
+from typing import Any
+from uuid import UUID
+
+logger = logging.getLogger(__name__)
+
+PREFIX = "ixora."
+
+
+def caller_name() -> str | None:
+    """Who a tool call acts for (module docs); None when nobody does (a chat
+    interface's run, or a queued run whose submitter is gone)."""
+    from runtime.resolve import SubmitterInactive, _out_of_request
+
+    from auth.context import current_principal
+
+    principal = current_principal.get()
+    if principal is None:
+        try:
+            unattended, principal = _out_of_request()
+        except SubmitterInactive:
+            return None
+        if unattended:
+            from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID
+
+            return INTERNAL_SCHEDULER_USER_ID
+    if principal is None:
+        return None
+    return principal.via or principal.name
+
+
+def record_call(
+    source: str | None,
+    connection: str,
+    connection_id: UUID | None,
+    ran_as: str,
+    via: str,
+    caller: str | None,
+) -> None:
+    """Stamp the current span and log the call (module docs)."""
+    from opentelemetry import trace
+
+    fields: dict[str, str] = {
+        "source": source or "",
+        "connection": connection,
+        "connection_id": "" if connection_id is None else str(connection_id),
+        "ran_as": ran_as,
+        "via": via,
+        "caller": caller or "",
+    }
+    span = trace.get_current_span()
+    if span.is_recording():
+        for key, value in fields.items():
+            span.set_attribute(PREFIX + key, value)
+    logger.info(
+        "tool.call source=%s connection=%s connection_id=%s ran_as=%s via=%s caller=%s",
+        *fields.values(),
+    )
+
+
+def install() -> None:
+    """Show a span's ``ixora.*`` attributes in its trace node's
+    ``extra_data`` (module docs)."""
+    from agno.os.routers.traces import schemas
+
+    node = schemas.TraceNode
+    if getattr(node, "_ixora_audit_patched", False):
+        return
+    original = node.from_span.__func__  # type: ignore[attr-defined]
+
+    @functools.wraps(original)
+    def from_span(cls: Any, span: Any, spans: Any = None) -> Any:
+        built = original(cls, span, spans=spans)
+        attributes = getattr(span, "attributes", None) or {}
+        ixora = {k: v for k, v in attributes.items() if str(k).startswith(PREFIX)}
+        if ixora:
+            built.extra_data = {**(built.extra_data or {}), **ixora}
+        return built
+
+    node.from_span = classmethod(from_span)  # type: ignore[assignment,method-assign]
+    node._ixora_audit_patched = True  # type: ignore[attr-defined]
+
+
+install()

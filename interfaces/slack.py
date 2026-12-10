@@ -38,10 +38,14 @@ here instead (:func:`install`): each run is logged (``slack.run``), and each
 continue of a paused run (an Approve or Deny click, a cancel) holds the same
 claim as a REST continue (:class:`app.run_claims.RunClaim`), so a click and an
 ``ixora agents continue`` of one run cannot both execute its confirmed calls.
+agno runs no pre-hook on a continue, so the wrapper also refuses a continue
+of a manifest agent whose sources cannot run (:func:`continue_check`), as the
+run guard does for a REST continue; it posts the reason and runs nothing.
 """
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
 import re
@@ -289,6 +293,24 @@ def mount(agent_os: Any) -> None:
         logger.info("Slack bot %s mounted at %s", bot.name, bot.prefix)
 
 
+def continue_check(agent_id: str, run_id: str) -> str | None:
+    """Why a Slack continue of manifest agent ``agent_id``'s run ``run_id``
+    must not run, else None: the agent's current version cannot run
+    (:func:`runtime.guard.connection_refusal`), or a connection the run
+    overrides is gone or its owner disabled (:func:`runtime.override.
+    continue_refusal`). A Slack run carries no caller, so it never overrides;
+    the row is checked all the same."""
+    from runtime.agents import stored_agent
+    from runtime.guard import connection_refusal
+    from runtime.override import continue_refusal
+
+    stored = stored_agent(agent_id)
+    refusal = None if stored is None else connection_refusal(agent_id, stored.config)
+    if refusal is None:
+        refusal, _ = continue_refusal(agent_id, run_id, None, None)
+    return None if refusal is None else str(refusal.detail)
+
+
 def install() -> None:
     """Mark and log each Slack run, and claim each continue (module docs).
 
@@ -329,6 +351,13 @@ def install() -> None:
         event_context: Any, client: Any, ctx: Any, requirements: Any, **kwargs: Any
     ) -> bool:
         mark_interface(getattr(event_context, "authority", None), "slack")
+        if ctx.entity_type == "agent":
+            # agno runs no pre-hook on a continue: the run check is here.
+            refusal = await asyncio.to_thread(
+                continue_check, ctx.entity_id, event_context.run_id
+            )
+            if refusal is not None:
+                raise executor.DecisionRefused(refusal)
         try:
             async with RunClaim(event_context.run_id, event_context.user_id):
                 logger.info(

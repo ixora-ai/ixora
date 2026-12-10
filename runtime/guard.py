@@ -33,6 +33,19 @@ scheduler always sends ``background=true``, so a schedule whose payload names
 a ``model`` for an agent run is refused the same way when it is created or
 its payload changes. An agent run's body is read, and replayed to agno.
 
+Override (:mod:`runtime.override`): an agent run may name other connections
+for its sources (form field ``connections``, a JSON object from source name to
+connection name). The field is taken out of the body before agno reads it,
+checked (:func:`runtime.override.route_for`) against the version the run
+loads, and published in :data:`runtime.override.run_route` for the agent's
+pre-hook to record. A
+background run, a team or workflow run and a continue take no
+``connections`` (400 ``override_not_supported``); a schedule whose payload
+names them is refused when it is created or its payload changes (403
+``override_people_only``). A continue of an agent run checks the connections
+the run paused on and publishes them the same way
+(:func:`runtime.override.continue_refusal`).
+
 Evals: ``POST /eval-runs`` with both ``model_id`` and ``model_provider`` runs
 the agent or team on that model, which agno builds as
 ``<provider>:<model_id>`` lowercased. That model must be in the instance
@@ -109,6 +122,15 @@ from runtime.models import (
     catalog_model_ids,
     run_model,
 )
+from runtime.override import FIELD as OVERRIDE_FIELD
+from runtime.override import (
+    RunRoute,
+    continue_refusal,
+    not_supported,
+    parse,
+    route_for,
+    run_route,
+)
 
 
 def _drop_caller_run_ids() -> None:
@@ -145,6 +167,7 @@ class RunGuardMiddleware:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         refusal: ApiError | None = None
         chosen: tuple[str, Any] | None = None
+        route: RunRoute | None = None
         if scope["type"] == "http":
             method, path = scope["method"], scope["path"]
             runs = _RUNS.search(path) if method == "POST" else None
@@ -157,10 +180,17 @@ class RunGuardMiddleware:
                 if kind == "agents":
                     body, receive = await buffered(receive)
                     model = await form_field(scope, body, "model")
-                    if model is not None:
-                        scope, receive = without_form_field(
-                            scope, body, "model", receive
+                    requested = await form_field(scope, body, OVERRIDE_FIELD)
+                    taken = tuple(
+                        name
+                        for name, value in (
+                            ("model", model),
+                            (OVERRIDE_FIELD, requested),
                         )
+                        if value is not None
+                    )
+                    if taken:
+                        scope, receive = without_form_field(scope, body, taken, receive)
                     if model and await _queued(scope, body):
                         refusal = ApiError(
                             400,
@@ -178,26 +208,56 @@ class RunGuardMiddleware:
                             refusal = ApiError(400, "model_unavailable", str(exc))
                         else:
                             chosen = (component_id, built)
+                    version = await form_field(scope, body, "version")
+                    if refusal is None and requested is not None:
+                        if await _background(scope, body):
+                            refusal = not_supported(
+                                "A background run takes no connections: run in "
+                                "the foreground to name other connections."
+                            )
+                        else:
+                            refusal, route = await run_in_threadpool(
+                                _override_route,
+                                component_id,
+                                version,
+                                requested,
+                                scope,
+                            )
                     if refusal is None:
-                        version = await form_field(scope, body, "version")
                         refusal = await run_in_threadpool(
                             _toolbox_refusal, kind, component_id, version, scope
                         )
                 elif refusal is None:
                     body, receive = await buffered(receive)
-                    version = await form_field(scope, body, "version")
-                    refusal = await run_in_threadpool(
-                        _toolbox_refusal, kind, component_id, version, scope
-                    )
+                    if await form_field(scope, body, OVERRIDE_FIELD) is not None:
+                        refusal = not_supported(
+                            f"A {kind[:-1]} run takes no connections: only an "
+                            "agent's run can name other connections."
+                        )
+                    else:
+                        version = await form_field(scope, body, "version")
+                        refusal = await run_in_threadpool(
+                            _toolbox_refusal, kind, component_id, version, scope
+                        )
             elif method == "POST" and (resumed := _CONTINUE.search(path)):
                 kind, component_id, run_id = resumed.groups()
                 body, receive = await buffered(receive)
                 session_id = await form_field(scope, body, "session_id")
-                refusal = await run_in_threadpool(
-                    _builtin_refusal, kind, component_id, scope
-                ) or await run_in_threadpool(
-                    _continue_refusal, kind, component_id, run_id, session_id, scope
-                )
+                if await form_field(scope, body, OVERRIDE_FIELD) is not None:
+                    refusal = not_supported(
+                        "A continue takes no connections: a paused run continues "
+                        "on the connections it paused on."
+                    )
+                else:
+                    refusal = await run_in_threadpool(
+                        _builtin_refusal, kind, component_id, scope
+                    ) or await run_in_threadpool(
+                        _continue_refusal, kind, component_id, run_id, session_id, scope
+                    )
+                if refusal is None and kind == "agents":
+                    refusal, route = await run_in_threadpool(
+                        _override_continue, component_id, run_id, session_id, scope
+                    )
             elif method == "POST" and _EVAL_RUNS.search(path):
                 body, receive = await buffered(receive)
                 refusal = await run_in_threadpool(_eval_refusal, body)
@@ -213,9 +273,11 @@ class RunGuardMiddleware:
             await refusal.response()(scope, receive, send)
             return
         reset = run_model.set(chosen)
+        reset_route = run_route.set(route)
         try:
             await self.app(scope, receive, send)
         finally:
+            run_route.reset(reset_route)
             run_model.reset(reset)
 
 
@@ -337,6 +399,71 @@ def _continue_refusal(
     return refusal
 
 
+def _override_route(
+    agent_id: str, version: str | None, requested: str, scope: Scope
+) -> tuple[ApiError | None, RunRoute | None]:
+    """The override an agent run asks for with ``connections``
+    (:func:`runtime.override.route_for`), checked against the version the run
+    loads: the pinned one, else the current one."""
+    from auth.context import current_principal
+    from toolbox.runtime import pinned_version
+
+    known, user_id = _scoped_user(scope)
+    if not known:
+        return None, None
+    try:
+        names = parse(requested)
+        if not names:
+            return None, None
+        stored = stored_agent(agent_id, user_id)
+        config: Any = None if stored is None else stored.config
+        pinned = pinned_version(version)
+        if stored is not None and pinned is not None and pinned != stored.version:
+            row = get_postgres_db().get_config(agent_id, version=pinned)
+            config = (row or {}).get("config")
+        return None, route_for(current_principal.get(), agent_id, config, names)
+    except ApiError as exc:
+        return exc, None
+
+
+def _override_continue(
+    agent_id: str, run_id: str, session_id: str | None, scope: Scope
+) -> tuple[ApiError | None, RunRoute | None]:
+    """A continued agent run's override (:func:`runtime.override.
+    continue_refusal`), with the marker read from the paused run when the
+    caller may read it."""
+    from auth.context import current_principal
+
+    known, user_id = _scoped_user(scope)
+    if not known:
+        return None, None
+    metadata = _paused_run_metadata(run_id, session_id, user_id)
+    return continue_refusal(agent_id, run_id, metadata, current_principal.get())
+
+
+def _paused_run_metadata(
+    run_id: str, session_id: str | None, user_id: str | None
+) -> Any:
+    """The stored metadata of agent run ``run_id`` in session ``session_id``
+    as ``user_id`` may read it, else None."""
+    from agno.db.base import SessionType
+
+    if not session_id:
+        return None
+    session = get_postgres_db().get_session(
+        session_id, session_type=SessionType.AGENT, user_id=user_id
+    )
+    get_run = getattr(session, "get_run", None)
+    run = get_run(run_id) if callable(get_run) else None
+    return getattr(run, "metadata", None)
+
+
+async def _background(scope: Scope, body: bytes) -> bool:
+    """Whether the run form asks for a background run."""
+    background = await form_field(scope, body, "background")
+    return (background or "").strip().lower() in ("true", "1", "yes", "on")
+
+
 def _queue_up(app: Any) -> bool:
     """Whether agno's durable queue worker is up (agno puts it on app state)."""
     return getattr(getattr(app, "state", None), "queue_worker", None) is not None
@@ -348,8 +475,7 @@ async def _queued(scope: Scope, body: bytes) -> bool:
     a run with media in-process)."""
     if not _queue_up(scope.get("app")):
         return False
-    background = await form_field(scope, body, "background")
-    if (background or "").strip().lower() not in ("true", "1", "yes", "on"):
+    if not await _background(scope, body):
         return False
     return not await form_has_file(scope, body)
 
@@ -416,6 +542,13 @@ def _schedule_refusal(
         return None
     kind, component_id = match.groups()
     payload = schedule.get("payload")
+    if isinstance(payload, dict) and OVERRIDE_FIELD in payload:
+        return ApiError(
+            403,
+            "override_people_only",
+            "A schedule runs as nobody in person, so its payload cannot name "
+            "connections: drop connections from the payload.",
+        )
     if (
         kind == "agents"
         and isinstance(payload, dict)

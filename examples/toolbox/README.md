@@ -46,6 +46,8 @@ dev/ixora-tb/tb alice agents run postgres-sales 'Who are our top 3 customers by 
 dev/ixora-tb/tb alice agents run postgres-sales 'Flag order 12 for review: the address looks wrong.'   # pauses for approval
 ```
 
+`postgres-sales` and `mysql-support` set `allow_override: true`, which lets a person who runs the agent name a connection of their own for a source, for one run, with `agents run <agent> '…' --connection <source>=<name>`. Override of a Postgres or MySQL source is not built yet, so for now such a run is refused with `override_not_supported`.
+
 Another member cannot name alice's connection. `bob` applying a copy of the manifest gets `source_connection_not_found` for `shop_rw` and maps that source to a connection of his own with `--connection shop_rw=my_shop`.
 
 ### mysql-support

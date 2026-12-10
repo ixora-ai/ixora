@@ -185,6 +185,10 @@ def _tools(
     was, now = old.get("company", True), new.get("company", True)
     if was != now:
         out.append(_change("surface", f"company {was} → {now}"))
+    # A definition carries ``allow_override`` only when it is on.
+    was, now = old.get("allow_override", False), new.get("allow_override", False)
+    if was != now:
+        out.append(_change("authority", f"allow_override {was} → {now}"))
     out += _filesystem(old.get("filesystem") or {}, new.get("filesystem") or {})
 
     old_kits = {t["name"]: t for t in old.get("toolkits") or []}

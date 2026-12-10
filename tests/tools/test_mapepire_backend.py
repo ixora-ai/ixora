@@ -134,14 +134,21 @@ class _Resolver:
         self.via: Via = "agent"
         self.raises: Exception | None = None
         self.calls: list[tuple[Any, str | None, str | None]] = []
+        self.marked: list[bool] = []
 
     def __call__(
-        self, agent: Any, tool_name: str | None, *, run_id: str | None = None
+        self,
+        agent: Any,
+        tool_name: str | None,
+        *,
+        run_id: str | None = None,
+        marked: bool = False,
     ) -> Resolved:
         self.calls.append((agent, tool_name, run_id))
+        self.marked.append(marked)
         if self.raises is not None:
             raise self.raises
-        return Resolved(self.target, self.via)
+        return Resolved(self.target, self.via, "system", self.target.connection_id)
 
 
 @pytest.fixture
@@ -633,6 +640,54 @@ async def test_success_meta_records_who_ran_it(pool: _FakePool) -> None:
     assert env["meta"]["ran_as"] == "OHINSPECT@ACMEDEV"
     assert env["meta"]["connection"] == "ohinspect@acmedev"
     assert env["meta"]["via"] == "agent"
+
+
+async def test_an_overridden_call_records_override_in_meta_and_on_the_span(
+    pool: _FakePool, resolver: _Resolver
+) -> None:
+    """The envelope's ``meta.via`` and the tool span's ``ixora.*`` attributes
+    say which connection ran the call, as whom, how it was chosen and for
+    whom (runtime.audit)."""
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
+
+    from auth.context import current_principal
+    from auth.principals import Principal
+    from runtime.override import OVERRIDE_MARKER
+
+    resolver.via = "override"
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    person = Principal(UUID(int=9), "devuser", "member", False)
+    token = current_principal.set(person)
+    try:
+        with provider.get_tracer("test").start_as_current_span("run_sql"):
+            env = await MapepireBackend().dispatch(
+                "execute_sql",
+                {"sql": "SELECT 1 FROM SYSIBM.SYSDUMMY1"},
+                label="run_sql",
+                run_context=SimpleNamespace(
+                    run_id="run-1", user_id=None, metadata={OVERRIDE_MARKER: True}
+                ),
+                agent=AGENT,
+            )
+    finally:
+        current_principal.reset(token)
+    assert env["meta"]["via"] == "override"
+    assert resolver.marked == [True]
+    [span] = exporter.get_finished_spans()
+    assert {k: v for k, v in (span.attributes or {}).items()} == {
+        "ixora.source": "system",
+        "ixora.connection": TARGET.name,
+        "ixora.connection_id": str(TARGET.connection_id),
+        "ixora.ran_as": "OHINSPECT@ACMEDEV",
+        "ixora.via": "override",
+        "ixora.caller": "devuser",
+    }
 
 
 async def test_ran_as_falls_back_to_the_host(

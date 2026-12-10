@@ -86,6 +86,7 @@ from runtime.agents import (
     StoredAgent,
     code_components,
     copied_agent,
+    personal_toolkits,
     require_owner,
     stored_agent,
     stored_agents,
@@ -211,6 +212,16 @@ class RuntimeView(BaseModel):
     )
     sources: list[SourceView] = Field(
         default_factory=list, description="A manifest agent's sources."
+    )
+    allow_override: bool = Field(
+        default=False,
+        description="The manifest's allow_override: a person may name other "
+        "connections for one run.",
+    )
+    override_available: bool = Field(
+        default=False,
+        description="An override is possible now: allow_override is on and the "
+        "agent uses no personal toolkit.",
     )
 
 
@@ -549,6 +560,9 @@ def _runtime_view(
     )
     origin = stored.ixora.get("source") if stored is not None else None
     origin = origin if isinstance(origin, dict) else {}
+    dependencies = stored.config.get("dependencies") if stored is not None else None
+    deps = dependencies if isinstance(dependencies, dict) else {}
+    allow_override = source == "manifest" and deps.get("allow_override") is True
     return RuntimeView(
         id=agent_id,
         name=name,
@@ -564,6 +578,8 @@ def _runtime_view(
         schedules=schedules,
         filesystem=filesystem,
         sources=sources,
+        allow_override=allow_override,
+        override_available=allow_override and not personal_toolkits(deps),
     )
 
 

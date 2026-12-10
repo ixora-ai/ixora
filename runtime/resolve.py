@@ -13,13 +13,16 @@ A manifest agent's call runs on a source, read from the calling agent object
 caller can override through the run form (DECISIONS #13):
 ``dependencies["ibmi_tool_sources"][tool]`` for a YAML tool, else
 ``dependencies["ibmi_default_source"]`` (the built-in tools and the YAML
-toolsets). The source's connection is ``dependencies["sources"][source]
-["connection"]``, which apply wrote; a connection removed since refuses the
+toolsets). The source's connection is the one a person named for the run
+(its ``run_overrides`` row, :mod:`runtime.override`), else
+``dependencies["sources"][source]["connection"]``, which apply wrote; a
+connection removed since refuses the
 call (:class:`SourceConnectionGone`), and so does one whose owner is
 disabled (:class:`ConnectionOwnerDisabled`). The call runs at the narrower
 of the source's stored access and the connection's: ``read_only`` runs at
 JDBC access ``read call`` on its own pool (:func:`connections.service.
-read_only_target`). Who calls does not change the connection.
+read_only_target`). Who calls does not change the connection; only a
+person's override, checked before the run started, does.
 
 A tool call's password reveal is audited to the request's principal, else
 the person or service account that submitted the queued run the call runs
@@ -53,9 +56,10 @@ from runtime.agents import (
     stored_component_exists,
 )
 
-# How a call's connection was chosen: the agent's source, or an exploration
+# How a call's connection was chosen: the agent's source, the connection a
+# person named for the run (runtime.override), or an exploration
 # (connections.explore).
-Via = Literal["agent", "explore"]
+Via = Literal["agent", "override", "explore"]
 
 # ``connections.last_used_at`` is written at most this often per connection.
 TOUCH_INTERVAL_SECONDS = 300.0
@@ -68,6 +72,10 @@ class Resolved:
 
     target: ConnectionTarget
     via: Via
+    # The source the call runs on, and its connection's id (None for a
+    # code component's call, which runs on the built-in connection).
+    source: str | None = None
+    connection_id: UUID | None = None
 
 
 class SourceConnectionGone(Exception):
@@ -244,16 +252,27 @@ def resolve_target(
     tool_name: str | None,
     *,
     run_id: str | None = None,
+    marked: bool = False,
 ) -> Resolved:
     """The connection ``tool_name`` runs on for ``agent`` (module docs).
+
+    A run that overrides the tool's source (its ``run_overrides`` row,
+    :func:`runtime.override.run_overrides`) runs on the connection the row
+    names, with ``via`` ``override``, at the narrower of the source's stored
+    access and that connection's. ``marked`` says the run carries the
+    override marker in its metadata.
 
     Raises :class:`ShadowedAgent` when a stored component shares a code
     component's id, :class:`AgentNeedsConversion` for a stored component no
     manifest defines, :class:`SourceConnectionGone` when the tool's source
-    has no connection, and :class:`ConnectionOwnerDisabled` when that
-    connection's owner is disabled. A code component runs on the built-in
-    connection (:func:`_builtin`).
+    has no connection, :class:`ConnectionOwnerDisabled` when that
+    connection's owner is disabled, and :class:`runtime.override.
+    OverrideConnectionGone` when an overridden run has no record of its
+    connections or one of them was removed. A code component runs on the
+    built-in connection (:func:`_builtin`) and never takes an override.
     """
+    from runtime.override import OverrideConnectionGone, run_overrides
+
     agent_id = str(agent.id)
     code = bool(code_components(agent_id))
     if code and stored_component_exists(agent_id):
@@ -268,7 +287,9 @@ def resolve_target(
     connection = None if entry is None else entry.get("connection")
     if source is None or not connection:
         raise SourceConnectionGone(agent_id, source or "(none)")
-    connection_id = UUID(str(connection))
+    overrides = run_overrides(agent_id, run_id, marked=marked) or {}
+    via: Via = "override" if source in overrides else "agent"
+    connection_id = overrides.get(source) or UUID(str(connection))
     try:
         target = get_connections_service().target(
             connection_id, agent_id=agent_id, run_id=run_id, actor=acting_principal()
@@ -276,11 +297,15 @@ def resolve_target(
     except OwnerDisabled as exc:
         raise ConnectionOwnerDisabled(agent_id, source, exc.owner, exc.name) from None
     except ConnectionNotFound:
+        if via == "override":
+            raise OverrideConnectionGone(agent_id, run_id) from None
         raise SourceConnectionGone(agent_id, source) from None
+    # The source's stored access caps the call, on an override too; the
+    # connection's own JDBC access is the other bound.
     if entry is not None and entry.get("access") == "read_only":
         target = read_only_target(target)
     _touch_last_used(connection_id)
-    return Resolved(target, "agent")
+    return Resolved(target, via, source, connection_id)
 
 
 def _builtin(agent_id: str, run_id: str | None) -> Resolved:

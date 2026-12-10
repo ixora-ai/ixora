@@ -1728,13 +1728,16 @@ def load(agent_id: str) -> tuple[str, dict[str, str]] | None:
 
 def forget_sources(agent_id: str) -> None:
     """Drop a deleted agent's wiring row (its model override and approval
-    mode), then its sources (:meth:`SourcesService.forget`); logged rather
-    than raised: the delete it follows has already committed."""
+    mode), its runs' override rows (:func:`runtime.override.forget_agent`),
+    then its sources (:meth:`SourcesService.forget`); logged rather than
+    raised: the delete it follows has already committed."""
     from db.tables import agent_wiring
+    from runtime.override import forget_agent
 
     try:
         with get_engine().begin() as db:
             db.execute(delete(agent_wiring).where(agent_wiring.c.agent_id == agent_id))
+        forget_agent(agent_id)
         get_sources_service().forget(agent_id)
     except Exception:
         logger.exception("Could not forget the sources of deleted agent %r", agent_id)

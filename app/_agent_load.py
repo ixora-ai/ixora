@@ -90,6 +90,11 @@ After the original builds the agent:
   definition guard refuses to forge), and removed otherwise. A tool call
   refuses a stored agent with IBM i tools that no manifest defines
   (:mod:`runtime.resolve`).
+- **Run check.** A manifest agent gets one ``pre_hooks`` entry
+  (:func:`runtime.override.pre_hook`): at the start of every new run, on
+  every surface, it refuses a run whose sources cannot run and records the
+  connections a person named for the run. It is not optional: a failure to
+  attach it breaks the load.
 - **Stored team.** A team gets ``dependencies[runtime.agents.STORED_TEAM_KEY]``
   set to ``True``, replacing any value the config carries: its leader's tools
   follow the instance default approval mode (``app._approval_mode``).
@@ -217,6 +222,14 @@ def _attach_company(agent: Any, data: dict[str, Any]) -> None:
         agent.tools = [*(agent.tools or []), IxoraCompanyTools()]
     except Exception:  # noqa: BLE001 — a bad toolkit must not break the load
         logger.exception("Could not attach Company tools to agent %r", data.get("name"))
+
+
+def _attach_run_check(agent: Any, data: dict[str, Any]) -> None:
+    from runtime.override import pre_hook
+
+    agent_id = data.get("id") or getattr(agent, "id", None)
+    hooks = agent.pre_hooks if isinstance(agent.pre_hooks, list) else []
+    agent.pre_hooks = [*hooks, pre_hook(str(agent_id), data)]
 
 
 def _agent_owner(agent_id: str | None) -> str | None:
@@ -388,6 +401,7 @@ def _install() -> None:
         dependencies[SURFACE_KEY] = surface
         if is_manifest_managed((data or {}).get("metadata")):
             dependencies[MANIFEST_KEY] = True
+            _attach_run_check(agent, data)
         agent.dependencies = dependencies
         return agent
 

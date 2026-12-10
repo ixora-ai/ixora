@@ -484,6 +484,27 @@ agent_sources = Table(
     ),
 )
 
+# A run that overrides a source's connection (runtime.override): the source
+# names and the connection ids the run's IBM i calls take, written by the
+# run's pre-hook before its first tool call. A run without a row runs on the
+# agent's own connections. Deleted with its caller and with the agent; never
+# by age, because a run paused for approval can be continued at any time.
+run_overrides = Table(
+    "run_overrides",
+    ixora_metadata,
+    Column("run_id", Text, primary_key=True),
+    Column("agent_id", Text, nullable=False),
+    Column("overrides", JSONB, nullable=False),
+    Column(
+        "caller_id",
+        ForeignKey(
+            principals.c.id, ondelete="CASCADE", name="run_overrides_caller_id_fkey"
+        ),
+        nullable=False,
+    ),
+    _created_at(),
+)
+
 model_providers = Table(
     "model_providers",
     ixora_metadata,

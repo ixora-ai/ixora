@@ -17,6 +17,7 @@ import pytest
 from agno.agent import Agent
 from agno.team import Team
 
+import runtime.override as override_mod
 import runtime.resolve as resolve_mod
 from auth.context import current_principal
 from auth.principals import LOCAL_PRINCIPAL, Principal, PrincipalService
@@ -119,12 +120,19 @@ def _as(principal: Principal | None) -> Iterator[None]:
         current_principal.reset(token)
 
 
+# run id -> its run_overrides row (agent id, source -> connection id).
+_ROWS: dict[str, Any] = {}
+
+
 @pytest.fixture
 def wired(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[_Connections, _Engine]]:
     """The runtime's services as fakes, inside a request adam makes (a test
-    names another caller with ``_as``)."""
+    names another caller with ``_as``). No run has an override row unless a
+    test puts one in :data:`_ROWS`."""
     connections = _Connections()
     engine = _Engine()
+    _ROWS.clear()
+    monkeypatch.setattr(override_mod, "_read", _ROWS.get)
     monkeypatch.setattr(resolve_mod, "code_components", lambda agent_id: [])
     monkeypatch.setattr(resolve_mod, "get_connections_service", lambda: connections)
     monkeypatch.setattr(resolve_mod, "get_engine", lambda: engine)
@@ -376,6 +384,180 @@ def test_a_read_only_ibmi_source_caps_an_all_connection(
     assert resolved.target.access == access
     assert resolved.target.jdbc_options == {"access": access, "naming": "system"}
     assert resolved.target.pool_key == f"conn:{RELEASE}:v1{suffix}"
+
+
+# ---------------------------------------------------------------------------
+# Override (runtime.override)
+# ---------------------------------------------------------------------------
+
+MINE = uuid4()
+
+
+def _row(**overrides: UUID) -> Any:
+    return override_mod._Row("order-holds", dict(overrides))
+
+
+def test_an_overridden_run_resolves_to_the_override_connection(
+    wired: tuple[_Connections, _Engine],
+) -> None:
+    connections, _ = wired
+    _ROWS["run-1"] = _row(release=MINE)
+    resolved = resolve_target(AGENT, "release_hold", run_id="run-1", marked=True)
+    assert (resolved.target.connection_id, resolved.via) == (MINE, "override")
+    assert (resolved.source, resolved.connection_id) == ("release", MINE)
+    # A source the run does not override stays on the agent's connection.
+    other = resolve_target(AGENT, "list_holds", run_id="run-1", marked=True)
+    assert (other.target.connection_id, other.via) == (INSPECT, "agent")
+    assert connections.calls == [
+        (MINE, "order-holds", "run-1"),
+        (INSPECT, "order-holds", "run-1"),
+    ]
+
+
+def test_a_run_without_a_row_resolves_to_the_agents_connection(
+    wired: tuple[_Connections, _Engine],
+) -> None:
+    _ROWS["run-other"] = _row(release=MINE)
+    resolved = resolve_target(AGENT, "release_hold", run_id="run-2")
+    assert (resolved.target.connection_id, resolved.via) == (RELEASE, "agent")
+
+
+def test_another_agents_row_is_not_this_runs(
+    wired: tuple[_Connections, _Engine],
+) -> None:
+    _ROWS["run-1"] = override_mod._Row("someone-else", {"release": MINE})
+    resolved = resolve_target(AGENT, "release_hold", run_id="run-1")
+    assert resolved.target.connection_id == RELEASE
+
+
+@pytest.mark.parametrize(
+    ("applied", "jdbc", "access", "suffix"),
+    [
+        ("read_only", "all", "read call", ":ro"),
+        ("read_only", "read only", "read only", ""),
+        ("read_write", "all", "all", ""),
+        ("read_write", "read call", "read call", ""),
+    ],
+)
+def test_an_override_never_widens_the_sources_access(
+    wired: tuple[_Connections, _Engine],
+    monkeypatch: pytest.MonkeyPatch,
+    applied: str,
+    jdbc: str,
+    access: str,
+    suffix: str,
+) -> None:
+    """The call runs at the narrower of the source's stored access and the
+    override connection's."""
+    connections, _ = wired
+
+    def target(connection_id: UUID, **_: Any) -> Any:
+        return replace(
+            _all_target(connection_id),
+            jdbc_options={"access": jdbc, "naming": "system"},
+            access=jdbc,
+        )
+
+    monkeypatch.setattr(connections, "target", target)
+    deps = dict(AGENT.dependencies or {})
+    deps["sources"] = {
+        "release": {"type": "ibmi", "connection": str(RELEASE), "access": applied}
+    }
+    _ROWS["run-1"] = _row(release=MINE)
+    resolved = resolve_target(
+        Agent(id="order-holds", dependencies=deps), "release_hold", run_id="run-1"
+    )
+    assert resolved.via == "override"
+    assert resolved.target.access == access
+    assert resolved.target.pool_key == f"conn:{MINE}:v1{suffix}"
+
+
+def test_a_continue_resolves_from_the_row_after_the_route_is_gone(
+    wired: tuple[_Connections, _Engine],
+) -> None:
+    """A continue runs in another request: the context variable is empty,
+    and the row alone decides."""
+    _ROWS["run-1"] = _row(release=MINE)
+    assert override_mod.run_route.get() is None
+    resolved = resolve_target(AGENT, "release_hold", run_id="run-1", marked=True)
+    assert (resolved.target.connection_id, resolved.via) == (MINE, "override")
+
+
+def test_a_marked_run_without_a_row_is_refused(
+    wired: tuple[_Connections, _Engine],
+) -> None:
+    connections, _ = wired
+    with pytest.raises(override_mod.OverrideConnectionGone, match="Start the run"):
+        resolve_target(AGENT, "list_holds", run_id="run-1", marked=True)
+    assert connections.calls == []
+
+
+def test_a_route_with_overrides_and_no_row_is_refused(
+    wired: tuple[_Connections, _Engine],
+) -> None:
+    """The context variable holds overrides for this agent, but the pre-hook
+    wrote no row: the call never falls back to the agent's connections."""
+    connections, _ = wired
+    token = override_mod.run_route.set(
+        override_mod.RunRoute("order-holds", {"release": MINE}, ADAM)
+    )
+    try:
+        with pytest.raises(override_mod.OverrideConnectionGone):
+            resolve_target(AGENT, "list_holds", run_id="run-1")
+    finally:
+        override_mod.run_route.reset(token)
+    assert connections.calls == []
+
+
+def test_a_removed_override_connection_is_gone(
+    wired: tuple[_Connections, _Engine],
+) -> None:
+    connections, _ = wired
+    connections.gone.add(MINE)
+    _ROWS["run-1"] = _row(release=MINE)
+    with pytest.raises(override_mod.OverrideConnectionGone):
+        resolve_target(AGENT, "release_hold", run_id="run-1", marked=True)
+
+
+def test_a_disabled_override_owner_refuses(
+    wired: tuple[_Connections, _Engine],
+) -> None:
+    connections, _ = wired
+    connections.disabled[MINE] = "bob"
+    _ROWS["run-1"] = _row(release=MINE)
+    with pytest.raises(ConnectionOwnerDisabled, match="bob is disabled"):
+        resolve_target(AGENT, "release_hold", run_id="run-1", marked=True)
+
+
+def test_a_code_component_never_takes_an_override(
+    wired: tuple[_Connections, _Engine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sources.service as sources_mod
+
+    system = uuid4()
+    monkeypatch.setattr(resolve_mod, "code_components", lambda agent_id: [object()])
+    monkeypatch.setattr(resolve_mod, "stored_component_exists", lambda agent_id: False)
+    monkeypatch.setattr(
+        sources_mod,
+        "builtin_connection",
+        lambda: SimpleNamespace(connection_id=system, access="read_write"),
+    )
+    _ROWS["run-1"] = override_mod._Row("ibmi-team", {"system": MINE})
+    resolved = resolve_target(
+        SimpleNamespace(id="ibmi-team", dependencies=None), None, run_id="run-1"
+    )
+    assert (resolved.target.connection_id, resolved.via) == (system, "agent")
+
+
+def test_the_run_cache_holds_at_most_its_size() -> None:
+    cache = override_mod._Cache(3)
+    for n in range(5):
+        cache.put(f"run-{n}", None)
+    assert len(cache) == 3
+    assert cache.get("run-0") == (False, None)
+    assert cache.get("run-4") == (True, None)
+    assert override_mod.CACHE_SIZE == 4096
+    assert override_mod._cache._size == override_mod.CACHE_SIZE
 
 
 # ---------------------------------------------------------------------------

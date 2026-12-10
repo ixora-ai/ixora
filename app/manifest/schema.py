@@ -581,6 +581,15 @@ class AgentManifestV3(_Strict):
     company: bool = Field(
         default=True, description="Company tools; false leaves them off."
     )
+    allow_override: bool = Field(
+        default=False,
+        description=(
+            "`true` lets a person who runs the agent name another connection "
+            "of a source's type for one run (`ixora agents run --connection "
+            "<source>=<name>`). The run never gets wider access than the "
+            "source was applied with."
+        ),
+    )
     filesystem: FileSystemSpec = Field(default_factory=FileSystemSpec)
     options: dict[str, Any] = Field(
         default_factory=dict, description="Raw agno Agent fields, as in ixora/v2."

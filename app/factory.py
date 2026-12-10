@@ -557,6 +557,13 @@ def create_agent_os(
     kwargs["settings"] = AgnoAPISettings(os_security_key=None)
 
     agent_os = AgentOS(**kwargs)  # type: ignore[arg-type]
+    # A manifest agent's run check is a pre-hook: it must block the run.
+    from runtime.audit import install as install_trace_fields
+    from runtime.override import check_hooks_blocking
+
+    check_hooks_blocking(agent_os)
+    # GET /traces/{id} shows the ixora.* fields of each tool call.
+    install_trace_fields()
     if company:
         from app.company import wire_company
 

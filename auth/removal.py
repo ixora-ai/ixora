@@ -85,6 +85,7 @@ from db.tables import (
     ixora_metadata,
     one_time_codes,
     principals,
+    run_overrides,
     service_account_roles,
     sign_in_keys,
     toolkits,
@@ -105,6 +106,7 @@ _OWNED = (
     vault_secrets.c.owner_id,
     connections.c.owner_id,
     toolkits.c.owner_id,
+    run_overrides.c.caller_id,
 )
 
 # Base tables keyed by an agno user id (text), outside the ixora schema.
@@ -253,6 +255,18 @@ def _remove(
         agent_wiring.fullname,
         tx.execute(
             delete(agent_wiring).where(agent_wiring.c.agent_id.in_(agent_ids))
+        ).rowcount,
+    )
+    # Their runs' overrides, and the override rows of their agents' runs.
+    count(
+        run_overrides.fullname,
+        tx.execute(
+            delete(run_overrides).where(
+                or_(
+                    run_overrides.c.caller_id == user_id,
+                    run_overrides.c.agent_id.in_(agent_ids),
+                )
+            )
         ).rowcount,
     )
     # Before the user's connections go: other agents that use them.

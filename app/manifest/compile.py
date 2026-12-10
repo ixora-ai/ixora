@@ -600,6 +600,8 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
                 # Only the opt-out is written: a manifest that keeps the
                 # Company tools compiles to the digest it had without the field.
                 **({} if manifest.company else {"company": False}),
+                # Only when on: an agent without it keeps its digest.
+                **({"allow_override": True} if manifest.allow_override else {}),
                 # Written only when set, so an agent without file systems
                 # keeps the digest it had before the field.
                 **(
@@ -633,6 +635,9 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
         # Each source's connection and effective access: what the runtime
         # reads (an inline source's connection id is filled in by apply).
         "sources": checked.dependencies(),
+        # Whether a person may name other connections for one run
+        # (runtime.override).
+        "allow_override": manifest.allow_override,
     }
     if ibmi_yaml:
         dependencies["ibmi_tools"] = ibmi_yaml

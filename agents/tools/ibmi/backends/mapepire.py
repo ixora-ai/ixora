@@ -63,6 +63,8 @@ from mapepire import (
     get_pool,
 )
 from runtime.agents import ConnectionRequired
+from runtime.audit import caller_name, record_call
+from runtime.override import OVERRIDE_MARKER, OverrideConnectionGone
 from runtime.resolve import (
     AgentNeedsConversion,
     ConnectionOwnerDisabled,
@@ -630,6 +632,7 @@ class MapepireBackend(IBMiBackend):
         if isinstance(built, Envelope):
             return built
         sql, binds = built
+        metadata = getattr(run_context, "metadata", None)
         try:
             # Database reads and, on a cache miss, a vault reveal: off the loop.
             resolved = await asyncio.to_thread(
@@ -637,9 +640,12 @@ class MapepireBackend(IBMiBackend):
                 agent,
                 server_tool if label in _YAML_TOOL_LABELS else None,
                 run_id=getattr(run_context, "run_id", None),
+                marked=isinstance(metadata, dict)
+                and bool(metadata.get(OVERRIDE_MARKER)),
             )
         except (
             SourceConnectionGone,
+            OverrideConnectionGone,
             ConnectionOwnerDisabled,
             ShadowedAgent,
             ConnectionsError,
@@ -652,6 +658,14 @@ class MapepireBackend(IBMiBackend):
                 label, RUNTIME_CONNECTION_UNAVAILABLE, str(exc), source=Source.RUNTIME
             )
         target = resolved.target
+        record_call(
+            resolved.source,
+            target.name,
+            resolved.connection_id,
+            _ran_as(target),
+            resolved.via,
+            await asyncio.to_thread(caller_name),
+        )
         # Read-only floor on the SQL that will actually run (the raw statement
         # for ``run_sql``, the bound YAML statement for the YAML tools — an
         # agent's inline YAML is not curated). ``run_tool`` pauses for no one,
@@ -842,14 +856,20 @@ async def _result_owner(user_id: str | None) -> str | None:
     return None if principal is None else str(principal.id)
 
 
+def _ran_as(target: ConnectionTarget) -> str:
+    """``USER@SYSTEM``: the login a call ran as."""
+    return f"{target.user}@{target.system_name or target.server.host}"
+
+
 def _stamp_connection(
     envelope: Envelope, target: ConnectionTarget, via: Via
 ) -> Envelope:
     """Record which user profile, on which system, through which connection
-    (``agent``: the agent's source, or ``explore``: the caller exploring
-    as one of their own connections), ran it."""
+    (``agent``: the agent's source; ``override``: a connection the run's
+    caller named; ``explore``: the caller exploring as one of their own
+    connections), ran it."""
     meta = envelope.setdefault("meta", {})
-    meta["ran_as"] = f"{target.user}@{target.system_name or target.server.host}"
+    meta["ran_as"] = _ran_as(target)
     meta["connection"] = target.name
     meta["via"] = via
     return envelope

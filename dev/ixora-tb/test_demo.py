@@ -43,6 +43,7 @@ TOP_KEYS = {
     "skills",
     "knowledge",
     "learning",
+    "allow_override",
     "company",
     "filesystem",
     "options",

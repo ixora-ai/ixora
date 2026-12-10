@@ -10,8 +10,9 @@ Every failure path produces the same nested shape:
 resolved the connection it runs on, its envelope — success or failure —
 carries ``meta.ran_as`` (``USER@SYSTEM``), ``meta.connection`` (the
 connection's name), and ``meta.via`` (``agent``, the connection of the
-agent's source, or ``explore``, the caller exploring as one of their own
-connections with ``ixora explore``).
+agent's source; ``override``, a connection the run's caller named for the
+run; or ``explore``, the caller exploring as one of their own connections
+with ``ixora explore``).
 """
 
 from __future__ import annotations
