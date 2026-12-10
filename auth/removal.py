@@ -144,11 +144,27 @@ class Removal:
     # For the caller's eviction after a real removal.
     token_hashes: list[str] = field(default_factory=list)
     pools: list[tuple[UUID, int]] = field(default_factory=list)
-    # Removed agents that ran a Toolbox process.
+    # Removed agents that ran a Toolbox process; the caller stops theirs and
+    # every one that holds a connection in ``pools``.
     toolbox_agents: list[str] = field(default_factory=list)
     # Other users' ixora/v3 agents whose sources went, because they used a
     # secret or a managed connection of the user; each needs an apply again.
     sources_forgotten: list[str] = field(default_factory=list)
+
+
+def _stop_toolbox(name: str, removal: Removal) -> None:
+    """Stop the removed agents' Toolbox processes and every one that holds
+    a connection the removal deletes; a failure is logged."""
+    from toolbox.service import get_supervisor
+
+    agents = set(removal.toolbox_agents)
+    held = {str(connection_id) for connection_id, _ in removal.pools}
+    try:
+        get_supervisor().stop(
+            lambda key: key.agent_id in agents or bool(held & key.connection_ids())
+        )
+    except Exception:
+        logger.exception("Removing %s: stopping their Toolbox processes failed", name)
 
 
 class _Rollback(Exception):
@@ -173,6 +189,8 @@ def remove_user(
             removal = _remove(tx, name, actor, dry_run=dry_run, vault=vault)
             if dry_run:
                 raise _Rollback(removal)
+            # Before the deletes commit: no process keeps serving the values.
+            _stop_toolbox(name, removal)
             record(
                 tx,
                 "user.remove",
@@ -186,14 +204,8 @@ def remove_user(
             )
     except _Rollback as done:
         return done.removal
-    if removal.toolbox_agents:
-        from toolbox.service import get_supervisor
-
-        for agent_id in removal.toolbox_agents:
-            try:
-                get_supervisor().stop(agent_id)
-            except Exception:
-                logger.exception("Removed %s, but stopping %s failed", name, agent_id)
+    # Again once the rows are gone: a run may have started one meanwhile.
+    _stop_toolbox(name, removal)
     if removal.role is not None:
         try:
             role_store().unassign(

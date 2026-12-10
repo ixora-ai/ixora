@@ -1289,7 +1289,9 @@ def test_a_failed_forget_of_sources_is_retried_whole(
     monkeypatch.setattr(
         toolbox_service,
         "get_supervisor",
-        lambda: type("S", (), {"stop": lambda self, a: None})(),
+        lambda: type(
+            "S", (), {"stop": lambda self, m: 0, "drain": lambda self, m: 0}
+        )(),
     )
     connection_id = uuid4()
     with bound_engine.begin() as tx:
@@ -1527,12 +1529,13 @@ def test_a_toolbox_load_counts_as_a_sign_on(
     assert len(toolbox.loads) == 1
 
 
-def test_explore_is_ibmi_only(
+def test_a_toolbox_connection_is_explored_without_an_ibmi_target(
     service: ConnectionsService,
     toolbox: FakeToolbox,
     people: dict[str, Principal],
 ) -> None:
-    _add_crm(service, people["adam"])
+    conn = _add_crm(service, people["adam"])
+    assert service.explore_connection(people["adam"], "crm").id == conn.id
     with pytest.raises(service_mod.ApiError) as refused:
         service.explore_target(people["adam"], "crm")
     assert refused.value.error_id == "explore_op_unsupported"
@@ -1749,16 +1752,27 @@ def test_after_an_admin_applies_the_admin_answers_for_the_source(
     assert sources.rows("sales")["shop"].owner_disabled is False
     _disable(bound_engine, root)
     assert sources.rows("sales")["shop"].owner_disabled is True
-    import runtime.agents
+    import db.session
+    import toolbox.service as toolbox_service
 
     spec = {"sources": {"shop": {"type": "postgres"}}, "tools": {}, "prebuilt": []}
     monkeypatch.setattr(
-        runtime.agents,
-        "stored_agent",
-        lambda agent_id: SimpleNamespace(config={"dependencies": {"toolbox": spec}}),
+        db.session,
+        "get_postgres_db",
+        lambda: SimpleNamespace(
+            get_config=lambda *a, **k: {
+                "config": {"dependencies": {"toolbox": spec, "sources": {}}}
+            }
+        ),
+    )
+    key = toolbox_service.ProcessKey(
+        "agent",
+        "sales",
+        1,
+        (("shop", str(connection.id), connection.credential_version),),
     )
     with pytest.raises(OwnerDisabled):
-        sources.load("sales")
+        sources.load(key)
 
 
 def test_an_instance_ibmi_connection_serves_everyone_after_its_admin_goes(

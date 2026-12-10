@@ -1,8 +1,9 @@
-"""toolbox.service and toolbox.supervisor against a real Toolbox binary.
+"""toolbox.service and toolbox.supervisor.
 
-These tests run the local ``toolbox`` (1.19) on a SQLite file in ``tmp_path``
-and skip when the binary is absent. They start only their own children and
-stop them (``stop_all``) at the end.
+The tests marked ``needs_toolbox`` run the local ``toolbox`` (1.19) on a
+SQLite file in ``tmp_path`` and skip when the binary is absent; the others
+run a fake Toolbox (a Python HTTP server that answers ``/healthz``). Each
+starts only its own children and stops them (``stop_all``) at the end.
 """
 
 from __future__ import annotations
@@ -17,7 +18,15 @@ from pathlib import Path
 import pytest
 
 from toolbox import service
-from toolbox.supervisor import Supervisor, binary, child_env, mask, quote_value
+from toolbox.supervisor import (
+    ProcessKey,
+    Rendered,
+    Supervisor,
+    binary,
+    child_env,
+    mask,
+    quote_value,
+)
 
 needs_toolbox = pytest.mark.skipif(
     not service.available(), reason="the toolbox binary is not installed"
@@ -49,10 +58,18 @@ def shop_db(tmp_path: Path) -> str:
     return str(path)
 
 
+AGENT = ProcessKey("agent", "a1", 1, (("shop", "c1", 1),))
+
+
 @pytest.fixture
 def supervisor(tmp_path: Path, shop_db: str) -> Iterator[Supervisor]:
     config = service.render(SOURCES, TOOLS, PREBUILT)
-    sup = Supervisor(tmp_path / "data", loader=lambda _: (config, {"SHOP_DB": shop_db}))
+    sup = Supervisor(
+        tmp_path / "data",
+        idle_seconds=900,
+        max_processes=24,
+        loader=lambda *_: Rendered(config, {"SHOP_DB": shop_db}),
+    )
     yield sup
     sup.stop_all()
 
@@ -106,129 +123,285 @@ http.server.HTTPServer(("127.0.0.1", port), Healthy).serve_forever()
 """
 
 
-def test_stop_during_ensure_leaves_no_untracked_child(
+def _fake(tmp_path: Path, monkeypatch) -> Supervisor:
+    fake = tmp_path / "fake-toolbox"
+    fake.write_text(_FAKE_TOOLBOX)
+    fake.chmod(0o755)
+    monkeypatch.setenv("IXORA_TOOLBOX_BIN", str(fake))
+    return Supervisor(
+        tmp_path / "data",
+        idle_seconds=900,
+        max_processes=24,
+        loader=lambda *_: Rendered("sources: {}\n", {}),
+    )
+
+
+@pytest.fixture
+def fake(tmp_path: Path, monkeypatch) -> Iterator[Supervisor]:
+    sup = _fake(tmp_path, monkeypatch)
+    yield sup
+    sup.stop_all()
+
+
+def _key(kind: str = "agent", agent: str | None = "a1", conn: str = "c1") -> ProcessKey:
+    return ProcessKey(kind, agent, 1 if agent else None, (("shop", conn, 1),))  # type: ignore[arg-type]
+
+
+def _wait(predicate, seconds: float = 10) -> bool:  # type: ignore[no-untyped-def]
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_runs_of_one_key_share_a_process(fake: Supervisor) -> None:
+    one, two = fake.lease(_key()), fake.lease(_key())
+    assert one.process is two.process
+    assert one.process.leases == 2
+    path = fake.config_path(one.process)
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert path.parent.parent.name == _key().digest()
+    one.release()
+    one.release()  # once only
+    assert two.process.leases == 1
+    two.release()
+    # No lease and not draining: it stays until it is idle.
+    assert fake.state(lambda k: True) == ("running", 1, None)
+    other = fake.lease(_key(conn="c2"))  # another connection, another process
+    assert other.process is not two.process
+    other.release()
+
+
+def test_drain_lets_held_runs_finish_then_stops(fake: Supervisor) -> None:
+    held = fake.lease(_key())
+    proc = held.process
+    call = fake.begin_call(held)
+    assert fake.drain(lambda k: k.agent_id == "a1") == 1
+    assert fake.state(lambda k: True) == ("draining", 1, None)
+    late = fake.lease(_key())  # loaded at that version: same process
+    assert late.process is proc
+    late.release()
+    held.release()
+    assert proc.alive()  # a call is still in flight
+    fake.end_call(call)
+    assert _wait(lambda: not proc.alive())
+    assert _wait(lambda: not fake.directory(proc).exists())
+    fresh = fake.lease(_key())
+    assert fresh.process is not proc
+    fresh.release()
+
+
+def test_drain_of_an_idle_process_stops_it(fake: Supervisor) -> None:
+    lease = fake.lease(_key())
+    proc = lease.process
+    lease.release()
+    fake.drain(lambda k: True)
+    assert _wait(lambda: not proc.alive())
+    assert fake.state(lambda k: True) == ("stopped", 0, None)
+
+
+def test_stop_is_immediate_and_a_call_moves_once(fake: Supervisor) -> None:
+    held = fake.lease(_key())
+    proc = held.process
+    assert fake.stop(lambda k: "c1" in k.connection_ids()) == 1
+    assert not proc.alive()
+    assert not fake.directory(proc).exists()
+    # The run's next call starts the key again and moves its lease there.
+    moved = fake.begin_call(held)
+    assert moved is not proc and moved.alive()
+    assert held.process is moved and moved.leases == 1
+    fake.end_call(moved)
+    held.release()
+    assert moved.leases == 0
+
+
+def test_a_stopped_private_lease_does_not_move(fake: Supervisor) -> None:
+    held = fake.lease(_key("tool", None), private=True)
+    fake.stop(lambda k: True)
+    with pytest.raises(service.ToolboxUnavailable):
+        fake.begin_call(held)
+    held.release()
+
+
+def test_a_tool_process_is_its_own_and_stops_after_its_lease(fake: Supervisor) -> None:
+    key = _key("tool", None)
+    one = fake.lease(key, private=True)
+    two = fake.lease(key, private=True)
+    assert one.process is not two.process
+    proc = one.process
+    one.release()
+    assert _wait(lambda: not proc.alive())
+    two.release()
+
+
+def test_the_ceiling_stops_the_idle_override_before_the_agent(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """An ensure() that fetched the agent's entry just before a stop() must
-    not start a child on the entry stop() retired: every child it starts is
-    the table's, so stop() and stop_all() end it."""
-    import subprocess
-    import threading
-
-    import toolbox.supervisor as supervisor_mod
-
-    fake = tmp_path / "fake-toolbox"
-    fake.write_text(_FAKE_TOOLBOX)
-    fake.chmod(0o755)
-    monkeypatch.setenv("IXORA_TOOLBOX_BIN", str(fake))
-    started: list[subprocess.Popen[bytes]] = []
-    real_popen = subprocess.Popen
-
-    def popen(*args, **kwargs):  # type: ignore[no-untyped-def]
-        process = real_popen(*args, **kwargs)
-        started.append(process)
-        return process
-
-    monkeypatch.setattr(supervisor_mod.subprocess, "Popen", popen)
-    sup = Supervisor(tmp_path / "data", loader=lambda _: ("sources: {}\n", {}))
+    sup = _fake(tmp_path, monkeypatch)
+    sup.max_processes = 2
     try:
-        sup.ensure("a")
-        fetched, go = threading.Event(), threading.Event()
-        real_child = sup._child
-
-        def slow_child(agent_id: str):  # type: ignore[no-untyped-def]
-            child = real_child(agent_id)
-            if threading.current_thread().name == "late":
-                fetched.set()
-                go.wait()
-            return child
-
-        monkeypatch.setattr(sup, "_child", slow_child)
-        late = threading.Thread(target=lambda: sup.ensure("a"), name="late")
-        late.start()
-        fetched.wait(5)
-        sup.stop("a")  # a re-apply or a delete, while ensure() waits
-        go.set()
-        late.join(10)
-        monkeypatch.setattr(sup, "_child", real_child)
-
-        assert sup.state("a") == "running"
-        tracked = sup._children["a"].process
-        assert [p for p in started if p.poll() is None] == [tracked]
-        assert sup.config_path("a").exists()
-        sup.stop("a")
-        assert all(p.poll() is not None for p in started)
+        agent = sup.lease(_key("agent", "a1"))
+        override = sup.lease(_key("override", "a1", "c9"))
+        agent_proc, override_proc = agent.process, override.process
+        agent.release()
+        override.release()
+        third = sup.lease(_key("explore", None, "c3"))
+        assert _wait(lambda: not override_proc.alive())
+        assert agent_proc.alive()
+        busy = sup.lease(_key("agent", "a2", "c4"))  # stops the idle agent one
+        assert _wait(lambda: not agent_proc.alive())
+        with pytest.raises(service.ToolboxAtCapacity):
+            sup.lease(_key("agent", "a3", "c5"))
+        third.release()
+        busy.release()
     finally:
         sup.stop_all()
-        for process in started:
-            if process.poll() is None:
-                process.kill()
 
 
-@pytest.mark.parametrize("late_call", ["stop", "restart"])
-def test_a_late_stop_or_restart_acts_on_the_current_child(
-    tmp_path: Path, monkeypatch, late_call: str
+def test_a_drain_while_starting_drains_once_running(
+    tmp_path: Path, monkeypatch
 ) -> None:
-    """A stop() or restart() that fetched the agent's entry before another
-    stop() retired it, and an ensure() started a new child, acts on the new
-    child: a stop ends it, a restart on an unchanged config keeps it, and
-    neither removes the directory of a child left running."""
-    import subprocess
     import threading
 
-    import toolbox.supervisor as supervisor_mod
+    sup = _fake(tmp_path, monkeypatch)
+    started, go = threading.Event(), threading.Event()
 
-    fake = tmp_path / "fake-toolbox"
-    fake.write_text(_FAKE_TOOLBOX)
-    fake.chmod(0o755)
-    monkeypatch.setenv("IXORA_TOOLBOX_BIN", str(fake))
-    started: list[subprocess.Popen[bytes]] = []
-    real_popen = subprocess.Popen
+    def loader(*_: object) -> Rendered:
+        started.set()
+        go.wait(5)
+        return Rendered("sources: {}\n", {})
 
-    def popen(*args, **kwargs):  # type: ignore[no-untyped-def]
-        process = real_popen(*args, **kwargs)
-        started.append(process)
-        return process
-
-    monkeypatch.setattr(supervisor_mod.subprocess, "Popen", popen)
-    sup = Supervisor(tmp_path / "data", loader=lambda _: ("sources: {}\n", {}))
+    sup._loader = loader
+    leases: list[object] = []
     try:
-        sup.ensure("a")
-        fetched, go = threading.Event(), threading.Event()
-        real_child = sup._child
-
-        def slow_child(agent_id: str):  # type: ignore[no-untyped-def]
-            child = real_child(agent_id)
-            if threading.current_thread().name == "late" and not fetched.is_set():
-                fetched.set()
-                go.wait()
-            return child
-
-        monkeypatch.setattr(sup, "_child", slow_child)
-        late = threading.Thread(
-            target=lambda: getattr(sup, late_call)("a"), name="late"
-        )
-        late.start()
-        fetched.wait(5)
-        sup.stop("a")  # a delete retires the entry the late call holds
-        sup.ensure("a")  # and a run starts a new child
-        newer = sup._children["a"].process
+        worker = threading.Thread(target=lambda: leases.append(sup.lease(_key())))
+        worker.start()
+        assert started.wait(5)
+        waiter = threading.Thread(target=lambda: leases.append(sup.lease(_key())))
+        waiter.start()  # waits for the start
+        assert sup.drain(lambda k: True) == 1
         go.set()
-        late.join(10)
-        monkeypatch.setattr(sup, "_child", real_child)
-
-        if late_call == "stop":
-            assert sup.state("a") == "stopped"
-            assert all(p.poll() is not None for p in started)
-        else:
-            assert sup.state("a") == "running"
-            assert [p for p in started if p.poll() is None] == [newer]
-            assert sup.config_path("a").exists()
+        worker.join(10)
+        waiter.join(10)
+        assert len(leases) == 2
+        proc = leases[0].process  # type: ignore[attr-defined]
+        assert leases[1].process is proc  # type: ignore[attr-defined]
+        assert proc.state == "draining"
+        for lease in leases:
+            lease.release()  # type: ignore[attr-defined]
+        assert _wait(lambda: not proc.alive())
     finally:
         sup.stop_all()
-        for process in started:
-            if process.poll() is None:
-                process.kill()
+
+
+def test_the_reaper_stops_idle_and_dead_processes(fake: Supervisor) -> None:
+    held = fake.lease(_key())
+    idle = fake.lease(_key(conn="c2"))
+    idle_proc = idle.process
+    idle.release()
+    fake.idle_seconds = 0.0
+    assert fake.reap() == [_key(conn="c2")]  # a lease keeps the other
+    assert not idle_proc.alive()
+    assert held.process.alive()
+    held.process.process.kill()  # type: ignore[union-attr]
+    held.process.process.wait()  # type: ignore[union-attr]
+    assert fake.reap() == [_key()]
+    held.release()
+
+
+def test_a_broken_process_stops(fake: Supervisor) -> None:
+    held = fake.lease(_key())
+    proc = held.process
+    fake.broken(proc)
+    assert _wait(lambda: not proc.alive())
+    held.release()
+
+
+@needs_toolbox
+def test_lease_call_and_reap(supervisor: Supervisor) -> None:
+    assert supervisor.state(lambda k: True) == ("stopped", 0, None)
+    lease = supervisor.lease(AGENT)
+    path = supervisor.config_path(lease.process)
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert "it's shop" not in path.read_text()  # no secret in the file
+
+    rows = service.call_on(supervisor, lease, "find", {"city": "Oslo"})
+    assert rows == [{"id": 1, "name": "Ann"}, {"id": 3, "name": "Cy"}]
+    assert service.call(AGENT, "find", {"city": "Nowhere"}, supervisor=supervisor) == []
+    with pytest.raises(service.ToolError, match="readonly database"):
+        service.call(
+            AGENT, "execute_sql", {"sql": "CREATE TABLE t (a)"}, supervisor=supervisor
+        )
+    with pytest.raises(service.ToolError, match='parameter "city" is required'):
+        service.call(AGENT, "find", {}, supervisor=supervisor)
+    assert lease.process.in_flight == 0
+    assert lease.process.leases == 1
+    lease.release()
+    supervisor.idle_seconds = 0.0
+    assert supervisor.reap() == [AGENT]
+    assert not path.exists()
+
+
+@needs_toolbox
+def test_a_child_that_cannot_start_reports_why(tmp_path: Path) -> None:
+    secret = str(tmp_path / "nowhere" / "db")
+    config = service.render(SOURCES, TOOLS, [])
+    sup = Supervisor(
+        tmp_path / "data",
+        idle_seconds=900,
+        max_processes=24,
+        loader=lambda *_: Rendered(config, {"SHOP_DB": secret}),
+    )
+    started = time.monotonic()
+    with pytest.raises(service.ToolboxUnavailable) as caught:
+        sup.lease(AGENT)
+    assert time.monotonic() - started < 10  # it fails on exit, not on timeout
+    assert "unable to open database file" in caught.value.detail
+    assert secret not in caught.value.detail
+    assert sup.state(lambda k: True) == ("error", 0, caught.value.detail)
+    sup.stop_all()
+
+
+def test_no_loader_is_unavailable(tmp_path: Path, monkeypatch) -> None:
+    import toolbox.supervisor as supervisor_mod
+
+    monkeypatch.setenv("IXORA_TOOLBOX_BIN", "/bin/sh")  # "installed"
+    monkeypatch.setattr(supervisor_mod, "_loader", None)
+    sup = Supervisor(tmp_path, idle_seconds=900, max_processes=24)
+    with pytest.raises(service.ToolboxUnavailable, match="No Toolbox loader"):
+        sup.lease(AGENT)
+
+
+def test_a_loader_that_fails_is_unavailable(tmp_path: Path, monkeypatch) -> None:
+    # A restored agent has its version but no stored secrets until re-applied.
+    monkeypatch.setenv("IXORA_TOOLBOX_BIN", "/bin/sh")
+
+    def loader(*_: object) -> Rendered:
+        raise LookupError("No stored value for SHOP_PASSWORD")
+
+    sup = Supervisor(tmp_path, idle_seconds=900, max_processes=24, loader=loader)
+    with pytest.raises(service.ToolboxUnavailable, match="SHOP_PASSWORD"):
+        sup.lease(AGENT)
+    assert sup.processes(lambda k: True) == []
+
+
+def test_a_missing_binary_is_not_installed(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("IXORA_TOOLBOX_BIN", str(tmp_path / "no-toolbox"))
+    assert not service.available()
+    sup = Supervisor(
+        tmp_path, idle_seconds=900, max_processes=24, loader=lambda *_: Rendered("", {})
+    )
+    with pytest.raises(service.ToolboxNotInstalled):
+        sup.lease(AGENT)
+    with pytest.raises(service.ToolboxNotInstalled):
+        service.validate(SOURCES, TOOLS, [], {})
+
+
+def test_the_settings_default_the_idle_time_and_the_ceiling(tmp_path: Path) -> None:
+    sup = Supervisor(tmp_path)
+    assert (sup.idle_seconds, sup.max_processes) == (900, 24)
 
 
 @needs_toolbox
@@ -265,111 +438,11 @@ def test_validate_masks_secrets_in_the_rejection(tmp_path: Path) -> None:
 
 
 @needs_toolbox
-def test_ensure_call_and_stop(supervisor: Supervisor) -> None:
-    assert supervisor.state("a1") == "stopped"
-    port = supervisor.ensure("a1")
-    assert supervisor.ensure("a1") == port
-    assert supervisor.state("a1") == "running"
-
-    path = supervisor.config_path("a1")
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
-    assert "it's shop" not in path.read_text()  # no secret in the file
-
-    rows = service.call("a1", "find", {"city": "Oslo"}, supervisor=supervisor)
-    assert rows == [{"id": 1, "name": "Ann"}, {"id": 3, "name": "Cy"}]
-    assert service.call("a1", "find", {"city": "Nowhere"}, supervisor=supervisor) == []
-
-    with pytest.raises(service.ToolError, match="readonly database"):
-        service.call(
-            "a1", "execute_sql", {"sql": "CREATE TABLE t (a)"}, supervisor=supervisor
-        )
-    with pytest.raises(service.ToolError, match='parameter "city" is required'):
-        service.call("a1", "find", {}, supervisor=supervisor)
-
-    # An apply that changed nothing leaves the child running (a run in
-    # flight keeps its session); a changed configuration stops it.
-    supervisor.restart("a1")
-    assert supervisor.state("a1") == "running"
-    assert supervisor.ensure("a1") == port
-    loader = supervisor._loader
-    assert loader is not None
-    supervisor._loader = lambda a: (loader(a)[0] + "\n", loader(a)[1])
-    supervisor.restart("a1")
-    assert supervisor.state("a1") == "stopped"
-    assert not path.exists()
-    assert supervisor.ensure("a1") > 0
-    supervisor.stop_all()
-    assert supervisor.state("a1") == "stopped"
-
-
-@needs_toolbox
-def test_a_child_that_cannot_start_reports_why(tmp_path: Path) -> None:
-    secret = str(tmp_path / "nowhere" / "db")
-    config = service.render(SOURCES, TOOLS, [])
-    sup = Supervisor(tmp_path / "data", loader=lambda _: (config, {"SHOP_DB": secret}))
-    started = time.monotonic()
-    with pytest.raises(service.ToolboxUnavailable) as caught:
-        sup.ensure("bad")
-    assert time.monotonic() - started < 10  # it fails on exit, not on timeout
-    assert "unable to open database file" in caught.value.detail
-    assert secret not in caught.value.detail
-    assert sup.state("bad") == "error"
-    assert sup.error("bad") == caught.value.detail
-    sup.stop_all()
-
-
-@needs_toolbox
-def test_idle_children_are_stopped(supervisor: Supervisor) -> None:
-    supervisor.idle_seconds = 0.0
-    supervisor.ensure("a1")
-    assert supervisor.reap_idle() == ["a1"]
-    assert supervisor.state("a1") == "stopped"
-    supervisor.ensure("a1")  # starts again on next use
-    assert supervisor.state("a1") == "running"
-
-
-def test_no_loader_or_no_sources_is_unavailable(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("IXORA_TOOLBOX_BIN", "/bin/sh")  # "installed"
-    sup = Supervisor(tmp_path, loader=lambda _: None)
-    with pytest.raises(service.ToolboxUnavailable, match="no Toolbox sources"):
-        sup.ensure("a1")
-
-
-def test_a_loader_that_fails_is_unavailable(tmp_path: Path, monkeypatch) -> None:
-    # A restored agent has its version but no stored secrets until re-applied.
-    monkeypatch.setenv("IXORA_TOOLBOX_BIN", "/bin/sh")
-
-    def loader(_: str) -> None:
-        raise LookupError("No stored value for SHOP_PASSWORD")
-
-    sup = Supervisor(tmp_path, loader=loader)
-    with pytest.raises(service.ToolboxUnavailable, match="SHOP_PASSWORD"):
-        sup.ensure("a1")
-
-
-def test_a_missing_binary_is_not_installed(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("IXORA_TOOLBOX_BIN", str(tmp_path / "no-toolbox"))
-    assert not service.available()
-    sup = Supervisor(tmp_path, loader=lambda _: ("", {}))
-    with pytest.raises(service.ToolboxNotInstalled):
-        sup.ensure("a1")
-    with pytest.raises(service.ToolboxNotInstalled):
-        service.validate(SOURCES, TOOLS, [], {})
-
-
-@needs_toolbox
 def test_a_read_only_sqlite_value_cannot_cut_its_uri(tmp_path: Path) -> None:
     secret = str(tmp_path / "a#b.db")
     with pytest.raises(service.ToolboxRejected, match="SHOP_DB holds"):
         service.validate(SOURCES, TOOLS, [], {"SHOP_DB": secret})
     assert not (tmp_path / "a").exists()
-
-
-def test_stop_never_leaves_the_agent_directory(tmp_path: Path) -> None:
-    sup = Supervisor(tmp_path / "data")
-    for bad in ("..", "", "a/b"):
-        with pytest.raises(ValueError, match="not an agent id"):
-            sup.stop(bad)
 
 
 def test_a_connect_error_keeps_its_last_attempt() -> None:

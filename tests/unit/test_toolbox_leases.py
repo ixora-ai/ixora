@@ -1,0 +1,516 @@
+"""Toolbox leases of a run: the guard, the pre-hook, the per-call checks,
+Slack's fresh agent and explore on a Toolbox connection (no database, no
+network; a fake Toolbox where a process runs)."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from agno.agent import Agent
+from agno.exceptions import InputCheckError
+
+from app.errors import ApiError
+from toolbox import runtime
+from toolbox.runtime import ToolboxMCPTools, attach, toolbox_tools
+from toolbox.supervisor import ProcessKey, Rendered, Supervisor
+
+PG = {"type": "postgres", "host": "h", "port": 5432, "password": "${P}"}
+MANAGED = {"ixora": {"managed_by": "manifest", "manifest": "ixora/v3"}}
+CONFIG = {
+    "id": "sales",
+    "metadata": MANAGED,
+    "dependencies": {"toolbox": {"sources": {"shop": PG}}, "sources": {}},
+}
+KEY = ProcessKey("agent", "sales", 2, (("shop", "c1", 1),))
+
+_FAKE_TOOLBOX = """#!/usr/bin/env python3
+import http.server, sys
+port = int(sys.argv[sys.argv.index("--port") + 1])
+class Healthy(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+    def log_message(self, *args):
+        pass
+http.server.HTTPServer(("127.0.0.1", port), Healthy).serve_forever()
+"""
+
+
+@pytest.fixture
+def sup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    fake = tmp_path / "fake-toolbox"
+    fake.write_text(_FAKE_TOOLBOX)
+    fake.chmod(0o755)
+    monkeypatch.setenv("IXORA_TOOLBOX_BIN", str(fake))
+    supervisor = Supervisor(
+        tmp_path / "data",
+        idle_seconds=900,
+        max_processes=24,
+        loader=lambda *_: Rendered("sources: {}\n", {}),
+    )
+    monkeypatch.setattr(runtime, "get_supervisor", lambda: supervisor)
+    monkeypatch.setattr(
+        runtime,
+        "_key",
+        lambda agent_id, version, config, overrides: ProcessKey(
+            "agent", agent_id, version, KEY.sources
+        ),
+    )
+    yield supervisor
+    supervisor.stop_all()
+
+
+@pytest.fixture
+def stored(monkeypatch: pytest.MonkeyPatch) -> None:
+    import runtime.agents as agents_mod
+
+    monkeypatch.setattr(
+        agents_mod,
+        "stored_agent",
+        lambda agent_id, user_id=None: SimpleNamespace(version=2, config=CONFIG),
+    )
+
+
+def _agent() -> Agent:
+    agent = Agent(id="sales", name="Sales", tools=[])
+    attach(agent, CONFIG)
+    return agent
+
+
+def _hook(agent: Agent, run_id: str = "r1") -> None:
+    runtime.lease_for_run(
+        agent, "sales", CONFIG, SimpleNamespace(run_id=run_id, metadata={})
+    )
+
+
+async def test_the_hook_adopts_the_guards_lease(sup: Supervisor, stored: None) -> None:
+    # The guard named the version by a link's pin; the hook by the current
+    # one: the same connections, so the same process.
+    taken = sup.lease(ProcessKey("agent", "sales", 5, KEY.sources))
+    token = runtime.guard_leases.set({"sales": taken})
+    try:
+        agent = _agent()
+        _hook(agent)
+    finally:
+        runtime.guard_leases.reset(token)
+    tools = toolbox_tools(agent)
+    assert tools is not None and tools.lease is taken and taken.adopted
+    assert taken.process.leases == 1
+    assert len(sup.processes(lambda k: True)) == 1
+    # agno's finally closes it even when the run ends before connect.
+    assert tools in agent._mcp_tools_initialized_on_run
+    await tools.close()
+    assert taken.released and taken.process.leases == 0
+
+
+async def test_the_hook_takes_its_own_lease_and_refuses_a_second_run(
+    sup: Supervisor, stored: None
+) -> None:
+    agent = _agent()
+    _hook(agent)
+    tools = toolbox_tools(agent)
+    assert tools is not None and tools.lease is not None
+    _hook(agent)  # the same run: nothing new
+    assert tools.lease.process.leases == 1
+    with pytest.raises(InputCheckError, match="already serve run r1"):
+        _hook(agent, "r2")
+    await tools.close()
+
+
+async def test_the_hook_refuses_at_capacity(sup: Supervisor, stored: None) -> None:
+    sup.max_processes = 1
+    busy = sup.lease(ProcessKey("agent", "crm", 1, (("x", "c9", 1),)))
+    with pytest.raises(InputCheckError, match="busy"):
+        _hook(_agent())
+    busy.release()
+
+
+def test_a_sync_run_takes_no_lease(sup: Supervisor, stored: None) -> None:
+    agent = _agent()
+    _hook(agent)  # no running loop
+    tools = toolbox_tools(agent)
+    assert tools is not None and tools.lease is None
+
+
+async def test_the_hook_refuses_an_agent_applied_meanwhile(
+    sup: Supervisor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import runtime.agents as agents_mod
+
+    newer = {
+        **CONFIG,
+        "dependencies": {"toolbox": {"sources": {"inv": PG}}, "sources": {}},
+    }
+    monkeypatch.setattr(
+        agents_mod,
+        "stored_agent",
+        lambda agent_id, user_id=None: SimpleNamespace(version=3, config=newer),
+    )
+    with pytest.raises(InputCheckError, match="applied while this run started"):
+        _hook(_agent())
+    assert sup.processes(lambda k: True) == []
+
+
+def test_run_refusal_releases_what_it_took_when_a_later_member_is_refused(
+    sup: Supervisor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import db.session
+    import runtime.agents as agents_mod
+    import runtime.guard as guard
+
+    monkeypatch.setattr(
+        db.session,
+        "get_postgres_db",
+        lambda: SimpleNamespace(
+            get_component=lambda *a, **k: {"component_type": "team"}
+        ),
+    )
+    monkeypatch.setattr(
+        runtime, "_runs_agents", lambda *a: iter([("sales", None), ("crm", None)])
+    )
+    monkeypatch.setattr(
+        agents_mod,
+        "stored_agent",
+        lambda agent_id, user_id=None: SimpleNamespace(version=2, config=CONFIG),
+    )
+    refused = ApiError(409, "source_connection_gone", "gone")
+    monkeypatch.setattr(
+        guard,
+        "connection_refusal",
+        lambda agent_id, config: refused if agent_id == "crm" else None,
+    )
+    refusal, leases = runtime.run_refusal("teams", "crew")
+    assert refusal is refused and leases == {}
+    [proc] = sup.processes(lambda k: True)
+    assert proc.leases == 0
+
+    monkeypatch.setattr(guard, "connection_refusal", lambda *a: None)
+    sup.max_processes = 1
+    proc.leases = 1  # busy: the ceiling has no room for crm's process
+    refusal, leases = runtime.run_refusal("teams", "crew")
+    assert refusal is not None and refusal.status_code == 503
+    assert refusal.error_id == "toolbox_at_capacity"
+    assert refusal.headers == {"Retry-After": "5"}
+    assert proc.leases == 1  # sales's lease on it was given back
+    proc.leases = 0
+
+
+def test_the_guard_publishes_its_leases_and_releases_the_unadopted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+    from starlette.applications import Starlette
+    from starlette.responses import PlainTextResponse
+    from starlette.routing import Route
+
+    import runtime.guard as guard_mod
+
+    released: list[str] = []
+    seen: list[Any] = []
+
+    def lease(name: str) -> Any:
+        return SimpleNamespace(
+            adopted=name == "adopted", release=lambda: released.append(name)
+        )
+
+    monkeypatch.setattr(
+        runtime,
+        "run_refusal",
+        lambda *a: (None, {"sales": lease("adopted"), "crm": lease("left")}),
+    )
+    monkeypatch.setattr(guard_mod, "_builtin_refusal", lambda *a: None)
+    monkeypatch.setattr(guard_mod, "get_scoped_user_id", lambda request: "adam")
+
+    async def ran(request: Any) -> Any:
+        seen.append(dict(runtime.guard_leases.get() or {}))
+        return PlainTextResponse("ran")
+
+    app = Starlette(routes=[Route("/{path:path}", ran, methods=["POST"])])
+    client = TestClient(guard_mod.RunGuardMiddleware(app))
+    assert client.post("/teams/crew/runs", data={"message": "hi"}).text == "ran"
+    assert set(seen[0]) == {"sales", "crm"}
+    assert released == ["left"]
+    assert runtime.guard_leases.get() is None
+
+
+def test_a_call_is_refused_while_an_owner_is_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import connections.service
+
+    owner = {"disabled": True}
+    reads: list[int] = []
+
+    def by_ids(ids: Any) -> Any:
+        reads.append(1)
+        return {
+            i: SimpleNamespace(
+                scope="personal",
+                owner_disabled=owner["disabled"],
+                owner="devuser",
+                name="shop_ro",
+            )
+            for i in ids
+        }
+
+    monkeypatch.setattr(
+        connections.service,
+        "get_connections_service",
+        lambda: SimpleNamespace(by_ids=by_ids),
+    )
+    runtime._owners.clear()
+    key = ProcessKey("agent", "sales", 1, (("shop", str(uuid4()), 1),))
+    refusal = runtime.owner_refusal("sales", key)
+    assert refusal is not None and "connection_owner_disabled" in refusal
+    assert "source 'shop'" in refusal
+    owner["disabled"] = False
+    assert runtime.owner_refusal("sales", key) is not None  # read within 5 s
+    assert len(reads) == 1
+    runtime._owners.clear()
+    assert runtime.owner_refusal("sales", key) is None
+    # A connection that is gone refuses too.
+    monkeypatch.setattr(
+        connections.service,
+        "get_connections_service",
+        lambda: SimpleNamespace(by_ids=lambda ids: {}),
+    )
+    runtime._owners.clear()
+    refusal = runtime.owner_refusal("sales", key)
+    assert refusal is not None and "has no connection" in refusal
+    runtime._owners.clear()
+
+
+def test_a_call_must_agree_with_the_runs_pin(monkeypatch: pytest.MonkeyPatch) -> None:
+    import runtime.override as override
+
+    mine = uuid4()
+    pins: dict[str, Any] = {"r1": None, "r2": {"shop": mine}, "r3": {"prod": uuid4()}}
+    monkeypatch.setattr(
+        override, "run_overrides", lambda agent_id, run_id, marked: pins[run_id]
+    )
+    agent_key = ProcessKey("agent", "sales", 1, (("shop", "c1", 1),))
+    override_key = ProcessKey("override", "sales", 1, (("shop", str(mine), 1),))
+
+    def ctx(run_id: str) -> Any:
+        return SimpleNamespace(run_id=run_id, metadata={})
+
+    assert runtime.pin_refusal("sales", agent_key, ctx("r1")) is None
+    assert runtime.pin_refusal("sales", agent_key, ctx("r3")) is None  # an ibmi pin
+    assert runtime.pin_refusal("sales", override_key, ctx("r2")) is None
+    assert runtime.pin_refusal("sales", agent_key, ctx("r2")) is not None
+    assert runtime.pin_refusal("sales", override_key, ctx("r1")) is not None
+
+
+def test_via_names_an_overridden_source() -> None:
+    config = {"dependencies": {"sources": {"shop": {"connection": "c1"}}}}
+    held = ProcessKey("override", "sales", 1, (("inv", "c1", 1), ("shop", "c9", 1)))
+    assert runtime._via(held, "shop", config) == "override"
+    assert (
+        runtime._via(
+            held, "inv", {"dependencies": {"sources": {"inv": {"connection": "c1"}}}}
+        )
+        == "agent"
+    )
+    assert runtime._via(KEY, "shop", config) == "agent"
+
+
+def test_the_boot_check_finds_agnos_per_call_session() -> None:
+    runtime.check_per_call_session()
+
+
+def test_the_toolkit_asks_for_a_session_per_call() -> None:
+    tools = ToolboxMCPTools("sales", confirm=[])
+    assert tools.should_use_temporary_run_session(None) is True
+
+
+async def test_a_call_without_a_lease_runs_nothing() -> None:
+    tools = ToolboxMCPTools("sales", confirm=[])
+    with pytest.raises(Exception, match="holds no Toolbox process"):
+        async with tools.get_temporary_session_for_run():
+            pass
+
+
+def test_slack_gives_each_toolbox_run_a_fresh_agent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import interfaces.slack as slack
+
+    loads: list[Agent] = []
+
+    def load(agent_os: Any, agent_id: str) -> Agent:
+        agent = _agent()
+        loads.append(agent)
+        return agent
+
+    monkeypatch.setattr(slack, "load_stored_agent", load)
+    bot = slack.StoredAgent(None, "sales", load(None, "sales"))
+    assert bot.description is loads[0].description  # attributes: the cached one
+    first, second = bot.arun, bot.arun
+    assert first.__self__ is not second.__self__  # type: ignore[attr-defined]
+    assert first.__self__ is not loads[0]  # type: ignore[attr-defined]
+
+
+def test_slack_reuses_an_agent_without_toolbox_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import interfaces.slack as slack
+
+    plain = Agent(id="hr", name="HR", tools=[])
+    monkeypatch.setattr(slack, "load_stored_agent", lambda *a: plain)
+    bot = slack.StoredAgent(None, "hr", plain)
+    assert bot.arun.__self__ is plain  # type: ignore[attr-defined]
+
+
+def test_explore_plans_each_op_on_its_type() -> None:
+    from connections.explore import ColumnsOp, DescribeOp, SchemasOp, SqlOp, TablesOp
+    from connections.explore_toolbox import plan
+
+    def conn(type_: str) -> Any:
+        return SimpleNamespace(type=type_, name="c")
+
+    assert plan(SqlOp(op="sql", statement="SELECT 1"), conn("mysql"))[:2] == (
+        "execute_sql",
+        {"sql": "SELECT 1"},
+    )
+    tool, args, shape = plan(
+        TablesOp(op="tables", schema_name="public"), conn("postgres")
+    )
+    assert (tool, args) == ("list_tables", {"output_format": "simple"})
+    rows = [
+        {"schema_name": "public", "object_name": "t", "object_details": {"name": "t"}},
+        {"schema_name": "seed", "object_name": "u", "object_details": {}},
+    ]
+    assert shape(rows) == [{"schema_name": "public", "object_name": "t"}]
+    # SQLite's simple form is a JSON text holding the name alone.
+    _, _, shape = plan(TablesOp(op="tables"), conn("sqlite"))
+    assert shape([{"object_details": '{"name":"items"}'}]) == [
+        {"schema_name": "main", "object_name": "items"}
+    ]
+    tool, args, shape = plan(SchemasOp(op="schemas", filter="sup%"), conn("mysql"))
+    assert (tool, args) == ("execute_sql", {"sql": "SHOW DATABASES"})
+    assert shape([{"Database": "support"}, {"Database": "sys"}]) == [
+        {"schema_name": "support"}
+    ]
+    assert plan(SchemasOp(op="schemas"), conn("postgres"))[0] == "list_schemas"
+    _, args, _ = plan(
+        ColumnsOp(op="columns", schema_name="public", table_name="orders"),
+        conn("postgres"),
+    )
+    assert "table_schema = 'public' AND table_name = 'orders'" in args["sql"]
+    _, args, _ = plan(
+        ColumnsOp(op="columns", schema_name="main", table_name="orders"), conn("sqlite")
+    )
+    assert args["sql"].endswith("FROM pragma_table_info('orders')")
+
+    for op, code, status in (
+        (SchemasOp(op="schemas"), "explore_op_unsupported", 400),
+        (
+            ColumnsOp(op="columns", schema_name="main", table_name="o'; DROP"),
+            "invalid_identifier",
+            422,
+        ),
+        (DescribeOp(op="describe", object_name="A.B"), "explore_ibmi_only", 400),
+    ):
+        with pytest.raises(ApiError) as caught:
+            plan(op, conn("sqlite"))
+        assert (caught.value.status_code, caught.value.error_id) == (status, code)
+
+
+def test_an_explore_tool_must_match_the_connection() -> None:
+    from connections.explore import ToolOp
+    from connections.explore_toolbox import tool_document
+
+    conn = SimpleNamespace(type="postgres", name="shop_ro")
+    definition = {
+        "type": "postgres-sql",
+        "source": "shop",
+        "description": "Top.",
+        "statement": "SELECT '${IXS0_P}'",
+    }
+    op = ToolOp(op="tool", tool="top", definition=definition, source_type="mysql")
+    with pytest.raises(ApiError) as caught:
+        tool_document(op, conn)  # type: ignore[arg-type]
+    assert caught.value.error_id == "source_type_mismatch"
+    op = ToolOp(op="tool", tool="top", definition=definition, source_type="postgres")
+    document = tool_document(op, conn)  # type: ignore[arg-type]
+    assert document["source"] == "explore"
+    # A reference in the statement reaches Toolbox as text, never a value.
+    from toolbox.render import render
+
+    rendered = render(
+        {"explore": {"type": "postgres", "host": "h"}}, {"top": document}, []
+    )
+    assert "${IXS0_P}" not in rendered
+    with pytest.raises(ApiError) as caught:
+        tool_document(  # type: ignore[arg-type]
+            ToolOp(
+                op="tool",
+                tool="top",
+                definition={"type": "postgres-sql"},
+                source_type="postgres",
+            ),
+            conn,
+        )
+    assert caught.value.error_id == "manifest_invalid"
+
+
+async def test_a_cancelled_call_start_gives_its_count_back(sup: Supervisor) -> None:
+    import threading
+
+    held = sup.lease(KEY)
+    started, go = threading.Event(), threading.Event()
+    real = sup.begin_call
+
+    def slow(lease: Any) -> Any:
+        started.set()
+        go.wait(5)
+        return real(lease)
+
+    sup.begin_call = slow  # type: ignore[method-assign]
+    tools = ToolboxMCPTools("sales", confirm=[])
+    tools.hold(held, "r1")
+
+    async def call() -> None:
+        async with tools.get_temporary_session_for_run(SimpleNamespace(run_id="r1")):
+            pass
+
+    import runtime.override as override
+
+    override_patch = override.run_overrides
+    override.run_overrides = lambda *a, **k: None  # type: ignore[assignment]
+    runtime._owners[KEY.sources[0][1]] = (float("inf"), None)
+    try:
+        task = asyncio.ensure_future(call())
+        await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        go.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        for _ in range(100):
+            if held.process.in_flight == 0:
+                break
+            await asyncio.sleep(0.02)
+        assert held.process.in_flight == 0
+    finally:
+        override.run_overrides = override_patch  # type: ignore[assignment]
+        runtime._owners.clear()
+        held.release()
+
+
+def test_a_drain_clears_a_failed_start(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("IXORA_TOOLBOX_BIN", "/bin/sh")
+
+    def loader(*_: object) -> Rendered:
+        raise LookupError("no value")
+
+    sup = Supervisor(tmp_path, idle_seconds=900, max_processes=24, loader=loader)
+    with pytest.raises(Exception, match="no value"):
+        sup.lease(KEY)
+    assert sup.state(lambda k: True)[0] == "error"
+    sup.drain(lambda k: k.agent_id == "sales")
+    assert sup.state(lambda k: True) == ("stopped", 0, None)

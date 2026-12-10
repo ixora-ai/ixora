@@ -410,10 +410,11 @@ def pre_hook(agent_id: str, config: Mapping[str, Any]) -> Callable[..., None]:
         "dependencies": config.get("dependencies"),
     }
 
-    def ixora_run_check(run_context: Any = None) -> None:
+    def ixora_run_check(run_context: Any = None, agent: Any = None) -> None:
         from agno.exceptions import InputCheckError
 
         from runtime.guard import connection_refusal
+        from toolbox.runtime import lease_for_run
 
         try:
             refusal = connection_refusal(agent_id, stored)
@@ -425,29 +426,38 @@ def pre_hook(agent_id: str, config: Mapping[str, Any]) -> Callable[..., None]:
         if refusal is not None:
             raise InputCheckError(refusal.detail)
         route = run_route.get()
-        if route is None or route.agent_id != agent_id or not route.overrides:
-            return
-        run_id = getattr(run_context, "run_id", None)
-        if not run_id:
-            raise InputCheckError(
-                f"Agent {agent_id}: this run has no id, so its connections "
-                "could not be recorded."
-            )
-        try:
-            record(str(run_id), route)
-            metadata = getattr(run_context, "metadata", None)
-            if isinstance(metadata, dict):
-                metadata[OVERRIDE_MARKER] = True
-            else:
-                run_context.metadata = {OVERRIDE_MARKER: True}
-        except Exception as exc:  # noqa: BLE001 — agno swallows anything else
-            logger.exception("override: could not record run %s", run_id)
-            raise InputCheckError(
-                f"Agent {agent_id}: the connections of this run could not be "
-                "recorded, so it does not start."
-            ) from exc
+        if route is not None and route.agent_id == agent_id and route.overrides:
+            _record_route(agent_id, route, run_context)
+        # Last: a refusal above leaves no lease to release.
+        lease_for_run(agent, agent_id, stored, run_context)
 
     return ixora_run_check
+
+
+def _record_route(agent_id: str, route: RunRoute, run_context: Any) -> None:
+    """Write run ``run_context``'s override row and mark the run (module
+    docs); raises ``InputCheckError`` when it cannot."""
+    from agno.exceptions import InputCheckError
+
+    run_id = getattr(run_context, "run_id", None)
+    if not run_id:
+        raise InputCheckError(
+            f"Agent {agent_id}: this run has no id, so its connections "
+            "could not be recorded."
+        )
+    try:
+        record(str(run_id), route)
+        metadata = getattr(run_context, "metadata", None)
+        if isinstance(metadata, dict):
+            metadata[OVERRIDE_MARKER] = True
+        else:
+            run_context.metadata = {OVERRIDE_MARKER: True}
+    except Exception as exc:  # noqa: BLE001 — agno swallows anything else
+        logger.exception("override: could not record run %s", run_id)
+        raise InputCheckError(
+            f"Agent {agent_id}: the connections of this run could not be "
+            "recorded, so it does not start."
+        ) from exc
 
 
 def _reserve_marker() -> None:

@@ -5,9 +5,9 @@ This package runs the non-IBM i sources of an `ixora/v3` agent through MCP Toolb
 | Module | What it does |
 |---|---|
 | `render.py` | Writes the Toolbox YAML for a manifest's sources, tools and prebuilt entries, and reads the vendored prebuilt files |
-| `supervisor.py` | Runs one Toolbox child process per agent on 127.0.0.1, started on first use and stopped when idle |
+| `supervisor.py` | Runs the Toolbox child processes on 127.0.0.1, one per process key, shared by the runs that lease it and stopped when idle |
 | `service.py` | The interface the server codes against: `render`, `validate`, `call`, `get_supervisor`, `set_loader`, the prebuilt helpers and `secret_value_ok` |
-| `runtime.py` | `ToolboxMCPTools`, the agno `MCPTools` an agent runs with, and `attach`, which the load hook in `app/_agent_load.py` calls |
+| `runtime.py` | `ToolboxMCPTools`, the agno `MCPTools` an agent runs with, `attach`, which the load hook in `app/_agent_load.py` calls, and the run's lease (`run_refusal` for the run guard, `lease_for_run` for the pre-hook) |
 | `prebuilt/` | Toolbox's own prebuilt tool files, one per source type |
 
 ## How a configuration reaches Toolbox
@@ -20,7 +20,7 @@ Toolbox replaces `${NAME}` in the raw text before it parses the YAML, which mean
 
 A read-only SQLite path becomes a `file:` URI, in which SQLite cuts the path at `?` or `#`, dropping `mode=ro`. The renderer percent-encodes `%`, `?` and `#` in the literal part of the path, and `validate()` refuses a referenced value that holds one of them (`sqlite_uri_refs` names those references).
 
-The child's environment is exactly `PATH`, `HOME` and the names the loader returns, so a manifest cannot read the API's own environment. The configuration file is `<DATA_DIR>/toolbox/<agent_id>/tools.yaml` with mode 0600, and it holds references only.
+The child's environment is exactly `PATH`, `HOME` and the names the loader returns, so a manifest cannot read the API's own environment. Each process's configuration file is `<DATA_DIR>/toolbox/<key digest>/<serial>/tools.yaml` with mode 0600, and it holds references only.
 
 ## What an agent can do
 
@@ -28,7 +28,7 @@ Two things decide it: the manifest and the database login. The manifest chooses 
 
 For an `access: read_only` source (the default), the renderer adds the session setting each database offers: Postgres `queryParams.default_transaction_read_only: "on"`, MySQL `queryParams.transaction_read_only: "1"`, and SQLite `file:<path>?mode=ro`. A value the manifest sets itself is kept. These are connection defaults that SQL can change (a `SET` through `execute_sql` turns them off, and SQLite `ATTACH` writes other files), so the login's grants are the boundary. Other source types get no setting.
 
-The renderer also adds connect timeouts unless the manifest sets them: Postgres `connectTimeout: 5` and MySQL `queryParams.timeout: 5s`.
+The renderer also adds connect timeouts unless the manifest sets them: Postgres `connectTimeout: 5` and MySQL `queryParams.timeout: 5s`. A Postgres source gets a pool of at most 4 connections that close after 5 idle minutes (`queryParams.pool_max_conns: "4"`, `pool_max_conn_idle_time: "5m"`), because Toolbox's own default depends on the host's CPU count; a value the manifest sets wins.
 
 ## Prebuilt tools
 
@@ -50,8 +50,12 @@ Several entries for one source add up. An unknown collection or tool name raises
 
 To update the files for a new Toolbox release, copy the release's files with the rule above, run `tests/unit/test_toolbox_render.py`, and check that each rewritten file still parses with the new binary.
 
-## The child process
+## The processes
 
-`Supervisor.ensure(agent_id)` returns the port of the agent's child and starts it when it is not running. It asks the loader (`set_loader`) for the configuration and the secrets, writes the file, starts `toolbox --config … --address 127.0.0.1 --port <free port> --disable-reload --disable-version-check`, and polls `/healthz` for up to 15 seconds. When the child exits first, the error is Toolbox's own `Error:` line with every secret value masked.
+A process key names what one Toolbox process serves: an agent version's own connections (`agent`), the same with a run's overrides (`override`), one connection for `ixora explore` (`explore`), or one explore `tool` call (`tool`, never shared). Each source in the key carries its connection id and credential version, so a `connections update` or an apply gives new runs a new key, and so a new process.
 
-A reaper thread stops a child that has not been used for `IXORA_TOOLBOX_IDLE_SECONDS` (default 900). `ensure` and `call` count as use; agno's tool calls go straight to the child, so the clock restarts at each run's connect. `restart` stops the child, and the next use starts it on the current configuration. `stop` also removes the agent's directory. `IXORA_TOOLBOX_BIN` names the binary (default `toolbox` on `PATH`). The API image carries the binary on amd64 and arm64; a ppc64le image has none, and `available()` is false there.
+A run holds a lease on its process for its whole length. The run guard takes it for a REST run, the agent's pre-hook adopts it (or takes its own for a background, Slack or in-process run), and the toolkit releases it when agno closes it at the end of the run. Each tool call counts as in flight while it runs, on the process's pooled MCP client. The reaper stops a process only when it has no lease and no call, and it is draining or has been idle for `IXORA_TOOLBOX_IDLE_SECONDS` (default 900). An apply, a rollback, an `agents delete`, a `connections update` and a `connections remove` drain the processes they affect: runs that hold one finish on it. Disabling or removing a person stops the processes that hold their connections at once.
+
+At most `IXORA_TOOLBOX_MAX_PROCESSES` (default 24) processes run. A start over that number stops the least recently used idle process (an `override` one first, then `explore`, then `agent`), or answers `503 toolbox_at_capacity` with `Retry-After: 5`.
+
+A start asks the loader (`set_loader`, `sources.service.load`) for the configuration and the secrets, writes the file, starts `toolbox --config … --address 127.0.0.1 --port <free port> --disable-reload --disable-version-check`, and polls `/healthz` for up to 15 seconds. When the child exits first, the error is Toolbox's own `Error:` line with every secret value masked. `IXORA_TOOLBOX_BIN` names the binary (default `toolbox` on `PATH`). The API image carries the binary on amd64 and arm64; a ppc64le image has none, and `available()` is false there.

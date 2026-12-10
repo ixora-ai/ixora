@@ -586,11 +586,12 @@ def test_disable_cascades(
     assert service.reset("bob", hours=None, created_by=None).purpose == "reset"
 
 
-def test_disable_names_the_agents_whose_toolbox_sources_hold_their_connections(
+def test_disable_names_their_toolbox_connections(
     service: PrincipalService, bound_engine: Engine
 ) -> None:
-    """The caller stops those agents' Toolbox processes. An ibmi source has
-    no process, and an instance connection outlives the admin who added it."""
+    """The caller stops the Toolbox processes that hold one. An ibmi
+    connection has no process, and an instance connection outlives the admin
+    who added it."""
     _active(service, "admin", "admin")
     _active(service, "bob")
     bob = service.get("bob")
@@ -619,7 +620,7 @@ def test_disable_names_the_agents_whose_toolbox_sources_hold_their_connections(
                 )
             )
 
-    assert service.disable("bob").toolbox_agents == ["sales"]
+    assert service.disable("bob").toolbox_connections == [held["sales"]]
 
 
 def test_re_enabling_restores_no_password(service: PrincipalService) -> None:

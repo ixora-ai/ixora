@@ -1,68 +1,109 @@
-"""Toolbox tools on a loaded agent: one agno ``MCPTools`` per agent.
+"""Toolbox tools on a loaded agent: one agno ``MCPTools`` per agent and run.
 
 :func:`attach` (called by the load hook in ``app._agent_load``) appends a
 :class:`ToolboxMCPTools` to a manifest agent whose ``dependencies.toolbox``
-names a Toolbox source. The toolkit talks to the agent's own child
-(:mod:`toolbox.supervisor`), so the tool names need no prefix.
+names a Toolbox source. Ixora loads a stored agent for each run, so one
+toolkit instance serves exactly one run.
+
+**The process.** A run holds a lease on one Toolbox process
+(:mod:`toolbox.supervisor`), keyed by the agent version and the connections
+its sources run on (:meth:`sources.service.SourcesService.agent_key`). The
+run guard takes the lease for a REST run (:func:`run_refusal`) and publishes
+it in :data:`guard_leases`; the agent's pre-hook (:func:`lease_for_run`)
+adopts it, or takes its own (a background run, Slack, a run started inside
+the process), and stores it on the toolkit. ``connect`` only lists the tools
+on that process: agno swallows an exception from ``connect`` and runs on
+without the toolkit, so every refusal comes from the pre-hook as an
+``InputCheckError``. A continue runs no pre-hook: ``connect`` adopts the
+guard's lease, or takes its own. ``close`` (agno calls it in the run's
+``finally``) releases the lease; a failed ``connect`` releases it at once.
+
+**Each call.** agno's MCP entry point asks the toolkit for a session on every
+call (:meth:`ToolboxMCPTools.get_temporary_session_for_run`). The toolkit
+refuses the call when an owner of one of the process's connections is
+disabled (read at most every :data:`OWNER_SECONDS` per connection) or when
+the process disagrees with the run's override pin (:mod:`runtime.override`),
+counts the call in flight, stamps the audit fields (:mod:`runtime.audit`) and
+hands out the process's pooled MCP client. A transport failure stops the
+process; the call is not retried, because its statement may have run.
+:func:`check_per_call_session` stops the boot when agno's entry point no
+longer asks for that session.
 
 Only the manifest decides what pauses for approval: a tool with
 ``confirm: true`` and every name in a prebuilt entry's ``confirm`` list go to
-agno's ``requires_confirmation_tools``. Ixora adds no SQL check and no
-implicit confirmation; what a call can do is decided by the attached tools
-and the database login (``.project/ixora-tb/PLAN.md`` section 0).
+agno's ``requires_confirmation_tools``. A paused call opens no session.
 
 ``connect`` is a no-op while an agent is described for a listing
-(:data:`toolkits.runtime.describing`, set by ``app._describe_no_connect``), so
-listing an agent neither starts its child nor leaves a session open.
-Otherwise it starts the child when needed, points the toolkit at its port and
-connects.
+(:data:`toolkits.runtime.describing`, set by ``app._describe_no_connect``).
 
-The child listens on 127.0.0.1, which a proxy cannot reach, so every agno
+The children listen on 127.0.0.1, which a proxy cannot reach, so every agno
 MCP client for a loopback URL is built to ignore ``HTTP_PROXY`` and the other
-proxy variables (:func:`_install_loopback_no_proxy`): tool calls and their
-rows never leave the container.
+proxy variables (:func:`_install_loopback_no_proxy`).
 
 :func:`run_refusal` is the run guard's Toolbox check (``runtime.guard``),
 before agno loads anything, for a new run and for a continued one, of an agent
-or of a stored team or workflow with a Toolbox agent: 502
-``toolbox_unavailable`` when a child cannot start (501
-``toolbox_not_installed`` without the binary), and 409 ``sources_changed``
-when the run would load an agent at a version whose Toolbox sources or tools
-differ from the current version's, because the agent's one child serves the
-current version. That version is the one the run pins (``version``, read as
-agno reads it: :func:`pinned_version`), the one a continued run is stamped
-with (:func:`stamped_version`), or the one a team's or workflow's link pins
-for its member or step.
+or of a stored team or workflow with a Toolbox agent: 503
+``toolbox_at_capacity`` (``Retry-After: 5``) when no process can be had, 502
+``toolbox_unavailable`` when one cannot start (501 ``toolbox_not_installed``
+without the binary), and 409 ``sources_changed`` when the run would load an
+agent at a version whose Toolbox sources or tools differ from the current
+version's. That version is the one the run pins (``version``, read as agno
+reads it: :func:`pinned_version`), the one a continued run is stamped with
+(:func:`stamped_version`), or the one a team's or workflow's link pins for its
+member or step.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import logging
-from collections.abc import Iterator
+import threading
+import time
+from collections.abc import AsyncIterator, Iterator, Mapping
+from contextvars import ContextVar
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from agno.tools.mcp import MCPTools
 
 from toolbox.render import IBMI, resolve_prebuilt
 from toolbox.service import (
+    Lease,
+    ProcessKey,
+    ToolboxAtCapacity,
     ToolboxError,
     ToolboxNotInstalled,
+    ToolboxUnavailable,
     get_supervisor,
 )
 
 logger = logging.getLogger(__name__)
 
-# MCPTools wants a URL up front; connect() sets the child's real one.
+# MCPTools wants a URL up front; connect() sets the process's real one.
 _UNSET_URL = "http://127.0.0.1:0/mcp"
+# How long a call trusts what it read about a connection's owner.
+OWNER_SECONDS = 5.0
+
+# The leases the run guard took for this request, by agent id (one each).
+guard_leases: ContextVar[Mapping[str, Lease] | None] = ContextVar(
+    "toolbox_guard_leases", default=None
+)
 
 
 class ToolboxMCPTools(MCPTools):
-    """The Toolbox tools of one agent, served by its child process."""
+    """The Toolbox tools of one agent for one run, served by the run's
+    leased process (module docs)."""
 
-    def __init__(self, agent_id: str, *, confirm: list[str]) -> None:
+    def __init__(
+        self,
+        agent_id: str,
+        *,
+        confirm: list[str],
+        config: Mapping[str, Any] | None = None,
+    ) -> None:
         super().__init__(
             name="toolbox",
             url=_UNSET_URL,
@@ -71,18 +112,415 @@ class ToolboxMCPTools(MCPTools):
             timeout_seconds=60,
         )
         self.agent_id = agent_id
+        # The stored config this agent was loaded from (dependencies only).
+        self.config: dict[str, Any] = {
+            "dependencies": (config or {}).get("dependencies") or {},
+        }
+        self.tool_sources = _tool_sources(
+            (self.config["dependencies"] or {}).get("toolbox") or {}
+        )
+        self.lease: Lease | None = None
+        self.run_id: str | None = None
+
+    def hold(self, lease: Lease, run_id: str) -> None:
+        """Keep the run's lease until :meth:`close`."""
+        self.lease, self.run_id = lease, run_id
 
     async def connect(self, force: bool = False) -> bool:  # type: ignore[override]
         from toolkits.runtime import describing
 
         if describing.get():
             return False
-        port = await asyncio.to_thread(get_supervisor().ensure, self.agent_id)
-        url = f"http://127.0.0.1:{port}/mcp"
+        if self.lease is None:
+            try:
+                self.lease = await _shielded(
+                    asyncio.to_thread(self._lease_for_continue),
+                    lambda lease: lease.release(),
+                )
+            except Exception as exc:  # noqa: BLE001 — agno would swallow it
+                logger.warning(
+                    "toolbox: no process for a continue of %s: %s", self.agent_id, exc
+                )
+                return False
+        url = self.lease.process.url
         if url != self.url:
             self.url = url
             force = force or self.initialized
-        return await super().connect(force)
+        ok = False
+        try:
+            ok = await super().connect(force)
+        finally:
+            if not ok:
+                # agno calls close() only for a toolkit that connected.
+                self._release()
+        return ok
+
+    def _lease_for_continue(self) -> Lease:
+        """A continue's lease (no pre-hook ran): the guard's, else a new one
+        on the agent's current key."""
+        from runtime.agents import stored_agent
+
+        adopted = _adopt(self.agent_id, None)
+        if adopted is not None:
+            return adopted
+        current = stored_agent(self.agent_id)
+        if current is None:
+            raise ToolboxUnavailable(f"Agent {self.agent_id} is gone")
+        key = _key(self.agent_id, current.version, current.config, None)
+        if key is None:
+            raise ToolboxUnavailable(f"Agent {self.agent_id} has no Toolbox source")
+        return get_supervisor().lease(key, actor=_actor())
+
+    async def close(self) -> None:  # type: ignore[override]
+        try:
+            await super().close()
+        finally:
+            self._release()
+
+    def _release(self) -> None:
+        lease, self.lease, self.run_id = self.lease, None, None
+        if lease is not None:
+            lease.release()
+
+    def should_use_temporary_run_session(self, run_context: Any = None) -> bool:
+        return True
+
+    @contextlib.asynccontextmanager
+    async def get_temporary_session_for_run(  # type: ignore[override]
+        self, run_context: Any = None, agent: Any = None, team: Any = None
+    ) -> AsyncIterator[Any]:
+        lease = self.lease
+        if lease is None:
+            raise ToolboxUnavailable(
+                f"This run of {self.agent_id} holds no Toolbox process; nothing "
+                "ran. Start the run again."
+            )
+        supervisor = get_supervisor()
+        proc = await _shielded(
+            asyncio.to_thread(self._begin, lease, run_context), supervisor.end_call
+        )
+        try:
+            self._record(proc, lease.key)
+            try:
+                async with supervisor.session(proc) as session:
+                    yield session
+            except Exception as exc:
+                if _transport_error(exc) or not proc.alive():
+                    supervisor.broken(proc)
+                raise
+        finally:
+            supervisor.end_call(proc)
+
+    def _begin(self, lease: Lease, run_context: Any) -> Any:
+        """The per-call checks (module docs), then the call's start."""
+        refusal = owner_refusal(self.agent_id, lease.key)
+        if refusal is not None:
+            raise ToolboxError(refusal)
+        refusal = pin_refusal(self.agent_id, lease.key, run_context)
+        if refusal is not None:
+            raise ToolboxError(refusal)
+        return get_supervisor().begin_call(lease)
+
+    def _record(self, proc: Any, key: ProcessKey) -> None:
+        from runtime.audit import caller_name, record_call
+
+        names = [name for name, _, _ in key.sources]
+        tool = _current_tool()
+        source = self.tool_sources.get(tool or "") or (
+            names[0] if len(names) == 1 else None
+        )
+        found = proc.audit.get(source) if source else None
+        if source is None or found is None:
+            logger.warning(
+                "toolbox: no audit fields for a call of %s (tool %s)",
+                self.agent_id,
+                tool,
+            )
+            return
+        record_call(
+            source,
+            found.connection,
+            UUID(found.connection_id),
+            found.ran_as,
+            _via(key, source, self.config),
+            caller_name(),
+        )
+
+
+async def _shielded(work: Any, undo: Any) -> Any:
+    """``work`` (a thread that takes a count), awaited so that a cancelled
+    caller gives the count back with ``undo`` once the thread finishes."""
+    task = asyncio.ensure_future(work)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+
+        def give_back(done: Any) -> None:
+            if not done.cancelled() and done.exception() is None:
+                undo(done.result())
+
+        task.add_done_callback(give_back)
+        raise
+
+
+def check_per_call_session() -> None:
+    """Stop the boot when agno's MCP entry point no longer asks a toolkit
+    for a session on each call: Toolbox calls would then run on a session
+    of no run's lease, unchecked (module docs)."""
+    import inspect
+
+    from agno.utils import mcp
+
+    source = inspect.getsource(mcp.get_entrypoint_for_tool)
+    for name in ("should_use_temporary_run_session", "get_temporary_session_for_run"):
+        if name not in source:
+            raise RuntimeError(
+                f"agno's MCP entry point no longer calls {name}: Toolbox calls "
+                "would not run on the run's leased process (toolbox.runtime)"
+            )
+
+
+def _via(key: ProcessKey, source: str, config: Mapping[str, Any]) -> str:
+    """``override`` when the call's source runs on another connection than
+    the agent's own, else ``agent``."""
+    if key.kind != "override":
+        return "agent"
+    mapping = (config.get("dependencies") or {}).get("sources") or {}
+    own = str((mapping.get(source) or {}).get("connection") or "")
+    held = next((c for n, c, _ in key.sources if n == source), "")
+    return "override" if held != own else "agent"
+
+
+def _current_tool() -> str | None:
+    """The tool the current span (agno's tool span) is for."""
+    from opentelemetry import trace
+
+    attributes = getattr(trace.get_current_span(), "attributes", None) or {}
+    name = attributes.get("tool.name")
+    return name if isinstance(name, str) else None
+
+
+def _transport_error(exc: BaseException) -> bool:
+    import anyio
+    import httpx
+
+    return isinstance(
+        exc,
+        httpx.TransportError
+        | anyio.ClosedResourceError
+        | anyio.BrokenResourceError
+        | ConnectionError,
+    )
+
+
+def _tool_sources(marker: Mapping[str, Any]) -> dict[str, str]:
+    """Each Toolbox tool's source, from the agent's Toolbox marker."""
+    sources = marker.get("sources") or {}
+    out = {
+        name: str(doc.get("source"))
+        for name, doc in (marker.get("tools") or {}).items()
+        if isinstance(doc, dict)
+    }
+    try:
+        attached = resolve_prebuilt(sources, marker.get("prebuilt") or [])
+    except ValueError:
+        attached = {}
+    for source, found in attached.items():
+        out.update(dict.fromkeys(found.tools, source))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Leases for a run
+# ---------------------------------------------------------------------------
+
+
+def _actor() -> Any:
+    from auth.context import current_principal
+
+    return current_principal.get()
+
+
+def _key(
+    agent_id: str,
+    version: int | None,
+    config: Mapping[str, Any],
+    overrides: Mapping[str, UUID] | None,
+) -> ProcessKey | None:
+    from sources.service import get_sources_service
+
+    key: ProcessKey | None = get_sources_service().agent_key(
+        agent_id, version, config, overrides
+    )
+    return key
+
+
+def _adopt(agent_id: str, key: ProcessKey | None) -> Lease | None:
+    """The guard's lease of ``agent_id`` for this request, taken over, when
+    it serves ``key``'s connections (any key when None). The version is not
+    compared: the guard and the hook may name the same version differently
+    (a link's pin, a stamp), and the hook has already refused a version
+    whose Toolbox tools differ."""
+    lease = (guard_leases.get() or {}).get(agent_id)
+    if lease is None or (
+        key is not None
+        and (lease.key.kind, lease.key.sources) != (key.kind, key.sources)
+    ):
+        return None
+    return lease if lease.adopt() else None
+
+
+def lease_for_run(
+    agent: Any, agent_id: str, config: Mapping[str, Any], run_context: Any
+) -> None:
+    """The pre-hook's Toolbox duty: give the run's toolkit its lease (the
+    guard's, else a new one) on the process of the version that runs. Raises
+    ``InputCheckError`` with the refusal, so the run ends before its first
+    tool call."""
+    from agno.exceptions import InputCheckError
+    from agno.os.utils import stamped_component_version
+
+    from runtime.agents import stored_agent
+    from runtime.override import run_route
+    from runtime.resolve import SourceConnectionGone
+
+    tools = toolbox_tools(agent)
+    if tools is None:
+        return
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        # A sync run(): agno connects MCP tools only on the async paths, and
+        # would not release the lease either.
+        return
+    run_id = str(getattr(run_context, "run_id", "") or "")
+    if tools.lease is not None:
+        if tools.run_id == run_id:
+            return
+        raise InputCheckError(
+            f"Agent {agent_id}'s Toolbox tools already serve run {tools.run_id}; "
+            "one loaded agent serves one run at a time."
+        )
+    try:
+        version = stamped_component_version(run_context)
+        if version is None:
+            current = stored_agent(agent_id)
+            if current is None:
+                raise ToolboxUnavailable(f"Agent {agent_id} is gone")
+            version, stored = current.version, current.config
+        else:
+            from db.session import get_postgres_db
+
+            row = get_postgres_db().get_config(agent_id, version=version)
+            stored = (row or {}).get("config") or {}
+        if _served(stored) != _served(config):
+            raise ToolboxUnavailable(
+                f"Agent {agent_id} was applied while this run started; start it again."
+            )
+        route = run_route.get()
+        overrides = (
+            route.overrides
+            if route is not None and route.agent_id == agent_id
+            else None
+        )
+        key = _key(agent_id, version, stored, overrides)
+        if key is None:
+            return
+        lease = _adopt(agent_id, key) or get_supervisor().lease(
+            key, actor=_actor(), run_id=run_id or None
+        )
+    except (ToolboxError, SourceConnectionGone) as exc:
+        raise InputCheckError(getattr(exc, "detail", None) or str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 — agno swallows anything else
+        logger.exception("toolbox: no lease for a run of %s", agent_id)
+        raise InputCheckError(
+            f"Agent {agent_id} could not reach its Toolbox process: {exc}"
+        ) from exc
+    tools.hold(lease, run_id)
+    # agno closes the tools it connected in the run's ``finally``; listing
+    # them now also releases the lease when the run ends before ``connect``
+    # (a later hook refuses it, or it is cancelled). ``close`` is idempotent.
+    opened = getattr(agent, "_mcp_tools_initialized_on_run", None)
+    if isinstance(opened, list) and tools not in opened:
+        opened.append(tools)
+
+
+# ---------------------------------------------------------------------------
+# Per-call checks
+# ---------------------------------------------------------------------------
+
+_owners: dict[str, tuple[float, str | None]] = {}
+_owners_lock = threading.Lock()
+
+
+def owner_refusal(agent_id: str, key: ProcessKey) -> str | None:
+    """The ``connection_owner_disabled`` text when the owner of a personal
+    or agent-owned connection of ``key`` is disabled, or a refusal when the
+    connection is gone; else None. What it reads about a connection is
+    trusted for :data:`OWNER_SECONDS`."""
+    from connections.service import get_connections_service
+    from runtime.resolve import ConnectionOwnerDisabled, SourceConnectionGone
+
+    now = time.monotonic()
+    wanted: dict[str, str] = {}
+    with _owners_lock:
+        for source, connection_id, _ in key.sources:
+            cached = _owners.get(connection_id)
+            if cached is not None and now - cached[0] < OWNER_SECONDS:
+                if cached[1] is not None:
+                    return cached[1].replace("<source>", source)
+            else:
+                wanted[connection_id] = source
+    if not wanted:
+        return None
+    found = get_connections_service().by_ids(UUID(c) for c in wanted)
+    refusal: str | None = None
+    with _owners_lock:
+        for connection_id, source in wanted.items():
+            connection = found.get(UUID(connection_id))
+            text = None
+            if connection is None:
+                text = str(SourceConnectionGone(agent_id, "<source>"))
+            elif connection.scope != "instance" and connection.owner_disabled:
+                text = str(
+                    ConnectionOwnerDisabled(
+                        agent_id, "<source>", connection.owner, connection.name
+                    )
+                )
+            _owners[connection_id] = (now, text)
+            if text is not None and refusal is None:
+                refusal = text.replace("<source>", source)
+    return refusal
+
+
+def pin_refusal(agent_id: str, key: ProcessKey, run_context: Any) -> str | None:
+    """Why a call of run ``run_context`` must not run on ``key``'s process:
+    the run's override pin (:func:`runtime.override.run_overrides`) names
+    other connections for its Toolbox sources than the process holds, or
+    the run is marked and has no pin. None when they agree."""
+    from runtime.override import (
+        OVERRIDE_MARKER,
+        OverrideConnectionGone,
+        run_overrides,
+    )
+
+    metadata = getattr(run_context, "metadata", None)
+    marked = isinstance(metadata, dict) and bool(metadata.get(OVERRIDE_MARKER))
+    run_id = getattr(run_context, "run_id", None)
+    try:
+        pinned = run_overrides(agent_id, run_id, marked=marked) or {}
+    except OverrideConnectionGone as exc:
+        return str(exc)
+    held = {name: connection for name, connection, _ in key.sources}
+    wanted = {n: str(c) for n, c in pinned.items() if n in held}
+    if (key.kind == "override") != bool(wanted) or any(
+        held[n] != c for n, c in wanted.items()
+    ):
+        return (
+            f"Run {run_id} of agent {agent_id} is pinned to other connections than "
+            "the Toolbox process it reached; nothing ran. Start the run again."
+        )
+    return None
 
 
 def toolbox_marker(data: dict[str, Any]) -> dict[str, Any] | None:
@@ -128,7 +566,7 @@ def attach(agent: Any, data: dict[str, Any]) -> None:
         raise TypeError("the agent's tools are not a list")
     agent.tools = [
         *(agent.tools or []),
-        ToolboxMCPTools(str(agent_id), confirm=confirm_tools(marker)),
+        ToolboxMCPTools(str(agent_id), confirm=confirm_tools(marker), config=data),
     ]
 
 
@@ -372,59 +810,82 @@ def run_refusal(
     component_id: str,
     version: int | None = None,
     user_id: str | None = None,
-) -> Any:
+    overrides: Mapping[str, UUID] | None = None,
+) -> tuple[Any, dict[str, Lease]]:
     """The refusal (an :class:`app.errors.ApiError`) of a run of
-    ``/{kind}/{component_id}`` that cannot have its Toolbox tools, else None.
+    ``/{kind}/{component_id}`` that cannot have its Toolbox tools, else
+    None; with it, the leases taken for the run, by agent id (empty on a
+    refusal: they are released).
 
     ``version`` is the version the run loads (a pinned run's, or the one a
     continued run is stamped with; None: the current one). ``user_id`` is
     agno's scoped user id (None for an admin): an agent, team or workflow
-    that caller may not see is left to agno's 404, and its child is not
-    started. A team's members and a workflow's steps are checked at the
-    versions their links pin. Starts each child it needs, so call it off the
-    event loop."""
+    that caller may not see is left to agno's 404, and no process starts.
+    A team's members and a workflow's steps are checked at the versions
+    their links pin. ``overrides`` is an agent run's override (its sources'
+    connections). Starts each process it needs, so call it off the event
+    loop."""
     from app.errors import ApiError
     from db.session import get_postgres_db
     from runtime.agents import stored_agent
     from runtime.guard import connection_refusal
+    from runtime.resolve import SourceConnectionGone
 
     db = get_postgres_db()
     if kind == "agents":
         runners: list[tuple[str, int | None]] = [(component_id, version)]
     elif kind in _KIND_TYPES:
         if db.get_component(component_id, user_id=user_id) is None:
-            return None
+            return None, {}
         runners = list(dict.fromkeys(_runs_agents(component_id, version, set())))
     else:
-        return None
-    started: set[str] = set()
+        return None, {}
+    leases: dict[str, Lease] = {}
+
+    def refuse(refusal: Any) -> tuple[Any, dict[str, Lease]]:
+        for lease in leases.values():
+            lease.release()
+        return refusal, {}
+
     for agent_id, pinned in runners:
         current = stored_agent(agent_id, user_id)
         if current is None:
             continue
-        marker = _stored_marker(current.config)
         loaded: Any = current.config
+        at = current.version
         if pinned is not None and pinned != current.version:
             row = db.get_config(agent_id, version=pinned)
-            loaded = (row or {}).get("config")
+            loaded, at = (row or {}).get("config"), pinned
             old = _served(loaded)
             if old is not None and old != _served(current.config):
-                return _changed(kind, component_id, agent_id, pinned)
+                return refuse(_changed(kind, component_id, agent_id, pinned))
         # The version that runs: conversion, apply, a gone connection or a
-        # disabled owner refuse it before its child starts.
+        # disabled owner refuse it before its process starts.
         refusal = connection_refusal(agent_id, loaded)
         if refusal is not None:
-            return refusal
-        if marker is None or agent_id in started:
+            return refuse(refusal)
+        if agent_id in leases or _stored_marker(loaded) is None:
             continue
-        started.add(agent_id)
         try:
-            get_supervisor().ensure(agent_id)
+            key = _key(agent_id, at, loaded, overrides if kind == "agents" else None)
+            if key is not None:
+                leases[agent_id] = get_supervisor().lease(key, actor=_actor())
+        except SourceConnectionGone as exc:
+            return refuse(ApiError(409, "source_connection_gone", str(exc)))
+        except ToolboxAtCapacity as exc:
+            return refuse(
+                ApiError(
+                    503,
+                    "toolbox_at_capacity",
+                    exc.detail,
+                    headers={"Retry-After": "5"},
+                )
+            )
         except ToolboxNotInstalled as exc:
-            return ApiError(501, "toolbox_not_installed", exc.detail)
+            return refuse(ApiError(501, "toolbox_not_installed", exc.detail))
         except ToolboxError as exc:
-            return ApiError(502, "toolbox_unavailable", exc.detail)
-    return None
+            return refuse(ApiError(502, "toolbox_unavailable", exc.detail))
+    return None, leases
 
 
 # ---------------------------------------------------------------------------

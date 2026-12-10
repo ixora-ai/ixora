@@ -93,7 +93,11 @@ def test_read_only_session_settings_and_timeouts() -> None:
     }
     pg, my, lite, lite2 = _docs(render(sources, {}, []))
 
-    assert pg["queryParams"] == {"default_transaction_read_only": "on"}
+    assert pg["queryParams"] == {
+        "pool_max_conns": "4",
+        "pool_max_conn_idle_time": "5m",
+        "default_transaction_read_only": "on",
+    }
     assert pg["connectTimeout"] == 5
     assert my["queryParams"] == {"timeout": "5s", "transaction_read_only": "1"}
     assert lite["database"] == "file:${LITE}?mode=ro"
@@ -106,7 +110,7 @@ def test_read_write_and_values_the_manifest_sets_are_kept() -> None:
             **PG,
             "access": "read_write",
             "connectTimeout": 9,
-            "queryParams": {"sslmode": "disable"},
+            "queryParams": {"sslmode": "disable", "pool_max_conns": "8"},
         },
         "pg2": {**PG, "queryParams": {"default_transaction_read_only": "off"}},
         "my": {
@@ -120,9 +124,18 @@ def test_read_write_and_values_the_manifest_sets_are_kept() -> None:
     }
     pg, pg2, my, lite = _docs(render(sources, {}, []))
 
-    assert pg["queryParams"] == {"sslmode": "disable"}
+    # The author's pool size wins; the idle time is the default.
+    assert pg["queryParams"] == {
+        "sslmode": "disable",
+        "pool_max_conns": "8",
+        "pool_max_conn_idle_time": "5m",
+    }
     assert pg["connectTimeout"] == 9
-    assert pg2["queryParams"] == {"default_transaction_read_only": "off"}
+    assert pg2["queryParams"] == {
+        "default_transaction_read_only": "off",
+        "pool_max_conns": "4",
+        "pool_max_conn_idle_time": "5m",
+    }
     assert my["queryParams"] == {"timeout": "2s"}
     assert lite["database"] == "/x.db"
 

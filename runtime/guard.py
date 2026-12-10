@@ -67,9 +67,13 @@ the options agno drops from a caller's form, on every run route, the
 scheduler's loopback included. Continue routes take the id from the path.
 
 Toolbox (:func:`toolbox.runtime.run_refusal`): a new or continued run of an
-agent, or of a stored team or workflow, whose Toolbox child cannot start is
-refused with 502 ``toolbox_unavailable`` (501 ``toolbox_not_installed``)
-before agno loads it, because agno would run on without the tools. A run that
+agent, or of a stored team or workflow, takes a lease on each Toolbox process
+it needs and publishes the leases (:data:`toolbox.runtime.guard_leases`) for
+the agents' pre-hooks to adopt; a lease no run adopted is released when the
+request ends. A run whose process cannot start is refused with 502
+``toolbox_unavailable`` (501 ``toolbox_not_installed``, 503
+``toolbox_at_capacity`` with ``Retry-After: 5`` at the ceiling) before agno
+loads it, because agno would run on without the tools. A run that
 would load an agent at a version whose Toolbox sources or tools differ from
 the current ones is refused with 409 ``sources_changed``: a run pinned with
 ``version`` (read as agno reads the field), a continued run stamped with a
@@ -87,6 +91,7 @@ that actually runs.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import unquote
 from uuid import UUID
@@ -131,6 +136,8 @@ from runtime.override import (
     route_for,
     run_route,
 )
+from toolbox.runtime import guard_leases
+from toolbox.supervisor import Lease
 
 
 def _drop_caller_run_ids() -> None:
@@ -168,6 +175,7 @@ class RunGuardMiddleware:
         refusal: ApiError | None = None
         chosen: tuple[str, Any] | None = None
         route: RunRoute | None = None
+        leases: dict[str, Lease] = {}
         if scope["type"] == "http":
             method, path = scope["method"], scope["path"]
             runs = _RUNS.search(path) if method == "POST" else None
@@ -224,8 +232,13 @@ class RunGuardMiddleware:
                                 scope,
                             )
                     if refusal is None:
-                        refusal = await run_in_threadpool(
-                            _toolbox_refusal, kind, component_id, version, scope
+                        refusal, leases = await run_in_threadpool(
+                            _toolbox_refusal,
+                            kind,
+                            component_id,
+                            version,
+                            scope,
+                            None if route is None else route.overrides,
                         )
                 elif refusal is None:
                     body, receive = await buffered(receive)
@@ -236,7 +249,7 @@ class RunGuardMiddleware:
                         )
                     else:
                         version = await form_field(scope, body, "version")
-                        refusal = await run_in_threadpool(
+                        refusal, leases = await run_in_threadpool(
                             _toolbox_refusal, kind, component_id, version, scope
                         )
             elif method == "POST" and (resumed := _CONTINUE.search(path)):
@@ -251,12 +264,20 @@ class RunGuardMiddleware:
                 else:
                     refusal = await run_in_threadpool(
                         _builtin_refusal, kind, component_id, scope
-                    ) or await run_in_threadpool(
-                        _continue_refusal, kind, component_id, run_id, session_id, scope
                     )
                 if refusal is None and kind == "agents":
                     refusal, route = await run_in_threadpool(
                         _override_continue, component_id, run_id, session_id, scope
+                    )
+                if refusal is None:
+                    refusal, leases = await run_in_threadpool(
+                        _continue_refusal,
+                        kind,
+                        component_id,
+                        run_id,
+                        session_id,
+                        scope,
+                        None if route is None else route.overrides,
                     )
             elif method == "POST" and _EVAL_RUNS.search(path):
                 body, receive = await buffered(receive)
@@ -274,11 +295,17 @@ class RunGuardMiddleware:
             return
         reset = run_model.set(chosen)
         reset_route = run_route.set(route)
+        reset_leases = guard_leases.set(leases or None)
         try:
             await self.app(scope, receive, send)
         finally:
+            guard_leases.reset(reset_leases)
             run_route.reset(reset_route)
             run_model.reset(reset)
+            # A lease no run adopted (a background run takes its own).
+            for lease in leases.values():
+                if not lease.adopted:
+                    lease.release()
 
 
 def _scoped_user(scope: Scope) -> tuple[bool, str | None]:
@@ -370,33 +397,46 @@ def _unconverted(kind: str, component_id: str, user_id: str | None) -> str | Non
 
 
 def _toolbox_refusal(
-    kind: str, component_id: str, version: str | None, scope: Scope
-) -> ApiError | None:
-    """The Toolbox refusal of a new run; ``version`` is its form field."""
+    kind: str,
+    component_id: str,
+    version: str | None,
+    scope: Scope,
+    overrides: Mapping[str, UUID] | None = None,
+) -> tuple[ApiError | None, dict[str, Lease]]:
+    """The Toolbox refusal of a new run (``version`` is its form field), or
+    the leases taken for it (:func:`toolbox.runtime.run_refusal`)."""
     from toolbox.runtime import pinned_version, run_refusal
 
     known, user_id = _scoped_user(scope)
     if not known:
-        return None
-    refusal: ApiError | None = run_refusal(
-        kind, component_id, pinned_version(version), user_id
+        return None, {}
+    refused: tuple[ApiError | None, dict[str, Lease]] = run_refusal(
+        kind, component_id, pinned_version(version), user_id, overrides
     )
-    return refusal
+    return refused
 
 
 def _continue_refusal(
-    kind: str, component_id: str, run_id: str, session_id: str | None, scope: Scope
-) -> ApiError | None:
+    kind: str,
+    component_id: str,
+    run_id: str,
+    session_id: str | None,
+    scope: Scope,
+    overrides: Mapping[str, UUID] | None = None,
+) -> tuple[ApiError | None, dict[str, Lease]]:
     """The Toolbox refusal of a continued run, on the version agno continues
-    it on: the one stamped on the run, else the current one."""
+    it on (the one stamped on the run, else the current one), or the leases
+    taken for it."""
     from toolbox.runtime import run_refusal, stamped_version
 
     known, user_id = _scoped_user(scope)
     if not known:
-        return None
+        return None, {}
     version = stamped_version(kind, run_id, session_id, user_id)
-    refusal: ApiError | None = run_refusal(kind, component_id, version, user_id)
-    return refusal
+    refused: tuple[ApiError | None, dict[str, Lease]] = run_refusal(
+        kind, component_id, version, user_id, overrides
+    )
+    return refused
 
 
 def _override_route(

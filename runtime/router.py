@@ -775,6 +775,35 @@ async def _run_ibmi(
     return [data if isinstance(data, dict) else {"value": data}]
 
 
+def _toolbox_call(
+    agent_id: str,
+    version: int | None,
+    config: dict[str, Any],
+    tool: str,
+    params: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Run one Toolbox tool of the agent's current version, on its process."""
+    import toolbox.service as toolbox
+    from auth.context import current_principal
+    from runtime.resolve import SourceConnectionGone
+    from sources.service import get_sources_service
+    from toolbox.runtime import owner_refusal
+
+    try:
+        key = get_sources_service().agent_key(agent_id, version, config)
+    except SourceConnectionGone as exc:
+        raise ApiError(
+            409, "source_connection_gone", str(exc), agent=agent_id
+        ) from None
+    if key is None:
+        raise ApiError(404, "tool_not_found", f"{agent_id} runs no Toolbox tool")
+    # As a run's call would be refused: before any process starts.
+    refusal = owner_refusal(agent_id, key)
+    if refusal is not None:
+        raise ApiError(409, "connection_owner_disabled", refusal, agent=agent_id)
+    return toolbox.call(key, tool, params, actor=current_principal.get())
+
+
 @runtime_router.post(
     "/agents/{agent_id}/tools/{tool}:call", response_model=ToolCallResult
 )
@@ -821,9 +850,15 @@ async def call_tool(
             f"{agent_id} runs no tool named {tool!r}",
         )
     try:
-        rows = await run_in_threadpool(toolbox.call, agent_id, tool, body.params)
+        rows = await run_in_threadpool(
+            _toolbox_call, agent_id, agent.version, agent.config, tool, body.params
+        )
     except toolbox.ToolError as exc:
         raise ApiError(422, "tool_error", exc.detail) from None
+    except toolbox.ToolboxAtCapacity as exc:
+        raise ApiError(
+            503, "toolbox_at_capacity", exc.detail, headers={"Retry-After": "5"}
+        ) from None
     except toolbox.ToolboxNotInstalled as exc:
         raise ApiError(501, "toolbox_not_installed", exc.detail) from None
     except toolbox.ToolboxError as exc:

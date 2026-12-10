@@ -24,9 +24,8 @@ Refusals answer ``{"detail", "error_id"}`` plus ``agents`` (in use),
 ``credential_unreadable`` (409). A sign-on (add, check, update; IBM i or
 Toolbox) the service holds is ``rate_limited`` (429).
 
-``POST /{ref}/explore`` reads an IBM i connection read-only
-(:mod:`connections.explore`); explore on any other type answers
-``explore_op_unsupported`` (400).
+``POST /{ref}/explore`` reads a connection (:mod:`connections.explore`; a
+Toolbox type through :mod:`connections.explore_toolbox`).
 """
 
 from __future__ import annotations

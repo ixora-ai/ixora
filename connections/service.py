@@ -1101,11 +1101,20 @@ class ConnectionsService:
         check_document(str(doc["type"]), doc, principal, scope, values=values)
 
     def _reveal_values(
-        self, row: Row[Any], *, purpose: str, actor: Principal | None
+        self,
+        row: Row[Any],
+        *,
+        purpose: str,
+        actor: Principal | None,
+        via: str | None = None,
+        agent_id: str | None = None,
+        run_id: str | None = None,
     ) -> dict[str, SecretStr]:
         """A Toolbox connection's stored values, by name. A value of a
         connection someone added is revealed with the row's own document
-        digest, so a document changed outside this service fails here."""
+        digest, so a document changed outside this service fails here.
+        ``via``, ``agent_id`` and ``run_id`` replace the audit row's own
+        (the actor's ``via``, the row's agent)."""
         bound = (
             _secret_bound(row.id, row.type, row.config)
             if row.agent_id is None
@@ -1116,8 +1125,9 @@ class ConnectionsService:
                 UUID(str(secret_id)),
                 purpose=purpose,
                 actor=None if actor is None else actor.name,
-                via=None if actor is None else actor.via,
-                agent_id=row.agent_id,
+                via=via or (None if actor is None else actor.via),
+                agent_id=agent_id or row.agent_id,
+                run_id=run_id,
                 bound=bound,
             )
             for name, secret_id in (row.secret_ids or {}).items()
@@ -1463,13 +1473,26 @@ class ConnectionsService:
         return _to_connection(row)
 
     def source_values(
-        self, connection_id: UUID, *, purpose: str, actor: Principal | None
+        self,
+        connection_id: UUID,
+        *,
+        purpose: str,
+        actor: Principal | None,
+        via: str | None = None,
+        agent_id: str | None = None,
+        run_id: str | None = None,
     ) -> tuple[Connection, dict[str, SecretStr]]:
         """A stored Toolbox connection that an agent's source names, and its
-        values by name (revealed with its document digest)."""
+        values by name (revealed with its document digest; :meth:`_reveal_values`
+        for the audit fields)."""
         row = self._by_id(connection_id)
         return _to_connection(row), self._reveal_values(
-            row, purpose=purpose, actor=actor
+            row,
+            purpose=purpose,
+            actor=actor,
+            via=via,
+            agent_id=agent_id,
+            run_id=run_id,
         )
 
     def check_source(self, actor: Principal, connection_id: UUID) -> Connection:
@@ -1562,9 +1585,9 @@ class ConnectionsService:
         return self._replaced(connection)
 
     def _replaced(self, connection: Connection) -> Updated:
-        """After a change: stop the Toolbox processes of the agents whose
-        sources hold the connection (an IBM i connection's pools closed with
-        its old version), and name the agents kept at a narrower access."""
+        """After a change: drain the Toolbox processes that hold the
+        connection (an IBM i connection's pools closed with its old version),
+        and name the agents kept at a narrower access."""
         with self._db().connect() as db:
             sourced = db.execute(
                 select(agent_sources.c.agent_id, agent_sources.c.access).where(
@@ -1573,13 +1596,7 @@ class ConnectionsService:
             ).all()
         processes = 0
         if connection.type != IBMI:
-            from toolbox.service import get_supervisor
-
-            supervisor = get_supervisor()
-            for agent_id in sorted({r.agent_id for r in sourced}):
-                if supervisor.state(agent_id) == "running":
-                    processes += 1
-                supervisor.restart(agent_id)
+            processes = drain_connection(connection.id)
         narrow = sorted(
             {
                 r.agent_id
@@ -1743,6 +1760,8 @@ class ConnectionsService:
             raise
         if row.type == IBMI:
             self.retire(row.id, row.credential_version)
+        else:
+            drain_connection(row.id)
 
     # -- agent-owned connections (ixora/v3 inline sources) -------------------
 
@@ -2040,16 +2059,22 @@ class ConnectionsService:
         self._targets[row.id] = target
         return target
 
+    def explore_connection(self, principal: Principal, ref: str) -> Connection:
+        """A connection the caller may explore: their own personal or
+        agent-owned one (admins included), or any instance one (SQLite:
+        admins only)."""
+        row = self._find(principal, ref)
+        self._may_use(principal, row, ref, "explore")
+        return _to_connection(row)
+
     def explore_target(self, principal: Principal, ref: str) -> ConnectionTarget:
-        """How to explore an IBM i connection: the caller's own personal or
-        agent-owned one (admins included), or any instance one (SQLite: admins
-        only).
+        """How to explore an IBM i connection (:meth:`explore_connection`).
 
         The target keeps the connection's JDBC options except ``access``,
         which is at most ``read call``, and has its own pool key. Every call
         reveals the password (vault audit purpose ``explore``); nothing is
-        cached. Explore on another type is not built yet (400
-        ``explore_op_unsupported``).
+        cached. A Toolbox connection is explored by
+        :mod:`connections.explore_toolbox`.
         """
         row = self._find(principal, ref)
         self._may_use(principal, row, ref, "explore")
@@ -2057,7 +2082,7 @@ class ConnectionsService:
             raise ApiError(
                 400,
                 "explore_op_unsupported",
-                f"explore on a {row.type} connection is not built yet",
+                f"{row.name} is a {row.type} connection, not an ibmi one",
             )
         password = self._reveal(row, purpose="explore", actor=principal)
         options = dict(row.options)
@@ -2090,3 +2115,24 @@ def get_connections_service() -> ConnectionsService:
     service = ConnectionsService()
     mapepire_pool.on_sign_on = service.signed_on
     return service
+
+
+def drain_connection(connection_id: UUID | str) -> int:
+    """Drain every Toolbox process that holds the connection (an update or
+    a removal): runs that hold one keep it, new runs start on a new key.
+    Returns how many."""
+    from toolbox.service import get_supervisor
+
+    wanted = str(connection_id)
+    return int(get_supervisor().drain(lambda key: wanted in key.connection_ids()))
+
+
+def stop_connections(connection_ids: Iterable[UUID | str]) -> int:
+    """Stop at once every Toolbox process that holds one of the connections
+    (their owner is disabled or removed). Returns how many."""
+    from toolbox.service import get_supervisor
+
+    wanted = {str(c) for c in connection_ids}
+    if not wanted:
+        return 0
+    return int(get_supervisor().stop(lambda key: bool(wanted & key.connection_ids())))

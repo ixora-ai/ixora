@@ -562,6 +562,10 @@ def create_agent_os(
     from runtime.override import check_hooks_blocking
 
     check_hooks_blocking(agent_os)
+    # Each Toolbox call asks its toolkit for a session on the run's process.
+    from toolbox.runtime import check_per_call_session
+
+    check_per_call_session()
     # GET /traces/{id} shows the ixora.* fields of each tool call.
     install_trace_fields()
     if company:

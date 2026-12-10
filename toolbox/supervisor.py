@@ -1,26 +1,62 @@
-"""One Toolbox child process per agent, started on first use.
+"""Toolbox child processes, one per process key, shared by the runs that use it.
 
-:meth:`Supervisor.ensure` starts an agent's child when it is not running and
-returns its port. The child gets its configuration and its secrets from the
-loader (:func:`set_loader`, which reads ``agent_sources`` and the vault). The
-configuration is written to ``<DATA_DIR>/toolbox/<agent_id>/tools.yaml`` with
-mode 0600 and holds no secret value: those reach the child only through its
-environment, which is exactly ``PATH``, ``HOME`` and the loader's names. The
-child listens on 127.0.0.1 only.
+A :class:`ProcessKey` names what a process serves: an agent version's own
+connections (``agent``), the same with a run's overrides (``override``), one
+connection for ``explore``, or one explore ``tool`` call (never shared). Each
+source in the key carries its connection id and credential version, so a
+``connections update`` or an apply gives new runs a new key, and so a new
+process, with no other bookkeeping.
 
-A child that has not been used for ``IXORA_TOOLBOX_IDLE_SECONDS`` (default
-900) is stopped by a reaper thread. "Used" means :meth:`Supervisor.ensure` or
-:func:`toolbox.service.call`; agno's own calls during a run go straight to the
-child, so the clock starts again at each run's connect. A run that lasts
-longer than the idle time with no new run of the agent can lose its child.
+**Leases and calls.** A run holds a :class:`Lease` on its process for its
+whole length (taken by the run guard or the agent's pre-hook, adopted by the
+toolkit, released at the run's ``close``). Each tool call counts as
+``in_flight`` from :meth:`Supervisor.begin_call` to :meth:`Supervisor.end_call`.
+The reaper stops a process only when both counts are zero and it is draining
+or has been idle for ``IXORA_TOOLBOX_IDLE_SECONDS``, so a run in flight never
+loses its child.
 
-The API runs one process (``docs/architecture.md``), so an in-memory table
-keyed by agent id is the whole registry.
+**Drain and stop.** :meth:`Supervisor.drain` marks the processes a key
+predicate matches as draining (apply, ``connections update`` and ``remove``,
+``agents delete``): a lease for the same key is still granted on a draining
+process (the run was loaded at that version), and it stops when both counts
+reach zero. :meth:`Supervisor.stop` stops the matching processes at once
+(a disabled or removed owner): calls in flight fail and leases end.
+
+**One lock.** Lease, call start, drain, stop and the reaper's decision run
+under one lock; a process chosen to stop is marked ``stopping`` under it
+before it is terminated, so no lease lands on it. A key has a list of
+processes, so a stopping process and its replacement can exist together. A
+child is started outside the lock (``starting``); leases for its key wait for
+the start.
+
+**Ceiling.** At most ``IXORA_TOOLBOX_MAX_PROCESSES`` processes run. A start
+over the ceiling stops the least recently used process with no lease and no
+call (``override`` ones first, then ``explore``, then ``agent``), or raises
+:class:`ToolboxAtCapacity`. Nothing waits.
+
+**Pooled client.** Each process has one long-lived MCP client, owned by one
+task on the event loop that first asked for it (:meth:`Supervisor.session`).
+A stop from another thread signals that task with
+``loop.call_soon_threadsafe``. A caller on another event loop gets a client
+of its own for the call.
+
+Each process writes its configuration to
+``<DATA_DIR>/toolbox/<key digest>/<serial>/tools.yaml`` (mode 0600, no secret
+value: the values reach the child only through its environment, which is
+exactly ``PATH``, ``HOME`` and the loader's names), and the directory is
+removed when the process stops. The child listens on 127.0.0.1 only. The API
+runs one process (``docs/architecture.md``), so this in-memory table is the
+whole registry.
 """
 
 from __future__ import annotations
 
+import asyncio
 import collections
+import contextlib
+import contextvars
+import hashlib
+import json
 import logging
 import os
 import shutil
@@ -29,9 +65,10 @@ import subprocess
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Literal
 
 import httpx
 
@@ -39,10 +76,55 @@ logger = logging.getLogger(__name__)
 
 READY_SECONDS = 15.0
 STOP_SECONDS = 5.0
+CALL_SECONDS = 60
 _TAIL_LINES = 40
 
-# fn(agent_id) -> (config_yaml, env), or None when the agent has no Toolbox sources.
-Loader = Callable[[str], "tuple[str, dict[str, str]] | None"]
+Kind = Literal["agent", "override", "explore", "tool"]
+# Which idle process the ceiling stops first.
+_EVICTION = {"override": 0, "explore": 1, "tool": 1, "agent": 2}
+
+
+@dataclass(frozen=True)
+class ProcessKey:
+    """What one Toolbox process serves (module docs). ``sources`` holds
+    ``(source, connection id, credential version)``, sorted by source."""
+
+    kind: Kind
+    agent_id: str | None
+    version: int | None
+    sources: tuple[tuple[str, str, int], ...]
+
+    def connection_ids(self) -> set[str]:
+        return {connection for _, connection, _ in self.sources}
+
+    def digest(self) -> str:
+        text = json.dumps([self.kind, self.agent_id, self.version, self.sources])
+        return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class SourceAudit:
+    """What a call on one source runs as, for the audit fields
+    (:mod:`runtime.audit`); never a secret."""
+
+    connection: str
+    connection_id: str
+    ran_as: str
+
+
+@dataclass
+class Rendered:
+    """A process's configuration: the Toolbox YAML, the secret values it
+    references by child name, and each source's audit fields."""
+
+    config: str
+    env: dict[str, str]
+    audit: dict[str, SourceAudit] = field(default_factory=dict)
+
+
+# fn(key, actor, run_id) -> the process's configuration. ``actor`` (a
+# principal) and ``run_id`` are who started it, for the vault audit.
+Loader = Callable[[ProcessKey, Any, "str | None"], Rendered]
 
 _loader: Loader | None = None
 
@@ -60,11 +142,15 @@ class ToolboxNotInstalled(ToolboxError):
 
 
 class ToolboxUnavailable(ToolboxError):
-    """The agent's child is not running and cannot start."""
+    """The process is not running and cannot start."""
+
+
+class ToolboxAtCapacity(ToolboxError):
+    """Every process the ceiling allows holds a run or a call."""
 
 
 def set_loader(fn: Loader) -> None:
-    """Install the function that reads an agent's Toolbox config and secrets."""
+    """Install the function that renders a key's configuration and secrets."""
     global _loader
     _loader = fn
 
@@ -138,25 +224,89 @@ def free_port() -> int:
         return int(probe.getsockname()[1])
 
 
-@dataclass
-class _Child:
-    lock: threading.Lock = field(default_factory=threading.Lock)
+State = Literal["starting", "running", "draining", "stopping", "stopped"]
+
+
+@dataclass(eq=False)
+class Process:
+    """One Toolbox child and its counts. Fields change under the
+    supervisor's lock."""
+
+    key: ProcessKey
+    serial: int
+    private: bool = False
+    state: State = "starting"
     process: subprocess.Popen[bytes] | None = None
     port: int = 0
-    # What the running child started on: its YAML and its secrets.
-    config: str = ""
     env: dict[str, str] = field(default_factory=dict)
+    audit: dict[str, SourceAudit] = field(default_factory=dict)
+    leases: int = 0
+    in_flight: int = 0
     last_used: float = 0.0
     error: str | None = None
+    # A drain that came while it started: it drains once it runs.
+    drain_requested: bool = False
+    started: threading.Event = field(default_factory=threading.Event)
     tail: collections.deque[str] = field(
         default_factory=lambda: collections.deque(maxlen=_TAIL_LINES)
     )
+    # The pooled client, owned by one task on ``loop``.
+    loop: asyncio.AbstractEventLoop | None = None
+    owner: asyncio.Task[None] | None = None
+    client: Any = None
+    ready: asyncio.Event | None = None
+    closing: asyncio.Event | None = None
 
-    def running(self) -> bool:
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/mcp"
+
+    def alive(self) -> bool:
         return self.process is not None and self.process.poll() is None
 
+    def serves(self) -> bool:
+        """Running or draining, with a live child: it takes calls."""
+        return self.state in ("running", "draining") and self.alive()
 
-def _drain(stream: object, tail: collections.deque[str]) -> None:
+
+class Lease:
+    """One run's (or one request's) hold on a process. :meth:`adopt` hands
+    it over once: a guard's lease adopted by the run that it started."""
+
+    def __init__(
+        self,
+        supervisor: Supervisor,
+        process: Process,
+        actor: Any = None,
+        run_id: str | None = None,
+    ) -> None:
+        self._supervisor = supervisor
+        self.process = process
+        # Who took it, for the vault audit of a restart (begin_call).
+        self.actor = actor
+        self.run_id = run_id
+        self.released = False
+        self.adopted = False
+
+    @property
+    def key(self) -> ProcessKey:
+        return self.process.key
+
+    def adopt(self) -> bool:
+        """Take this lease over; False when it was released or taken."""
+        with self._supervisor._lock:
+            if self.released or self.adopted:
+                return False
+            self.adopted = True
+            return True
+
+    def release(self) -> None:
+        """End the hold (once). A draining or private process with no lease
+        and no call left stops."""
+        self._supervisor._release(self)
+
+
+def _drain_stream(stream: object, tail: collections.deque[str]) -> None:
     for raw in iter(stream.readline, b""):  # type: ignore[attr-defined]
         tail.append(raw.decode("utf-8", "replace").rstrip())
 
@@ -170,23 +320,42 @@ def _error_text(tail: collections.deque[str], env: dict[str, str]) -> str:
     return mask("\n".join(lines[-5:]), env) or "Toolbox exited without a message"
 
 
+def build_client(url: str) -> Any:
+    """agno's MCP client for one Toolbox process (``trust_env=False``
+    through :func:`toolbox.runtime._install_loopback_no_proxy`)."""
+    from agno.tools.mcp.mcp import _build_fastmcp_client
+
+    return _build_fastmcp_client(
+        "streamable-http", {"url": url}, None, CALL_SECONDS, "legacy"
+    )
+
+
 class Supervisor:
-    """The Toolbox children of this process, one per agent."""
+    """This API process's Toolbox children (module docs)."""
 
     def __init__(
         self,
         data_dir: str | Path | None = None,
         *,
         idle_seconds: float | None = None,
+        max_processes: int | None = None,
         loader: Loader | None = None,
     ) -> None:
         self._data_dir = Path(data_dir) if data_dir is not None else None
-        if idle_seconds is None:
-            idle_seconds = float(os.environ.get("IXORA_TOOLBOX_IDLE_SECONDS") or 900)
+        if idle_seconds is None or max_processes is None:
+            from config import settings
+
+            if idle_seconds is None:
+                idle_seconds = float(settings.tools.toolbox_idle_seconds)
+            if max_processes is None:
+                max_processes = int(settings.tools.toolbox_max_processes)
         self.idle_seconds = idle_seconds
+        self.max_processes = max_processes
         self._loader = loader
-        self._children: dict[str, _Child] = {}
+        self._procs: dict[ProcessKey, list[Process]] = {}
         self._lock = threading.Lock()
+        self._serial = 0
+        self._errors: dict[ProcessKey, str] = {}
         self._reaper: threading.Thread | None = None
         self._closed = threading.Event()
 
@@ -199,76 +368,379 @@ class Supervisor:
             self._data_dir = Path(settings.runtime.data_dir)
         return self._data_dir / "toolbox"
 
-    def _dir(self, agent_id: str) -> Path:
-        if (
-            not agent_id
-            or agent_id in (".", "..")
-            or "/" in agent_id
-            or "\\" in agent_id
-        ):
-            raise ValueError(f"not an agent id: {agent_id!r}")
-        return self._root() / agent_id
+    def directory(self, proc: Process) -> Path:
+        return self._root() / proc.key.digest() / str(proc.serial)
 
-    def config_path(self, agent_id: str) -> Path:
-        return self._dir(agent_id) / "tools.yaml"
+    def config_path(self, proc: Process) -> Path:
+        return self.directory(proc) / "tools.yaml"
 
-    # -- table ---------------------------------------------------------------
+    # -- leases --------------------------------------------------------------
 
-    def _child(self, agent_id: str) -> _Child:
+    def lease(
+        self,
+        key: ProcessKey,
+        *,
+        actor: Any = None,
+        run_id: str | None = None,
+        render: Callable[[], Rendered] | None = None,
+        private: bool = False,
+    ) -> Lease:
+        """A lease on ``key``'s process: the running one, or a draining one
+        (the run was loaded at that version), else a new one. ``private``
+        (an explore ``tool`` call) always starts its own process, which stops
+        when its lease ends; ``render`` replaces the loader for it.
+
+        Raises :class:`ToolboxAtCapacity` at the ceiling,
+        :class:`ToolboxNotInstalled` without the binary, and
+        :class:`ToolboxUnavailable` (Toolbox's message, secrets masked) when
+        the child cannot start."""
+        dead: list[Process] = []
+        try:
+            with self._lock:
+                proc = None if private else self._usable(key, dead)
+                start = proc is None
+                if proc is None:
+                    proc = self._new(key, private, dead)
+                proc.leases += 1
+                lease = Lease(self, proc, actor, run_id)
+        finally:
+            for gone in dead:
+                self._terminate_soon(gone)
+        if start:
+            try:
+                self._start(proc, actor, run_id, render)
+            except BaseException:
+                lease.release()
+                raise
+        elif not proc.started.wait(READY_SECONDS + STOP_SECONDS) or not proc.serves():
+            lease.release()
+            raise ToolboxUnavailable(
+                proc.error or "The Toolbox process stopped while it started"
+            )
+        return lease
+
+    def _usable(self, key: ProcessKey, dead: list[Process]) -> Process | None:
+        """Under the lock: the newest process of ``key`` that takes a lease.
+        A running one whose child died is marked stopping (into ``dead``)."""
+        found: Process | None = None
+        for proc in self._procs.get(key, []):
+            if proc.private:
+                continue
+            if proc.state in ("running", "draining") and not proc.alive():
+                proc.state = "stopping"
+                dead.append(proc)
+                continue
+            if proc.state in ("starting", "running", "draining"):
+                if (
+                    found is None
+                    or found.state == "draining"
+                    or proc.state != "draining"
+                ):
+                    found = proc
+        return found
+
+    def _live(self) -> list[Process]:
+        return [
+            p
+            for procs in self._procs.values()
+            for p in procs
+            if p.state in ("starting", "running", "draining")
+        ]
+
+    def _new(self, key: ProcessKey, private: bool, dead: list[Process]) -> Process:
+        """Under the lock: a new ``starting`` process of ``key``, after making
+        room under the ceiling (module docs)."""
+        live = self._live()
+        if len(live) >= self.max_processes:
+            idle = [
+                p
+                for p in live
+                if p.state != "starting" and p.leases == 0 and p.in_flight == 0
+            ]
+            if not idle:
+                raise ToolboxAtCapacity(
+                    f"Every one of the {self.max_processes} Toolbox processes is "
+                    "busy. Try again in a few seconds."
+                )
+            victim = min(idle, key=lambda p: (_EVICTION[p.key.kind], p.last_used))
+            victim.state = "stopping"
+            dead.append(victim)
+            logger.info(
+                "toolbox: ceiling %d reached, stopping idle %s process %s",
+                self.max_processes,
+                victim.key.kind,
+                victim.key.digest(),
+            )
+        self._serial += 1
+        proc = Process(key=key, serial=self._serial, private=private)
+        proc.last_used = time.monotonic()
+        self._procs.setdefault(key, []).append(proc)
+        return proc
+
+    def _release(self, lease: Lease) -> None:
         with self._lock:
-            return self._children.setdefault(agent_id, _Child())
+            if lease.released:
+                return
+            lease.released = True
+            proc = lease.process
+            proc.leases -= 1
+            stop = self._done(proc)
+        if stop:
+            self._terminate_soon(proc)
 
-    def _load(self, agent_id: str) -> tuple[str, dict[str, str]]:
+    def _done(self, proc: Process) -> bool:
+        """Under the lock: mark a draining or private process with no lease
+        and no call stopping; True when it was."""
+        if (
+            proc.leases == 0
+            and proc.in_flight == 0
+            and (proc.state == "draining" or (proc.private and proc.state == "running"))
+        ):
+            proc.state = "stopping"
+            return True
+        return False
+
+    # -- calls ---------------------------------------------------------------
+
+    def begin_call(self, lease: Lease) -> Process:
+        """Count one call on the lease's process. A process that no longer
+        serves is replaced once: the lease moves to the key's current process
+        (which may start). Raises :class:`ToolboxUnavailable` otherwise."""
+        for attempt in (0, 1):
+            dead: list[Process] = []
+            with self._lock:
+                proc = lease.process
+                if proc.state in ("running", "draining") and not proc.alive():
+                    proc.state = "stopping"
+                    dead.append(proc)
+                ok = proc.serves() and not lease.released
+                if ok:
+                    proc.in_flight += 1
+                    proc.last_used = time.monotonic()
+            for gone in dead:
+                self._terminate_soon(gone)
+            if ok:
+                return proc
+            if attempt or lease.released or proc.private:
+                break
+            moved = self.lease(proc.key, actor=lease.actor, run_id=lease.run_id)
+            with self._lock:
+                old, lease.process = lease.process, moved.process
+                moved.released = True  # its count now belongs to ``lease``
+                old.leases -= 1
+                stop = self._done(old)
+            if stop:
+                self._terminate_soon(old)
+        raise ToolboxUnavailable(
+            f"The Toolbox process of {lease.key.agent_id or 'this connection'} "
+            "stopped; nothing ran. Try again."
+        )
+
+    def end_call(self, proc: Process) -> None:
+        with self._lock:
+            proc.in_flight -= 1
+            proc.last_used = time.monotonic()
+            stop = self._done(proc)
+        if stop:
+            self._terminate_soon(proc)
+
+    def broken(self, proc: Process) -> None:
+        """A call on the pooled client failed in transport: stop the process,
+        so the next lease or call starts a fresh one."""
+        with self._lock:
+            if proc.state in ("stopping", "stopped"):
+                return
+            proc.state = "stopping"
+        self._terminate_soon(proc)
+
+    @contextlib.asynccontextmanager
+    async def session(self, proc: Process) -> AsyncIterator[Any]:
+        """An MCP session on ``proc``: its pooled client on the loop that
+        owns it, else a client of the call's own."""
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            if proc.loop is None and proc.serves():
+                proc.loop = loop
+                proc.ready, proc.closing = asyncio.Event(), asyncio.Event()
+                proc.owner = loop.create_task(
+                    self._own(proc), context=contextvars.Context()
+                )
+            pooled = proc.loop is loop
+        if not pooled:
+            async with build_client(proc.url) as own:
+                yield own
+            return
+        assert proc.ready is not None
+        await proc.ready.wait()
+        if proc.client is None:
+            raise ToolboxUnavailable(
+                proc.error or "The Toolbox process's MCP client could not connect"
+            )
+        yield proc.client
+
+    async def _own(self, proc: Process) -> None:
+        """The pooled client's owner task: it enters and exits the client,
+        so no anyio cancel scope crosses tasks."""
+        assert proc.ready is not None and proc.closing is not None
+        try:
+            async with build_client(proc.url) as client:
+                proc.client = client
+                proc.ready.set()
+                await proc.closing.wait()
+        except Exception as exc:  # noqa: BLE001 — the waiting calls report it
+            logger.warning("toolbox: the pooled client of %s failed: %s", proc.key, exc)
+            self.broken(proc)
+        finally:
+            proc.client = None
+            proc.ready.set()
+
+    # -- drain, stop ---------------------------------------------------------
+
+    def drain(self, match: Callable[[ProcessKey], bool]) -> int:
+        """Mark every matching running process draining; returns how many.
+        One with no lease and no call stops now."""
+        stopping: list[Process] = []
+        marked = 0
+        with self._lock:
+            # A failed start of a drained key is not that key's state now.
+            for key in [k for k in self._errors if match(k)]:
+                del self._errors[key]
+            for key, procs in self._procs.items():
+                if not match(key):
+                    continue
+                for proc in procs:
+                    if proc.state == "starting":
+                        proc.drain_requested = True
+                        marked += 1
+                    elif proc.state == "running":
+                        proc.state = "draining"
+                        marked += 1
+                        if self._done(proc):
+                            stopping.append(proc)
+        for proc in stopping:
+            self._terminate_soon(proc)
+        return marked
+
+    def stop(self, match: Callable[[ProcessKey], bool]) -> int:
+        """Stop every matching process now; returns how many. Calls in
+        flight fail and their leases end."""
+        stopping: list[Process] = []
+        with self._lock:
+            for key, procs in self._procs.items():
+                if match(key):
+                    for proc in procs:
+                        if proc.state not in ("stopping", "stopped"):
+                            proc.state = "stopping"
+                            stopping.append(proc)
+        for proc in stopping:
+            self._terminate(proc)
+        return len(stopping)
+
+    def stop_all(self) -> None:
+        self._closed.set()
+        self.stop(lambda key: True)
+
+    # -- views ---------------------------------------------------------------
+
+    def processes(self, match: Callable[[ProcessKey], bool]) -> list[Process]:
+        """The matching processes that are not stopped."""
+        with self._lock:
+            return [
+                p
+                for key, procs in self._procs.items()
+                if match(key)
+                for p in procs
+                if p.state != "stopped"
+            ]
+
+    def state(self, match: Callable[[ProcessKey], bool]) -> tuple[str, int, str | None]:
+        """``(state, processes, error)`` over the matching keys: ``running``
+        when one runs, ``draining`` when every live one drains, ``error``
+        when the last start failed, else ``stopped``."""
+        live = [p for p in self.processes(match) if p.state in ("running", "draining")]
+        with self._lock:
+            errors = [e for key, e in self._errors.items() if match(key)]
+        if any(p.state == "running" for p in live):
+            return "running", len(live), None
+        if live:
+            return "draining", len(live), None
+        if errors:
+            return "error", 0, errors[-1]
+        return "stopped", 0, None
+
+    # -- start and terminate --------------------------------------------------
+
+    def _render(
+        self,
+        key: ProcessKey,
+        actor: Any,
+        run_id: str | None,
+        render: Callable[[], Rendered] | None = None,
+    ) -> Rendered:
         loader = self._loader or _loader
-        if loader is None:
+        if render is None and loader is None:
             raise ToolboxUnavailable("No Toolbox loader is installed")
         try:
-            loaded = loader(agent_id)
+            if render is not None:
+                return render()
+            assert loader is not None
+            return loader(key, actor, run_id)
+        except ToolboxError:
+            raise
         except Exception as exc:  # noqa: BLE001 — a source that cannot load is unavailable
             raise ToolboxUnavailable(
-                f"Could not load the Toolbox sources of {agent_id!r}: {exc}"
+                f"Could not load the Toolbox sources of "
+                f"{key.agent_id or 'the connection'}: {exc}"
             ) from exc
-        if loaded is None:
-            raise ToolboxUnavailable(f"Agent {agent_id!r} has no Toolbox sources")
-        return loaded
 
-    # -- lifecycle -----------------------------------------------------------
-
-    def ensure(self, agent_id: str) -> int:
-        """The port of the agent's running child; starts it when needed.
-
-        Raises :class:`ToolboxNotInstalled` without the binary and
-        :class:`ToolboxUnavailable` (with Toolbox's own message, secrets
-        masked) when the child cannot start.
-        """
-        while True:
-            child = self._child(agent_id)
-            with child.lock:
-                if not self._current(agent_id, child):
-                    continue  # stop() retired it while this call waited
-                if child.running():
-                    child.last_used = time.monotonic()
-                    return child.port
-                return self._start(agent_id, child)
-
-    def _current(self, agent_id: str, child: _Child) -> bool:
+    def _start(
+        self,
+        proc: Process,
+        actor: Any,
+        run_id: str | None,
+        render: Callable[[], Rendered] | None,
+    ) -> None:
+        try:
+            if not available():
+                raise ToolboxNotInstalled("This image has no Toolbox binary")
+            rendered = self._render(proc.key, actor, run_id, render)
+            self._spawn(proc, rendered)
+        except ToolboxError as exc:
+            with self._lock:
+                proc.error = exc.detail
+                proc.state = "stopping"
+                self._errors[proc.key] = exc.detail
+            proc.started.set()
+            self._terminate(proc)
+            raise
+        except BaseException:
+            with self._lock:
+                proc.state = "stopping"
+            proc.started.set()
+            self._terminate(proc)
+            raise
         with self._lock:
-            return self._children.get(agent_id) is child
+            self._errors.pop(proc.key, None)
+            proc.last_used = time.monotonic()
+            # A drain or a stop may have come while it started.
+            running = proc.state == "starting"
+            if running:
+                proc.state = "draining" if proc.drain_requested else "running"
+        proc.started.set()
+        if not running:
+            self._terminate(proc)
+            raise ToolboxUnavailable("The Toolbox process was stopped while it started")
+        self._start_reaper()
 
-    def _start(self, agent_id: str, child: _Child) -> int:
-        if not available():
-            raise ToolboxNotInstalled("This image has no Toolbox binary")
-        config, env = self._load(agent_id)
-        path = self.config_path(agent_id)
+    def _spawn(self, proc: Process, rendered: Rendered) -> None:
+        path = self.config_path(proc)
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(descriptor, "w") as handle:
-            handle.write(config)
+            handle.write(rendered.config)
         os.chmod(path, 0o600)
-
         port = free_port()
-        child.tail.clear()
-        child.config, child.env = config, dict(env)
+        proc.env, proc.audit = dict(rendered.env), dict(rendered.audit)
         process = subprocess.Popen(
             [
                 binary(),
@@ -281,36 +753,35 @@ class Supervisor:
                 "--disable-reload",
                 "--disable-version-check",
             ],
-            env=child_env(env),
+            env=child_env(rendered.env),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             start_new_session=True,
         )
         reader = threading.Thread(
-            target=_drain,
-            args=(process.stderr, child.tail),
-            name=f"toolbox-stderr-{agent_id}",
+            target=_drain_stream,
+            args=(process.stderr, proc.tail),
+            name=f"toolbox-stderr-{proc.key.digest()}-{proc.serial}",
             daemon=True,
         )
         reader.start()
-        child.process, child.port = process, port
-
+        proc.process, proc.port = process, port
         if not self._ready(process, port):
             exited = process.poll() is not None
-            self._terminate(child)
             reader.join(1)
-            child.error = (
-                _error_text(child.tail, env)
+            raise ToolboxUnavailable(
+                _error_text(proc.tail, rendered.env)
                 if exited
                 else f"Toolbox did not answer within {READY_SECONDS:.0f} seconds"
             )
-            raise ToolboxUnavailable(child.error)
-        child.error = None
-        child.last_used = time.monotonic()
-        self._start_reaper()
-        logger.info("toolbox: started agent %s on 127.0.0.1:%d", agent_id, port)
-        return port
+        logger.info(
+            "toolbox: started %s process %s (%s) on 127.0.0.1:%d",
+            proc.key.kind,
+            proc.key.digest(),
+            proc.key.agent_id or "explore",
+            port,
+        )
 
     def _ready(self, process: subprocess.Popen[bytes], port: int) -> bool:
         deadline = time.monotonic() + READY_SECONDS
@@ -326,97 +797,43 @@ class Supervisor:
             time.sleep(0.05)
         return False
 
-    def _terminate(self, child: _Child) -> None:
-        process = child.process
-        if process is None:
-            return
-        if process.poll() is None:
+    def _terminate_soon(self, proc: Process) -> None:
+        """Terminate ``proc`` (marked stopping) without blocking the caller."""
+        threading.Thread(
+            target=self._terminate, args=(proc,), name="toolbox-stop", daemon=True
+        ).start()
+
+    def _terminate(self, proc: Process) -> None:
+        """Stop a process marked ``stopping``: signal its pooled client,
+        end the child, remove its directory and take it out of the table."""
+        loop, closing = proc.loop, proc.closing
+        if loop is not None and closing is not None and not loop.is_closed():
+            with contextlib.suppress(RuntimeError):  # the loop closed meanwhile
+                loop.call_soon_threadsafe(closing.set)
+        process = proc.process
+        if process is not None and process.poll() is None:
             process.terminate()
             try:
                 process.wait(STOP_SECONDS)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
-        child.process = None
-
-    def restart(self, agent_id: str) -> None:
-        """Stop the agent's child when the configuration or the secrets it
-        would load now differ from those it runs on; the next use starts it
-        on the current ones. A child that runs on the current ones keeps
-        running, so a run in flight keeps its tools across an apply that
-        changed nothing."""
-        while True:
-            child = self._child(agent_id)
-            with child.lock:
-                if not self._current(agent_id, child):
-                    continue  # retired while this call waited: act on the new one
-                if child.running():
-                    try:
-                        loaded = self._load(agent_id)
-                    except ToolboxError:
-                        loaded = None
-                    if loaded == (child.config, child.env):
-                        return
-                self._retire(agent_id, child)
-                return
-
-    def stop(self, agent_id: str) -> None:
-        """Stop the agent's child, clear its error and remove its directory.
-        Acts on the agent's current entry: one retired while this call waited
-        is passed over, so its directory is never removed under a newer
-        child."""
-        while True:
-            child = self._child(agent_id)
-            with child.lock:
-                if not self._current(agent_id, child):
-                    continue
-                self._retire(agent_id, child)
-                return
-
-    def _retire(self, agent_id: str, child: _Child) -> None:
-        """Under ``child.lock``: stop it, remove its directory and take it out
-        of the table, so a waiting :meth:`ensure` starts a fresh one and no
-        start writes into a directory being removed."""
-        self._terminate(child)
-        shutil.rmtree(self._dir(agent_id), ignore_errors=True)
+        directory = self.directory(proc)
+        shutil.rmtree(directory, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            directory.parent.rmdir()  # only when no other process of the key uses it
         with self._lock:
-            if self._children.get(agent_id) is child:
-                del self._children[agent_id]
-
-    def stop_all(self) -> None:
-        self._closed.set()
-        with self._lock:
-            agents = list(self._children)
-        for agent_id in agents:
-            try:
-                self.stop(agent_id)
-            except Exception:  # noqa: BLE001 — stop the others
-                logger.exception("toolbox: could not stop agent %s", agent_id)
-
-    def state(self, agent_id: str) -> str:
-        """``running``, ``stopped`` or ``error`` (the last start failed)."""
-        with self._lock:
-            child = self._children.get(agent_id)
-        if child is None:
-            return "stopped"
-        if child.running():
-            return "running"
-        return "error" if child.error else "stopped"
-
-    def error(self, agent_id: str) -> str | None:
-        """The last start failure's message, masked."""
-        with self._lock:
-            child = self._children.get(agent_id)
-        return None if child is None else child.error
-
-    def touch(self, agent_id: str) -> dict[str, str]:
-        """Mark the agent's child used; returns its secrets for masking."""
-        with self._lock:
-            child = self._children.get(agent_id)
-        if child is None:
-            return {}
-        child.last_used = time.monotonic()
-        return child.env
+            proc.state = "stopped"
+            procs = self._procs.get(proc.key, [])
+            if proc in procs:
+                procs.remove(proc)
+            if not procs:
+                self._procs.pop(proc.key, None)
+        proc.started.set()
+        if process is not None:
+            logger.info(
+                "toolbox: stopped %s process %s", proc.key.kind, proc.key.digest()
+            )
 
     # -- idle stop -----------------------------------------------------------
 
@@ -432,28 +849,34 @@ class Supervisor:
     def _reap(self) -> None:
         interval = max(0.05, min(30.0, self.idle_seconds / 4))
         while not self._closed.wait(interval):
-            self.reap_idle()
-
-    def reap_idle(self) -> list[str]:
-        """Stop every child unused for ``idle_seconds``; returns their agents."""
-        now = time.monotonic()
-        with self._lock:
-            idle = [
-                agent_id
-                for agent_id, child in self._children.items()
-                if child.running() and now - child.last_used >= self.idle_seconds
-            ]
-        stopped = []
-        for agent_id in idle:
-            child = self._child(agent_id)
-            if not child.lock.acquire(blocking=False):
-                continue  # starting or stopping right now
             try:
-                if child.running() and now - child.last_used >= self.idle_seconds:
-                    self._terminate(child)
-                    stopped.append(agent_id)
-            finally:
-                child.lock.release()
-        for agent_id in stopped:
-            logger.info("toolbox: stopped idle agent %s", agent_id)
-        return stopped
+                self.reap()
+            except Exception:  # noqa: BLE001 — the reaper keeps going
+                logger.exception("toolbox: the reaper failed")
+
+    def reap(self) -> list[ProcessKey]:
+        """Stop every process with no lease and no call that drains, has
+        been idle for ``idle_seconds``, or whose child died; returns their
+        keys."""
+        now = time.monotonic()
+        stopping: list[Process] = []
+        with self._lock:
+            for procs in self._procs.values():
+                for proc in procs:
+                    if proc.state not in ("running", "draining"):
+                        continue
+                    died = not proc.alive()
+                    idle = (
+                        proc.leases == 0
+                        and proc.in_flight == 0
+                        and (
+                            proc.state == "draining"
+                            or now - proc.last_used >= self.idle_seconds
+                        )
+                    )
+                    if died or idle:
+                        proc.state = "stopping"
+                        stopping.append(proc)
+        for proc in stopping:
+            self._terminate(proc)
+        return [proc.key for proc in stopping]

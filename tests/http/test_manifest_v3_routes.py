@@ -103,11 +103,8 @@ def sales(monkeypatch, agents, conns) -> StoredAgent:  # noqa: F811
 
 
 class _Supervisor:
-    def state(self, agent_id: str) -> str:
-        return "error"
-
-    def error(self, agent_id: str) -> str:
-        return "toolbox exited: password authentication failed"
+    def state(self, match: Any) -> tuple[str, int, str]:
+        return "error", 0, "toolbox exited: password authentication failed"
 
 
 @pytest.fixture
@@ -115,14 +112,19 @@ def toolbox(monkeypatch) -> SimpleNamespace:
     calls: list[tuple[str, str, dict[str, Any]]] = []
     outcome: dict[str, Any] = {"rows": [{"name": "Acme"}]}
 
-    def call(agent_id: str, tool: str, params: dict[str, Any]) -> list[dict]:
-        calls.append((agent_id, tool, params))
+    def call(key: Any, tool: str, params: dict[str, Any], **_: Any) -> list[dict]:
+        calls.append((key.agent_id, tool, params))
         if "raise" in outcome:
             raise outcome["raise"]
         return outcome["rows"]
 
     monkeypatch.setattr(toolbox_service, "call", call)
     monkeypatch.setattr(toolbox_service, "get_supervisor", lambda: _Supervisor())
+    import toolbox.runtime as toolbox_runtime
+
+    monkeypatch.setattr(
+        toolbox_runtime, "owner_refusal", lambda *a: outcome.get("owner_refusal")
+    )
 
     def conn(
         name: str, type_: str, document: dict[str, Any], secrets: list[str]
@@ -158,6 +160,14 @@ def toolbox(monkeypatch) -> SimpleNamespace:
     )
     monkeypatch.setattr(sources_mod, "get_connections_service", lambda: connections)
     monkeypatch.setattr(router_mod, "get_sources_service", lambda: service)
+    monkeypatch.setattr(sources_mod, "get_sources_service", lambda: service)
+    monkeypatch.setattr(
+        service,
+        "agent_key",
+        lambda agent_id, version, config, overrides=None: toolbox_service.ProcessKey(
+            "agent", agent_id, version, (("shop", str(shop.id), 1),)
+        ),
+    )
     return SimpleNamespace(calls=calls, outcome=outcome)
 
 
@@ -277,6 +287,22 @@ def test_call_runs_a_toolbox_tool(client: TestClient, sales, toolbox) -> None:  
         "rows": [{"name": "Acme"}],
     }
     assert toolbox.calls == [("sales", "top_customers", {"limit": 3})]
+
+
+def test_call_on_a_disabled_owners_connection_starts_nothing(
+    client: TestClient,  # noqa: F811
+    sales,
+    toolbox,
+) -> None:
+    text = "Source shop of agent sales runs on adam/shop, whose owner adam is disabled"
+    toolbox.outcome["owner_refusal"] = text
+    resp = client.post("/agents/sales/tools/top_customers:call", json={})
+    assert (resp.status_code, resp.json()["error_id"]) == (
+        409,
+        "connection_owner_disabled",
+    )
+    assert resp.json()["detail"] == text
+    assert toolbox.calls == []
 
 
 @pytest.mark.parametrize(

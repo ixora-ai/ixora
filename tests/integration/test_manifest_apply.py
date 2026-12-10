@@ -1181,10 +1181,16 @@ def s2(client, caller, bound_engine, monkeypatch) -> SimpleNamespace:  # type: i
     loads: list[tuple[dict[str, Any], dict[str, str]]] = []
     supervisor = SimpleNamespace(
         restarted=[],
-        restart=lambda agent_id: supervisor.restarted.append(agent_id),
-        stop=lambda agent_id: None,
-        state=lambda agent_id: "stopped",
-        error=lambda agent_id: None,
+        drain=lambda match: (
+            supervisor.restarted.extend(
+                [AGENT]
+                if match(toolbox_service.ProcessKey("agent", AGENT, 1, ()))
+                else []
+            )
+            or 0
+        ),
+        stop=lambda match: 0,
+        state=lambda match: ("stopped", 0, None),
     )
     monkeypatch.setattr(toolbox_service, "available", lambda: True)
     monkeypatch.setattr(
@@ -1276,7 +1282,7 @@ def test_a_named_source_runs_on_the_stored_connection(client, agno_db, s2) -> No
     }
     assert s2.sources.rows(AGENT)["crm"].connection_id == crm.id
     # The child renders the connection's document under its own names.
-    rendered, env = s2.sources.load(AGENT)
+    rendered, env = _render(s2, agno_db)
     assert "${IXS0_CRM_PASSWORD}" in rendered and CRM_PW not in rendered
     assert env == {"IXS0_CRM_PASSWORD": CRM_PW}
     # Deleting the agent keeps the named connection and its secret.
@@ -1284,6 +1290,14 @@ def test_a_named_source_runs_on_the_stored_connection(client, agno_db, s2) -> No
     assert s2.sources.rows(AGENT) == {}
     kept, values = s2.connections.source_values(crm.id, purpose="t", actor=None)
     assert values["CRM_PASSWORD"].get_secret_value() == CRM_PW
+
+
+def _render(s2: Any, agno_db: Any) -> tuple[str, dict[str, str]]:
+    """The YAML and environment of the agent process of the current version."""
+    row = agno_db.get_config(AGENT)
+    key = s2.sources.agent_key(AGENT, row["version"], row["config"])
+    rendered = s2.sources.load(key, s2.caller.principal)
+    return rendered.config, rendered.env
 
 
 def test_a_name_resolves_to_the_appliers_own_connection_first(
@@ -1420,6 +1434,9 @@ def test_rollback_follows_the_lend_and_ownership_rules(client, agno_db, s2) -> N
 
 def test_rollback_needs_the_current_inline_document(client, agno_db, s2) -> None:
     apply(client, _v3({"shop": INLINE}, secrets={"SHOP_PASSWORD": "pw"}))
+    # An inline source's process renders its agent-owned connection.
+    rendered, env = _render(s2, agno_db)
+    assert env == {"IXS0_SHOP_PASSWORD": "pw"} and "pw" not in rendered
     apply(
         client,
         _v3({"shop": {**INLINE, "database": "shop2"}}, secrets={"SHOP_PASSWORD": "pw"}),
@@ -1445,5 +1462,5 @@ def test_widening_a_connection_keeps_an_applied_agent_narrow(
     assert updated.connection.access == "read_write"
     assert updated.agents_kept_narrow == [AGENT]
     assert s2.sources.rows(AGENT)["crm"].access == "read_only"
-    rendered, _ = s2.sources.load(AGENT)
+    rendered, _ = _render(s2, agno_db)
     assert "default_transaction_read_only" in rendered

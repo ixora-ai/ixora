@@ -15,6 +15,7 @@ import socket
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -69,10 +70,13 @@ class FakeService:
     error: Exception | None = None
     calls: list[tuple[Principal, str]] = field(default_factory=list)
 
-    def explore_target(self, owner: Principal, ref: str) -> ConnectionTarget:
+    def explore_connection(self, owner: Principal, ref: str) -> Any:
         self.calls.append((owner, ref))
         if self.error is not None:
             raise self.error
+        return SimpleNamespace(type="ibmi", id=self.target.connection_id)
+
+    def explore_target(self, owner: Principal, ref: str) -> ConnectionTarget:
         return self.target
 
 
@@ -964,3 +968,170 @@ def test_a_person_over_the_limit_is_refused_before_the_connection(
     assert service.calls == []
     [record] = _explore_records(caplog)
     assert vars(record)["outcome"] == "rate_limited"
+
+
+# ---------------------------------------------------------------------------
+# A Toolbox connection
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class _ToolboxExplore:
+    """What a Toolbox explore asked for: each lease's key and private flag,
+    each call's tool and arguments, and the leases it released."""
+
+    leases: list[tuple[Any, bool]] = field(default_factory=list)
+    calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    released: list[Any] = field(default_factory=list)
+    rows: list[dict[str, Any]] = field(default_factory=lambda: [{"a": 1}])
+    error: Exception | None = None
+
+
+@pytest.fixture
+def toolbox_conn(
+    service: FakeService, monkeypatch: pytest.MonkeyPatch
+) -> _ToolboxExplore:
+    import sources.service as sources_mod
+    import toolbox.service as toolbox_service
+
+    seen = _ToolboxExplore()
+    shop = SimpleNamespace(
+        id=CONN_ID,
+        type="postgres",
+        name="shop_ro",
+        credential_version=2,
+        config={"host": "db", "user": "shop_ro", "database": "shop"},
+    )
+    service.explore_connection = lambda owner, ref: shop  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        sources_mod,
+        "get_sources_service",
+        lambda: SimpleNamespace(
+            explore_key=lambda c: toolbox_service.ProcessKey(
+                "explore", None, None, (("explore", str(c.id), 2),)
+            ),
+            load=lambda *a, **k: None,
+        ),
+    )
+
+    class Supervisor:
+        def lease(self, key: Any, **kwargs: Any) -> Any:
+            seen.leases.append((key, kwargs.get("private", False)))
+            return SimpleNamespace(release=lambda: seen.released.append(key))
+
+    def call_on(sup: Any, lease: Any, tool: str, args: dict[str, Any]) -> Any:
+        seen.calls.append((tool, args))
+        if seen.error is not None:
+            raise seen.error
+        return seen.rows
+
+    monkeypatch.setattr(toolbox_service, "get_supervisor", lambda: Supervisor())
+    monkeypatch.setattr(toolbox_service, "call_on", call_on)
+    return seen
+
+
+def test_a_toolbox_sql_runs_on_the_explore_process(
+    post: Post, toolbox_conn: _ToolboxExplore
+) -> None:
+    toolbox_conn.rows = [{"a": i} for i in range(5)]
+    env = post(op="sql", statement="SELECT a FROM t", limit=3)
+    assert env["ok"] is True
+    assert env["data"] == [{"a": 0}, {"a": 1}, {"a": 2}]
+    assert env["meta"] == {
+        "ran_as": "shop_ro@db/shop",
+        "connection": "shop_ro",
+        "via": "explore",
+        "truncated": True,
+        "rows": 3,
+    }
+    assert toolbox_conn.calls == [("execute_sql", {"sql": "SELECT a FROM t"})]
+    [(key, private)] = toolbox_conn.leases
+    assert (key.kind, private) == ("explore", False)
+    assert toolbox_conn.released == [key]
+
+
+def test_a_toolbox_error_is_an_envelope(
+    post: Post, toolbox_conn: _ToolboxExplore
+) -> None:
+    import toolbox.service as toolbox_service
+
+    toolbox_conn.error = toolbox_service.ToolError('relation "t" does not exist')
+    env = post(op="sql", statement="SELECT a FROM t")
+    assert env["ok"] is False
+    assert env["error"] == {
+        "code": "RUNTIME_TOOLBOX_ERROR",
+        "message": 'relation "t" does not exist',
+    }
+    assert env["meta"]["via"] == "explore"
+    assert len(toolbox_conn.released) == 1
+
+
+@pytest.mark.parametrize(
+    ("body", "status", "error_id"),
+    [
+        ({"op": "describe", "object_name": "PUBLIC.T"}, 400, "explore_ibmi_only"),
+        ({"op": "services"}, 400, "explore_ibmi_only"),
+        (
+            {"op": "columns", "schema_name": "public", "table_name": "t;--"},
+            422,
+            "invalid_identifier",
+        ),
+        (
+            {
+                "op": "tool",
+                "tool": "top",
+                "definition": {"type": "mysql-sql", "description": "x"},
+                "source_type": "mysql",
+            },
+            400,
+            "source_type_mismatch",
+        ),
+    ],
+)
+def test_toolbox_explore_refusals(
+    client: TestClient,
+    toolbox_conn: _ToolboxExplore,
+    body: dict[str, Any],
+    status: int,
+    error_id: str,
+) -> None:
+    response = client.post(URL, json=body)
+    assert (response.status_code, response.json()["error_id"]) == (status, error_id)
+    assert toolbox_conn.leases == []
+
+
+def test_a_toolbox_tool_runs_on_a_process_of_its_own(
+    post: Post, toolbox_conn: _ToolboxExplore
+) -> None:
+    definition = {
+        "type": "postgres-sql",
+        "source": "shop",
+        "description": "Top customers.",
+        "statement": "SELECT 1 AS a",
+    }
+    env = post(
+        op="tool",
+        tool="top",
+        definition=definition,
+        source_type="postgres",
+        parameters={"n": 1},
+    )
+    assert env["ok"] is True and env["data"] == [{"a": 1}]
+    [(key, private)] = toolbox_conn.leases
+    assert (key.kind, private) == ("tool", True)
+    assert toolbox_conn.calls == [("top", {"n": 1})]
+
+    env = post(
+        op="tool",
+        tool="top",
+        definition={**definition, "confirm": True},
+        source_type="postgres",
+    )
+    assert env["ok"] is False
+    assert env["error"]["code"] == "PREFLIGHT_READ_ONLY_VIOLATION"
+    assert len(toolbox_conn.leases) == 1
+
+
+def test_a_tool_op_sends_tools_or_a_definition(client: TestClient) -> None:
+    response = client.post(URL, json={"op": "tool", "tool": "top"})
+    assert response.status_code == 422

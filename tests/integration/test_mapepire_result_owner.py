@@ -147,7 +147,7 @@ def app_with_tools(
     # for the agent's connection.
     monkeypatch.setattr(guard_mod, "builtin_refusal", lambda *a, **k: None)
     monkeypatch.setattr(guard_mod, "_builtin_refusal", lambda *a, **k: None)
-    monkeypatch.setattr(guard_mod, "_toolbox_refusal", lambda *a, **k: None)
+    monkeypatch.setattr(guard_mod, "_toolbox_refusal", lambda *a, **k: (None, {}))
     reader = Agent(
         id="reader",
         name="reader",

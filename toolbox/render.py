@@ -489,10 +489,13 @@ def _toolbox_source(name: str, doc: dict[str, Any]) -> dict[str, Any]:
     read_only = doc.get("access", "read_only") == "read_only"
     if type_ == "postgres":
         out.setdefault("connectTimeout", 5)
+        params = dict(out.get("queryParams") or {})
+        # Toolbox's pool default is max(4, CPU count), which differs by host.
+        params.setdefault("pool_max_conns", "4")
+        params.setdefault("pool_max_conn_idle_time", "5m")
         if read_only:
-            params = dict(out.get("queryParams") or {})
             params.setdefault("default_transaction_read_only", "on")
-            out["queryParams"] = params
+        out["queryParams"] = params
     elif type_ == "mysql":
         params = dict(out.get("queryParams") or {})
         params.setdefault("timeout", "5s")

@@ -18,7 +18,13 @@ from app._agent_load import _attach_toolbox
 from app.errors import ApiError
 from toolbox import runtime, service
 from toolbox.runtime import ToolboxMCPTools, attach, confirm_tools, toolbox_tools
-from toolbox.supervisor import Supervisor, ToolboxNotInstalled, ToolboxUnavailable
+from toolbox.supervisor import (
+    ProcessKey,
+    Rendered,
+    Supervisor,
+    ToolboxNotInstalled,
+    ToolboxUnavailable,
+)
 
 PG = {"type": "postgres", "host": "h", "port": 5432, "password": "${P}"}
 MANAGED = {"ixora": {"managed_by": "manifest", "manifest": "ixora/v3"}}
@@ -34,17 +40,42 @@ def _data(**toolbox: Any) -> dict[str, Any]:
 
 
 class _Recorder:
-    """A supervisor stand-in that records ``ensure`` calls."""
+    """A supervisor stand-in that records the agents it leases for."""
 
     def __init__(self, error: Exception | None = None) -> None:
         self.calls: list[str] = []
+        self.released: list[str] = []
         self.error = error
 
-    def ensure(self, agent_id: str) -> int:
-        self.calls.append(agent_id)
+    def lease(self, key: ProcessKey, **_: Any) -> Any:
+        self.calls.append(str(key.agent_id))
         if self.error is not None:
             raise self.error
-        return 1
+        return SimpleNamespace(
+            key=key,
+            process=SimpleNamespace(url="http://127.0.0.1:1/mcp"),
+            release=lambda: self.released.append(str(key.agent_id)),
+            adopted=False,
+        )
+
+
+@pytest.fixture(autouse=True)
+def plain_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each agent's key without reading its connections."""
+    monkeypatch.setattr(
+        runtime,
+        "_key",
+        lambda agent_id, version, config, overrides: ProcessKey(
+            "agent", agent_id, version, ()
+        ),
+    )
+
+
+def _refusal(*args: Any) -> Any:
+    refusal, leases = runtime.run_refusal(*args)
+    if refusal is not None:
+        assert leases == {}
+    return refusal
 
 
 @pytest.fixture
@@ -120,18 +151,32 @@ async def test_listing_an_agent_starts_no_child(recorder: _Recorder) -> None:
     assert recorder.calls == []
 
 
-async def test_connect_points_at_the_child(recorder: _Recorder, monkeypatch) -> None:
+async def test_connect_points_at_the_runs_process(
+    recorder: _Recorder, monkeypatch
+) -> None:
+    """``connect`` lists the tools on the process of the run's lease, and a
+    connect that fails releases the lease at once."""
     seen: list[str | None] = []
+    answer = [True]
 
     async def fake_connect(self: Any, force: bool = False) -> bool:
         seen.append(self.url)
-        return True
+        return answer[0]
 
     monkeypatch.setattr(runtime.MCPTools, "connect", fake_connect)
     tools = ToolboxMCPTools("sales", confirm=[])
+    lease = recorder.lease(ProcessKey("agent", "sales", 1, ()))
+    tools.hold(lease, "r1")
     assert await tools.connect() is True
-    assert recorder.calls == ["sales"]
     assert seen == ["http://127.0.0.1:1/mcp"]
+    assert tools.lease is lease and recorder.released == []
+    await tools.close()
+    assert tools.lease is None and recorder.released == ["sales"]
+
+    answer[0] = False
+    tools.hold(recorder.lease(ProcessKey("agent", "sales", 1, ())), "r2")
+    assert await tools.connect() is False
+    assert recorder.released == ["sales", "sales"]
 
 
 class _Db:
@@ -221,7 +266,7 @@ def test_run_refusal_when_the_child_cannot_start(
     )
     rec = _Recorder(ToolboxUnavailable("unable to connect: refused"))
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
-    refusal = runtime.run_refusal("agents", "sales")
+    refusal = _refusal("agents", "sales")
     assert refusal is not None
     assert (refusal.status_code, refusal.error_id, refusal.detail) == (
         502,
@@ -231,16 +276,16 @@ def test_run_refusal_when_the_child_cannot_start(
 
     rec = _Recorder(ToolboxNotInstalled("no binary"))
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
-    refusal = runtime.run_refusal("agents", "sales")
+    refusal = _refusal("agents", "sales")
     assert refusal is not None
     assert (refusal.status_code, refusal.error_id) == (501, "toolbox_not_installed")
 
     # An agent without Toolbox sources, or an unknown one, is never started.
     rec = _Recorder()
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
-    assert runtime.run_refusal("agents", "plain") is None
-    assert runtime.run_refusal("agents", "nobody") is None
-    assert runtime.run_refusal("schedules", "sales") is None
+    assert _refusal("agents", "plain") is None
+    assert _refusal("agents", "nobody") is None
+    assert _refusal("schedules", "sales") is None
     assert rec.calls == []
 
 
@@ -280,14 +325,14 @@ def test_a_pinned_version_must_serve_the_current_toolbox_tools(
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
 
     for field in ("1", " 1", "1.0", "+1"):
-        refusal = runtime.run_refusal("agents", "sales", runtime.pinned_version(field))
+        refusal = _refusal("agents", "sales", runtime.pinned_version(field))
         assert refusal is not None
         assert (refusal.status_code, refusal.error_id) == (409, "sources_changed")
         assert "Run the current version" in refusal.detail
     assert rec.calls == []
     # The same Toolbox definition, or the current version itself, runs.
-    assert runtime.run_refusal("agents", "sales", 2) is None
-    assert runtime.run_refusal("agents", "sales", 3) is None
+    assert _refusal("agents", "sales", 2) is None
+    assert _refusal("agents", "sales", 3) is None
     assert rec.calls == ["sales", "sales"]
 
 
@@ -332,11 +377,11 @@ def test_a_team_member_pinned_at_another_toolbox_version_is_refused(
     )
     rec = _Recorder()
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
-    assert runtime.run_refusal("teams", "crew") is None
+    assert _refusal("teams", "crew") is None
     assert rec.calls == ["sales", "stock"]
 
     # The team's version 1 pins sales at its old version.
-    refusal = runtime.run_refusal("teams", "crew", 1)
+    refusal = _refusal("teams", "crew", 1)
     assert refusal is not None
     assert (refusal.status_code, refusal.error_id) == (409, "sources_changed")
     assert "Team 'crew' runs version 1 of 'sales'" in refusal.detail
@@ -344,13 +389,13 @@ def test_a_team_member_pinned_at_another_toolbox_version_is_refused(
 
     # So does a nested team's link.
     db.links[("inner", 1)] = [_member("sales", 1)]
-    refusal = runtime.run_refusal("teams", "crew")
+    refusal = _refusal("teams", "crew")
     assert refusal is not None and refusal.error_id == "sources_changed"
 
     rec = _Recorder(ToolboxUnavailable("down"))
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
     db.links[("inner", 1)] = []  # a member saved without a link: current
-    refusal = runtime.run_refusal("teams", "crew")
+    refusal = _refusal("teams", "crew")
     assert refusal is not None and refusal.error_id == "toolbox_unavailable"
 
 
@@ -369,14 +414,14 @@ def test_a_workflow_step_gets_the_same_guard(monkeypatch: pytest.MonkeyPatch) ->
     )
     rec = _Recorder()
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
-    refusal = runtime.run_refusal("workflows", "flow")
+    refusal = _refusal("workflows", "flow")
     assert refusal is not None and refusal.error_id == "sources_changed"
     assert "Workflow 'flow' runs version 1 of 'sales'" in refusal.detail
 
     db.links[("flow", 1)] = [_member("sales", None, "step_agent")]
     rec = _Recorder(ToolboxUnavailable("down"))
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
-    refusal = runtime.run_refusal("workflows", "flow")
+    refusal = _refusal("workflows", "flow")
     assert refusal is not None
     assert (refusal.status_code, refusal.error_id) == (502, "toolbox_unavailable")
     assert rec.calls == ["sales"]
@@ -402,17 +447,13 @@ def test_a_component_the_caller_cannot_see_is_left_to_agno(
     )
     rec = _Recorder(ToolboxUnavailable("login shop_ro refused at db.internal"))
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
-    assert runtime.run_refusal("agents", "sales", None, "eve") is None
-    assert runtime.run_refusal("agents", "sales", 1, "eve") is None
-    assert runtime.run_refusal("teams", "crew", None, "eve") is None
+    assert _refusal("agents", "sales", None, "eve") is None
+    assert _refusal("agents", "sales", 1, "eve") is None
+    assert _refusal("teams", "crew", None, "eve") is None
     assert rec.calls == []
     # Its owner gets the refusals.
-    assert (
-        runtime.run_refusal("agents", "sales", 1, "adam").error_id == "sources_changed"
-    )
-    assert runtime.run_refusal("agents", "sales", None, "adam").error_id == (
-        "toolbox_unavailable"
-    )
+    assert _refusal("agents", "sales", 1, "adam").error_id == "sources_changed"
+    assert _refusal("agents", "sales", None, "adam").error_id == ("toolbox_unavailable")
 
 
 def test_a_continued_run_is_checked_on_its_stamped_version(
@@ -450,10 +491,14 @@ def test_the_guard_checks_new_and_continued_runs(
     asked: list[tuple[str, str, int | None, str | None]] = []
 
     def refusal(
-        kind: str, component_id: str, version: int | None, user_id: str | None
+        kind: str,
+        component_id: str,
+        version: int | None,
+        user_id: str | None,
+        overrides: Any = None,
     ) -> Any:
         asked.append((kind, component_id, version, user_id))
-        return ApiError(502, "toolbox_unavailable", "down")
+        return ApiError(502, "toolbox_unavailable", "down"), {}
 
     stamps = {"r1": 4, "r2": None}
     monkeypatch.setattr(runtime, "run_refusal", refusal)
@@ -463,6 +508,7 @@ def test_the_guard_checks_new_and_continued_runs(
         lambda kind, run_id, session_id, user_id: stamps[run_id],
     )
     monkeypatch.setattr(guard_mod, "_builtin_refusal", lambda *a: None)
+    monkeypatch.setattr(guard_mod, "_override_continue", lambda *a: (None, None))
     monkeypatch.setattr(guard_mod, "get_scoped_user_id", lambda request: "adam")
     seen: list[bytes] = []
 
@@ -495,7 +541,7 @@ def test_the_guard_checks_new_and_continued_runs(
     ]
 
     # What passes reaches agno with its body intact.
-    monkeypatch.setattr(runtime, "run_refusal", lambda *a: None)
+    monkeypatch.setattr(runtime, "run_refusal", lambda *a: (None, {}))
     assert client.post("/teams/crew/runs", data={"message": "hi"}).text == "ran"
     assert (
         client.post("/workflows/flow/runs/r2/continue", data={"session_id": "s1"}).text
@@ -547,19 +593,39 @@ async def test_a_run_gets_the_tools_and_their_confirmation(
         }
     }
     config = service.render(sources, tools_doc, ["shop"])
-    sup = Supervisor(tmp_path / "data", loader=lambda _: (config, {"DB": str(db)}))
+    sup = Supervisor(
+        tmp_path / "data",
+        idle_seconds=900,
+        max_processes=24,
+        loader=lambda *_: Rendered(config, {"DB": str(db)}),
+    )
     monkeypatch.setattr(runtime, "get_supervisor", lambda: sup)
+    monkeypatch.setattr(runtime, "owner_refusal", lambda *a: None)
+    monkeypatch.setattr(runtime, "pin_refusal", lambda *a: None)
     try:
         agent = Agent(id="inv", name="Inv", tools=[])
         attach(agent, _data(sources=sources, tools=tools_doc, prebuilt=["shop"]))
         tools = toolbox_tools(agent)
         assert tools is not None
+        lease = sup.lease(ProcessKey("agent", "inv", 1, (("shop", "c1", 1),)))
+        tools.hold(lease, "r1")
         assert await tools.connect() is True
         functions = tools.functions
         assert set(functions) == {"count", "execute_sql", "list_tables"}
         assert functions["count"].requires_confirmation is True
         assert not functions["execute_sql"].requires_confirmation
+        # Each call runs on the lease's process, through its pooled client,
+        # and counts in flight only while it runs.
+        proc = lease.process
+        for _ in range(2):
+            result = await functions["execute_sql"].entrypoint(sql="SELECT 7 AS a")  # type: ignore[misc]
+            assert '"a":7' in str(result.content)
+        assert proc.client is not None and proc.in_flight == 0
         await tools.close()
+        assert tools.lease is None and proc.leases == 0
+        # A call after the run ended starts nothing.
+        result = await functions["execute_sql"].entrypoint(sql="SELECT 1")  # type: ignore[misc]
+        assert "holds no Toolbox process" in str(result.content)
     finally:
         sup.stop_all()
 
@@ -592,7 +658,7 @@ def test_a_v3_version_without_sources_needs_an_apply(
     )
     rec = _Recorder()
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
-    refusal = runtime.run_refusal("agents", "old")
+    refusal = _refusal("agents", "old")
     assert refusal is not None
     assert (refusal.status_code, refusal.error_id) == (409, "agent_needs_apply")
     assert refusal.detail == (
@@ -600,15 +666,15 @@ def test_a_v3_version_without_sources_needs_an_apply(
         "version. Apply its manifest again."
     )
     # A continued run checks the version it is stamped with.
-    pinned = runtime.run_refusal("agents", "sales", 1)
+    pinned = _refusal("agents", "sales", 1)
     assert pinned is not None and pinned.error_id == "agent_needs_apply"
-    assert runtime.run_refusal("agents", "sales") is None
+    assert _refusal("agents", "sales") is None
     scheduled = runtime.schedule_refusal("agents", "old", None)
     assert scheduled is not None and scheduled.error_id == "agent_needs_apply"
     assert runtime.schedule_refusal("agents", "sales", None) is None
     for refusal in (
-        runtime.run_refusal("agents", "legacy"),
-        runtime.run_refusal("agents", "legacy", 1),
+        _refusal("agents", "legacy"),
+        _refusal("agents", "legacy", 1),
         runtime.schedule_refusal("agents", "legacy", None),
     ):
         assert refusal is not None
@@ -639,8 +705,8 @@ def test_a_v3_version_whose_ibmi_tools_name_no_source_needs_an_apply(
     )
     monkeypatch.setattr(runtime, "get_supervisor", lambda: _Recorder())
     for refusal in (
-        runtime.run_refusal("agents", "orders"),
-        runtime.run_refusal("agents", "orders", 1),
+        _refusal("agents", "orders"),
+        _refusal("agents", "orders", 1),
         runtime.schedule_refusal("agents", "orders", None),
     ):
         assert refusal is not None
@@ -677,5 +743,5 @@ def test_a_pinned_version_must_run_on_the_current_connections(
     wider = _v3(toolbox=marker, sources={"shop": {**entry, "access": "read_write"}})
     _stored(monkeypatch, _Db({"sales": {1: wider, 2: current}}, {"sales": 2}))
     monkeypatch.setattr(runtime, "get_supervisor", lambda: _Recorder())
-    refusal = runtime.run_refusal("agents", "sales", 1)
+    refusal = _refusal("agents", "sales", 1)
     assert refusal is not None and refusal.error_id == "sources_changed"

@@ -83,6 +83,7 @@ from vault.errors import SecretNotFound
 
 if TYPE_CHECKING:
     from app.manifest.compile import Compiled
+    from toolbox.supervisor import ProcessKey, Rendered
     from app.manifest.schema import AgentManifestV3
     from app.manifest.v3 import Checked, SourceSpec
 
@@ -145,7 +146,7 @@ class SourceView(BaseModel):
     # A Toolbox source: its child is running, stopped, or failed its last
     # start (error). An ibmi source: ready, or error when its connection is
     # gone or its owner disabled.
-    state: Literal["running", "stopped", "error", "ready"]
+    state: Literal["running", "draining", "stopped", "error", "ready"]
     processes: int
     tools: list[SourceTool]
     error: str | None = None
@@ -1108,7 +1109,7 @@ class SourcesService:
             self._delete_secret(stored[name], principal)
         had_toolbox = any(row.type != IBMI for row in prepared.rows.values())
         if lowered.toolbox is not None or had_toolbox:
-            _toolbox().get_supervisor().restart(agent_id)
+            drain_agent(agent_id)
         return results
 
     def _drop_row(self, agent_id: str, source: str) -> None:
@@ -1260,12 +1261,12 @@ class SourcesService:
         if any(row.type != IBMI for row in rows.values()) or any(
             m.get("type") != IBMI for m in mapping.values()
         ):
-            _toolbox().get_supervisor().restart(agent_id)
+            drain_agent(agent_id)
 
     def forget(self, agent_id: str, actor: Principal | None = None) -> None:
         """Drop an agent's sources: its rows, then its agent-owned connections
-        its secrets and its Toolbox child. A named connection stays. Runs
-        when the agent is deleted."""
+        and its secrets; its Toolbox processes drain. A named connection
+        stays. Runs when the agent is deleted."""
         rows = self.rows(agent_id)
         self.connections.remove_agent_owned(agent_id, actor=actor)
         for secret_id in set(self._stored(rows).values()):
@@ -1275,7 +1276,7 @@ class SourcesService:
                 delete(agent_sources).where(agent_sources.c.agent_id == agent_id)
             )
         if any(row.type != IBMI for row in rows.values()):
-            _toolbox().get_supervisor().stop(agent_id)
+            drain_agent(agent_id)
 
     # -- views, checks and calls ---------------------------------------------
 
@@ -1302,6 +1303,14 @@ class SourcesService:
         )
         supervisor = _toolbox().get_supervisor()
         views: dict[str, list[SourceView]] = {}
+        running = {
+            agent_id: supervisor.state(
+                lambda key, a=agent_id: (
+                    key.agent_id == a and key.kind in ("agent", "override")
+                )
+            )
+            for agent_id in wanted
+        }
         for agent_id, config in wanted.items():
             definition = config.get(DEFINITION_KEY) or {}
             tools = source_tools(definition)
@@ -1322,8 +1331,7 @@ class SourcesService:
                     state: Any = "ready" if ready else "error"
                     processes = 0
                 else:
-                    state = supervisor.state(agent_id)
-                    processes = 1 if state == "running" else 0
+                    state, processes, failure = running[agent_id]
                 out.append(
                     SourceView(
                         name=name,
@@ -1359,7 +1367,7 @@ class SourcesService:
                             SourceTool(name=t, description=described.get(t, ""))
                             for t in tools.get(name, [])
                         ],
-                        error=(None if ibmi else supervisor.error(agent_id)),
+                        error=(None if ibmi else failure),
                     )
                 )
             views[agent_id] = out
@@ -1500,27 +1508,168 @@ class SourcesService:
 
     # -- the Toolbox loader --------------------------------------------------
 
-    def load(self, agent_id: str) -> tuple[str, dict[str, str]] | None:
-        """The agent's Toolbox YAML and the secret values it references, for
-        the supervisor (``toolbox.service.set_loader``); None when the version
-        that runs has no Toolbox source."""
-        from runtime.agents import stored_agent
-
-        agent = stored_agent(agent_id)
-        dependencies = agent.config.get("dependencies") if agent is not None else None
-        spec = dependencies.get("toolbox") if isinstance(dependencies, dict) else None
-        if not isinstance(spec, dict) or not spec.get("sources"):
-            return None
+    def load(
+        self,
+        key: ProcessKey,
+        actor: Any = None,
+        run_id: str | None = None,
+        *,
+        tools: Mapping[str, Any] | None = None,
+    ) -> Rendered:
+        """The Toolbox YAML, secret values and audit fields of one process
+        (the supervisor's loader, ``toolbox.service.set_loader``): every
+        source rendered from its connection row (an inline source's from its
+        agent-owned connection), at the version of the key for an agent or
+        override process. Each value revealed is audited with purpose
+        ``toolbox.start``, ``via`` the key's kind and ``actor``, who started
+        it. Raises :class:`OwnerDisabled` for a personal or agent-owned
+        connection whose owner is disabled, so no process starts on that
+        owner's secrets. ``tools`` are the tools of a ``tool`` process (an
+        explore ``tool`` call)."""
         service = _toolbox()
-        disabled = [
-            row
-            for row in self.rows(agent_id).values()
-            if row.type != IBMI and row.owner_disabled and row.scope != "instance"
-        ]
-        if disabled:
-            raise OwnerDisabled(disabled[0].owner, disabled[0].source)
-        sources, env = self._documents(agent_id, spec["sources"], "toolbox.start")
-        return service.render(sources, spec["tools"], spec["prebuilt"]), env
+        documents: dict[str, dict[str, Any]] = {}
+        values: dict[str, dict[str, SecretStr]] = {}
+        audit: dict[str, Any] = {}
+        own_tools: Mapping[str, Any] = tools or {}
+        prebuilt: list[Any] = []
+        mapping: dict[str, dict[str, Any]] = {}
+        if key.kind in ("agent", "override"):
+            from db.session import get_postgres_db
+
+            row = get_postgres_db().get_config(str(key.agent_id), version=key.version)
+            config = (row or {}).get("config") or {}
+            spec = (config.get("dependencies") or {}).get("toolbox")
+            if not isinstance(spec, dict) or not spec.get("sources"):
+                raise LookupError(
+                    f"Version {key.version} of {key.agent_id} has no Toolbox source"
+                )
+            own_tools, prebuilt = spec["tools"], spec["prebuilt"]
+            mapping = _mapping(config)
+        # Every row is checked before any value is revealed.
+        rows = self.connections.by_ids(UUID(c) for _, c, _ in key.sources)
+        for source, connection_id, version in key.sources:
+            row = rows.get(UUID(connection_id))
+            if row is None:
+                raise LookupError(f"The connection of source {source} is gone")
+            if row.scope != "instance" and row.owner_disabled:
+                raise OwnerDisabled(row.owner, row.name)
+            if row.credential_version != version:
+                raise LookupError(
+                    f"Connection {row.name} changed while the process started; "
+                    "try again"
+                )
+        for source, connection_id, _ in key.sources:
+            connection, own = self.connections.source_values(
+                UUID(connection_id),
+                purpose="toolbox.start",
+                actor=actor,
+                via=key.kind,
+                agent_id=key.agent_id,
+                run_id=run_id,
+            )
+            access = (mapping.get(source) or {}).get("access") or connection.access
+            documents[source] = _named_document(connection, str(access))
+            values[source] = own
+            audit[source] = service.SourceAudit(
+                connection.name, str(connection.id), ran_as(connection)
+            )
+        if key.kind == "explore":
+            prebuilt = [explore_prebuilt(name, doc) for name, doc in documents.items()]
+            prebuilt = [entry for entry in prebuilt if entry is not None]
+
+        sources, env = child_env_names(documents, values)
+        return service.Rendered(
+            service.render(sources, dict(own_tools), prebuilt), env, audit
+        )
+
+    def agent_key(
+        self,
+        agent_id: str,
+        version: int | None,
+        config: Mapping[str, Any],
+        overrides: Mapping[str, UUID] | None = None,
+    ) -> ProcessKey | None:
+        """The process key of a run of ``agent_id`` at ``version`` (its
+        stored ``config``): each Toolbox source on its connection, or on the
+        one ``overrides`` names (an ``override`` key); None when the version
+        has no Toolbox source. A source whose connection is gone raises
+        :class:`runtime.resolve.SourceConnectionGone`."""
+        from runtime.resolve import SourceConnectionGone
+
+        spec = (config.get("dependencies") or {}).get("toolbox")
+        names = sorted(
+            name
+            for name, doc in ((spec or {}).get("sources") or {}).items()
+            if isinstance(doc, dict) and doc.get("type") != IBMI
+        )
+        if not names:
+            return None
+        mapping = _mapping(config)
+        overridden = {n: c for n, c in (overrides or {}).items() if n in names}
+        ids: dict[str, UUID] = {}
+        for name in names:
+            chosen = overridden.get(name) or (mapping.get(name) or {}).get("connection")
+            if not chosen:
+                raise SourceConnectionGone(agent_id, name)
+            ids[name] = UUID(str(chosen))
+        found = self.connections.by_ids(ids.values())
+        sources = []
+        for name in names:
+            connection = found.get(ids[name])
+            if connection is None:
+                raise SourceConnectionGone(agent_id, name)
+            sources.append((name, str(connection.id), connection.credential_version))
+        return _toolbox().ProcessKey(
+            "override" if overridden else "agent", agent_id, version, tuple(sources)
+        )
+
+    def explore_key(self, connection: Connection) -> ProcessKey:
+        """The ``explore`` process key of one Toolbox connection."""
+        return _toolbox().ProcessKey(
+            "explore",
+            None,
+            None,
+            ((EXPLORE_SOURCE, str(connection.id), connection.credential_version),),
+        )
+
+
+# The source name a connection takes in an explore process.
+EXPLORE_SOURCE = "explore"
+# The built-in tools an explore process attaches, when its type has them.
+EXPLORE_TOOLS = ("execute_sql", "list_tables", "list_schemas")
+
+
+def explore_prebuilt(source: str, document: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The prebuilt entry that gives an explore process the type's
+    :data:`EXPLORE_TOOLS`, or None when the type has none of them."""
+    render = _toolbox_render()
+    found = render.load_prebuilt(str(document.get("type")))
+    if found is None or not set(EXPLORE_TOOLS) & set(found.tools):
+        return None
+    return {
+        "source": source,
+        "toolsets": ["all"],
+        "exclude": [t for t in found.tools if t not in EXPLORE_TOOLS],
+    }
+
+
+def ran_as(connection: Connection) -> str:
+    """Who a Toolbox call on ``connection`` runs as, for the audit fields:
+    ``<user>@<host>/<database>``, ``sqlite:<database>``, else the
+    connection's name. Never a secret value."""
+    doc = connection.config
+    database = doc.get("database")
+    if connection.type == "sqlite" and isinstance(database, str):
+        return f"sqlite:{database}"
+    if all(isinstance(doc.get(k), str | int) for k in ("user", "host", "database")):
+        return f"{doc['user']}@{doc['host']}/{database}"
+    return connection.name
+
+
+def drain_agent(agent_id: str) -> int:
+    """Drain every Toolbox process of ``agent_id`` (apply, rollback,
+    delete): runs that hold one keep it, new runs start on a new key."""
+    return int(_toolbox().get_supervisor().drain(lambda key: key.agent_id == agent_id))
 
 
 def diff_results(
@@ -1721,9 +1870,9 @@ def _may_read(connection: Connection, principal: Principal) -> bool:
     )
 
 
-def load(agent_id: str) -> tuple[str, dict[str, str]] | None:
+def load(key: ProcessKey, actor: Any = None, run_id: str | None = None) -> Rendered:
     """The supervisor's loader: :meth:`SourcesService.load`."""
-    return get_sources_service().load(agent_id)
+    return get_sources_service().load(key, actor, run_id)
 
 
 def forget_sources(agent_id: str) -> None:

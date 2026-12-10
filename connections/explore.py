@@ -1,4 +1,7 @@
-"""Read the IBM i as one of your own connections: ``POST /connections/{ref}/explore``.
+"""Read a database as one of your own connections: ``POST /connections/{ref}/explore``.
+
+A Toolbox connection is explored by :mod:`connections.explore_toolbox`; the
+rest of this page is about an IBM i connection.
 
 One toolkit operation (schemas, tables, columns, related objects, DDL, a parse,
 a statement, SQL services, or a manifest's SQL tool) runs outside any agent run
@@ -33,6 +36,7 @@ from pydantic import (
     Field,
     RootModel,
     StringConstraints,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -59,7 +63,7 @@ from app.manifest.schema import (
 )
 from auth.principals import Principal
 from config import settings
-from connections.service import ConnectionTarget, get_connections_service
+from connections.service import Connection, ConnectionTarget, get_connections_service
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +101,8 @@ class SchemasOp(_Op):
 
 class TablesOp(_Op):
     op: Literal["tables"]
-    schema_name: Name
+    # Required on an ibmi connection; SQLite has no schema.
+    schema_name: Name | None = None
 
 
 class ColumnsOp(_Op):
@@ -139,16 +144,29 @@ class ToolOp(_Op):
     op: Literal["tool"]
     tool: Name
     parameters: dict[str, Any] = {}
-    # The manifest's ``tools`` block and its ``tools.ibmi_files`` texts, keyed as
-    # the manifest names them: what ``ixora agents apply`` would send.
-    tools: ManifestTools
+    # An IBM i tool: the manifest's ``tools`` block and its ``tools.ibmi_files``
+    # texts, keyed as the manifest names them: what ``ixora agents apply``
+    # would send.
+    tools: ManifestTools | None = None
     files: dict[str, str] = Field(default={}, max_length=MAX_BUNDLE_FILES)
+    # A Toolbox tool (ixora/v3): its document as the manifest writes it, and
+    # the type of the source it names.
+    definition: dict[str, Any] | None = None
+    source_type: Name | None = None
     limit: Limit = 100
 
-    @field_validator("parameters", mode="before")
+    @field_validator("parameters", "definition", mode="before")
     @classmethod
-    def _small_parameters(cls, value: Any) -> Any:
-        return within_json_bytes(value, "parameters")
+    def _small_parameters(cls, value: Any, info: ValidationInfo) -> Any:
+        return within_json_bytes(value, str(info.field_name))
+
+    @model_validator(mode="after")
+    def _one_kind(self) -> ToolOp:
+        if (self.tools is None) == (self.definition is None):
+            raise ValueError("send either tools (an IBM i tool) or definition")
+        if (self.definition is None) != (self.source_type is None):
+            raise ValueError("definition and source_type go together")
+        return self
 
 
 ExploreOp = (
@@ -171,6 +189,7 @@ class ExploreRequest(RootModel[Annotated[ExploreOp, Field(discriminator="op")]])
 def _tool(op: ToolOp) -> tuple[str, dict[str, Any]]:
     """``(canonical YAML of the one tool, its spec)``, resolved as apply resolves
     the manifest's tools; refused with apply's words."""
+    assert op.tools is not None
     try:
         tools = resolve_tools(op.tools, op.files)
     except ManifestError as exc:
@@ -228,7 +247,7 @@ async def _run(toolkit: IBMiToolkit, op: ExploreOp, canonical: str) -> Envelope:
         case SchemasOp():
             return await toolkit.list_schemas(op.filter)
         case TablesOp():
-            return await toolkit.list_tables(op.schema_name)
+            return await toolkit.list_tables(op.schema_name or "")
         case ColumnsOp():
             return await toolkit.list_columns(op.schema_name, op.table_name)
         case RelatedOp():
@@ -342,6 +361,7 @@ async def explore(
     until the response has been read; otherwise until this returns.
     """
     target: ConnectionTarget | None = None
+    connection: Connection | None = None
     env: Envelope | None = None
     failure: str | None = None
     release: Callable[[], None] | None = None
@@ -350,11 +370,34 @@ async def explore(
         canonical = ""
         if isinstance(op, DescribeOp):
             env = _unqualified_describe(op)
-        elif isinstance(op, ToolOp):
+        elif isinstance(op, ToolOp) and op.tools is not None:
             canonical, spec = await asyncio.to_thread(_tool, op)
             env = _refused_tool(op, spec)
         if env is not None:
             return env
+
+        connection = await asyncio.to_thread(
+            get_connections_service().explore_connection, principal, ref
+        )
+        if connection.type != "ibmi":
+            from connections import explore_toolbox
+
+            env = await asyncio.to_thread(
+                explore_toolbox.run, principal, connection, op
+            )
+            return env
+        if isinstance(op, TablesOp) and op.schema_name is None:
+            env = PreflightError(
+                PREFLIGHT_INVALID_INPUT, "tables needs a schema on an ibmi connection"
+            ).to_envelope("list_tables")
+            return env
+        if isinstance(op, ToolOp) and op.tools is None:
+            raise ApiError(
+                400,
+                "source_type_mismatch",
+                f"Tool '{op.tool}' runs on a {op.source_type} source; "
+                f"connection {connection.name} is ibmi",
+            )
 
         target = await asyncio.to_thread(
             get_connections_service().explore_target, principal, ref
@@ -384,7 +427,13 @@ async def explore(
             extra={
                 "principal": principal.name,
                 "ref": ref,
-                "connection_id": str(target.connection_id) if target else None,
+                "connection_id": (
+                    str(target.connection_id)
+                    if target
+                    else str(connection.id)
+                    if connection is not None
+                    else None
+                ),
                 "op": op.op,
                 "tool": getattr(op, "tool", None),
                 "ok": env is not None and env.ok,

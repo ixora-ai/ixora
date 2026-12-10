@@ -703,14 +703,14 @@ def disable(
             connections.retire(connection_id, version)
     except Exception:
         logger.exception("Disabled %s, but retiring their connections failed", name)
-    if done.toolbox_agents:
-        from toolbox.service import get_supervisor
+    try:
+        from connections.service import stop_connections
 
-        for agent_id in done.toolbox_agents:
-            try:
-                get_supervisor().stop(agent_id)
-            except Exception:
-                logger.exception("Disabled %s, but stopping %s failed", name, agent_id)
+        stop_connections(done.toolbox_connections)
+    except Exception:
+        logger.exception(
+            "Disabled %s, but stopping their Toolbox processes failed", name
+        )
     return DisabledUser(
         user=done.user,
         revoked_sign_in_keys=done.revoked_sign_in_keys,

@@ -168,9 +168,13 @@ class StoredAgent:
     """A manifest agent as a bot's agent. Every attribute but ``id`` and
     ``name`` is read from the agent's current published version, loaded as a
     run route loads it (so ``app._agent_load`` finishes it) and kept for
-    :data:`FRESH_SECONDS`: one Slack message reads the agent several times."""
+    :data:`FRESH_SECONDS`: one Slack message reads the agent several times.
+    A run of an agent with Toolbox tools always gets an agent of its own,
+    because its toolkit holds that run's Toolbox lease
+    (:mod:`toolbox.runtime`)."""
 
     FRESH_SECONDS = 5.0
+    RUNS = frozenset({"arun", "run", "acontinue_run", "continue_run"})
 
     def __init__(self, agent_os: Any, agent_id: str, loaded: Any) -> None:
         self.id = agent_id
@@ -191,7 +195,16 @@ class StoredAgent:
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__"):
             raise AttributeError(name)
-        return getattr(self._current(), name)
+        current = self._current()
+        if name in self.RUNS:
+            from toolbox.runtime import toolbox_tools
+
+            if toolbox_tools(current) is not None:
+                fresh = load_stored_agent(self._agent_os, self.id)
+                if fresh is None:
+                    raise RuntimeError(f"Agent {self.id} is no longer published.")
+                current = fresh
+        return getattr(current, name)
 
 
 def load_stored_agent(agent_os: Any, agent_id: str) -> Any | None:

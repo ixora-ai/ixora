@@ -132,8 +132,8 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     monkeypatch.setattr(guard_mod, "stored_agent", stored_agent)
     monkeypatch.setattr(guard_mod, "_builtin_refusal", lambda *a: None)
-    monkeypatch.setattr(guard_mod, "_toolbox_refusal", lambda *a: None)
-    monkeypatch.setattr(guard_mod, "_continue_refusal", lambda *a: None)
+    monkeypatch.setattr(guard_mod, "_toolbox_refusal", lambda *a: (None, {}))
+    monkeypatch.setattr(guard_mod, "_continue_refusal", lambda *a: (None, {}))
     monkeypatch.setattr(guard_mod, "connection_refusal", lambda *a: None)
     monkeypatch.setattr(
         "connections.service.get_connections_service", lambda: state["connections"]

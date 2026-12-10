@@ -97,7 +97,7 @@ def _conn(**fields: Any) -> SimpleNamespace:
     base: dict[str, Any] = {
         "id": uuid4(), "name": "c", "type": "postgres", "scope": "personal",
         "owner": "adam", "owner_id": ADAM.id, "agent_id": None, "access": "read_only",
-        "config": {}, "secrets": {},
+        "config": {}, "secrets": {}, "credential_version": 1, "owner_disabled": False,
     }  # fmt: skip
     base.update(fields)
     conn = SimpleNamespace(**base)
@@ -117,6 +117,7 @@ class _Connections:
         # Stored connections by id, and by name for resolve.
         self.known: dict[UUID, Any] = {}
         self.checked: list[UUID] = []
+        self.revealed: list[dict[str, Any]] = []
 
     def add(self, **fields: Any) -> Any:
         conn = _conn(**fields)
@@ -132,8 +133,9 @@ class _Connections:
     def by_ids(self, ids: Any) -> dict[UUID, Any]:
         return {i: self.known[i] for i in ids if i in self.known}
 
-    def source_values(self, connection_id, *, purpose, actor) -> Any:
+    def source_values(self, connection_id, *, purpose, actor, **audit: Any) -> Any:
         conn = self.known[connection_id]
+        self.revealed.append({"id": connection_id, "purpose": purpose, **audit})
         return conn, {n: SecretStr(v) for n, v in conn.secrets.items()}
 
     def check_source(self, actor, connection_id) -> Any:
@@ -177,21 +179,29 @@ class _Connections:
 
 
 class _Supervisor:
+    """Records the drains and stops it is asked for."""
+
+    AGENTS = ("sales", "crm", "hr")
+
     def __init__(self) -> None:
-        self.restarted: list[str] = []
-        self.stopped: list[str] = []
+        self.drains: list[Any] = []
 
-    def restart(self, agent_id: str) -> None:
-        self.restarted.append(agent_id)
+    @property
+    def restarted(self) -> list[str]:
+        """The agents a drain matched, in order."""
+        return [
+            agent
+            for match in self.drains
+            for agent in self.AGENTS
+            if match(toolbox_service.ProcessKey("agent", agent, 1, ()))
+        ]
 
-    def stop(self, agent_id: str) -> None:
-        self.stopped.append(agent_id)
+    def drain(self, match: Any) -> int:
+        self.drains.append(match)
+        return 0
 
-    def state(self, agent_id: str) -> str:
-        return "stopped"
-
-    def error(self, agent_id: str) -> None:
-        return None
+    def state(self, match: Any) -> tuple[str, int, None]:
+        return "stopped", 0, None
 
 
 @pytest.fixture
@@ -410,45 +420,121 @@ def test_an_ibmi_only_agent_never_touches_toolbox(env, monkeypatch) -> None:
     assert env.validated == [] and env.supervisor.restarted == []
 
 
-def test_load_renders_the_running_version_with_its_secrets(env, monkeypatch) -> None:
-    bundle = _bundle({"shop": PG}, secrets={"SHOP_PASSWORD": "pw"})
-    compiled = compile_bundle(bundle)
-    secret_id = uuid4()
-    env.vault.values[secret_id] = "pw"
-    env.rows["shop"] = _row("shop", PG, {"SHOP_PASSWORD": secret_id})
-    import runtime.agents as agents_mod
+def _load_env(env, monkeypatch) -> tuple[Any, Any]:
+    """``sales`` at version 1 on a stored connection ``shop``, its key."""
+    import db.session
+
+    shop = env.connections.add(
+        name="shop", config={k: v for k, v in PG.items() if k != "type"},
+        secrets={"SHOP_PASSWORD": "pw"}, credential_version=3,
+    )  # fmt: skip
+    compiled = compile_bundle(_bundle({"shop": PG}))
+    config = copy.deepcopy(compiled.config)
+    config["dependencies"]["sources"] = {
+        "shop": {"type": "postgres", "connection": str(shop.id), "access": "read_only"}
+    }
+    versions = {1: config}
+    monkeypatch.setattr(
+        db.session,
+        "get_postgres_db",
+        lambda: SimpleNamespace(
+            get_config=lambda agent_id, version=None: {"config": versions[version or 1]}
+        ),
+    )
+    key = env.service.agent_key("sales", 1, config)
+    return shop, key
+
+
+def test_agent_key_names_each_toolbox_source_on_its_connection(
+    env, monkeypatch
+) -> None:
+    shop, key = _load_env(env, monkeypatch)
+    assert key == toolbox_service.ProcessKey(
+        "agent", "sales", 1, (("shop", str(shop.id), 3),)
+    )
+    other = env.connections.add(name="mine", credential_version=7)
+    config = {"dependencies": {"toolbox": {"sources": {"shop": PG}}, "sources": {}}}
+    overridden = env.service.agent_key("sales", 1, config, {"shop": other.id})
+    assert overridden is not None and overridden.kind == "override"
+    assert overridden.sources == (("shop", str(other.id), 7),)
+    from runtime.resolve import SourceConnectionGone
+
+    with pytest.raises(SourceConnectionGone):
+        env.service.agent_key("sales", 1, config)  # no connection recorded
+    assert env.service.agent_key("sales", 1, {"dependencies": {}}) is None
+
+
+def test_load_renders_the_keys_version_with_its_secrets(env, monkeypatch) -> None:
+    shop, key = _load_env(env, monkeypatch)
+    rendered = env.service.load(key, ADAM, "r1")
+    assert rendered.env == {"IXS0_SHOP_PASSWORD": "pw"}
+    assert "top_customers" in rendered.config
+    assert "pw" not in rendered.config
+    assert "pool_max_conns" in rendered.config
+    assert rendered.audit["shop"].ran_as == "reader@db.example.com/shop"
+    assert env.connections.revealed == [
+        {
+            "id": shop.id,
+            "purpose": "toolbox.start",
+            "via": "agent",
+            "agent_id": "sales",
+            "run_id": "r1",
+        }
+    ]
+
+
+def test_load_checks_every_row_before_it_reveals(env, monkeypatch) -> None:
+    from connections.service import OwnerDisabled
+
+    shop, key = _load_env(env, monkeypatch)
+    shop.owner_disabled = True
+    with pytest.raises(OwnerDisabled):
+        env.service.load(key, ADAM)
+    shop.owner_disabled, shop.credential_version = False, 4
+    with pytest.raises(LookupError, match="changed"):
+        env.service.load(key, ADAM)
+    assert env.connections.revealed == []
+
+
+def test_load_refuses_a_version_without_toolbox_sources(env, monkeypatch) -> None:
+    import db.session
 
     monkeypatch.setattr(
-        agents_mod,
-        "stored_agent",
-        lambda agent_id: SimpleNamespace(config=compiled.config),
+        db.session,
+        "get_postgres_db",
+        lambda: SimpleNamespace(get_config=lambda *a, **k: {"config": {}}),
     )
-    config_yaml, secrets = env.service.load("sales")
-    assert secrets == {"IXS0_SHOP_PASSWORD": "pw"}
-    assert "top_customers" in config_yaml
-    assert "pw" not in config_yaml
+    key = toolbox_service.ProcessKey("agent", "sales", 2, ())
+    with pytest.raises(LookupError, match="no Toolbox source"):
+        env.service.load(key, ADAM)
 
 
-def test_load_is_none_without_toolbox_sources(env, monkeypatch) -> None:
-    bundle = _bundle({"prod": IBMI})
-    compiled = compile_bundle(bundle)
-    import runtime.agents as agents_mod
+def test_an_explore_process_gets_the_types_explore_tools(env) -> None:
+    shop = env.connections.add(
+        name="shop", config={k: v for k, v in PG.items() if k != "type"},
+        secrets={"SHOP_PASSWORD": "pw"}, scope="instance",
+    )  # fmt: skip
+    rendered = env.service.load(env.service.explore_key(shop), ADAM)
+    names = [
+        line.split(": ")[1]
+        for line in rendered.config.splitlines()
+        if line.startswith("name: ")
+    ]
+    assert sorted(n for n in names if n != "explore") == [
+        "execute_sql",
+        "list_schemas",
+        "list_tables",
+    ]
+    assert env.connections.revealed[0]["via"] == "explore"
 
-    monkeypatch.setattr(
-        agents_mod,
-        "stored_agent",
-        lambda agent_id: SimpleNamespace(config=compiled.config),
-    )
-    assert env.service.load("sales") is None
 
-
-def test_forget_removes_connections_secrets_and_the_child(env) -> None:
+def test_forget_removes_connections_secrets_and_drains(env) -> None:
     secret_id = uuid4()
     env.rows["shop"] = _row("shop", PG, {"SHOP_PASSWORD": secret_id})
     env.service.forget("sales")
     assert env.connections.removed == [("sales", None)]
     assert env.vault.deleted == [secret_id]
-    assert env.supervisor.stopped == ["sales"]
+    assert env.supervisor.restarted == ["sales"]
 
 
 def test_views_show_sources_without_secret_values(env) -> None:

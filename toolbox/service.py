@@ -4,8 +4,9 @@
   and tools (:mod:`toolbox.render`).
 - :func:`validate` loads that YAML with the secrets in a one-off
   ``toolbox invoke``, which connects every source, and lists the tools.
-- :class:`Supervisor` (:func:`get_supervisor`) runs one child per agent;
-  :func:`call` runs one tool on it without a model.
+- :class:`Supervisor` (:func:`get_supervisor`) runs the Toolbox processes,
+  one per :class:`ProcessKey`; :func:`call` runs one tool on a key's process
+  without a model.
 - :func:`prebuilt_catalog`, :func:`prebuilt_tool_names`,
   :func:`resolve_prebuilt` and :func:`source_type_known` answer questions about
   the prebuilt tools and the source types, for the manifest validator and the
@@ -45,7 +46,12 @@ from toolbox.render import (
     tool_list,
 )
 from toolbox.supervisor import (
+    Lease,
+    ProcessKey,
+    Rendered,
+    SourceAudit,
     Supervisor,
+    ToolboxAtCapacity,
     ToolboxError,
     ToolboxNotInstalled,
     ToolboxUnavailable,
@@ -58,10 +64,15 @@ from toolbox.supervisor import (
 )
 
 __all__ = [
+    "Lease",
     "PrebuiltInvalid",
+    "ProcessKey",
+    "Rendered",
+    "SourceAudit",
     "SourceInvalid",
     "Supervisor",
     "ToolError",
+    "ToolboxAtCapacity",
     "ToolboxError",
     "ToolboxNotInstalled",
     "ToolboxRejected",
@@ -203,21 +214,34 @@ def _rows(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def call(
-    agent_id: str,
+    key: ProcessKey,
     tool: str,
     params: dict[str, Any],
     *,
+    actor: Any = None,
     supervisor: Supervisor | None = None,
 ) -> list[dict[str, Any]]:
-    """Run one Toolbox tool of ``agent_id`` without a model; returns its rows.
+    """Run one Toolbox tool on ``key``'s process without a model; returns
+    its rows. The call holds a lease and counts in flight for its length.
 
-    Starts the child when needed (:class:`ToolboxUnavailable` when it cannot
-    start). Raises :class:`ToolError` with Toolbox's text when the tool, or
-    Toolbox, refuses the call.
+    Raises :class:`ToolboxUnavailable` (or :class:`ToolboxAtCapacity`) when
+    no process can serve it, and :class:`ToolError` with Toolbox's text when
+    the tool, or Toolbox, refuses the call.
     """
     supervisor = supervisor or get_supervisor()
-    port = supervisor.ensure(agent_id)
-    secrets = supervisor.touch(agent_id)
+    lease = supervisor.lease(key, actor=actor)
+    try:
+        return call_on(supervisor, lease, tool, params)
+    finally:
+        lease.release()
+
+
+def call_on(
+    supervisor: Supervisor, lease: Lease, tool: str, params: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """:func:`call` on a lease the caller holds."""
+    proc = supervisor.begin_call(lease)
+    secrets = proc.env
     body = {
         "jsonrpc": "2.0",
         "id": 1,
@@ -226,7 +250,7 @@ def call(
     }
     try:
         response = httpx.post(
-            f"http://127.0.0.1:{port}/mcp",
+            proc.url,
             json=body,
             headers={"Accept": "application/json, text/event-stream"},
             timeout=60,
@@ -236,8 +260,10 @@ def call(
         answer = response.json()
     except (httpx.HTTPError, ValueError) as exc:
         raise ToolboxUnavailable(
-            mask(f"Toolbox for agent {agent_id!r} did not answer: {exc}", secrets)
+            mask(f"Toolbox did not answer: {exc}", secrets)
         ) from exc
+    finally:
+        supervisor.end_call(proc)
     if "error" in answer:
         error = answer["error"]
         message = error.get("message", error) if isinstance(error, dict) else error

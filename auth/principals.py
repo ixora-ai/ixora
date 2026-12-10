@@ -75,7 +75,6 @@ from auth.roles import (
 from db.engine import get_engine
 from db.tables import (
     LOCAL_PRINCIPAL_ID,
-    agent_sources,
     connections,
     one_time_codes,
     principals,
@@ -244,10 +243,10 @@ class Disabled:
     # (id, credential_version) of each of their connections, whose cached
     # targets and pools the caller retires.
     pools: list[tuple[UUID, int]] = field(default_factory=list)
-    # The agents whose Toolbox sources hold one of their connections: the
-    # caller stops their processes, which start again only for an enabled
-    # owner.
-    toolbox_agents: list[str] = field(default_factory=list)
+    # Their Toolbox connections (not instance ones, which outlive them): the
+    # caller stops the processes that hold one, which start again only for
+    # an enabled owner.
+    toolbox_connections: list[UUID] = field(default_factory=list)
 
 
 def _base62(value: int, width: int) -> str:
@@ -1385,21 +1384,14 @@ class PrincipalService:
                 connections=[c.name for c in owned],
                 schedule_owners=sa.schedule_owners(tx, name),
                 pools=[(c.id, c.credential_version) for c in owned],
-                toolbox_agents=sorted(
-                    set(
-                        tx.execute(
-                            select(agent_sources.c.agent_id)
-                            .join(
-                                connections,
-                                connections.c.id == agent_sources.c.connection_id,
-                            )
-                            .where(
-                                connections.c.owner_id == principal_id,
-                                connections.c.scope == "personal",
-                                agent_sources.c.type != "ibmi",
-                            )
-                        ).scalars()
-                    )
+                toolbox_connections=list(
+                    tx.execute(
+                        select(connections.c.id).where(
+                            connections.c.owner_id == principal_id,
+                            connections.c.scope != "instance",
+                            connections.c.type != "ibmi",
+                        )
+                    ).scalars()
                 ),
             )
             record(
