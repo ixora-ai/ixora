@@ -729,8 +729,12 @@ def _runs_agents(
     """The agents a version of a stored team or workflow runs (``version``
     None: its current one), each with the version agno loads it at: the one
     its link pins, else None (current). Nested teams and workflows count, at
-    their pinned versions, as agno's loaders read them."""
+    their pinned versions, as agno's loaders read them. A member or step that
+    names a code-defined component with IBM i tools (agno falls back to the
+    registry for an id with no row) is yielded too, at None, so the run
+    guard refuses it (:func:`runtime.guard.builtin_refusal`)."""
     from db.session import get_postgres_db
+    from runtime.agents import code_carries_ibmi
 
     if (component_id, version) in seen:
         return
@@ -738,6 +742,8 @@ def _runs_agents(
     db = get_postgres_db()
     row = db.get_config(component_id, version=version)
     if row is None:
+        if len(seen) > 1 and code_carries_ibmi(component_id):
+            yield component_id, None
         return
     linked: set[str] = set()
     for link in db.get_links(component_id, row["version"]) or []:
@@ -746,8 +752,9 @@ def _runs_agents(
             continue
         linked.add(child)
         pinned = link.get("child_version")
-        child_type = str((db.get_component(child) or {}).get("component_type"))
-        if child_type == "agent":
+        stored = db.get_component(child)
+        child_type = str((stored or {}).get("component_type"))
+        if child_type == "agent" or (stored is None and code_carries_ibmi(child)):
             yield child, pinned
         elif child_type in ("team", "workflow"):
             yield from _runs_agents(child, pinned, seen)

@@ -738,13 +738,17 @@ def test_a_background_run_in_the_queue_refuses_a_per_run_model(
     form = {"message": "hi", "stream": "false", "model": "anthropic:claude-x"}
 
     company.state.queue_worker = object()  # what the queue lifespan sets
-    refused = client.post(
-        "/agents/ibmi-agent/runs", data={**form, "background": "true"}, headers=member
-    )
-    assert (refused.status_code, refused.json()["error_id"]) == (
-        400,
-        "model_not_supported_in_background",
-    )
+    # agno's bool form field reads "t" and "y" as true too.
+    for background in ("true", "t", "y"):
+        refused = client.post(
+            "/agents/ibmi-agent/runs",
+            data={**form, "background": background},
+            headers=member,
+        )
+        assert (refused.status_code, refused.json()["error_id"]) == (
+            400,
+            "model_not_supported_in_background",
+        )
     assert seen == []
 
     # In the foreground, the model is checked against the catalog as before.

@@ -101,6 +101,7 @@ from uuid import UUID
 from agno.db.schemas.scheduler import RUN_ENDPOINT_RE
 from agno.os.middleware.user_scope import get_scoped_user_id
 from fastapi import HTTPException
+from pydantic import TypeAdapter, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -116,6 +117,7 @@ from app.errors import ApiError
 from db.session import get_postgres_db
 from runtime.agents import (
     ConnectionRequired,
+    code_carries_ibmi,
     code_components,
     code_ibmi_runners,
     is_manifest_managed,
@@ -355,13 +357,19 @@ def builtin_refusal(
     unconverted = _unconverted(kind, component_id, user_id)
     if unconverted is None:
         return None
-    return ApiError(
-        409,
-        "agent_needs_conversion",
-        f"Agent {unconverted} uses IBM i tools without a sources: block. "
-        "Write it as an ixora/v3 manifest and apply it.",
-        agent=unconverted,
-    )
+    if unconverted != component_id and code_carries_ibmi(unconverted):
+        detail = (
+            f"{kind[:-1].capitalize()} {component_id} runs the built-in "
+            f"{unconverted}, which uses IBM i tools; a stored team or workflow "
+            "cannot run a built-in IBM i component. Name an applied manifest "
+            "agent in its place."
+        )
+    else:
+        detail = (
+            f"Agent {unconverted} uses IBM i tools without a sources: block. "
+            "Write it as an ixora/v3 manifest and apply it."
+        )
+    return ApiError(409, "agent_needs_conversion", detail, agent=unconverted)
 
 
 def _carries_ibmi(config: Any) -> bool:
@@ -393,6 +401,8 @@ def _unconverted(kind: str, component_id: str, user_id: str | None) -> str | Non
         return component_id
     for agent_id, _ in runs_agents(component_id):
         current = stored_agent(agent_id)
+        if current is None and code_carries_ibmi(agent_id):
+            return agent_id
         if current is not None and current.carries_ibmi and not current.from_manifest:
             return agent_id
     return None
@@ -511,10 +521,21 @@ def _paused_run_metadata(
     return getattr(run, "metadata", None)
 
 
+_BOOL = TypeAdapter(bool)
+
+
 async def _background(scope: Scope, body: bytes) -> bool:
-    """Whether the run form asks for a background run."""
+    """Whether the run form asks for a background run, read as agno reads
+    its ``background: bool`` form field (pydantic, so ``t`` and ``y`` too).
+    A value pydantic does not read as a bool is not a background run: agno
+    answers it with 422."""
     background = await form_field(scope, body, "background")
-    return (background or "").strip().lower() in ("true", "1", "yes", "on")
+    if background is None:
+        return False
+    try:
+        return _BOOL.validate_python(background)
+    except ValidationError:
+        return False
 
 
 def _queue_up(app: Any) -> bool:

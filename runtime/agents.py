@@ -217,6 +217,17 @@ def code_ibmi_runners(kind: str, component_id: str) -> list[str] | None:
     return ids
 
 
+def code_carries_ibmi(component_id: str) -> bool:
+    """Whether a code-defined agent, team or workflow with this id runs IBM
+    i tools (itself, or an agent or team it runs)."""
+    if any(c.carries_ibmi for c in code_components(component_id)):
+        return True
+    return bool(
+        code_ibmi_runners("teams", component_id)
+        or code_ibmi_runners("workflows", component_id)
+    )
+
+
 def _walk(nodes: Iterable[Any], seen: set[int]) -> Iterator[Agent | Team]:
     """Every agent and team reachable from ``nodes``: team members and the
     agents and teams behind workflow steps, conditions, loops, and routers."""

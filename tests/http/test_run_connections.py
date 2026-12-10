@@ -323,11 +323,14 @@ def test_an_override_at_the_ceiling_is_refused_before_the_run(
     assert resp.headers["retry-after"] == "5"
 
 
+@pytest.mark.parametrize("background", ["true", "t", "y", "ON", "1"])
 def test_a_background_run_takes_no_override(
-    client: TestClient, world: dict[str, Any]
+    client: TestClient, world: dict[str, Any], background: str
 ) -> None:
+    """Every spelling agno's ``background: bool`` form field reads as true
+    is a background run (pydantic reads ``t`` and ``y`` too)."""
     _refused(
-        _run(client, {"system": "my_system"}, background="true"),
+        _run(client, {"system": "my_system"}, background=background),
         400,
         "override_not_supported",
         world,

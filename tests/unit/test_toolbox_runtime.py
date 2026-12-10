@@ -745,3 +745,46 @@ def test_a_pinned_version_must_run_on_the_current_connections(
     monkeypatch.setattr(runtime, "get_supervisor", lambda: _Recorder())
     refusal = _refusal("agents", "sales", 1)
     assert refusal is not None and refusal.error_id == "sources_changed"
+
+
+@pytest.mark.parametrize("linked", [True, False])
+@pytest.mark.parametrize("kind", ["teams", "workflows"])
+def test_a_stored_component_that_nests_a_built_in_ibmi_team_is_refused(
+    monkeypatch: pytest.MonkeyPatch, kind: str, linked: bool
+) -> None:
+    """agno loads a member or step with no stored row from the code
+    registry, so a stored team or workflow could run the built-in IBM i
+    team on ibmi-agent's connection, past a role without its run scope and
+    past the conversion refusal. The guard and a schedule refuse it."""
+    import runtime.agents as agents_mod
+    from runtime.guard import builtin_refusal
+
+    monkeypatch.setattr(
+        agents_mod, "code_carries_ibmi", lambda component_id: component_id == "core"
+    )
+    monkeypatch.setattr(
+        "runtime.guard.code_carries_ibmi", lambda component_id: component_id == "core"
+    )
+    key = "members" if kind == "teams" else "steps"
+    crew = {key: [{"type": "team", "team_id": "core"}]}
+    db = _stored(
+        monkeypatch,
+        _Db(
+            {"crew": {1: crew}},
+            {"crew": 1},
+            links={("crew", 1): [_member("core", None)] if linked else []},
+            types={"crew": kind[:-1]},
+        ),
+    )
+    import runtime.guard
+
+    monkeypatch.setattr(runtime.guard, "get_postgres_db", lambda: db)
+    monkeypatch.setattr(runtime.guard, "stored_agent", agents_mod.stored_agent)
+    refusal = builtin_refusal(kind, "crew", None)
+    assert refusal is not None
+    assert (refusal.status_code, refusal.error_id) == (409, "agent_needs_conversion")
+    assert "runs the built-in core" in refusal.detail
+    # A built-in without IBM i tools is not refused.
+    monkeypatch.setattr("runtime.guard.code_carries_ibmi", lambda component_id: False)
+    monkeypatch.setattr(agents_mod, "code_carries_ibmi", lambda component_id: False)
+    assert builtin_refusal(kind, "crew", None) is None

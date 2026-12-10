@@ -57,6 +57,7 @@ from app.assistant_approvals import (
 )
 from app.assistant_decisions import install_assistant_decisions
 from app.company_access import install_company_access
+from app.errors import ApiError
 from config import settings
 from runtime.agents import is_manifest_managed
 from runtime.models import follow_default
@@ -128,6 +129,33 @@ class _BuilderStudioTools(StudioTools):
 
     create_workflow = _refuse_reserved_metadata(StudioTools.create_workflow)
     edit_workflow = _refuse_reserved_metadata(StudioTools.edit_workflow)
+
+    def _mint_component_id(  # type: ignore[override]
+        self,
+        name: str,
+        component_id: str | None,
+        component_type: str,
+        actor: str | None = None,
+    ) -> tuple[Any, Any]:
+        """agno's id for a new agent, team or workflow, refused for a
+        non-admin when it is a catalog id (:func:`app.catalog.
+        refuse_reserved`), whether named or minted from the name."""
+        from app.catalog import refuse_reserved
+        from auth.context import current_principal
+
+        found, error = super()._mint_component_id(
+            name, component_id, component_type, actor=actor
+        )
+        if found is None:
+            return found, error
+        principal = current_principal.get()
+        try:
+            refuse_reserved(found, principal is not None and principal.is_admin)
+        except ApiError as exc:
+            return None, error_result(
+                "invalid_request", exc.detail, reason=exc.error_id
+            )
+        return found, None
 
     def _apply_component_fields(  # type: ignore[override]
         self, component: Any, *args: Any, **fields: Any

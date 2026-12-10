@@ -162,6 +162,25 @@ def forget_agent(agent_id: str) -> None:
     forget_sources(agent_id)
 
 
+def _reserved_refusal(body: bytes) -> ApiError | None:
+    """403 ``agent_id_reserved`` when a non-admin's ``POST /components``
+    names a catalog id (:func:`app.catalog.refuse_reserved`): the component
+    would hold the id that ``agents apply --catalog`` needs."""
+    from app.catalog import refuse_reserved
+    from auth.context import current_principal
+
+    request = json_object(body)
+    component_id = None if request is None else request.get("component_id")
+    if not isinstance(component_id, str):
+        return None  # agno mints one with the caller's suffix, or answers
+    principal = current_principal.get()
+    try:
+        refuse_reserved(component_id, principal is not None and principal.is_admin)
+    except ApiError as exc:
+        return exc
+    return None
+
+
 def _refusal(body: bytes) -> ApiError | None:
     """Why a component or config write is refused: it sets ``metadata.ixora``,
     a key of :data:`REFUSED_CONFIG_KEYS`, an inline ``learning`` config, or a
@@ -284,7 +303,7 @@ class DefinitionGuardMiddleware:
         match = _COMPONENT_PATH.search(path)
         if match is None:
             if method == "POST" and _COMPONENTS.search(path):
-                await self._write(scope, receive, send)
+                await self._write(scope, receive, send, create=True)
                 return
             await self.app(scope, receive, send)
             return
@@ -307,10 +326,17 @@ class DefinitionGuardMiddleware:
             return
         await self._write(scope, receive, send)
 
-    async def _write(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Pass a component or config write on, unless it is refused."""
+    async def _write(
+        self, scope: Scope, receive: Receive, send: Send, *, create: bool = False
+    ) -> None:
+        """Pass a component or config write on, unless it is refused (a
+        create also when it takes a catalog id)."""
         body, receive = await buffered(receive)
-        error = _refusal(body) or await asyncio.to_thread(_model_refusal, body)
+        error = (
+            (_reserved_refusal(body) if create else None)
+            or _refusal(body)
+            or await asyncio.to_thread(_model_refusal, body)
+        )
         if error is not None:
             await error.response()(scope, receive, send)
             return
