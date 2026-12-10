@@ -566,3 +566,99 @@ def test_a_tool_with_template_parameters_runs_on_the_free_copy() -> None:
         docs["source:shop__free"]["queryParams"]["default_transaction_read_only"]
         == "on"
     )
+
+
+def _sources_of(docs: list[dict]) -> dict[str, str]:
+    return {d["name"]: d["source"] for d in docs if d["kind"] == "tool"}
+
+
+@pytest.mark.parametrize(
+    ("type_", "free_type", "fixed_type"),
+    [
+        ("cloud-sql-postgres", "postgres-execute-sql", "postgres-sql"),
+        ("alloydb-postgres", "postgres-execute-sql", "postgres-sql"),
+        ("cloud-sql-mysql", "mysql-execute-sql", "mysql-sql"),
+        ("mssql", "mssql-execute-sql", "mssql-sql"),
+        ("cockroachdb", "cockroachdb-execute-sql", "cockroachdb-sql"),
+        ("oracle", "oracle-execute-sql", "oracle-sql"),
+    ],
+)
+def test_free_form_sql_moves_by_tool_kind_on_any_type(
+    type_: str, free_type: str, fixed_type: str
+) -> None:
+    """The tool decides, not the source type: a managed type's vendored
+    execute_sql is typed after the engine (postgres-execute-sql on
+    cloud-sql-postgres), and it still moves."""
+    tools = {
+        "free": {"type": free_type, "source": "s", "description": "d"},
+        "fixed": {
+            "type": fixed_type,
+            "source": "s",
+            "statement": "SELECT 1",
+            "description": "d",
+        },
+    }
+    docs = documents({"s": {"type": type_, "database": "db"}}, tools, [])
+    assert [d["name"] for d in docs if d["kind"] == "source"] == ["s", "s__free"]
+    assert _sources_of(docs) == {"free": "s__free", "fixed": "s"}
+
+
+def test_a_template_parameter_tool_moves_on_a_non_sql_pool_type() -> None:
+    tools = {
+        "query": {
+            "type": "bigtable-sql",
+            "source": "bt",
+            "statement": "SELECT * FROM {{.table}}",
+            "templateParameters": [
+                {"name": "table", "type": "string", "description": "t"}
+            ],
+            "description": "d",
+        },
+        "tables": {"type": "bigtable-list-tables", "source": "bt", "description": "d"},
+    }
+    docs = documents({"bt": {"type": "bigtable", "project": "p"}}, tools, [])
+    assert _sources_of(docs) == {"query": "bt__free", "tables": "bt"}
+
+
+def test_the_prebuilt_execute_sql_of_a_managed_type_moves() -> None:
+    source = {
+        "type": "cloud-sql-postgres",
+        "project": "p",
+        "region": "r",
+        "instance": "i",
+        "database": "d",
+    }
+    docs = documents({"s": source}, {}, [{"source": "s", "toolsets": ["data"]}])
+    found = _sources_of(docs)
+    assert found["execute_sql"] == "s__free"
+    assert found["list_tables"] == "s"
+
+
+@pytest.mark.parametrize(
+    ("type_", "free_type", "fixed_type"),
+    [
+        ("sqlite", "sqlite-execute-sql", "sqlite-sql"),
+        ("bigquery", "bigquery-execute-sql", "bigquery-sql"),
+    ],
+)
+def test_sqlite_and_bigquery_keep_one_source(
+    type_: str, free_type: str, fixed_type: str
+) -> None:
+    tools = {
+        "free": {"type": free_type, "source": "s", "description": "d"},
+        "fixed": {
+            "type": fixed_type,
+            "source": "s",
+            "statement": "SELECT 1",
+            "description": "d",
+        },
+    }
+    docs = documents({"s": {"type": type_, "database": "x"}}, tools, [])
+    assert [d["name"] for d in docs if d["kind"] == "source"] == ["s"]
+    assert set(_sources_of(docs).values()) == {"s"}
+
+
+def test_a_source_with_only_free_form_tools_gets_no_copy() -> None:
+    tools = {"free": {"type": "mssql-execute-sql", "source": "s", "description": "d"}}
+    docs = documents({"s": {"type": "mssql", "host": "h"}}, tools, [])
+    assert [d["name"] for d in docs if d["kind"] == "source"] == ["s"]

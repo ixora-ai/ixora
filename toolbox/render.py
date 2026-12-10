@@ -86,11 +86,23 @@ POOL_MAX_CONNS = 4
 # A ``mode=`` parameter in the query string of a SQLite file URI.
 _SQLITE_MODE = re.compile(r"(^|&)mode=([^&]*)")
 
-# Source types whose free-form SQL tools (type ``<type>-execute-sql``) run on
-# a copy of their source, ``<source>__free``, with a pool of its own, so a
-# ``SET`` sent through one never reaches the source's fixed-statement tools.
-# Measured on Postgres and MySQL (evidence row 4 of the ixora-tb build).
-FREE_TYPES = frozenset({"postgres", "mysql"})
+# A free-form SQL tool (:func:`free_form`) runs on a copy of its source,
+# ``<source>__free``, with a pool or client of its own, so a ``SET``, ``USE``
+# or ``ALTER SESSION`` sent through it never stays on a pooled session that
+# a fixed statement then runs on. Measured on Postgres and MySQL (evidence
+# row 4 of the ixora-tb build); on every other type it is the safe side of
+# an unmeasured risk. Two types keep one source:
+FREE_SHARED_TYPES = frozenset(
+    {
+        # A copy opens the file a second time, and a copy of an in-memory
+        # database is another, empty database.
+        "sqlite",
+        # ``writeMode: protected`` keeps one session per source by design
+        # (Toolbox v1.19.0 internal/sources/bigquery/bigquery.go): a copy
+        # would hide its temporary tables from the source's other tools.
+        "bigquery",
+    }
+)
 FREE_SUFFIX = "__free"
 
 # Every source type Toolbox v1.19.0 registers (internal/sources/*).
@@ -673,12 +685,14 @@ def documents(
 
 def free_form(source_type: Any, tool: dict[str, Any]) -> bool:
     """True for a tool that runs its caller's SQL, which runs on its source's
-    copy: a ``<type>-execute-sql`` tool, and a SQL tool with
-    ``templateParameters``, whose values Toolbox writes into the statement
-    as text."""
-    if source_type not in FREE_TYPES:
+    copy: a tool whose type ends in ``-execute-sql`` (a managed type's tool
+    is typed after its engine, ``postgres-execute-sql`` on
+    ``cloud-sql-postgres``), and a tool with ``templateParameters``, whose
+    values Toolbox writes into the statement as text. Never on a type of
+    :data:`FREE_SHARED_TYPES`."""
+    if source_type in FREE_SHARED_TYPES:
         return False
-    return tool.get("type") == f"{source_type}-execute-sql" or bool(
+    return str(tool.get("type", "")).endswith("-execute-sql") or bool(
         tool.get("templateParameters")
     )
 
@@ -689,7 +703,7 @@ def _split_free(
     """``docs`` with each free-form SQL tool moved to ``<source>__free``, a
     copy of its source document, when the source also serves a fixed tool:
     the two then never share a pooled database session (module
-    :data:`FREE_TYPES`)."""
+    :data:`FREE_SHARED_TYPES`)."""
     by_source: dict[str, list[dict[str, Any]]] = {}
     for doc in docs:
         if doc["kind"] == "tool":
