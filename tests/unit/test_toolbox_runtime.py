@@ -399,6 +399,72 @@ def test_a_team_member_pinned_at_another_toolbox_version_is_refused(
     assert refusal is not None and refusal.error_id == "toolbox_unavailable"
 
 
+def _ibmi(tools: list[str], instructions: str = "Answer from IBM i.") -> dict[str, Any]:
+    """A manifest agent with IBM i tools only: no Toolbox source."""
+    return {
+        "id": "ops",
+        "name": "Ops",
+        "instructions": instructions,
+        "metadata": MANAGED,
+        "tools": [{"name": t, "toolkit": "ibmi"} for t in tools],
+        "dependencies": {
+            "sources": {},
+            "ibmi_tools": {t: {"statement": f"SELECT '{t}'"} for t in tools},
+            "ibmi_tool_sources": dict.fromkeys(tools, "system"),
+        },
+    }
+
+
+def test_a_team_pin_whose_ibmi_tools_changed_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A member with IBM i tools only has no Toolbox marker, so its surface
+    decides: other tools block the team's pin; other instructions alone
+    leave it stale, and it runs. An agent's own pinned run is unchanged."""
+    crew = {"members": [{"type": "agent", "agent_id": "ops"}]}
+    db = _stored(
+        monkeypatch,
+        _Db(
+            {
+                "crew": {1: crew},
+                "ops": {
+                    1: _ibmi(["active_jobs"]),
+                    2: _ibmi(["active_jobs", "end_job"]),
+                    3: _ibmi(["active_jobs", "end_job"], "Answer briefly."),
+                },
+            },
+            {"crew": 1, "ops": 2},
+            links={("crew", 1): [_member("ops", 1)]},
+            types={"crew": "team"},
+        ),
+    )
+    rec = _Recorder()
+    monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
+
+    refusal = _refusal("teams", "crew")
+    assert refusal is not None
+    assert (refusal.status_code, refusal.error_id) == (409, "sources_changed")
+    assert refusal.detail.startswith(
+        "Team 'crew' runs version 1 of 'ops', which declares other sources or "
+        "tools than the agent's current version"
+    )
+    assert runtime.pin_blocked(
+        _ibmi(["active_jobs"]), _ibmi(["active_jobs", "end_job"])
+    )
+    # An agent run pinned to version 1 is judged on its Toolbox sources only.
+    assert _refusal("agents", "ops", 1) is None
+
+    # The team pins version 2; version 3 changed only the instructions.
+    db.links[("crew", 1)] = [_member("ops", 2)]
+    db.current["ops"] = 3
+    assert _refusal("teams", "crew") is None
+    assert not runtime.pin_blocked(
+        _ibmi(["active_jobs", "end_job"]),
+        _ibmi(["active_jobs", "end_job"], "Answer briefly."),
+    )
+    assert rec.calls == []
+
+
 def test_a_workflow_step_gets_the_same_guard(monkeypatch: pytest.MonkeyPatch) -> None:
     current = _data(sources={"shop": PG}, tools={"mark": {"source": "shop"}})
     old = _data(sources={"shop": PG}, tools={})

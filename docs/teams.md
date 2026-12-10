@@ -51,7 +51,7 @@ The schema is narrow on purpose and refuses any other key. The leader has no `so
 }
 ```
 
-Every version an apply writes pins each member at the member's current version, through agno's own link rows, which is what agno's component routes and Platform Builder do. The team runs the pinned member versions until it is applied again. A member that is applied again with new instructions is therefore not picked up by the team, and a member applied again with other Toolbox sources or tools makes the team's runs answer `409 sources_changed`, because the member's Toolbox process serves only its current version. Applying the same team file again fixes both, because the pins are not part of the digest:
+Every version an apply writes pins each member at the member's current version, through agno's own link rows, which is what agno's component routes and Platform Builder do. The team runs the pinned member versions until it is applied again. A member that is applied again with new instructions is therefore not picked up by the team, and a member applied again with other sources or tools, of any kind (IBM i tools, Toolbox tools, toolkits or file systems), makes the team's runs answer `409 sources_changed`, because the member's connections and Toolbox process serve only its current version. Applying the same team file again fixes both, because the pins are not part of the digest:
 
 | `action` | When |
 |---|---|
@@ -66,7 +66,7 @@ Every version an apply writes pins each member at the member's current version, 
 |---|---|
 | `current` | The team pins the member's current version. |
 | `stale` | The team pins an older version, which still runs. |
-| `blocked` | The pinned version declares other Toolbox sources or tools than the current one, so the team's runs are refused with `409 sources_changed`. |
+| `blocked` | The pinned version declares other sources or tools than the current one, so the team's runs are refused with `409 sources_changed`. |
 | `gone` | The member is archived. |
 | `hidden` | The caller may not see the member under agno's catalog rule (another person's draft, for example), so the entry shows only its `agent_id` and pins; `name` and `current_version` are null. |
 

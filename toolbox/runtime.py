@@ -57,7 +57,10 @@ agent at a version whose Toolbox sources or tools differ from the current
 version's. That version is the one the run pins (``version``, read as agno
 reads it: :func:`pinned_version`), the one a continued run is stamped with
 (:func:`stamped_version`), or the one a team's or workflow's link pins for its
-member or step.
+member or step. A link's pin is also refused when the pinned version's
+surface (its tools of any kind, IBM i ones included,
+:func:`runtime.agents.definition_surface`) differs from the current
+version's (:func:`pin_blocked`); a change of instructions alone is not.
 """
 
 from __future__ import annotations
@@ -861,13 +864,18 @@ def _changed(kind: str, component_id: str, agent_id: str, pinned: int) -> Any:
         else f"{_KIND_TYPES[kind].capitalize()} '{component_id}' runs version "
         f"{pinned} of '{agent_id}', which"
     )
-    return ApiError(
-        409,
-        "sources_changed",
-        f"{runs} declares other Toolbox sources or tools than the agent's "
-        "current version, and the agent's Toolbox process serves the current "
-        f"version. {fix}",
-    )
+    if kind == "agents":
+        why = (
+            "declares other Toolbox sources or tools than the agent's current "
+            "version, and the agent's Toolbox process serves the current version."
+        )
+    else:
+        why = (
+            "declares other sources or tools than the agent's current version, "
+            "and the agent's connections and Toolbox process serve the current "
+            "version."
+        )
+    return ApiError(409, "sources_changed", f"{runs} {why} {fix}")
 
 
 def _served(config: Any) -> Any:
@@ -883,6 +891,32 @@ def _served(config: Any) -> Any:
     if marker is None and not sources:
         return None
     return marker, sources or {}
+
+
+def _surface_moved(pinned: Any, current: Any) -> bool:
+    """Whether a manifest agent's version that a team's or workflow's link
+    pins has another surface (:func:`runtime.agents.definition_surface`: its
+    tools of any kind, IBM i ones included) than its current version. Such a
+    pin is refused like one whose Toolbox sources moved: the member's
+    connections and approval mode follow its current version."""
+    from runtime.agents import definition_surface, is_manifest_managed
+
+    if not isinstance(pinned, dict) or not is_manifest_managed(pinned.get("metadata")):
+        return False
+    return definition_surface(pinned) != definition_surface(
+        current if isinstance(current, dict) else {}
+    )
+
+
+def pin_blocked(pinned: Any, current: Any) -> bool:
+    """Whether a team or workflow that pins an agent at the config
+    ``pinned`` is refused while ``current`` is the agent's current config:
+    their Toolbox sources or connections differ (:func:`_served`), or their
+    surface does (:func:`_surface_moved`)."""
+    old = _served(pinned)
+    return (old is not None and old != _served(current)) or _surface_moved(
+        pinned, current
+    )
 
 
 def needs_apply(config: Any) -> bool:
@@ -999,7 +1033,11 @@ def run_refusal(
             row = db.get_config(agent_id, version=pinned)
             loaded, at = (row or {}).get("config"), pinned
             old = _served(loaded)
-            if old is not None and old != _served(current.config):
+            if (
+                pin_blocked(loaded, current.config)
+                if kind != "agents"
+                else old is not None and old != _served(current.config)
+            ):
                 return refuse(_changed(kind, component_id, agent_id, pinned))
         # The version that runs: conversion, apply, a gone connection or a
         # disabled owner refuse it before its process starts.

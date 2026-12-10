@@ -1029,8 +1029,8 @@ class MemberPin(BaseModel):
         description=(
             "`current`: the pin is the member's current version. `stale`: an "
             "older version is pinned and still runs. `blocked`: the pinned "
-            "version declares other Toolbox sources or tools than the current "
-            "one, so the team's runs are refused (409 sources_changed). "
+            "version declares other sources or tools than the current one, so "
+            "the team's runs are refused (409 sources_changed). "
             "`gone`: the member is archived. `hidden`: the caller may not see "
             "the member (agno's catalog rule), so its name and current version "
             "are left out."

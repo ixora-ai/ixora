@@ -319,6 +319,48 @@ def test_a_member_that_moved_on_is_repinned_by_the_same_file(client, store) -> N
     assert _apply(client, _bundle())["action"] == "unchanged"
 
 
+def _ibmi_config(agent_id: str, tools: list[str], instructions: str) -> dict[str, Any]:
+    """A member with IBM i tools only (an ibmi source, no Toolbox one)."""
+    return {
+        "id": agent_id,
+        "name": agent_id.title(),
+        "instructions": instructions,
+        "metadata": {"ixora": {"managed_by": "manifest", "manifest": "ixora/v3"}},
+        "tools": [{"name": t, "toolkit": "ibmi"} for t in tools],
+        "dependencies": {
+            "sources": {"system": {"type": "ibmi", "connection": str(uuid4())}},
+            "ibmi_tools": {t: {"statement": f"SELECT '{t}'"} for t in tools},
+            "ibmi_tool_sources": dict.fromkeys(tools, "system"),
+        },
+    }
+
+
+def test_a_member_whose_ibmi_tools_changed_blocks_the_team(client, store) -> None:
+    """The surface decides for a member with IBM i tools only: other
+    instructions leave the pin stale; other tools block it until the team
+    is applied again."""
+    sources = {"system": {"type": "ibmi", "connection": str(uuid4())}}
+
+    def ops(tools: list[str], instructions: str) -> dict[str, Any]:
+        config = _ibmi_config("ibmi-ops", tools, instructions)
+        config["dependencies"]["sources"] = sources
+        return config
+
+    store.put("ibmi-ops", "agent", ops(["active_jobs"], "Be careful."), owner="alice")
+    _apply(client, _bundle(members=["ibmi-ops"]))
+
+    store.put("ibmi-ops", "agent", ops(["active_jobs"], "Be brief."), owner="alice")
+    listed = client.get("/teams/shop-team/members").json()
+    assert _pins({"members": listed}) == [("ibmi-ops", 1, 2, "stale")]
+
+    store.put("ibmi-ops", "agent", ops(["active_jobs", "end_job"], "Be brief."))
+    listed = client.get("/teams/shop-team/members").json()
+    assert _pins({"members": listed}) == [("ibmi-ops", 1, 3, "blocked")]
+
+    repinned = _apply(client, _bundle(members=["ibmi-ops"]))
+    assert _pins(repinned) == [("ibmi-ops", 3, 3, "current")]
+
+
 def test_an_archived_member_is_gone_and_the_file_is_refused(client, store) -> None:
     _apply(client, _bundle())
     store.components["mysql-support"]["deleted_at"] = 1

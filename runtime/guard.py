@@ -80,7 +80,8 @@ would load an agent at a version whose Toolbox sources or tools differ from
 the current ones is refused with 409 ``sources_changed``: a run pinned with
 ``version`` (read as agno reads the field), a continued run stamped with a
 version (agno continues it there), and a team member or workflow step whose
-link pins such a version. The body of a team or workflow run, and of every
+link pins such a version, or a version whose tools of any kind differ
+(:func:`toolbox.runtime.pin_blocked`). The body of a team or workflow run, and of every
 continue, is read and replayed to agno. An agent, team or workflow the caller
 may not see passes, and agno answers 404.
 

@@ -215,7 +215,7 @@ def _state(
     db: Any, agent_id: str, pinned: int | None, component: dict[str, Any] | None
 ) -> MemberState:
     """How the team runs the member ``agent_id`` it pins at ``pinned``."""
-    from toolbox.runtime import _served
+    from toolbox.runtime import pin_blocked
 
     if component is None:
         return "gone"
@@ -224,10 +224,7 @@ def _state(
         return "current"
     old = (db.get_config(agent_id, version=pinned) or {}).get("config")
     now = (db.get_config(agent_id, version=current) or {}).get("config")
-    served = _served(old)
-    if served is not None and served != _served(now):
-        return "blocked"
-    return "stale"
+    return "blocked" if pin_blocked(old, now) else "stale"
 
 
 def member_pins(
