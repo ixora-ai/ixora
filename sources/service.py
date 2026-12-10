@@ -633,52 +633,95 @@ def _refuse_internal(
                 + " Put the host in host.",
             )
         reason: str | None
+        shown: str | None = None
         if not isinstance(raw, str):
             reason = "is not a single host name or IP address"
-            value = repr(raw)
         else:
             text = raw
-            held_reference = bool(REF.search(text))
-            if held_reference:
+            if REF.search(text):
                 if not all(n in values for n in REF.findall(text)):
                     continue
-                # The values serve the check alone: the message shows the
-                # field as written, its references unresolved, and masked.
+                # The values serve the check alone.
                 text = _substitute(text, values)
             host = text if field_name == "host" else _endpoint_host(text)
             reason = (
                 "has no host to check" if host is None else _host_refusal(host, person)
             )
-            shown = raw if held_reference else host if host is not None else text
-            value = repr(_mask_shown(shown))
+            shown = _shown_host(field_name, raw, host, values)
         if reason is not None:
-            raise ApiError(
-                400,
-                "source_host_refused",
-                f"{at}: {value} {reason}; {rule}.",
+            # The message never shows the field's value, only a host that a
+            # strict parse of the field as written produced.
+            said = (
+                f"{shown!r} {reason}"
+                if shown is not None
+                else "has no single host that can be checked"
             )
+            raise ApiError(400, "source_host_refused", f"{at}: {said}; {rule}.")
 
 
-# A ``name=value`` part of a connection string (``;``-separated) or of a
-# URL's query string.
-_PART = re.compile(r"(^|[;?&])([^=;?&#]+)=([^;&#]*)")
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*")
 
 
-def _mask_shown(text: str) -> str:
-    """``text`` as a refusal may show it: a URL's literal password and the
-    value of each credential-named part (``Password=``, ``?token=``) that is
-    not one whole ``${NAME}`` as ``***``."""
-    from app.manifest.v3 import REF, credential_key, mask_url_password
+def _shown_host(
+    field_name: str,
+    raw: str,
+    checked: str | None,
+    values: Mapping[str, SecretStr],
+) -> str | None:
+    """The host a refusal of the field ``raw`` may show, else None.
 
-    def part(match: re.Match[str]) -> str:
-        lead, name, item = match.groups()
-        if not item.strip() or REF.fullmatch(item.strip()):
-            return match.group(0)
-        if not credential_key(name.strip()):
-            return match.group(0)
-        return f"{lead}{name}=***"
+    It is the host part a strict parse of ``raw`` as written produced (a
+    port dropped): one host name, one IP address, or one whole ``${NAME}``
+    reference, and, its reference resolved, the very host the check read
+    (``checked``). Anything else shows no host: a ``key=value`` string,
+    whitespace, a user info or path that holds a reserved character
+    (``@``, ``/``, ``?``, ``#``, ``=``, ``;``), a list of hosts."""
+    from app.manifest.v3 import REF
 
-    return _PART.sub(part, mask_url_password(text))
+    text = raw.strip()
+    if not text or any(c.isspace() for c in text):
+        return None
+    scheme, sep, rest = text.partition("://")
+    if sep:
+        if not _SCHEME.fullmatch(scheme):
+            return None
+        cut = min([rest.find(c) for c in "/?#" if c in rest], default=len(rest))
+        authority, tail = rest[:cut], rest[cut:]
+        user, _, authority = authority.rpartition("@")
+        if "@" in tail or "@" in user or user.count(":") > 1:
+            return None
+        if any(c in user + authority for c in "=;,"):
+            return None
+    elif any(c in text for c in "=;,/?#@"):
+        return None
+    else:
+        authority = text
+    if _is_ip(authority) and field_name == "host":
+        host, port = authority, ""
+    elif authority.startswith("["):
+        end = authority.find("]") + 1
+        host, port = authority[:end], authority[end:]
+        if not end or not _is_ip(host[1:-1], v6=True):
+            return None
+    else:
+        host, colon, digits = authority.partition(":")
+        port = colon + digits
+        if not (REF.fullmatch(host) or _is_ip(host) or _HOST_NAME.fullmatch(host)):
+            return None
+    if port and not re.fullmatch(r":\d{1,5}", port):
+        return None
+    if checked is None or checked.strip() != _substitute(host, values):
+        return None
+    return host
+
+
+def _is_ip(text: str, *, v6: bool = False) -> bool:
+    """``text`` is one IP address (an IPv6 one when ``v6``), no zone."""
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return "%" not in text and (not v6 or address.version == 6)
 
 
 def _refusal(name: str, exc: Exception) -> ApiError:

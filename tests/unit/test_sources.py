@@ -1590,47 +1590,51 @@ def test_the_credential_rule_looks_at_the_value() -> None:
     assert pg["queryParams"] == {"pool_max_conns": "4"}
 
 
-def test_the_host_check_never_prints_a_substituted_secret() -> None:
-    """The message shows the field as the document wrote it, references
-    unresolved; the value is used for the check alone."""
+def _host_refusal_body(
+    doc: dict[str, Any], values: dict[str, str] | None = None
+) -> str:
+    """The full response body of the host check's refusal of ``doc``."""
     from pydantic import SecretStr
 
     from sources.service import _refuse_internal
 
+    secrets = {k: SecretStr(v) for k, v in (values or {}).items()}
+    with pytest.raises(ApiError) as caught:
+        _refuse_internal("document", doc, secrets, "p1", "personal")
+    assert caught.value.error_id == "source_host_refused"
+    return bytes(caught.value.response().body).decode()
+
+
+NO_HOST = "has no single host that can be checked"
+
+
+def test_the_host_check_never_prints_a_substituted_secret() -> None:
+    """A reference's value serves the check alone; the message shows a host
+    reference as written and never the value of another one."""
     secret = "S3CRETX"
     mongo = {
         "type": "mongodb",
         "uri": "mongodb://app:${MONGO_PW}@db1.example.com:27017,"
         "db2.example.com:27017/shop",
     }
-    with pytest.raises(ApiError) as caught:
-        _refuse_internal(
-            "document", mongo, {"MONGO_PW": SecretStr(secret)}, "p1", "personal"
-        )
-    assert caught.value.error_id == "source_host_refused"
-    assert "has no host to check" in caught.value.detail
-    assert "${MONGO_PW}" in caught.value.detail
-    assert secret not in caught.value.detail
+    body = _host_refusal_body(mongo, {"MONGO_PW": secret})
+    assert NO_HOST in body and secret not in body
 
     mssql = {"type": "mssql", "connectionString": "Server=h;Password=${P}"}
-    with pytest.raises(ApiError) as caught:
-        _refuse_internal("document", mssql, {"P": SecretStr(secret)}, "p1", "personal")
-    assert caught.value.error_id == "source_host_refused"
-    assert "is not a single host name" in caught.value.detail
-    assert secret not in caught.value.detail
+    body = _host_refusal_body(mssql, {"P": secret})
+    assert NO_HOST in body and secret not in body
 
     # A host written as a reference that resolves to loopback is still refused.
-    with pytest.raises(ApiError) as caught:
-        _refuse_internal(
-            "document",
-            {"type": "postgres", "host": "${HOST}"},
-            {"HOST": SecretStr("127.0.0.1")},
-            "p1",
-            "personal",
-        )
-    assert caught.value.error_id == "source_host_refused"
-    assert "'${HOST}'" in caught.value.detail
-    assert "loopback" in caught.value.detail
+    body = _host_refusal_body(
+        {"type": "postgres", "host": "${HOST}"}, {"HOST": "127.0.0.1"}
+    )
+    assert "'${HOST}'" in body and "loopback" in body
+
+    # A password whose value moves the host the check reads shows no host,
+    # and no part of the value.
+    shifted = {"type": "postgres", "url": "postgres://u:${PW}@db.example.com/x"}
+    body = _host_refusal_body(shifted, {"PW": "x@127.0.0.1/"})
+    assert NO_HOST in body and "127.0.0.1" not in body
 
 
 def test_the_access_warnings_fit_any_toolbox_type() -> None:
@@ -1650,44 +1654,104 @@ def test_the_access_warnings_fit_any_toolbox_type() -> None:
     assert "write switch of their own" in text and "enableWriteMode" in text
 
 
-def test_the_host_check_masks_a_literal_credential_beside_a_reference() -> None:
-    """A field shown because it holds a reference shows its URL password and
-    its credential-named connection-string parts as ``***``."""
-    from pydantic import SecretStr
-
-    from sources.service import _refuse_internal
-
-    loopback = {"HOST": SecretStr("127.0.0.1")}
-    mongo = {"type": "mongodb", "uri": "mongodb://app:hunter2@${HOST}/db"}
-    with pytest.raises(ApiError) as caught:
-        _refuse_internal("document", mongo, loopback, "p1", "personal")
-    assert caught.value.error_id == "source_host_refused"
-    assert "hunter2" not in caught.value.detail
-    assert "mongodb://app:***@${HOST}/db" in caught.value.detail
-
-    mssql = {"type": "mssql", "connectionString": "Server=${HOST};Password=hunter2"}
-    with pytest.raises(ApiError) as caught:
-        _refuse_internal("document", mssql, loopback, "p1", "personal")
-    assert caught.value.error_id == "source_host_refused"
-    assert "hunter2" not in caught.value.detail
-    assert "Server=${HOST};Password=***" in caught.value.detail
-
-    # A credential written as a whole reference stays as the document wrote it.
-    kept = {"type": "mssql", "connectionString": "Server=${HOST};Pwd=${PW}"}
-    with pytest.raises(ApiError) as caught:
-        _refuse_internal(
-            "document", kept, {**loopback, "PW": SecretStr("S3CRETX")}, "p1", "personal"
-        )
-    assert "Pwd=${PW}" in caught.value.detail
-    assert "S3CRETX" not in caught.value.detail
-
-    # A field with no reference that the message shows whole is masked too.
-    for doc in (
-        {"type": "mssql", "connectionString": "Server=h;Password=hunter2"},
-        {"type": "mongodb", "uri": "mongodb://app:hunter2@h1:1,h2:2/db"},
+def test_the_host_check_shows_only_a_strictly_parsed_host() -> None:
+    """The refusal names the field and, at most, one host name, IP address or
+    whole ``${NAME}`` that a strict parse of the field produced. A field that
+    does not parse that way shows none of its value."""
+    loopback = {"HOST": "127.0.0.1", "PW": "S3CRETX"}
+    for doc, values, shown in (
+        (
+            {"type": "mongodb", "uri": "mongodb://app:hunter2@${HOST}/db"},
+            loopback,
+            "'${HOST}'",
+        ),
+        (
+            {"type": "postgres", "url": "postgres://${HOST}/db=x?password=hunter2"},
+            loopback,
+            "'${HOST}'",
+        ),
+        (
+            {"type": "postgres", "url": "postgres://u:hunter2@127.0.0.1:5432/db"},
+            {},
+            "'127.0.0.1'",
+        ),
+        ({"type": "redis", "address": "[::1]:6379"}, {}, "'[::1]'"),
     ):
-        with pytest.raises(ApiError) as caught:
-            _refuse_internal("document", doc, {}, "p1", "personal")
-        assert caught.value.error_id == "source_host_refused"
-        assert "hunter2" not in caught.value.detail
-        assert "***" in caught.value.detail
+        body = _host_refusal_body(doc, values)
+        field = next(k for k in doc if k != "type")
+        assert f"document.{field}: {shown}" in body
+        assert "hunter2" not in body and "S3CRETX" not in body
+
+    for doc, secret in (
+        (
+            {"type": "mssql", "connectionString": "Server=${HOST};Password=hunter2"},
+            "hunter2",
+        ),
+        ({"type": "mssql", "connectionString": "Server=${HOST};Pwd=${PW}"}, "S3CRETX"),
+        ({"type": "mssql", "connectionString": "Server=h;Password=hunter2"}, "hunter2"),
+        ({"type": "mongodb", "uri": "mongodb://app:hunter2@h1:1,h2:2/db"}, "hunter2"),
+        # A connection-string password that holds an @.
+        (
+            {
+                "type": "mssql",
+                "connectionString": "Server=h;Password=hun@ter2secretpart",
+            },
+            "ter2secretpart",
+        ),
+        # A URL password that holds a /, # or ?.
+        (
+            {"type": "postgres", "url": "postgres://u:pa/ss1secret@127.0.0.1/db"},
+            "ss1secret",
+        ),
+        (
+            {"type": "postgres", "url": "postgres://u:pa#ss2secret@127.0.0.1/db"},
+            "ss2secret",
+        ),
+        (
+            {"type": "postgres", "url": "postgres://u:pa?ss3secret@127.0.0.1/db"},
+            "ss3secret",
+        ),
+        # A quoted or braced value that holds a ;.
+        (
+            {"type": "mssql", "connectionString": "Server=h;Password={se;cr@et4part}"},
+            "et4part",
+        ),
+        (
+            {"type": "mssql", "connectionString": 'Server=h;Password="se;cr@et5part"'},
+            "et5part",
+        ),
+        # A space-separated DSN.
+        (
+            {"type": "postgres", "connectionString": "host=h password=sec@ret6part"},
+            "ret6part",
+        ),
+        # A query after = in a path, beside a reference.
+        (
+            {
+                "type": "postgres",
+                "url": "postgres://u@h/db=x?password=sec@ret7part&${HOST}",
+            },
+            "ret7part",
+        ),
+        # A key=value string written after a scheme.
+        (
+            {
+                "type": "mssql",
+                "connectionString": "sqlserver://h;Password=hun@ter2secretpart",
+            },
+            "ter2secretpart",
+        ),
+        (
+            {
+                "type": "mssql",
+                "connectionString": "sqlserver://h;Password=hun@ter2part:1433",
+            },
+            "ter2part",
+        ),
+        # A URL password that holds a = or ;.
+        ({"type": "postgres", "url": "postgres://u:a=b;c@127.0.0.1/db"}, "a=b;c"),
+    ):
+        body = _host_refusal_body(doc, loopback)
+        field = next(k for k in doc if k != "type")
+        assert f"document.{field}: {NO_HOST}" in body
+        assert secret not in body
