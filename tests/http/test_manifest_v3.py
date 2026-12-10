@@ -24,6 +24,7 @@ from app.manifest.schema import (
     manifest_json_schema_v3,
 )
 from runtime.agents import definition_surface
+from tests.fixtures.dns import fake_source_dns
 from tests.fixtures.manifests import stub_platform
 from tests.http.test_manifest_router import (  # noqa: F401 (fixtures)
     ADAM,
@@ -80,6 +81,7 @@ def _compile(**fields: Any) -> Any:
 @pytest.fixture(autouse=True)
 def _platform(monkeypatch) -> None:
     stub_platform(monkeypatch)
+    fake_source_dns(monkeypatch)
 
 
 # -- compile ---------------------------------------------------------------
@@ -482,22 +484,32 @@ def test_rollback_to_a_missing_version_is_not_found(
     assert (resp.status_code, resp.json()["error_id"]) == (404, "version_not_found")
 
 
+@pytest.mark.parametrize("previous", ["v3", "v2"])
 def test_a_v2_apply_over_a_v3_agent_forgets_its_sources(
     client,  # noqa: F811
     db,  # noqa: F811
     monkeypatch,
+    previous: str,
 ) -> None:
     """An ixora/v2 manifest replacing an ixora/v3 one takes the v3 sources,
-    secrets, managed connections and Toolbox child with it."""
+    secrets, managed connections and Toolbox child with it. The stored rows
+    decide, so when that cleanup failed after the v2 version was written
+    (the current version is then v2), a re-apply retries it."""
     forgotten: list[tuple[str, str]] = []
     monkeypatch.setattr(
         sources_mod,
         "get_sources_service",
         lambda: SimpleNamespace(
-            forget=lambda agent_id, actor: forgotten.append((agent_id, actor.name))
+            rows=lambda agent_id: {"shop": object()},
+            forget=lambda agent_id, actor: forgotten.append((agent_id, actor.name)),
         ),
     )
-    _as_current(db, _body(), version=3)
+    if previous == "v3":
+        _as_current(db, _body(), version=3)
+    else:
+        _as_current(
+            db, {"manifest": {"kind": "Agent", "id": "sales", "name": "Old"}}, version=4
+        )
     resp = client.post(
         "/manifests:apply",
         json={"manifest": {"kind": "Agent", "id": "sales", "name": "Sales"}},
@@ -505,6 +517,26 @@ def test_a_v2_apply_over_a_v3_agent_forgets_its_sources(
     assert resp.status_code == 200, resp.text
     assert resp.json()["action"] == "updated"
     assert forgotten == [("sales", "adam")]
+
+
+def test_a_v2_apply_without_source_rows_forgets_nothing(
+    client,  # noqa: F811
+    db,  # noqa: F811
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        sources_mod,
+        "get_sources_service",
+        lambda: SimpleNamespace(
+            rows=lambda agent_id: {},
+            forget=lambda agent_id, actor: pytest.fail("nothing to forget"),
+        ),
+    )
+    resp = client.post(
+        "/manifests:apply",
+        json={"manifest": {"kind": "Agent", "id": "sales", "name": "Sales"}},
+    )
+    assert resp.status_code == 200, resp.text
 
 
 @pytest.mark.parametrize("route", ["/manifests:apply", "/manifests:diff"])

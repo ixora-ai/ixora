@@ -414,6 +414,9 @@ class RemovedUser(BaseModel):
     disabled_schedules: int
     # Rows deleted per table (``schema.table``).
     rows: dict[str, int]
+    # Other users' ixora/v3 agents whose sources went with the user's secrets
+    # or managed connections; each needs an apply with its secrets again.
+    sources_forgotten: list[str] = []
 
 
 class UserOnly(BaseModel):
@@ -839,4 +842,5 @@ def remove(
         reassigned_toolkits=done.reassigned_toolkits,
         disabled_schedules=done.disabled_schedules,
         rows=done.rows,
+        sources_forgotten=done.sources_forgotten,
     )

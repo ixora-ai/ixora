@@ -12,7 +12,10 @@ One transaction on the one database the platform uses, in this order:
 3. The ``ixora`` schema: bindings on the user's connections and on their
    stored agents, those agents' model overrides, their ixora/v3 sources (the
    ``agent_sources`` rows, the managed connections whoever owns them, with
-   their bindings and passwords, and the source secrets), their connections (their
+   their bindings and passwords, and the source secrets), the sources of
+   other users' ixora/v3 agents that use a secret or a managed connection the
+   user owns (an admin who applied a member's agent owns them; that agent
+   needs an apply with its secrets again), their connections (their
    default among them), personal toolkits, vault secrets (a ``vault_audit`` row
    each; the audit trail stays), sign-in keys, one-time codes, and the role
    rows of the service accounts they ever owned. Every other reference to the
@@ -144,6 +147,9 @@ class Removal:
     pools: list[tuple[UUID, int]] = field(default_factory=list)
     # Removed agents that ran a Toolbox process.
     toolbox_agents: list[str] = field(default_factory=list)
+    # Other users' ixora/v3 agents whose sources went, because they used a
+    # secret or a managed connection of the user; each needs an apply again.
+    sources_forgotten: list[str] = field(default_factory=list)
 
 
 class _Rollback(Exception):
@@ -282,7 +288,9 @@ def _remove(
             delete(agent_wiring).where(agent_wiring.c.agent_id.in_(agent_ids))
         ).rowcount,
     )
-    sources = _remove_sources(tx, agent_ids, count)
+    # Before the user's connections go: other agents that use them.
+    dependent = _dependent_agents(tx, user_id, agent_ids)
+    sources = _remove_sources(tx, [*agent_ids, *dependent], count)
     count(
         connections.fullname,
         tx.execute(
@@ -366,6 +374,7 @@ def _remove(
             *(p for p in sources.pools if p[0] not in set(connection_ids)),
         ],
         toolbox_agents=sources.toolbox_agents,
+        sources_forgotten=dependent,
     )
 
 
@@ -375,6 +384,37 @@ class _Sources:
     secrets: set[UUID]
     pools: list[tuple[UUID, int]]
     toolbox_agents: list[str]
+
+
+def _dependent_agents(tx: Connection, user_id: UUID, agent_ids: list[str]) -> list[str]:
+    """Other users' agents with an ixora/v3 source that uses a secret, or a
+    managed connection, the user owns: their sources go with the user, so no
+    row points at a deleted secret and no child runs on the removed user's
+    values."""
+    owned = set(
+        tx.execute(
+            select(vault_secrets.c.id).where(vault_secrets.c.owner_id == user_id)
+        ).scalars()
+    )
+    found = {
+        row.agent_id
+        for row in tx.execute(
+            select(agent_sources.c.agent_id, agent_sources.c.secret_ids).where(
+                agent_sources.c.agent_id.not_in(agent_ids)
+            )
+        )
+        if any(UUID(str(i)) in owned for i in (row.secret_ids or {}).values())
+    }
+    found |= set(
+        tx.execute(
+            select(connections.c.managed_agent_id).where(
+                connections.c.owner_id == user_id,
+                connections.c.managed_agent_id.is_not(None),
+                connections.c.managed_agent_id.not_in(agent_ids),
+            )
+        ).scalars()
+    )
+    return sorted(found)
 
 
 def _remove_sources(

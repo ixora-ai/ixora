@@ -1317,3 +1317,65 @@ def test_a_revealed_password_is_masked_in_its_basic_auth_form(
     assert redact.redact(f"Authorization: Basic {basic}") == (
         f"Authorization: Basic {redact.MASK}"
     )
+
+
+def test_a_failed_forget_of_sources_is_retried_whole(
+    service: ConnectionsService,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An agent's ``agent_sources`` rows go last, so a forget that fails part
+    way (the vault refuses a delete) leaves the rows, and a v2 apply keyed on
+    them (``app.manifest.apply``) runs it again; the second run finishes even
+    though some secrets are already gone."""
+    from db.tables import agent_sources
+    from sources.service import SourcesService
+
+    adam = people["adam"]
+    vault = service._vault
+    ids = {
+        name: vault.put(
+            owner_id=adam.id,
+            kind="agent.source.secret",
+            name=f"sales/{name}",
+            value=SecretStr("pw"),
+        ).id
+        for name in ("A", "B")
+    }
+    with bound_engine.begin() as tx:
+        tx.execute(
+            insert(agent_sources).values(
+                agent_id="sales",
+                source="shop",
+                type="ibmi",  # no Toolbox child to stop
+                config={"type": "ibmi"},
+                secret_ids={n: str(i) for n, i in ids.items()},
+                applied_by=adam.id,
+            )
+        )
+    sources = SourcesService(engine=bound_engine, vault=vault)
+    monkeypatch.setattr(service_mod, "get_connections_service", lambda: service)
+    import sources.service as sources_mod
+
+    monkeypatch.setattr(sources_mod, "get_connections_service", lambda: service)
+    real_delete, calls = vault.delete, []
+
+    def flaky(secret_id: UUID, **kwargs: Any) -> None:
+        calls.append(secret_id)
+        if len(calls) == 2:
+            raise VaultError("the vault is down")
+        real_delete(secret_id, **kwargs)
+
+    monkeypatch.setattr(vault, "delete", flaky)
+    with pytest.raises(VaultError):
+        sources.forget("sales", adam)
+    assert set(sources.rows("sales")) == {"shop"}
+
+    sources.forget("sales", adam)
+    assert sources.rows("sales") == {}
+    with bound_engine.connect() as conn:
+        left = conn.execute(
+            select(func.count()).where(vault_secrets.c.id.in_(list(ids.values())))
+        ).scalar_one()
+    assert left == 0

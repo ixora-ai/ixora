@@ -1122,6 +1122,7 @@ def test_a_dry_run_reports_and_evicts_nothing(
         "reassigned_toolkits": [],
         "disabled_schedules": 1,
         "rows": {"ai.agno_sessions": 4, "ixora.principals": 1},
+        "sources_forgotten": [],
     }
     assert service.calls[-1] == ("remove", ("bob", "admin", True))
     assert verifier.invalidated == [] and retired == []

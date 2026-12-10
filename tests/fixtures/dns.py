@@ -74,3 +74,42 @@ def run_within(seconds: float, call: Callable[[], T]) -> T:
     if not ok:
         raise value
     return value
+
+
+# Names a source host may take in tests, and what they resolve to. The stack's
+# own services and this container resolve to STACK_ADDRESSES.
+SOURCE_DNS: dict[str, list[str]] = {
+    "db.example.com": ["203.0.113.10"],
+    "tb-demo-pg": ["10.89.30.9"],
+    "agentos-db": ["10.89.30.4"],
+    "ixora-tb-db": ["10.89.30.4"],
+    "api-container": ["10.89.30.5"],
+    "localtest.me": ["127.0.0.1"],
+    "metadata.example": ["169.254.169.254"],
+    "dual.example": ["203.0.113.11", "::ffff:10.89.30.4"],
+}
+STACK_ADDRESSES = ("10.89.30.4", "10.89.30.5")
+
+
+def fake_source_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Source host checks (:mod:`sources.service`) resolve through
+    :data:`SOURCE_DNS`; any other name does not resolve."""
+    import ipaddress
+
+    import sources.service as sources_mod
+
+    def addresses(host: str, person: str) -> set[Any]:
+        try:
+            return {ipaddress.ip_address(host)}
+        except ValueError:
+            pass
+        if host not in SOURCE_DNS:
+            raise LookupError(host)
+        return {ipaddress.ip_address(a) for a in SOURCE_DNS[host]}
+
+    monkeypatch.setattr(sources_mod, "_addresses", addresses)
+    monkeypatch.setattr(
+        sources_mod,
+        "_stack_addresses",
+        lambda: {ipaddress.ip_address(a) for a in STACK_ADDRESSES},
+    )

@@ -831,3 +831,80 @@ def test_removal_takes_the_ixora_v3_sources_of_the_removed_agents(
         secrets = set(conn.execute(select(vault_secrets.c.id)).scalars())
         assert {hers, his, managed_secret}.isdisjoint(secrets)
         assert kept in secrets
+
+
+def test_removal_forgets_other_agents_sources_that_use_the_users_values(
+    world: dict[str, Any],
+    service: PrincipalService,
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """bob (say an admin) applied alice's v3 agent: he owns one of its source
+    secrets and its managed connection. Removing bob forgets that agent's
+    sources (rows, secrets, connections) instead of leaving rows that point
+    at deleted secrets and a child on his values; alice applies it again."""
+    monkeypatch.setattr(removal_mod, "get_vault", lambda: world["toolkits"]._vault)
+    alice, bob = world["alice"], world["bob"]
+    hers = _secret(bound_engine, alice, "alice-agent/SHOP_PASSWORD")
+    his = _secret(bound_engine, bob, "alice-agent/SALES_PASSWORD")
+    managed = _connection(bound_engine, bob, "alice-agent.fin", False)
+    with bound_engine.begin() as tx:
+        tx.execute(
+            connections.update()
+            .where(connections.c.id == managed)
+            .values(managed_agent_id="alice-agent", managed_source="fin")
+        )
+        managed_secret = tx.execute(
+            select(connections.c.password_secret_id).where(connections.c.id == managed)
+        ).scalar_one()
+        tx.execute(
+            insert(agent_sources),
+            [
+                {
+                    "agent_id": "alice-agent",
+                    "source": "shop",
+                    "type": "postgres",
+                    "config": {"type": "postgres"},
+                    "secret_ids": {"SHOP_PASSWORD": str(hers)},
+                    "applied_by": alice.id,
+                },
+                {
+                    "agent_id": "alice-agent",
+                    "source": "sales",
+                    "type": "mysql",
+                    "config": {"type": "mysql"},
+                    "secret_ids": {"SALES_PASSWORD": str(his)},
+                    "applied_by": bob.id,
+                },
+                {
+                    "agent_id": "alice-agent",
+                    "source": "fin",
+                    "type": "ibmi",
+                    "config": {"type": "ibmi"},
+                    "secret_ids": {},
+                    "connection_id": managed,
+                    "applied_by": bob.id,
+                },
+            ],
+        )
+
+    preview = service.remove("bob", world["root"], dry_run=True)
+    assert preview.sources_forgotten == ["alice-agent"]
+    assert preview.toolbox_agents == ["alice-agent"]
+    assert preview.rows["ixora.agent_sources"] == 3
+
+    done = service.remove("bob", world["root"], dry_run=False)
+    assert done.sources_forgotten == ["alice-agent"]
+    with bound_engine.connect() as conn:
+        assert (
+            conn.execute(select(func.count()).select_from(agent_sources)).scalar_one()
+            == 0
+        )
+        assert (
+            conn.execute(
+                select(func.count()).where(connections.c.managed_agent_id.isnot(None))
+            ).scalar_one()
+            == 0
+        )
+        secrets = set(conn.execute(select(vault_secrets.c.id)).scalars())
+        assert {hers, his, managed_secret}.isdisjoint(secrets)

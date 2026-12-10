@@ -24,6 +24,7 @@ from connections.service import (
     managed_name,
 )
 from sources.service import SourceRow, SourcesService, source_tools
+from tests.fixtures.dns import fake_source_dns
 from tests.fixtures.manifests import stub_platform
 
 ADAM = Principal(uuid4(), "adam", "member", False)
@@ -135,6 +136,7 @@ class _Supervisor:
 @pytest.fixture
 def env(monkeypatch) -> SimpleNamespace:
     stub_platform(monkeypatch)
+    fake_source_dns(monkeypatch)
     vault, connections, supervisor = _Vault(), _Connections(), _Supervisor()
     bound: list[tuple[str, str, UUID, str]] = []
     validated: list[dict[str, Any]] = []
@@ -526,12 +528,58 @@ def test_sqlite_sources_are_for_admins(env) -> None:
 
 
 @pytest.mark.parametrize(
-    "host", ["agentos-db", "localhost", "127.0.0.1", "::1", "0.0.0.0", "API"]
+    "source",
+    [
+        {"host": host}
+        for host in (
+            "agentos-db",
+            "localhost",
+            "127.0.0.1",
+            "::1",
+            "[::1]",
+            "0.0.0.0",
+            "API",
+            "AGENTOS-DB.",
+            # Its address, its container name, and this container.
+            "10.89.30.4",
+            "ixora-tb-db",
+            "api-container",
+            "::ffff:10.89.30.4",
+            # A name that resolves to loopback, link-local, or partly inside.
+            "localtest.me",
+            "metadata.example",
+            "dual.example",
+            # Not one host: pgx dials each of a list, a port goes in port.
+            "x.invalid,agentos-db",
+            "db.example.com,tb-demo-pg",
+            "agentos-db:5432",
+            "db.example.com/x",
+            "u@db.example.com",
+            "db.example.com agentos-db",
+            "",
+            # Fails closed when it does not resolve.
+            "nowhere.invalid",
+        )
+    ]
+    + [
+        {"host": "db.example.com", "queryParams": {"host": "agentos-db"}},
+        {"host": "db.example.com", "queryParams": {"HostAddr": "10.89.30.4"}},
+        {"host": "db.example.com", "queryParams": {"service": "x"}},
+        {"host": 5432},
+        {"uri": "neo4j://agentos-db:7687"},
+        {"baseUrl": "http://127.0.0.1:8000/api"},
+        {"base_url": "https://metadata.example"},
+        {"addresses": ["db.example.com:9200", "localhost:9200"]},
+        {"address": "agentos-db:6379"},
+        {"uri": "mongodb://u:p@db.example.com,agentos-db/x"},
+    ],
 )
-def test_a_member_cannot_point_a_source_at_the_stack(env, host: str) -> None:
+def test_a_member_cannot_point_a_source_at_the_stack(
+    env, source: dict[str, Any]
+) -> None:
     from sources.service import check_applier
 
-    bundle = _bundle({"shop": {**PG, "host": host}})
+    bundle = _bundle({"shop": {**PG, **source}})
     compiled = compile_bundle(bundle)
     with pytest.raises(ApiError) as caught:
         check_applier(compiled, ADAM)
@@ -539,10 +587,42 @@ def test_a_member_cannot_point_a_source_at_the_stack(env, host: str) -> None:
     check_applier(compiled, ROOT)
 
 
-def test_a_referenced_host_is_checked_once_its_value_is_known(env) -> None:
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"host": "db.example.com"},
+        {"host": "DB.example.com."},
+        {"host": "tb-demo-pg"},
+        {"host": "203.0.113.10"},
+        {"host": "db.example.com", "queryParams": {"sslmode": "disable"}},
+        {"baseUrl": "https://u:p@db.example.com:8443/api"},
+        {"addresses": ["db.example.com:9200", "[2001:db8::1]:9200"]},
+        {"host": "${DB_HOST}"},  # checked once its value is known
+    ],
+)
+def test_a_member_may_point_a_source_at_another_database(
+    env, source: dict[str, Any]
+) -> None:
+    from sources.service import check_applier
+
+    check_applier(compile_bundle(_bundle({"shop": {**PG, **source}})), ADAM)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("host", "agentos-db"),
+        ("host", "10.89.30.4"),
+        ("host", "x.invalid,tb-demo-pg"),
+        ("baseUrl", "http://localhost:8000"),
+    ],
+)
+def test_a_referenced_host_is_checked_once_its_value_is_known(
+    env, field: str, value: str
+) -> None:
     bundle = _bundle(
-        {"shop": {**PG, "host": "${DB_HOST}"}},
-        secrets={"DB_HOST": "agentos-db", "SHOP_PASSWORD": "pw"},
+        {"shop": {**PG, field: "${DB_HOST}"}},
+        secrets={"DB_HOST": value, "SHOP_PASSWORD": "pw"},
     )
     with pytest.raises(ApiError) as caught:
         env.service.prepare(compile_bundle(bundle), bundle, ADAM)

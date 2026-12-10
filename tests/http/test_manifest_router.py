@@ -169,6 +169,12 @@ def wiring(monkeypatch) -> SimpleNamespace:
     monkeypatch.setattr(bindings_mod, "get_connections_service", lambda: connections)
     monkeypatch.setattr(authority_mod, "get_connections_service", lambda: connections)
     monkeypatch.setattr(authority_mod, "check_requires", check_requires)
+    # A v2 apply asks whether the agent still has ixora/v3 source rows.
+    import sources.service as sources_mod
+
+    monkeypatch.setattr(
+        sources_mod, "get_sources_service", lambda: SimpleNamespace(rows=lambda _: {})
+    )
     return SimpleNamespace(bindings=bindings, connections=connections, checked=checked)
 
 

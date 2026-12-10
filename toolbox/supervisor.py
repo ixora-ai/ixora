@@ -345,22 +345,33 @@ class Supervisor:
         on the current ones. A child that runs on the current ones keeps
         running, so a run in flight keeps its tools across an apply that
         changed nothing."""
-        child = self._child(agent_id)
-        with child.lock:
-            if self._current(agent_id, child) and child.running():
-                try:
-                    loaded = self._load(agent_id)
-                except ToolboxError:
-                    loaded = None
-                if loaded == (child.config, child.env):
-                    return
-            self._retire(agent_id, child)
+        while True:
+            child = self._child(agent_id)
+            with child.lock:
+                if not self._current(agent_id, child):
+                    continue  # retired while this call waited: act on the new one
+                if child.running():
+                    try:
+                        loaded = self._load(agent_id)
+                    except ToolboxError:
+                        loaded = None
+                    if loaded == (child.config, child.env):
+                        return
+                self._retire(agent_id, child)
+                return
 
     def stop(self, agent_id: str) -> None:
-        """Stop the agent's child, clear its error and remove its directory."""
-        child = self._child(agent_id)
-        with child.lock:
-            self._retire(agent_id, child)
+        """Stop the agent's child, clear its error and remove its directory.
+        Acts on the agent's current entry: one retired while this call waited
+        is passed over, so its directory is never removed under a newer
+        child."""
+        while True:
+            child = self._child(agent_id)
+            with child.lock:
+                if not self._current(agent_id, child):
+                    continue
+                self._retire(agent_id, child)
+                return
 
     def _retire(self, agent_id: str, child: _Child) -> None:
         """Under ``child.lock``: stop it, remove its directory and take it out

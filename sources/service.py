@@ -23,8 +23,14 @@ Manifest apply runs two steps here (:mod:`app.manifest.apply`):
 
 :func:`check_applier` runs before both, on diff and apply: a ``type: sqlite``
 source is for admins only (a SQLite file has no login, so its boundary is the
-API process's own files), and a non-admin's database source may not name
-this stack's own services or a loopback address.
+API process's own files), and a non-admin's database source must name one
+host (in ``host``, a URL field or an address field) that resolves, and to no
+loopback, unspecified or link-local address and no address of this stack's
+own services or of this container; its ``queryParams`` may not name another
+host. Addresses are compared, not names, so a container name or an IP address
+of a service is refused like the service's name. The check runs when the
+manifest is applied: the child resolves the host again when it connects, so
+DNS that answers differently then is not caught.
 
 :func:`forget_sources` undoes all of it when the agent is deleted, and
 :func:`load` is the Toolbox supervisor's loader: the agent's Toolbox YAML
@@ -35,6 +41,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 import socket
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -260,33 +267,138 @@ def masked_config(doc: Mapping[str, Any]) -> dict[str, Any]:
     return walk(doc, None)
 
 
-def _internal_host(host: str) -> bool:
-    """Whether ``host`` is this stack's own service, or a loopback or
-    unspecified address (as written or as it resolves)."""
+# A host name: dot-separated labels, an optional trailing dot. Anything else
+# (a comma-separated list, a port, a path, user info, whitespace) is refused.
+_HOST_NAME = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.?")
+# Source fields that hold a URL, and fields that hold ``host:port`` addresses
+# (a string or a list), whose host is checked like ``host``.
+_URL_KEYS = frozenset({"uri", "url", "baseUrl", "base_url", "apiEndpoint"})
+_ADDRESS_KEYS = frozenset({"address", "addresses"})
+# Connection parameters that name another host than ``host`` (pgx reads a
+# query parameter over the URL's host).
+_TARGET_PARAMS = frozenset({"host", "hostaddr", "service", "servicefile"})
+_STACK_LOOKUP_SECONDS = 2.0
+
+_Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+def _addresses(host: str, person: str) -> set[_Address]:
+    """The addresses ``host`` (a name or an IP address) resolves to; raises
+    :class:`LookupError` when it does not resolve, or not in time
+    (:mod:`hostlookup`, bounded for ``person``)."""
+    import hostlookup
+
+    try:
+        return {ipaddress.ip_address(host)}
+    except ValueError:
+        pass
+    try:
+        infos = hostlookup.getaddrinfo(host, 0, person)
+    except (hostlookup.LookupRefused, OSError, UnicodeError) as exc:
+        raise LookupError(str(exc) or host) from None
+    found = {ipaddress.ip_address(str(i[4][0]).split("%")[0]) for i in infos}
+    if not found:
+        raise LookupError(host)
+    return found
+
+
+def _stack_addresses() -> set[_Address]:
+    """The addresses of this stack's own services and of this container,
+    each name looked up at once (one that does not resolve is skipped)."""
+    from concurrent.futures import ThreadPoolExecutor, wait
+
     from toolkits.ssrf import _stack_hosts
 
-    name = host.strip().strip("[]").lower().rstrip(".")
-    if name in _stack_hosts():
-        return True
+    names = sorted({*_stack_hosts(), socket.gethostname()})
+    pool = ThreadPoolExecutor(max_workers=len(names))
     try:
-        addresses = {ipaddress.ip_address(name)}
-    except ValueError:
-        try:
-            addresses = {
-                ipaddress.ip_address(str(info[4][0]).split("%")[0])
-                for info in socket.getaddrinfo(name, None)
+        futures = [pool.submit(socket.getaddrinfo, name, None) for name in names]
+        done, _ = wait(futures, timeout=_STACK_LOOKUP_SECONDS)
+    finally:
+        pool.shutdown(wait=False)
+    found: set[_Address] = set()
+    for future in done:
+        if future.exception() is None:
+            found |= {
+                ipaddress.ip_address(str(i[4][0]).split("%")[0])
+                for i in future.result()
             }
-        except (OSError, ValueError):
-            return False  # unresolvable: Toolbox's own connect fails
-    return any(a.is_loopback or a.is_unspecified for a in addresses)
+    return found
+
+
+def _carried(address: _Address) -> list[_Address]:
+    """``address``, and the IPv4 address an IPv6 one carries (mapped,
+    translated, compatible, NAT64, 6to4, Teredo)."""
+    from toolkits.ssrf import _embedded_ipv4
+
+    if isinstance(address, ipaddress.IPv4Address):
+        return [address]
+    carried: list[_Address] = [address]
+    if address.ipv4_mapped is not None:
+        carried.append(address.ipv4_mapped)
+    carried += _embedded_ipv4(address)
+    return carried
+
+
+def _host_refusal(host: str, person: str) -> str | None:
+    """Why a non-admin's source may not connect to ``host``, else None: it is
+    not one host name or IP address, it does not resolve, or an address it
+    resolves to is loopback, unspecified, link-local, or one of this
+    stack's own services or of this container."""
+    name = host.strip()
+    bracketed = name.startswith("[") and name.endswith("]")
+    if bracketed:
+        name = name[1:-1]
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        if bracketed or not _HOST_NAME.fullmatch(name):
+            return "is not a single host name or IP address"
+    name = name.lower().rstrip(".")
+    from toolkits.ssrf import _stack_hosts
+
+    if name in _stack_hosts():
+        return "is this instance's own service"
+    try:
+        addresses = _addresses(name, person)
+    except LookupError:
+        return "does not resolve"
+    internal = _stack_addresses()
+    for address in addresses:
+        for ip in _carried(address):
+            if ip.is_loopback or ip.is_unspecified or ip.is_link_local:
+                return f"resolves to {ip}, a loopback or local address"
+            if ip in internal:
+                return f"resolves to {ip}, an address of this instance"
+    return None
+
+
+def _endpoint_host(value: str) -> str | None:
+    """The host of a URL, or of a ``host:port`` address; None when there is
+    none to read."""
+    from urllib.parse import urlsplit
+
+    text = value.strip()
+    try:
+        parts = urlsplit(text if "://" in text else f"//{text}")
+        parts.port  # noqa: B018 — a bad port raises
+    except ValueError:
+        return None
+    netloc = parts.netloc.rpartition("@")[2]
+    if not netloc:
+        return None
+    host = netloc.rsplit(":", 1)[0] if not netloc.endswith("]") else netloc
+    if host.startswith("[") and "]" in host:
+        host = host[: host.index("]") + 1]
+    return host
 
 
 def check_applier(compiled: Compiled, principal: Principal) -> None:
     """Refuse a source the applier may not declare (module docs): a
     ``type: sqlite`` source unless they are an admin (403
-    ``sqlite_admin_only``), and, for a non-admin, a database source whose
-    ``host`` is this stack's own service or a loopback address (400
-    ``source_host_refused``). A host written as a reference is checked in
+    ``sqlite_admin_only``), and, for a non-admin, a database source that
+    would connect to this stack itself (400 ``source_host_refused``,
+    :func:`_refuse_internal`). A host written as a reference is checked in
     :meth:`SourcesService.prepare`, once its value is known."""
     lowered = compiled.v3
     assert lowered is not None
@@ -302,28 +414,75 @@ def check_applier(compiled: Compiled, principal: Principal) -> None:
             "its boundary: a statement can create and write any file the "
             "instance can write.",
         )
-    _refuse_internal(lowered, {})
+    _refuse_internal(lowered, {}, str(principal.id))
 
 
-def _refuse_internal(lowered: Lowered, values: Mapping[str, SecretStr]) -> None:
+def _targets(doc: Mapping[str, Any]) -> list[tuple[str, Any]]:
+    """The fields of a source document that name where it connects:
+    ``host``, a URL field, each address, and a connection parameter that
+    names a host (whose presence alone is refused)."""
+    found: list[tuple[str, Any]] = []
+    if "host" in doc:
+        found.append(("host", doc["host"]))
+    for key, value in doc.items():
+        if key in _URL_KEYS or key in _ADDRESS_KEYS:
+            values = value if isinstance(value, list) else [value]
+            found += [(key, v) for v in values]
+    params = doc.get("queryParams")
+    if isinstance(params, Mapping):
+        found += [
+            (f"queryParams.{k}", None)
+            for k in params
+            if isinstance(k, str) and k.lower() in _TARGET_PARAMS
+        ]
+    return found
+
+
+def _refuse_internal(
+    lowered: Lowered, values: Mapping[str, SecretStr], person: str
+) -> None:
+    """For a non-admin: refuse (400 ``source_host_refused``) a source whose
+    host, URL or address is not one host, does not resolve, or reaches this
+    stack itself or a loopback or local address
+    (:func:`_host_refusal`), and one whose ``queryParams`` names another
+    host. A field that holds a reference without a value yet is skipped."""
     from app.manifest.v3 import REF
 
     for name, spec in lowered.sources.items():
-        host = spec.document.get("host")
-        if spec.engine == IBMI or not isinstance(host, str):
+        if spec.engine == IBMI:
             continue
-        if REF.search(host):
-            if not all(n in values for n in REF.findall(host)):
-                continue
-            host = _substitute(host, values)
-        if _internal_host(host):
-            raise ApiError(
-                400,
-                "source_host_refused",
-                f"sources.{name}.host: {host!r} is this instance's own service "
-                "or a loopback address; only an admin may declare a source "
-                "there.",
-            )
+        for field_name, raw in _targets(spec.document):
+            where = f"sources.{name}.{field_name}"
+            if raw is None:
+                raise ApiError(
+                    400,
+                    "source_host_refused",
+                    f"{where}: a connection parameter may not name a host; "
+                    "only an admin may set it. Put the host in host.",
+                )
+            if not isinstance(raw, str):
+                reason = "is not a single host name or IP address"
+                value = repr(raw)
+            else:
+                text = raw
+                if REF.search(text):
+                    if not all(n in values for n in REF.findall(text)):
+                        continue
+                    text = _substitute(text, values)
+                host = text if field_name == "host" else _endpoint_host(text)
+                reason = (
+                    "has no host to check"
+                    if host is None
+                    else _host_refusal(host, person)
+                )
+                value = repr(host if host is not None else text)
+            if reason is not None:
+                raise ApiError(
+                    400,
+                    "source_host_refused",
+                    f"{where}: {value} {reason}; only an admin may declare a "
+                    "source there.",
+                )
 
 
 def _refusal(name: str, exc: Exception) -> ApiError:
@@ -427,7 +586,7 @@ class SourcesService:
         self._require_resent(agent_id, lowered, bundle, rows, changed)
         self._check_values(lowered, values)
         if not principal.is_admin:
-            _refuse_internal(lowered, values)
+            _refuse_internal(lowered, values, str(principal.id))
         pins = self._pins(agent_id, lowered, bundle, values)
         if lowered.toolbox is not None:
             self._validate_toolbox(lowered, values)

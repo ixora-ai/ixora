@@ -301,12 +301,16 @@ def _decide(
         outcome = _decide_write(
             db, compiled, bundle, principal, write, creator, current
         )
-        if write and (current.definition or {}).get("sources"):
+        if write:
             # An ixora/v2 manifest replaced an ixora/v3 one: its sources,
-            # secrets, managed connections and Toolbox child go with it.
+            # secrets, managed connections and Toolbox child go with it. The
+            # rows decide, not the previous definition, so a re-apply retries
+            # a cleanup that failed after the v2 version was written.
             from sources.service import get_sources_service
 
-            get_sources_service().forget(compiled.agent_id, principal)
+            sources = get_sources_service()
+            if sources.rows(compiled.agent_id):
+                sources.forget(compiled.agent_id, principal)
         return outcome
     from sources.service import (
         check_applier,

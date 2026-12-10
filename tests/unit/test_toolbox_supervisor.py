@@ -165,6 +165,72 @@ def test_stop_during_ensure_leaves_no_untracked_child(
                 process.kill()
 
 
+@pytest.mark.parametrize("late_call", ["stop", "restart"])
+def test_a_late_stop_or_restart_acts_on_the_current_child(
+    tmp_path: Path, monkeypatch, late_call: str
+) -> None:
+    """A stop() or restart() that fetched the agent's entry before another
+    stop() retired it, and an ensure() started a new child, acts on the new
+    child: a stop ends it, a restart on an unchanged config keeps it, and
+    neither removes the directory of a child left running."""
+    import subprocess
+    import threading
+
+    import toolbox.supervisor as supervisor_mod
+
+    fake = tmp_path / "fake-toolbox"
+    fake.write_text(_FAKE_TOOLBOX)
+    fake.chmod(0o755)
+    monkeypatch.setenv("IXORA_TOOLBOX_BIN", str(fake))
+    started: list[subprocess.Popen[bytes]] = []
+    real_popen = subprocess.Popen
+
+    def popen(*args, **kwargs):  # type: ignore[no-untyped-def]
+        process = real_popen(*args, **kwargs)
+        started.append(process)
+        return process
+
+    monkeypatch.setattr(supervisor_mod.subprocess, "Popen", popen)
+    sup = Supervisor(tmp_path / "data", loader=lambda _: ("sources: {}\n", {}))
+    try:
+        sup.ensure("a")
+        fetched, go = threading.Event(), threading.Event()
+        real_child = sup._child
+
+        def slow_child(agent_id: str):  # type: ignore[no-untyped-def]
+            child = real_child(agent_id)
+            if threading.current_thread().name == "late" and not fetched.is_set():
+                fetched.set()
+                go.wait()
+            return child
+
+        monkeypatch.setattr(sup, "_child", slow_child)
+        late = threading.Thread(
+            target=lambda: getattr(sup, late_call)("a"), name="late"
+        )
+        late.start()
+        fetched.wait(5)
+        sup.stop("a")  # a delete retires the entry the late call holds
+        sup.ensure("a")  # and a run starts a new child
+        newer = sup._children["a"].process
+        go.set()
+        late.join(10)
+        monkeypatch.setattr(sup, "_child", real_child)
+
+        if late_call == "stop":
+            assert sup.state("a") == "stopped"
+            assert all(p.poll() is not None for p in started)
+        else:
+            assert sup.state("a") == "running"
+            assert [p for p in started if p.poll() is None] == [newer]
+            assert sup.config_path("a").exists()
+    finally:
+        sup.stop_all()
+        for process in started:
+            if process.poll() is None:
+                process.kill()
+
+
 @needs_toolbox
 def test_validate_lists_the_tools(shop_db: str) -> None:
     tools = service.validate(SOURCES, TOOLS, PREBUILT, {"SHOP_DB": shop_db})
