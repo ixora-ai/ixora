@@ -662,3 +662,21 @@ def test_a_load_that_times_out_names_its_sources_and_what_toolbox_printed(
     assert "sources: orders" in detail
     assert "connecting to db1.example.com as app with ***" in detail
     assert "vaultvalue" not in detail
+
+
+@needs_toolbox
+@pytest.mark.parametrize("password", ["plainpw77", "S3cr'et\"x\\y"])
+def test_validate_masks_a_literal_url_password_in_any_quoting(password: str) -> None:
+    """Toolbox quotes the document it echoes: a password with a quote or a
+    backslash comes back escaped, and is masked in that form too."""
+    source = {
+        "type": "mongodb",
+        "uri": f"mongodb://app:{password}@db1.example.com:27017/shop",
+        "bogus": 1,
+    }
+    with pytest.raises(service.ToolboxRejected) as caught:
+        service.validate({"orders": source}, {}, [], {})
+    detail = caught.value.detail
+    assert "app:***@db1" in detail
+    for leaked in ("plainpw77", "S3cr", 'et\\"x'):
+        assert leaked not in detail

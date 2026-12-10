@@ -958,3 +958,19 @@ def test_explore_sends_only_the_arguments_a_tool_declares() -> None:
     assert declared(args, clickhouse) == {}
     assert declared(args, {"type": "object"}) == {}  # no parameters at all
     assert declared(args, None) == args  # unknown: as planned
+
+
+def test_a_spanner_explore_process_serves_the_read_only_sql_tool() -> None:
+    from sources.service import explore_prebuilt
+    from toolbox.render import documents
+
+    source = {"type": "spanner", "project": "p", "instance": "i", "database": "d"}
+    entry = explore_prebuilt("explore", source)
+    tools = {
+        d["name"]: d
+        for d in documents({"explore": source}, {}, [entry])
+        if d["kind"] == "tool"
+    }
+    assert tools["execute_sql_readonly"]["readOnly"] is True
+    assert "execute_sql" not in tools
+    assert set(tools) == {"execute_sql_readonly", "list_tables"}

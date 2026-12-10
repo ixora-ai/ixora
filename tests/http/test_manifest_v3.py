@@ -663,3 +663,23 @@ def test_a_member_is_refused_before_anything_runs(
     assert resp.status_code == status, resp.text
     assert resp.json()["error_id"] == error_id
     db.create_component_with_config.assert_not_called()
+
+
+def test_an_http_sources_query_params_compile_as_written() -> None:
+    """Ixora reads queryParams only on postgres and mysql; another type's go
+    to Toolbox unchanged, a number included."""
+    api = {
+        "type": "http",
+        "baseUrl": "https://api.example.com",
+        "queryParams": {"page": 1, "verbose": True},
+    }
+    tool = {
+        "type": "http",
+        "source": "api",
+        "description": "Items",
+        "method": "GET",
+        "path": "/items",
+    }
+    compiled = _compile(sources={"api": api}, tools={"items": tool})
+    deps = compiled.config["dependencies"]["toolbox"]
+    assert deps["sources"]["api"]["queryParams"] == {"page": 1, "verbose": True}

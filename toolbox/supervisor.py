@@ -203,10 +203,12 @@ def child_env(env: dict[str, str]) -> dict[str, str]:
 
 def echoes(value: str) -> list[str]:
     """The forms in which a driver can echo a secret value: as sent, with
-    ``'`` doubled, and URL-encoded (a DSN's query string)."""
+    ``'`` doubled, with ``"`` and ``\\`` escaped (Toolbox quotes its own
+    document so in a parse error), and URL-encoded (a DSN's query string)."""
     forms = {
         value,
         quote_value(value),
+        json.dumps(value)[1:-1],
         urllib.parse.quote_plus(value),
         urllib.parse.quote(value, safe=""),
     }
