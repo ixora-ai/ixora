@@ -101,7 +101,9 @@ After the original builds the agent:
   (:func:`runtime.override.pre_hook`): at the start of every new run, on
   every surface, it refuses a run whose sources cannot run and records the
   connections a person named for the run. It is not optional: a failure to
-  attach it breaks the load.
+  attach it breaks the load. An agent with Toolbox tools also gets
+  :func:`toolbox.runtime.start_hook` after it, which starts the run's Toolbox
+  process off the event loop and refuses the run when it cannot.
 - **Stored team.** A team gets ``dependencies[runtime.agents.STORED_TEAM_KEY]``
   set to ``True``, replacing any value the config carries: its leader's tools
   follow the instance default approval mode (``app._approval_mode``).
@@ -251,10 +253,13 @@ def _attach_learning(agent: Any, data: dict[str, Any]) -> None:
 
 def _attach_run_check(agent: Any, data: dict[str, Any]) -> None:
     from runtime.override import pre_hook
+    from toolbox.runtime import start_hook, toolbox_tools
 
     agent_id = data.get("id") or getattr(agent, "id", None)
     hooks = agent.pre_hooks if isinstance(agent.pre_hooks, list) else []
     agent.pre_hooks = [*hooks, pre_hook(str(agent_id), data)]
+    if toolbox_tools(agent) is not None:
+        agent.pre_hooks.append(start_hook)
 
 
 def _agent_owner(agent_id: str | None) -> str | None:

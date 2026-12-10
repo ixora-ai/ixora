@@ -5,6 +5,7 @@ network; a fake Toolbox where a process runs)."""
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -13,6 +14,8 @@ from uuid import UUID, uuid4
 import pytest
 from agno.agent import Agent
 from agno.exceptions import InputCheckError
+from agno.models.base import Model
+from agno.models.response import ModelResponse
 
 from app.errors import ApiError
 from toolbox import runtime
@@ -99,9 +102,11 @@ def mcp(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def _connect(agent: Agent) -> Any:
-    """agno's connect of the run's toolkit, which takes a deferred lease."""
+    """The start hook, which takes a deferred lease, then agno's connect of
+    the run's toolkit."""
     tools = toolbox_tools(agent)
     assert tools is not None
+    await runtime.start_hook(agent)
     assert await tools.connect() is True
     return tools
 
@@ -153,8 +158,8 @@ async def test_the_hook_starts_no_process_on_the_event_loop(
     sup: Supervisor, stored: None, mcp: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A start waits for the child's health for up to 15 s; on the loop it
-    would hold the API's one worker. The hook leaves it to connect(), which
-    runs it in a thread."""
+    would hold the API's one worker. The hook leaves it to the start hook,
+    which runs it in a thread."""
     import threading
 
     loop_thread = threading.get_ident()
@@ -182,6 +187,155 @@ async def test_the_hook_refuses_at_capacity(sup: Supervisor, stored: None) -> No
     with pytest.raises(InputCheckError, match="busy"):
         _hook(_agent())
     busy.release()
+
+
+class _Done(Model):
+    """Answers ``DONE`` without calling a tool."""
+
+    def __init__(self) -> None:
+        super().__init__(id="done", name="Done", provider="Done")
+
+    def invoke(self, *args: Any, **kwargs: Any) -> ModelResponse:
+        return ModelResponse(role="assistant", content="DONE")
+
+    async def ainvoke(self, *args: Any, **kwargs: Any) -> ModelResponse:
+        return ModelResponse(role="assistant", content="DONE")
+
+    def invoke_stream(self, *args: Any, **kwargs: Any) -> Iterator[ModelResponse]:
+        yield ModelResponse(role="assistant", content="DONE")
+
+    async def ainvoke_stream(
+        self, *args: Any, **kwargs: Any
+    ) -> AsyncIterator[ModelResponse]:
+        yield ModelResponse(role="assistant", content="DONE")
+
+    def _parse_provider_response(self, response: Any, **kwargs: Any) -> ModelResponse:
+        return response  # type: ignore[no-any-return]
+
+    def _parse_provider_response_delta(self, response: Any) -> ModelResponse:
+        return response  # type: ignore[no-any-return]
+
+
+def _loaded(monkeypatch: pytest.MonkeyPatch) -> Agent:
+    """The agent as the load hook leaves it: its Toolbox tools, the run
+    check and the start hook (the connection check passes)."""
+    import runtime.guard as guard_mod
+    from app._agent_load import _attach_run_check
+
+    monkeypatch.setattr(guard_mod, "connection_refusal", lambda *a: None)
+    agent = Agent(id="sales", name="Sales", model=_Done(), tools=[], telemetry=False)
+    attach(agent, CONFIG)
+    _attach_run_check(agent, CONFIG)
+    return agent
+
+
+def _failing_loader(exc: Exception) -> Any:
+    def load(*_: Any) -> Rendered:
+        raise exc
+
+    return load
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["start_fails", "connection_gone", "owner_disabled", "capacity_after_probe"],
+)
+async def test_a_deferred_start_that_fails_ends_the_run_with_the_refusal(
+    sup: Supervisor,
+    stored: None,
+    mcp: None,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    """No process serves, so the pre-hook defers the start; when the start
+    fails, the run ends with the refusal (agno's pre-hook path), never as a
+    run without its Toolbox tools."""
+    from agno.run.base import RunStatus
+
+    from runtime.resolve import ConnectionOwnerDisabled, SourceConnectionGone
+
+    busy = None
+    if case == "start_fails":
+        sup._loader = _failing_loader(runtime.ToolboxUnavailable("port in use"))
+        expected = "port in use"
+    elif case == "connection_gone":
+        sup._loader = _failing_loader(SourceConnectionGone("sales", "shop"))
+        expected = "shop"
+    elif case == "owner_disabled":
+        sup._loader = _failing_loader(
+            ConnectionOwnerDisabled("sales", "shop", "bob", "my_shop")
+        )
+        expected = "bob"
+    else:
+        # The probe saw room; another key took the last slot before the start.
+        sup.max_processes = 1
+        monkeypatch.setattr(sup, "lease_serving", lambda *a, **k: None)
+        busy = sup.lease(ProcessKey("agent", "crm", 1, (("x", "c9", 1),)))
+        expected = "busy"
+    connected: list[Any] = []
+
+    async def connect(self: Any, force: bool = False) -> bool:
+        connected.append(self)
+        return True
+
+    monkeypatch.setattr(runtime.MCPTools, "connect", connect)
+    agent = _loaded(monkeypatch)
+    output = await agent.arun("hi")
+    assert output.status == RunStatus.error
+    assert expected in str(output.content)
+    assert connected == []  # no tool listing: the run never reached its model
+    tools = toolbox_tools(agent)
+    assert tools is not None and tools.lease is None and tools.pending is None
+    assert all(p.leases == 0 for p in sup.processes(lambda k: k.agent_id == "sales"))
+    if busy is not None:
+        busy.release()
+
+
+async def test_a_deferred_start_runs_through_agnos_hooks_off_the_loop(
+    sup: Supervisor, stored: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """agno awaits the start hook: the process starts in a thread and the
+    toolkit connects on the stored lease, which agno releases at the end."""
+    import threading
+
+    from agno.run.base import RunStatus
+
+    loop_thread = threading.get_ident()
+    started_on: list[int] = []
+    start = Supervisor._start
+
+    def recorded(self: Any, *args: Any, **kwargs: Any) -> None:
+        started_on.append(threading.get_ident())
+        start(self, *args, **kwargs)
+
+    monkeypatch.setattr(Supervisor, "_start", recorded)
+    held: list[Any] = []
+
+    async def connect(self: Any, force: bool = False) -> bool:
+        held.append(self.lease)
+        return True
+
+    monkeypatch.setattr(runtime.MCPTools, "connect", connect)
+    agent = _loaded(monkeypatch)
+    output = await agent.arun("hi")
+    assert output.status == RunStatus.completed
+    assert started_on and loop_thread not in started_on
+    assert len(held) == 1 and held[0] is not None
+    assert held[0].released
+
+
+async def test_connect_starts_no_deferred_process(
+    sup: Supervisor, stored: None, mcp: None
+) -> None:
+    """A start the start hook did not await is not taken in connect(),
+    where agno would swallow its failure."""
+    agent = _agent()
+    _hook(agent)
+    tools = toolbox_tools(agent)
+    assert tools is not None and tools.pending is not None
+    assert await tools.connect() is False
+    assert tools.lease is None and tools.pending is None
+    assert sup.processes(lambda k: True) == []
 
 
 def test_a_sync_run_takes_no_lease(sup: Supervisor, stored: None) -> None:
