@@ -121,7 +121,9 @@ def toolbox(monkeypatch) -> SimpleNamespace:
 
     monkeypatch.setattr(toolbox_service, "call", call)
     monkeypatch.setattr(toolbox_service, "get_supervisor", lambda: _Supervisor())
-    managed = {"prod": SimpleNamespace(name="sales.prod")}
+    managed = {
+        "prod": SimpleNamespace(name="sales.prod", host="ibmi.example.com", port=8076)
+    }
     connections = SimpleNamespace(managed_of=lambda ids: {a: managed for a in ids})
     import sources.service as sources_mod
 
@@ -143,14 +145,37 @@ def test_sources_lists_each_source(client: TestClient, sales, toolbox) -> None: 
         "secrets": ["SHOP_PASSWORD"],
         "state": "error",
         "error": "toolbox exited: password authentication failed",
+        "endpoint": None,
     }
     assert shop["config"]["password"] == "${SHOP_PASSWORD}"
     assert [t["name"] for t in shop["tools"]] == ["top_customers"]
     assert views["prod"]["connection"] == "sales.prod"
     assert views["prod"]["state"] == "bound"
     assert "validate_and_run_sql" in [t["name"] for t in views["prod"]["tools"]]
+    # The owner sees where the managed connection points, as stored.
+    assert views["prod"]["endpoint"] == {"host": "ibmi.example.com", "port": 8076}
     # A v2 manifest agent has none.
     assert client.get("/agents/order-holds/sources").json() == []
+
+
+def test_only_the_owner_or_an_admin_sees_an_endpoint(
+    client: TestClient,  # noqa: F811
+    callers: Callers,
+    sales,
+    toolbox,
+) -> None:
+    """A ``${NAME}`` host's value is the owner's: another caller who may read
+    the agent sees its sources without the endpoint."""
+    _call_as(client, callers, EVE)
+    views = {v["name"]: v for v in client.get("/agents/sales/sources").json()}
+    assert views["prod"]["connection"] == "sales.prod"
+    assert views["prod"]["endpoint"] is None
+    _call_as(client, callers, ADMIN)
+    views = {v["name"]: v for v in client.get("/agents/sales/sources").json()}
+    assert views["prod"]["endpoint"] == {"host": "ibmi.example.com", "port": 8076}
+    # The runtime view never carries it.
+    runtime = client.get("/agents/sales/runtime").json()["sources"]
+    assert all(s["endpoint"] is None for s in runtime)
 
 
 def test_the_runtime_view_shows_the_sources(
@@ -174,6 +199,7 @@ CHECKED = {
     "state": "stopped",
     "tools": [{"name": "top_customers", "description": "Top customers."}],
     "error": None,
+    "endpoint": None,
     "ok": False,
     "detail": "refused",
 }

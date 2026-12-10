@@ -95,6 +95,14 @@ class SourceTool(BaseModel):
     description: str = ""
 
 
+class SourceEndpoint(BaseModel):
+    """Where an ibmi source's managed connection points, as it is stored
+    (the host resolved and normalized)."""
+
+    host: str
+    port: int
+
+
 class SourceView(BaseModel):
     """One source of an agent, as ``GET /agents/{id}/sources`` shows it
     (references only, never a secret value)."""
@@ -116,6 +124,10 @@ class SourceView(BaseModel):
     state: Literal["running", "stopped", "error", "bound"]
     tools: list[SourceTool]
     error: str | None = None
+    # An ibmi source's managed connection's host and port, for its owner or
+    # an admin (a ``${NAME}`` host's value is theirs); None otherwise, and
+    # for a Toolbox source.
+    endpoint: SourceEndpoint | None = None
 
 
 class SourceCheck(SourceView):
@@ -237,34 +249,28 @@ def masked_config(doc: Mapping[str, Any]) -> dict[str, Any]:
     """A source document for a view: each credential written as literal text
     (:func:`app.manifest.v3.credential_literals`) replaced by ``***``.
     ``${NAME}`` references stay."""
-    from app.manifest.v3 import _URL_PASSWORD, REF, credential_key
+    from app.manifest.v3 import REF, credential_key, mask_url_password
 
-    def walk(value: Any, key: str | None) -> Any:
+    def walk(value: Any, key: str | None, parent: str | None) -> Any:
         if isinstance(value, Mapping):
             return {
-                k: walk(v, k if isinstance(k, str) else None) for k, v in value.items()
+                k: walk(v, k if isinstance(k, str) else None, key)
+                for k, v in value.items()
             }
         if isinstance(value, list):
-            return [walk(v, None) for v in value]
+            return [walk(v, None, None) for v in value]
         if isinstance(value, str):
             if (
                 key is not None
-                and credential_key(key)
+                and credential_key(key, parent)
                 and value
                 and not REF.search(value)
             ):
                 return "***"
-            return _URL_PASSWORD.sub(
-                lambda m: (
-                    m.group(0)
-                    if REF.fullmatch(m.group(1))
-                    else m.group(0).replace(m.group(1), "***")
-                ),
-                value,
-            )
+            return mask_url_password(value)
         return value
 
-    return walk(doc, None)
+    return dict(walk(doc, None, None))
 
 
 # A host name: dot-separated labels, an optional trailing dot. Anything else
@@ -460,6 +466,7 @@ def _refuse_internal(
                     f"{where}: a connection parameter may not name a host; "
                     "only an admin may set it. Put the host in host.",
                 )
+            reason: str | None
             if not isinstance(raw, str):
                 reason = "is not a single host name or IP address"
                 value = repr(raw)
@@ -970,10 +977,15 @@ class SourcesService:
     # -- views, checks and calls ---------------------------------------------
 
     def views_of(
-        self, configs: Mapping[str, Mapping[str, Any]]
+        self,
+        configs: Mapping[str, Mapping[str, Any]],
+        *,
+        endpoints: bool = False,
     ) -> dict[str, list[SourceView]]:
         """Each agent's sources (``configs``: agent id -> the stored config
-        that runs), with the managed connections read in one query."""
+        that runs), with the managed connections read in one query. With
+        ``endpoints`` (the caller owns the agents or is an admin), each ibmi
+        source carries its managed connection's host and port."""
         from app.manifest.compile import DEFINITION_KEY
 
         wanted = {a: c for a, c in configs.items() if definition_sources(c)}
@@ -1010,6 +1022,11 @@ class SourcesService:
                             for t in tools.get(name, [])
                         ],
                         error=None if ibmi else supervisor.error(agent_id),
+                        endpoint=(
+                            SourceEndpoint(host=connection.host, port=connection.port)
+                            if endpoints and ibmi and connection is not None
+                            else None
+                        ),
                     )
                 )
             views[agent_id] = rows
@@ -1059,7 +1076,10 @@ class SourcesService:
         service = _toolbox()
         definition = config.get(DEFINITION_KEY) or {}
         toolbox = definition.get("toolbox") or {}
-        views = {v.name: v for v in self.views_of({agent_id: config}).get(agent_id, [])}
+        views = {
+            v.name: v
+            for v in self.views_of({agent_id: config}, endpoints=True).get(agent_id, [])
+        }
         checks: list[SourceCheck] = []
         for name, doc in definition_sources(config).items():
             detail: str | None = None

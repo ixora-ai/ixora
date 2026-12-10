@@ -630,21 +630,64 @@ def test_a_referenced_host_is_checked_once_its_value_is_known(
 
 
 def test_views_mask_literal_credentials(env) -> None:
+    from app.manifest.v3 import credential_literals
     from sources.service import masked_config
 
     doc = {
         **PG,
-        "queryParams": {"password": "shop-ro-pass", "sslmode": "disable"},
+        "queryParams": {
+            "password": "shop-ro-pass",
+            "sslmode": "disable",
+            "pass": "PASSSECRET",
+            "pwd": "PWDSECRET",
+            "authSource": "admin",
+        },
         "uri": "mongodb://u:hunter2@h/db",
         "ref": "mongodb://u:${PW}@h/db",
-        "headers": {"Authorization": "Bearer abc", "X-Trace": "1"},
+        # Go's URL parser ends the user info at the last @.
+        "baseUrl": "https://fvuser:Hunter2@secretpart@example.invalid/api",
+        "headers": {
+            "Authorization": "Bearer abc",
+            "X-Trace": "1",
+            "Cookie": "session=COOKIESECRET",
+            "X-Auth": "XAUTHSECRET",
+            "X-Ref": "${TOKEN}",
+        },
     }
     masked = masked_config(doc)
     assert masked["password"] == "${SHOP_PASSWORD}"
-    assert masked["queryParams"] == {"password": "***", "sslmode": "disable"}
+    assert masked["queryParams"] == {
+        "password": "***",
+        "sslmode": "disable",
+        "pass": "***",
+        "pwd": "***",
+        "authSource": "admin",
+    }
     assert masked["uri"] == "mongodb://u:***@h/db"
     assert masked["ref"] == "mongodb://u:${PW}@h/db"
-    assert masked["headers"] == {"Authorization": "***", "X-Trace": "1"}
+    assert masked["baseUrl"] == "https://fvuser:***@example.invalid/api"
+    assert masked["headers"] == {
+        "Authorization": "***",
+        "X-Trace": "***",
+        "Cookie": "***",
+        "X-Auth": "***",
+        "X-Ref": "${TOKEN}",
+    }
+    assert "secretpart" not in str(masked) and "SECRET" not in str(masked)
+    # Apply warns about the same fields.
+    assert sorted(credential_literals(doc)) == sorted(
+        [
+            "queryParams.password",
+            "queryParams.pass",
+            "queryParams.pwd",
+            "uri",
+            "baseUrl",
+            "headers.Authorization",
+            "headers.X-Trace",
+            "headers.Cookie",
+            "headers.X-Auth",
+        ]
+    )
 
 
 def test_a_check_reveals_for_its_caller(env, monkeypatch) -> None:

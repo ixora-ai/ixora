@@ -864,9 +864,19 @@ def _v3_agent(agent_id: str, request: Request, *, owner: bool) -> StoredAgent:
 
 @runtime_router.get("/agents/{agent_id}/sources", response_model=list[SourceView])
 def get_sources(agent_id: str, request: Request) -> list[SourceView]:
-    """The agent's sources ([] for an agent whose manifest declares none)."""
+    """The agent's sources ([] for an agent whose manifest declares none);
+    each ibmi source's endpoint for its owner or an admin."""
     agent = _v3_agent(agent_id, request, owner=False)
-    return get_sources_service().views_of({agent_id: agent.config}).get(agent_id, [])
+    try:
+        _require_owner(agent_id, agent, get_scoped_user_id(request))
+    except ApiError:
+        endpoints = False
+    else:
+        endpoints = True
+    views = get_sources_service().views_of(
+        {agent_id: agent.config}, endpoints=endpoints
+    )
+    return views.get(agent_id, [])
 
 
 @runtime_router.post(

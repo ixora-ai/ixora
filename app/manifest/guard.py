@@ -41,13 +41,23 @@ that refusal does not load.
 
 Paths match with any mount prefix, so the guard also works when the app is
 mounted under a path prefix.
+
+agno's config routes (``GET /components/{id}/configs``, ``…/configs/current``,
+``…/configs/{version}``) give a caller who does not own a published component
+its config with the database connection redacted
+(``_redact_db_connection``). :func:`_install_source_redaction` extends that
+redaction to an ixora/v3 agent's source documents: a credential written as
+literal text reads ``***`` (:func:`sources.service.masked_config`), as in
+``GET /agents/{id}/sources``. Its owner and admins read it whole.
 """
 
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import re
+from typing import Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -78,6 +88,65 @@ _COMPONENT_PATH = re.compile(
 _SET_CURRENT = re.compile(
     r"/components/(?P<id>[^/]+)/configs/(?P<version>[^/]+)/set-current/?$"
 )
+
+
+def _masked_sources(config: dict[str, Any]) -> dict[str, Any]:
+    """``config`` with the source documents of its ixora/v3 definition and
+    its Toolbox marker masked (:func:`sources.service.masked_config`)."""
+    from app.manifest.compile import DEFINITION_KEY
+    from sources.service import masked_config
+
+    def masked(holder: Any) -> Any:
+        sources = holder.get("sources") if isinstance(holder, dict) else None
+        if not isinstance(sources, dict):
+            return holder
+        return {
+            **holder,
+            "sources": {
+                name: masked_config(doc) if isinstance(doc, dict) else doc
+                for name, doc in sources.items()
+            },
+        }
+
+    out = dict(config)
+    if DEFINITION_KEY in out:
+        out[DEFINITION_KEY] = masked(out[DEFINITION_KEY])
+    dependencies = out.get("dependencies")
+    if isinstance(dependencies, dict) and "toolbox" in dependencies:
+        out["dependencies"] = {
+            **dependencies,
+            "toolbox": masked(dependencies["toolbox"]),
+        }
+    return out
+
+
+def _install_source_redaction() -> None:
+    """Extend agno's redaction of a config shown to a caller who does not
+    own it to the ixora/v3 source documents (module docs). Stops the import
+    when agno no longer redacts there."""
+    import agno.os.routers.components.components as components
+
+    original = getattr(components, "_redact_db_connection", None)
+    if original is None or "_redact_db_connection" not in inspect.getsource(
+        components._config_response
+    ):
+        raise RuntimeError(
+            "agno no longer redacts a config through _redact_db_connection: a "
+            "member could read another user's literal source credentials "
+            "(app.manifest.guard)"
+        )
+    if getattr(original, "_ixora_sources", False):
+        return
+
+    def redact(value: Any) -> Any:
+        out = original(value)
+        return _masked_sources(out) if isinstance(out, dict) else out
+
+    redact._ixora_sources = True  # type: ignore[attr-defined]
+    components._redact_db_connection = redact
+
+
+_install_source_redaction()
 
 
 def forget_bindings(agent_id: str) -> None:

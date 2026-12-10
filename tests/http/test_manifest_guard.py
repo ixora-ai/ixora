@@ -485,3 +485,46 @@ def test_a_role_model_outside_the_catalog_never_reaches_agno(
     resp = client.request(method, path, json=body)
     assert resp.status_code in (200, 201)
     assert resp.json() == body
+
+
+def test_a_non_owner_reads_a_v3_agents_configs_with_credentials_masked() -> None:
+    """agno's config routes redact a config for a caller who does not own it;
+    ixora adds the v3 source documents to that redaction."""
+    from agno.os.routers.components.components import _config_response
+
+    doc = {
+        "type": "http",
+        "baseUrl": "https://u:Hunter2@secret@example.invalid/api",
+        "headers": {"Cookie": "session=COOKIESECRET"},
+        "password": "${SHOP_PASSWORD}",
+    }
+    row = {
+        "component_id": "sales",
+        "version": 1,
+        "label": None,
+        "stage": "published",
+        "config": {
+            "id": "sales",
+            "ixora_definition": {"sources": {"api": doc}},
+            "dependencies": {"toolbox": {"sources": {"api": doc}}},
+        },
+        "notes": None,
+        "created_at": 1,
+        "updated_at": None,
+    }
+    owner = {"user_id": "adam"}
+    shown = _config_response(row, owner, "eve").config
+    assert shown is not None
+    for where in (
+        shown["ixora_definition"]["sources"]["api"],
+        shown["dependencies"]["toolbox"]["sources"]["api"],
+    ):
+        assert where == {
+            "type": "http",
+            "baseUrl": "https://u:***@example.invalid/api",
+            "headers": {"Cookie": "***"},
+            "password": "${SHOP_PASSWORD}",
+        }
+    # Its owner, and an admin (no scope), read it whole.
+    for caller in ("adam", None):
+        assert _config_response(row, owner, caller).config == row["config"]

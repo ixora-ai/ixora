@@ -67,8 +67,6 @@ _RESERVED_NAMES = frozenset(
     }
 )
 _RESERVED_PREFIXES = ("LD_", "DYLD_", "SSL_CERT_")
-# A URL's password: ``scheme://user:password@host``.
-_URL_PASSWORD = re.compile(r"://[^/@\s:]+:([^@\s]+)@")
 
 Engine = Literal["toolbox", "ibmi"]
 
@@ -132,25 +130,62 @@ def references(value: Any) -> list[str]:
     return []
 
 
-def credential_key(key: str) -> bool:
-    """Whether a source field named ``key`` holds a credential: a password,
-    secret, token, credential, private key, API key or authorization."""
+def credential_key(key: str, parent: str | None = None) -> bool:
+    """Whether a source field named ``key`` holds a credential: a password
+    (``pass``, ``pwd``), secret, token, credential, private key, API key,
+    authorization, auth header or cookie; or any field under ``headers``
+    (``parent``), where a literal value is a credential as often as not."""
     lower = key.lower()
-    return lower.endswith("key") or any(
-        word in lower
-        for word in (
-            "password",
-            "passwd",
-            "secret",
-            "token",
-            "credential",
-            "private",
-            "authorization",
+    if parent is not None and parent.lower() == "headers":
+        return True
+    return (
+        lower.endswith("key")
+        or lower.endswith("auth")
+        or any(
+            word in lower
+            for word in (
+                "pass",
+                "pwd",
+                "secret",
+                "token",
+                "credential",
+                "private",
+                "authorization",
+                "cookie",
+            )
         )
     )
 
 
-def credential_literals(doc: Any, where: str = "") -> list[str]:
+def url_password(value: str) -> str | None:
+    """The password of a URL written as ``scheme://user:password@host``, as
+    a URL parser reads it (the authority ends at the first ``/``, ``?`` or
+    ``#``, and the user info at its last ``@``); None when it has none."""
+    from urllib.parse import urlsplit
+
+    if "://" not in value:
+        return None
+    try:
+        netloc = urlsplit(value.strip()).netloc
+    except ValueError:
+        return None
+    userinfo, at, _ = netloc.rpartition("@")
+    _, colon, password = userinfo.partition(":")
+    return password if at and colon and password else None
+
+
+def mask_url_password(value: str) -> str:
+    """``value`` with a URL's literal password (not a ``${NAME}``) as
+    ``***``."""
+    password = url_password(value)
+    if password is None or REF.fullmatch(password):
+        return value
+    return value.replace(f":{password}@", ":***@", 1)
+
+
+def credential_literals(
+    doc: Any, where: str = "", parent: str | None = None
+) -> list[str]:
     """The paths in a source document where a credential is written as
     literal text: a credential field (:func:`credential_key`) whose string
     holds no ``${NAME}`` reference, or a URL whose password is not one."""
@@ -160,20 +195,22 @@ def credential_literals(doc: Any, where: str = "") -> list[str]:
             path = f"{where}.{key}" if where else str(key)
             if (
                 isinstance(key, str)
-                and credential_key(key)
+                and credential_key(key, parent)
                 and isinstance(value, str)
                 and value
                 and not REF.search(value)
             ):
                 found.append(path)
             else:
-                found += credential_literals(value, path)
+                found += credential_literals(
+                    value, path, key if isinstance(key, str) else None
+                )
     elif isinstance(doc, list):
         for index, value in enumerate(doc):
             found += credential_literals(value, f"{where}[{index}]")
     elif isinstance(doc, str):
-        match = _URL_PASSWORD.search(doc)
-        if match and not REF.fullmatch(match.group(1)):
+        password = url_password(doc)
+        if password is not None and not REF.fullmatch(password):
             found.append(where)
     return found
 
