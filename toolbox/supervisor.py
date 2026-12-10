@@ -336,6 +336,18 @@ def _error_text(tail: collections.deque[str], env: dict[str, str]) -> str:
     return mask("\n".join(lines[-5:]), env) or "Toolbox exited without a message"
 
 
+def timeout_text(
+    what: str, sources: list[str], lines: list[str], masks: dict[str, str]
+) -> str:
+    """``what`` (a start or load that timed out) naming the configuration's
+    sources, with the end of what Toolbox printed so far, masked: a slow or
+    unreachable source of any type says which one and why, if Toolbox
+    said."""
+    text = f"{what}; sources: {', '.join(sources) or 'none'}"
+    printed = mask("\n".join(line for line in lines[-5:] if line.strip()), masks)
+    return f"{text}. Toolbox printed: {printed}" if printed else text
+
+
 def build_client(url: str) -> Any:
     """agno's MCP client for one Toolbox process (``trust_env=False``
     through :func:`toolbox.runtime._install_loopback_no_proxy`)."""
@@ -853,7 +865,12 @@ class Supervisor:
             raise ToolboxUnavailable(
                 _error_text(proc.tail, proc.masks)
                 if exited
-                else f"Toolbox did not answer within {READY_SECONDS:.0f} seconds"
+                else timeout_text(
+                    f"Toolbox did not answer within {READY_SECONDS:.0f} seconds",
+                    [name for name, *_ in proc.key.sources],
+                    list(proc.tail),
+                    proc.masks,
+                )
             )
         logger.info(
             "toolbox: started %s process %s (%s) on 127.0.0.1:%d",

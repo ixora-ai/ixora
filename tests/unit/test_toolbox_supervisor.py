@@ -606,3 +606,59 @@ def test_a_failed_start_masks_the_documents_literals(
         assert "X-Api: ***" in caught.value.detail
     finally:
         sup.stop_all()
+
+
+_SLOW_TOOLBOX = (
+    "#!/usr/bin/env python3\nimport sys, time\n"
+    "sys.stderr.write('connecting to db1.example.com as app with vaultvalue\\n')\n"
+    "sys.stderr.flush()\ntime.sleep(30)\n"
+)
+
+
+def test_a_start_that_times_out_names_its_sources_and_what_toolbox_printed(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import toolbox.supervisor as supervisor_mod
+
+    fake = tmp_path / "fake-toolbox"
+    fake.write_text(_SLOW_TOOLBOX)
+    fake.chmod(0o755)
+    monkeypatch.setenv("IXORA_TOOLBOX_BIN", str(fake))
+    monkeypatch.setattr(supervisor_mod, "READY_SECONDS", 1.0)
+    sup = Supervisor(
+        tmp_path / "data",
+        idle_seconds=900,
+        max_processes=2,
+        loader=lambda *_: Rendered("sources: {}\n", {"A": "vaultvalue"}),
+    )
+    try:
+        with pytest.raises(service.ToolboxUnavailable) as caught:
+            sup.lease(_key())
+    finally:
+        sup.stop_all()
+    detail = caught.value.detail
+    assert "did not answer within 1 seconds" in detail
+    assert "sources: shop" in detail
+    assert "connecting to db1.example.com as app with ***" in detail
+    assert "vaultvalue" not in detail
+
+
+def test_a_load_that_times_out_names_its_sources_and_what_toolbox_printed(
+    tmp_path: Path, monkeypatch
+) -> None:
+    fake = tmp_path / "fake-toolbox"
+    fake.write_text(_SLOW_TOOLBOX)
+    fake.chmod(0o755)
+    monkeypatch.setenv("IXORA_TOOLBOX_BIN", str(fake))
+    monkeypatch.setattr(service, "VALIDATE_SECONDS", 1)
+    source = {
+        "type": "mongodb",
+        "uri": "mongodb://app:${PW}@db1.example.com:27017/shop",
+    }
+    with pytest.raises(service.ToolboxRejected) as caught:
+        service.validate({"orders": source}, {}, [], {"PW": "vaultvalue"})
+    detail = caught.value.detail
+    assert "within 1 seconds" in detail
+    assert "sources: orders" in detail
+    assert "connecting to db1.example.com as app with ***" in detail
+    assert "vaultvalue" not in detail

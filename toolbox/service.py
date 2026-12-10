@@ -62,6 +62,7 @@ from toolbox.supervisor import (
     concise,
     mask,
     set_loader,
+    timeout_text,
 )
 
 __all__ = [
@@ -171,10 +172,20 @@ def validate(
                 timeout=VALIDATE_SECONDS,
                 env=child_env(env),
             )
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
+            printed = exc.stderr or ""
+            if isinstance(printed, bytes):
+                printed = printed.decode("utf-8", "replace")
             raise ToolboxRejected(
-                f"Toolbox did not load the configuration within {VALIDATE_SECONDS} "
-                "seconds"
+                _scratch(
+                    timeout_text(
+                        "Toolbox did not load the configuration within "
+                        f"{VALIDATE_SECONDS} seconds",
+                        list(sources),
+                        printed.splitlines(),
+                        {**literals(sources), **env},
+                    )
+                )
             ) from None
     # The `Error:` line is the last one; a list of missing names continues it.
     starts = [m.end() for m in re.finditer(r"(?m)^Error: ", done.stderr)]
