@@ -643,19 +643,42 @@ def _refuse_internal(
                 if not all(n in values for n in REF.findall(text)):
                     continue
                 # The values serve the check alone: the message shows the
-                # field as written, its references unresolved.
+                # field as written, its references unresolved, and masked.
                 text = _substitute(text, values)
             host = text if field_name == "host" else _endpoint_host(text)
             reason = (
                 "has no host to check" if host is None else _host_refusal(host, person)
             )
-            value = repr(raw if held_reference else host if host is not None else text)
+            shown = raw if held_reference else host if host is not None else text
+            value = repr(_mask_shown(shown))
         if reason is not None:
             raise ApiError(
                 400,
                 "source_host_refused",
                 f"{at}: {value} {reason}; {rule}.",
             )
+
+
+# A ``name=value`` part of a connection string (``;``-separated) or of a
+# URL's query string.
+_PART = re.compile(r"(^|[;?&])([^=;?&#]+)=([^;&#]*)")
+
+
+def _mask_shown(text: str) -> str:
+    """``text`` as a refusal may show it: a URL's literal password and the
+    value of each credential-named part (``Password=``, ``?token=``) that is
+    not one whole ``${NAME}`` as ``***``."""
+    from app.manifest.v3 import REF, credential_key, mask_url_password
+
+    def part(match: re.Match[str]) -> str:
+        lead, name, item = match.groups()
+        if not item.strip() or REF.fullmatch(item.strip()):
+            return match.group(0)
+        if not credential_key(name.strip()):
+            return match.group(0)
+        return f"{lead}{name}=***"
+
+    return _PART.sub(part, mask_url_password(text))
 
 
 def _refusal(name: str, exc: Exception) -> ApiError:

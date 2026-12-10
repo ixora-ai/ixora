@@ -1648,3 +1648,46 @@ def test_the_access_warnings_fit_any_toolbox_type() -> None:
     )
     text = " ".join(warnings)
     assert "write switch of their own" in text and "enableWriteMode" in text
+
+
+def test_the_host_check_masks_a_literal_credential_beside_a_reference() -> None:
+    """A field shown because it holds a reference shows its URL password and
+    its credential-named connection-string parts as ``***``."""
+    from pydantic import SecretStr
+
+    from sources.service import _refuse_internal
+
+    loopback = {"HOST": SecretStr("127.0.0.1")}
+    mongo = {"type": "mongodb", "uri": "mongodb://app:hunter2@${HOST}/db"}
+    with pytest.raises(ApiError) as caught:
+        _refuse_internal("document", mongo, loopback, "p1", "personal")
+    assert caught.value.error_id == "source_host_refused"
+    assert "hunter2" not in caught.value.detail
+    assert "mongodb://app:***@${HOST}/db" in caught.value.detail
+
+    mssql = {"type": "mssql", "connectionString": "Server=${HOST};Password=hunter2"}
+    with pytest.raises(ApiError) as caught:
+        _refuse_internal("document", mssql, loopback, "p1", "personal")
+    assert caught.value.error_id == "source_host_refused"
+    assert "hunter2" not in caught.value.detail
+    assert "Server=${HOST};Password=***" in caught.value.detail
+
+    # A credential written as a whole reference stays as the document wrote it.
+    kept = {"type": "mssql", "connectionString": "Server=${HOST};Pwd=${PW}"}
+    with pytest.raises(ApiError) as caught:
+        _refuse_internal(
+            "document", kept, {**loopback, "PW": SecretStr("S3CRETX")}, "p1", "personal"
+        )
+    assert "Pwd=${PW}" in caught.value.detail
+    assert "S3CRETX" not in caught.value.detail
+
+    # A field with no reference that the message shows whole is masked too.
+    for doc in (
+        {"type": "mssql", "connectionString": "Server=h;Password=hunter2"},
+        {"type": "mongodb", "uri": "mongodb://app:hunter2@h1:1,h2:2/db"},
+    ):
+        with pytest.raises(ApiError) as caught:
+            _refuse_internal("document", doc, {}, "p1", "personal")
+        assert caught.value.error_id == "source_host_refused"
+        assert "hunter2" not in caught.value.detail
+        assert "***" in caught.value.detail
