@@ -1,0 +1,160 @@
+"""agno's /learnings routes follow ixora's namespace rules for a member
+(``learning.guard``), on the test database's agno_learnings table."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.engine import Engine
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+import learning.router as learning_router
+from auth.principals import Principal
+from learning.guard import LearningsGuardMiddleware
+
+MEMBER = Principal(uuid4(), "bob", "member", False)
+ADMIN = Principal(uuid4(), "root", "admin", True)
+# The agents bob may run, and their learning modes.
+MODES = {"reader": "own", "audit-bot": "isolated", "teller": "own"}
+SCOPES = ["agents:reader:run", "agents:audit-bot:run"]
+
+
+class _As:
+    def __init__(self, app: ASGIApp, principal: Principal) -> None:
+        self.app = app
+        self.principal = principal
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            scope.setdefault("state", {}).update(
+                principal=self.principal,
+                user_id=self.principal.name,
+                user_isolation_enabled=not self.principal.is_admin,
+                scopes=SCOPES,
+            )
+        await self.app(scope, receive, send)
+
+
+@pytest.fixture
+def rows(bound_engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    from db.session import get_postgres_db
+
+    def mode(agent_id: str) -> str | None:
+        if agent_id not in MODES:
+            raise LookupError(agent_id)
+        return MODES[agent_id]
+
+    monkeypatch.setattr(learning_router, "_agent_mode", mode)
+    db = get_postgres_db()
+    with bound_engine.begin() as conn:
+        if conn.execute(text("SELECT to_regclass('ai.agno_learnings')")).scalar():
+            conn.execute(text("DELETE FROM ai.agno_learnings"))
+    for learning_id, namespace, user in [
+        ("e_shared", "shared", None),
+        ("e_reader", "agent:reader", None),
+        ("e_audit", "agent:audit-bot", None),
+        ("e_teller", "agent:teller", None),
+        ("e_bob_shared", "shared", "bob"),
+        ("e_bob_global", "global", "bob"),
+        ("e_alice", "global", "alice"),
+    ]:
+        db.upsert_learning(
+            id=learning_id,
+            learning_type="entity_memory",
+            content={"facts": [learning_id]},
+            user_id=user,
+            namespace=namespace,
+            entity_id=learning_id,
+            entity_type="project",
+        )
+
+
+def _client(principal: Principal) -> TestClient:
+    app = FastAPI()
+
+    @app.api_route("/learnings", methods=["GET", "POST"])
+    @app.api_route("/learnings/{learning_id}", methods=["GET", "PATCH", "DELETE"])
+    def _agno(request: Request) -> dict[str, Any]:
+        return {"agno": request.url.path}
+
+    app.add_middleware(LearningsGuardMiddleware)
+    app.add_middleware(_As, principal=principal)
+    return TestClient(app)
+
+
+def test_a_member_lists_only_the_namespaces_they_may_read(rows: None) -> None:
+    page = _client(MEMBER).get("/learnings", params={"limit": 2}).json()
+    assert page["meta"]["total_count"] == 4
+    assert page["meta"]["total_pages"] == 2
+    every = _client(MEMBER).get("/learnings").json()["data"]
+    assert {r["learning_id"] for r in every} == {
+        "e_shared",
+        "e_reader",
+        "e_bob_shared",
+        "e_bob_global",
+    }
+    only = _client(MEMBER).get("/learnings", params={"entity_id": "e_reader"}).json()
+    assert [r["learning_id"] for r in only["data"]] == ["e_reader"]
+
+
+@pytest.mark.parametrize("namespace", ["agent:audit-bot", "agent:teller"])
+def test_a_member_cannot_name_an_agent_namespace_they_may_not_list(
+    rows: None, namespace: str
+) -> None:
+    response = _client(MEMBER).get("/learnings", params={"namespace": namespace})
+    assert (response.status_code, response.json()["error_id"]) == (
+        404,
+        "learning_not_found",
+    )
+    allowed = _client(MEMBER).get("/learnings", params={"namespace": "agent:reader"})
+    assert allowed.json() == {"agno": "/learnings"}
+
+
+def test_a_member_cannot_read_or_change_a_hidden_row(rows: None) -> None:
+    client = _client(MEMBER)
+    for method in ("GET", "PATCH", "DELETE"):
+        response = client.request(method, "/learnings/e_audit", json={})
+        assert response.status_code == 404, method
+    assert client.get("/learnings/e_reader").json() == {"agno": "/learnings/e_reader"}
+
+
+@pytest.mark.parametrize("learning_id", ["e_bob_shared", "e_reader"])
+def test_a_member_cannot_change_a_row_in_the_base_or_an_agent_namespace(
+    rows: None, learning_id: str
+) -> None:
+    client = _client(MEMBER)
+    for method in ("PATCH", "DELETE"):
+        response = client.request(method, f"/learnings/{learning_id}", json={})
+        assert (response.status_code, response.json()["error_id"]) == (
+            403,
+            "admin_required",
+        )
+    own = client.patch("/learnings/e_bob_global", json={})
+    assert own.json() == {"agno": "/learnings/e_bob_global"}
+
+
+@pytest.mark.parametrize("namespace", ["shared", "agent:reader", "agent:audit-bot"])
+def test_a_member_cannot_write_into_the_base_or_an_agent_namespace(
+    rows: None, namespace: str
+) -> None:
+    body = {"learning_type": "entity_memory", "namespace": namespace, "content": {}}
+    response = _client(MEMBER).post("/learnings", json=body)
+    assert (response.status_code, response.json()["error_id"]) == (
+        403,
+        "admin_required",
+    )
+    body["namespace"] = "global"
+    assert _client(MEMBER).post("/learnings", json=body).status_code == 200
+
+
+def test_an_admin_reaches_agno(rows: None) -> None:
+    client = _client(ADMIN)
+    assert client.get("/learnings").json() == {"agno": "/learnings"}
+    assert client.delete("/learnings/e_audit").json() == {"agno": "/learnings/e_audit"}
+    body = {"learning_type": "entity_memory", "namespace": "shared", "content": {}}
+    assert client.post("/learnings", json=body).status_code == 200

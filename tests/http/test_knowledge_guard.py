@@ -889,3 +889,80 @@ def test_the_boot_stops_when_agno_moved_what_a_members_fetch_needs(
 
     with pytest.raises(RuntimeError, match=re.escape(named)):
         guard_mod._install()
+
+
+def _base(name: str, table: str) -> Any:
+    """A knowledge base as agno's ``get_knowledge_instance`` reads it."""
+    return SimpleNamespace(
+        name=name,
+        contents_db=SimpleNamespace(id="os-db", knowledge_table_name="knowledge"),
+        vector_db=SimpleNamespace(table_name=table),
+    )
+
+
+@pytest.fixture
+def two_bases() -> Callable[[Principal], tuple[TestClient, str, str]]:
+    learned = _base("IBM i Learned Knowledge", guard_mod.LEARNED_TABLE)
+    user = _base("User Documents", "user_knowledge")
+    learned_id = _generate_knowledge_id(learned.name, "os-db", "knowledge")
+    user_id = _generate_knowledge_id(user.name, "os-db", "knowledge")
+
+    def _client(principal: Principal) -> tuple[TestClient, str, str]:
+        app = FastAPI()
+        app.state.knowledge = [learned, user]
+
+        @app.get("/knowledge/content")
+        def _list() -> dict[str, str]:
+            return {"listed": "yes"}
+
+        @app.post("/knowledge/search")
+        def _search() -> dict[str, str]:
+            return {"searched": "yes"}
+
+        @app.get("/knowledge/{knowledge_id}/sources")
+        def _sources(knowledge_id: str) -> dict[str, str]:
+            return {"sources": knowledge_id}
+
+        @app.get("/knowledge/config")
+        def _config() -> dict[str, str]:
+            return {"config": "yes"}
+
+        app.add_middleware(KnowledgeUrlGuardMiddleware)
+        app.add_middleware(_As, principal=principal)
+        return TestClient(app), learned_id, user_id
+
+    return _client
+
+
+def test_a_member_cannot_read_the_learned_knowledge_base_through_agno(
+    two_bases: Callable[[Principal], tuple[TestClient, str, str]],
+) -> None:
+    """It holds the learned knowledge of every namespace, isolated agents'
+    included; a member reads learned knowledge through GET
+    /learnings/knowledge, under its rules."""
+    client, learned, user = two_bases(MEMBER)
+    refused = [
+        client.get("/knowledge/content", params={"knowledge_id": learned}),
+        client.post("/knowledge/search", json={"query": "x", "knowledge_id": learned}),
+        client.get(f"/knowledge/{learned}/sources"),
+    ]
+    for response in refused:
+        assert (response.status_code, response.json()["error_id"]) == (
+            403,
+            "admin_required",
+        )
+    assert (
+        client.get("/knowledge/content", params={"knowledge_id": user}).status_code
+        == 200
+    )
+    assert (
+        client.post("/knowledge/search", json={"knowledge_id": user}).status_code == 200
+    )
+    assert client.get("/knowledge/config").status_code == 200
+
+    admin, learned, _ = two_bases(ADMIN)
+    assert (
+        admin.get("/knowledge/content", params={"knowledge_id": learned}).status_code
+        == 200
+    )
+    assert admin.get(f"/knowledge/{learned}/sources").status_code == 200
