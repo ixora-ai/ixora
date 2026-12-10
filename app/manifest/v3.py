@@ -48,6 +48,27 @@ ACCESS = ("read_only", "read_write")
 REF = re.compile(r"\$\{([A-Z][A-Z0-9_]*)\}")
 _WHOLE_REF = re.compile(r"\$\{[A-Z][A-Z0-9_]*\}")
 _IBMI_KEYS = ("type", "host", "port", "user", "password", "fingerprint", "options")
+# Ixora writes these on every Toolbox document; a manifest may not.
+_RENDERED_KEYS = ("kind", "name")
+# Names a reference may not take: the Toolbox child's environment holds
+# exactly PATH, HOME and the declared names, so a declared name must not
+# replace a variable the child or its loader reads.
+_RESERVED_NAMES = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "GODEBUG",
+        "GOFLAGS",
+        "TMPDIR",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+    }
+)
+_RESERVED_PREFIXES = ("LD_", "DYLD_", "SSL_CERT_")
+# A URL's password: ``scheme://user:password@host``.
+_URL_PASSWORD = re.compile(r"://[^/@\s:]+:([^@\s]+)@")
 
 Engine = Literal["toolbox", "ibmi"]
 
@@ -111,6 +132,66 @@ def references(value: Any) -> list[str]:
     return []
 
 
+def credential_key(key: str) -> bool:
+    """Whether a source field named ``key`` holds a credential: a password,
+    secret, token, credential, private key, API key or authorization."""
+    lower = key.lower()
+    return lower.endswith("key") or any(
+        word in lower
+        for word in (
+            "password",
+            "passwd",
+            "secret",
+            "token",
+            "credential",
+            "private",
+            "authorization",
+        )
+    )
+
+
+def credential_literals(doc: Any, where: str = "") -> list[str]:
+    """The paths in a source document where a credential is written as
+    literal text: a credential field (:func:`credential_key`) whose string
+    holds no ``${NAME}`` reference, or a URL whose password is not one."""
+    found: list[str] = []
+    if isinstance(doc, Mapping):
+        for key, value in doc.items():
+            path = f"{where}.{key}" if where else str(key)
+            if (
+                isinstance(key, str)
+                and credential_key(key)
+                and isinstance(value, str)
+                and value
+                and not REF.search(value)
+            ):
+                found.append(path)
+            else:
+                found += credential_literals(value, path)
+    elif isinstance(doc, list):
+        for index, value in enumerate(doc):
+            found += credential_literals(value, f"{where}[{index}]")
+    elif isinstance(doc, str):
+        match = _URL_PASSWORD.search(doc)
+        if match and not REF.fullmatch(match.group(1)):
+            found.append(where)
+    return found
+
+
+def _reserved(where: str, doc: Mapping[str, Any]) -> None:
+    taken = sorted(
+        n
+        for n in set(references(doc))
+        if n in _RESERVED_NAMES or n.startswith(_RESERVED_PREFIXES)
+    )
+    if taken:
+        raise ManifestError(
+            f"{where}: {', '.join(taken)} cannot name a secret: the Toolbox "
+            "process reads that variable itself. Use another name, such as "
+            "SHOP_PASSWORD."
+        )
+
+
 def _reference(where: str, value: Any) -> str:
     """``value``, which must be one whole ``${NAME}`` reference."""
     if not isinstance(value, str) or not _WHOLE_REF.fullmatch(value):
@@ -172,8 +253,10 @@ def _ibmi_source(name: str, doc: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _toolbox_source(name: str, doc: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
-    """A Toolbox source with ``access`` filled in, and the warning it carries."""
+def _toolbox_source(
+    name: str, doc: Mapping[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """A Toolbox source with ``access`` filled in, and the warnings it carries."""
     where = f"sources.{name}"
     type_ = str(doc["type"])
     if "password" in doc:
@@ -181,7 +264,20 @@ def _toolbox_source(name: str, doc: Mapping[str, Any]) -> tuple[dict[str, Any], 
     access = doc.get("access", "read_only")
     if access not in ACCESS:
         raise ManifestError(f"{where}.access: must be read_only or read_write.")
-    if access == "read_write":
+    warnings = [
+        f"{where}.{path}: a credential written as literal text is stored with "
+        "the agent and shown to everyone who can read it; use a ${NAME} "
+        "reference."
+        for path in credential_literals(doc)
+    ]
+    if type_ == "sqlite":
+        warning = (
+            f"{where}: a SQLite file has no login, so the instance's own files "
+            "are the boundary: ATTACH through execute_sql (or a tool "
+            "statement) can create and write any file the API process can "
+            "write, whatever the access. Leave execute_sql off."
+        )
+    elif access == "read_write":
         warning = (
             f"{where}: access: read_write; what its tools may change is "
             "decided by the login's grants."
@@ -196,7 +292,7 @@ def _toolbox_source(name: str, doc: Mapping[str, Any]) -> tuple[dict[str, Any], 
             f"{where}: access: read_only is not enforced for type {type_}; "
             "use a read-only login."
         )
-    return {**doc, "access": access}, warning
+    return {**doc, "access": access}, [*warnings, warning]
 
 
 def _sources(
@@ -209,6 +305,7 @@ def _sources(
         type_ = doc.get("type")
         if not isinstance(type_, str) or not type_:
             raise ManifestError(f"sources.{name}: needs a `type`.")
+        _reserved(f"sources.{name}", doc)
         if type_ == IBMI:
             sources[name] = _ibmi_source(name, doc)
             continue
@@ -217,8 +314,14 @@ def _sources(
                 f"sources.{name}: {type_!r} is not a source type MCP Toolbox "
                 "1.19 knows (or ibmi)."
             )
-        sources[name], warning = _toolbox_source(name, doc)
-        warnings.append(warning)
+        rendered = sorted(set(doc) & set(_RENDERED_KEYS))
+        if rendered:
+            raise ManifestError(
+                f"sources.{name}: {', '.join(rendered)} is set by Ixora (the "
+                "source's name is its key under sources); leave it out."
+            )
+        sources[name], found = _toolbox_source(name, doc)
+        warnings += found
     return sources, warnings
 
 
@@ -238,6 +341,12 @@ def _check_tools(
         description = tool.get("description")
         if not isinstance(description, str) or not description.strip():
             raise ManifestError(f"{where}: needs a `description`.")
+        rendered = sorted(set(tool) & set(_RENDERED_KEYS))
+        if rendered:
+            raise ManifestError(
+                f"{where}: {', '.join(rendered)} is set by Ixora (the tool's "
+                "name is its key under tools); leave it out."
+            )
         on_ibmi = sources[source]["type"] == IBMI
         if (type_ == IBMI_SQL) != on_ibmi:
             raise ManifestError(

@@ -505,7 +505,14 @@ def _toolbox_source(name: str, doc: dict[str, Any]) -> dict[str, Any]:
             if not database.startswith("file:"):
                 database = f"file:{_uri_path(database)}"
             out["database"] = database + ("&" if "?" in database else "?") + "mode=ro"
-    return {"kind": "source", "name": name, **_walk(out, _source_string)}
+    return {"kind": "source", "name": name, **_own(_walk(out, _source_string))}
+
+
+def _own(doc: dict[str, Any]) -> dict[str, Any]:
+    """``doc`` without ``kind`` and ``name``: Ixora sets both, so a document
+    cannot turn a source into a tool or serve a tool under another name than
+    the one Ixora lists and confirms (``app.manifest.v3`` also refuses them)."""
+    return {k: v for k, v in doc.items() if k not in ("kind", "name")}
 
 
 def _is_toolbox(sources: dict[str, Any], name: Any) -> bool:
@@ -529,7 +536,7 @@ def documents(
         if not _is_toolbox(sources, doc.get("source")):
             continue
         body = {k: v for k, v in doc.items() if k not in _TOOL_KEYS}
-        docs.append({"kind": "tool", "name": name, **_walk(body, escape)})
+        docs.append({"kind": "tool", "name": name, **_own(_walk(body, escape))})
         names.add(name)
     for source_name, attached in resolve_prebuilt(sources, prebuilt).items():
         found = _require_prebuilt(attached.type)

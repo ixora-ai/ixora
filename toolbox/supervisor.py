@@ -28,6 +28,7 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -69,7 +70,12 @@ def set_loader(fn: Loader) -> None:
 
 
 def binary() -> str:
-    return os.environ.get("IXORA_TOOLBOX_BIN") or "toolbox"
+    """The Toolbox binary's absolute path, found on the API's own ``PATH``
+    (``IXORA_TOOLBOX_BIN`` overrides the name), so the child's environment
+    never decides which program runs. The bare name when it is not found
+    (:func:`available` is False)."""
+    name = os.environ.get("IXORA_TOOLBOX_BIN") or "toolbox"
+    return shutil.which(name) or name
 
 
 def available() -> bool:
@@ -84,19 +90,37 @@ def quote_value(value: str) -> str:
 
 
 def child_env(env: dict[str, str]) -> dict[str, str]:
-    """The child's whole environment: ``PATH``, ``HOME`` and ``env``."""
+    """The child's whole environment: ``env``, then ``PATH`` and ``HOME``,
+    which a declared name cannot replace (the manifest also refuses them)."""
     return {
+        **{name: quote_value(value) for name, value in env.items()},
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
         "HOME": os.environ.get("HOME", "/"),
-        **{name: quote_value(value) for name, value in env.items()},
     }
 
 
+def echoes(value: str) -> list[str]:
+    """The forms in which a driver can echo a secret value: as sent, with
+    ``'`` doubled, and URL-encoded (a DSN's query string)."""
+    forms = {
+        value,
+        quote_value(value),
+        urllib.parse.quote_plus(value),
+        urllib.parse.quote(value, safe=""),
+    }
+    return sorted(forms, key=len, reverse=True)
+
+
 def mask(text: str, env: dict[str, str]) -> str:
-    """``text`` with every secret value of ``env``, raw or quoted, replaced."""
-    for value in sorted(env.values(), key=len, reverse=True):
-        if value:
-            text = text.replace(quote_value(value), "***").replace(value, "***")
+    """``text`` with every secret value of ``env``, in each form a driver can
+    echo it (:func:`echoes`), replaced."""
+    forms = sorted(
+        {form for value in env.values() if value for form in echoes(value)},
+        key=len,
+        reverse=True,
+    )
+    for form in forms:
+        text = text.replace(form, "***")
     return text
 
 
@@ -119,6 +143,8 @@ class _Child:
     lock: threading.Lock = field(default_factory=threading.Lock)
     process: subprocess.Popen[bytes] | None = None
     port: int = 0
+    # What the running child started on: its YAML and its secrets.
+    config: str = ""
     env: dict[str, str] = field(default_factory=dict)
     last_used: float = 0.0
     error: str | None = None
@@ -215,12 +241,19 @@ class Supervisor:
         :class:`ToolboxUnavailable` (with Toolbox's own message, secrets
         masked) when the child cannot start.
         """
-        child = self._child(agent_id)
-        with child.lock:
-            if child.running():
-                child.last_used = time.monotonic()
-                return child.port
-            return self._start(agent_id, child)
+        while True:
+            child = self._child(agent_id)
+            with child.lock:
+                if not self._current(agent_id, child):
+                    continue  # stop() retired it while this call waited
+                if child.running():
+                    child.last_used = time.monotonic()
+                    return child.port
+                return self._start(agent_id, child)
+
+    def _current(self, agent_id: str, child: _Child) -> bool:
+        with self._lock:
+            return self._children.get(agent_id) is child
 
     def _start(self, agent_id: str, child: _Child) -> int:
         if not available():
@@ -235,7 +268,7 @@ class Supervisor:
 
         port = free_port()
         child.tail.clear()
-        child.env = dict(env)
+        child.config, child.env = config, dict(env)
         process = subprocess.Popen(
             [
                 binary(),
@@ -307,18 +340,37 @@ class Supervisor:
         child.process = None
 
     def restart(self, agent_id: str) -> None:
-        """Stop the agent's child; the next use starts it on the current
-        configuration."""
-        self.stop(agent_id)
+        """Stop the agent's child when the configuration or the secrets it
+        would load now differ from those it runs on; the next use starts it
+        on the current ones. A child that runs on the current ones keeps
+        running, so a run in flight keeps its tools across an apply that
+        changed nothing."""
+        child = self._child(agent_id)
+        with child.lock:
+            if self._current(agent_id, child) and child.running():
+                try:
+                    loaded = self._load(agent_id)
+                except ToolboxError:
+                    loaded = None
+                if loaded == (child.config, child.env):
+                    return
+            self._retire(agent_id, child)
 
     def stop(self, agent_id: str) -> None:
         """Stop the agent's child, clear its error and remove its directory."""
-        with self._lock:
-            child = self._children.pop(agent_id, None)
-        if child is not None:
-            with child.lock:
-                self._terminate(child)
+        child = self._child(agent_id)
+        with child.lock:
+            self._retire(agent_id, child)
+
+    def _retire(self, agent_id: str, child: _Child) -> None:
+        """Under ``child.lock``: stop it, remove its directory and take it out
+        of the table, so a waiting :meth:`ensure` starts a fresh one and no
+        start writes into a directory being removed."""
+        self._terminate(child)
         shutil.rmtree(self._dir(agent_id), ignore_errors=True)
+        with self._lock:
+            if self._children.get(agent_id) is child:
+                del self._children[agent_id]
 
     def stop_all(self) -> None:
         self._closed.set()

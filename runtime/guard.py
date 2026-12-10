@@ -52,11 +52,18 @@ Task's next id is predictable). :func:`_drop_caller_run_ids` adds ``run_id`` to
 the options agno drops from a caller's form, on every run route, the
 scheduler's loopback included. Continue routes take the id from the path.
 
+Toolbox (:func:`toolbox.runtime.run_refusal`): a new or continued run of an
+agent, or of a stored team, whose Toolbox child cannot start is refused with
+502 ``toolbox_unavailable`` (501 ``toolbox_not_installed``) before agno loads
+it, because agno would run on without the tools; a run pinned to a version
+whose Toolbox sources or tools differ from the current ones is refused with
+409 ``sources_changed``.
+
 Refusals carry ``unbound`` (slots; ``<agent>/<slot>`` for a team or workflow)
 and ``bind_command``. A slot whose binding no longer covers the agent's
 current surface counts as unbound. Paths may carry a mount prefix, for an
 app mounted under a path prefix. Continuing a paused run is not a new run
-and passes. Whatever passes here, each tool call still
+and passes, apart from the Toolbox check. Whatever passes here, each tool call still
 resolves its own connection (:mod:`runtime.resolve`), against the version
 that actually runs.
 """
@@ -123,6 +130,7 @@ def _drop_caller_run_ids() -> None:
 _drop_caller_run_ids()
 
 _RUNS = re.compile(r"/(agents|teams|workflows)/([^/]+)/runs/?$")
+_CONTINUE = re.compile(r"/(agents|teams)/([^/]+)/runs/[^/]+/continue/?$")
 _EVAL_RUNS = re.compile(r"/eval-runs/?$")
 _SCHEDULES = re.compile(r"/schedules(?:/(?P<id>[^/]+))?/?$")
 
@@ -174,6 +182,20 @@ class RunGuardMiddleware:
                             refusal = ApiError(400, "model_unavailable", str(exc))
                         else:
                             chosen = (component_id, built)
+                    if refusal is None:
+                        version = await form_field(scope, body, "version")
+                        refusal = await run_in_threadpool(
+                            _toolbox_refusal, kind, component_id, version
+                        )
+                elif refusal is None:
+                    refusal = await run_in_threadpool(
+                        _toolbox_refusal, kind, component_id, None
+                    )
+            elif method == "POST" and (resumed := _CONTINUE.search(path)):
+                kind, component_id = resumed.groups()
+                refusal = await run_in_threadpool(
+                    _toolbox_refusal, kind, component_id, None
+                )
             elif method == "POST" and _EVAL_RUNS.search(path):
                 body, receive = await buffered(receive)
                 refusal = await run_in_threadpool(_eval_refusal, body)
@@ -193,6 +215,15 @@ class RunGuardMiddleware:
             await self.app(scope, receive, send)
         finally:
             run_model.reset(reset)
+
+
+def _toolbox_refusal(
+    kind: str, component_id: str, version: str | None
+) -> ApiError | None:
+    from toolbox.runtime import run_refusal
+
+    refusal: ApiError | None = run_refusal(kind, component_id, version)
+    return refusal
 
 
 def _principal(scope: Scope) -> Principal | None:

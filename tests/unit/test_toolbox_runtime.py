@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -11,7 +12,7 @@ from agno.agent import Agent
 from agno.os.routers.agents.schema import AgentResponse
 
 import app._describe_no_connect  # noqa: F401  — installs the describe guard
-from app._agent_load import _attach_toolbox, _require_toolbox
+from app._agent_load import _attach_toolbox
 from app.errors import ApiError
 from toolbox import runtime, service
 from toolbox.runtime import ToolboxMCPTools, attach, confirm_tools, toolbox_tools
@@ -131,32 +132,190 @@ async def test_connect_points_at_the_child(recorder: _Recorder, monkeypatch) -> 
     assert seen == ["http://127.0.0.1:1/mcp"]
 
 
-async def test_run_guard_refuses_when_the_child_cannot_start(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    agent = Agent(
-        id="sales", name="Sales", tools=[ToolboxMCPTools("sales", confirm=[])]
+class _Db:
+    """agno's ``get_config`` over a dict of ``(component, version) -> config``;
+    version None is the current one."""
+
+    def __init__(self, configs: dict[tuple[str, int | None], dict[str, Any]]) -> None:
+        self.configs = configs
+
+    def get_config(self, component_id: str, version: int | None = None) -> Any:
+        config = self.configs.get((component_id, version))
+        return None if config is None else {"config": config, "version": version}
+
+
+def _stored(monkeypatch: pytest.MonkeyPatch, configs: dict[Any, Any]) -> None:
+    import db.session
+    import runtime.agents
+
+    monkeypatch.setattr(db.session, "get_postgres_db", lambda: _Db(configs))
+    monkeypatch.setattr(
+        runtime.agents,
+        "stored_agent",
+        lambda agent_id: (
+            SimpleNamespace(version=3, config=configs[(agent_id, None)])
+            if (agent_id, None) in configs
+            else None
+        ),
     )
 
+
+def test_run_refusal_when_the_child_cannot_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _stored(
+        monkeypatch,
+        {
+            ("sales", None): _data(sources={"shop": PG}),
+            ("plain", None): {"metadata": MANAGED},
+        },
+    )
     rec = _Recorder(ToolboxUnavailable("unable to connect: refused"))
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
-    with pytest.raises(ApiError) as caught:
-        await _require_toolbox(agent)
-    assert caught.value.status_code == 502
-    assert caught.value.error_id == "toolbox_unavailable"
-    assert caught.value.detail == "unable to connect: refused"
+    refusal = runtime.run_refusal("agents", "sales")
+    assert refusal is not None
+    assert (refusal.status_code, refusal.error_id, refusal.detail) == (
+        502,
+        "toolbox_unavailable",
+        "unable to connect: refused",
+    )
 
     rec = _Recorder(ToolboxNotInstalled("no binary"))
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
-    with pytest.raises(ApiError) as caught:
-        await _require_toolbox(agent)
-    assert (caught.value.status_code, caught.value.error_id) == (
-        501,
-        "toolbox_not_installed",
-    )
+    refusal = runtime.run_refusal("agents", "sales")
+    assert refusal is not None
+    assert (refusal.status_code, refusal.error_id) == (501, "toolbox_not_installed")
 
-    # An agent without Toolbox tools is never checked.
-    await _require_toolbox(Agent(id="plain", name="Plain", tools=[]))
+    # An agent without Toolbox sources, or an unknown one, is never started.
+    rec = _Recorder()
+    monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
+    assert runtime.run_refusal("agents", "plain") is None
+    assert runtime.run_refusal("agents", "nobody") is None
+    assert runtime.run_refusal("workflows", "sales") is None
+    assert rec.calls == []
+
+
+def test_a_pinned_version_must_serve_the_current_toolbox_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The agent's one child serves the current version: a run pinned to a
+    version with other Toolbox tools (and so another confirm list) is 409."""
+    current = _data(sources={"shop": PG}, tools={"mark": {"source": "shop"}})
+    old = _data(sources={"shop": PG}, tools={})
+    _stored(
+        monkeypatch,
+        {("sales", None): current, ("sales", 1): old, ("sales", 2): current},
+    )
+    rec = _Recorder()
+    monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
+
+    refusal = runtime.run_refusal("agents", "sales", "1")
+    assert refusal is not None
+    assert (refusal.status_code, refusal.error_id) == (409, "sources_changed")
+    assert rec.calls == []
+    # The same Toolbox definition, or the current version itself, runs.
+    assert runtime.run_refusal("agents", "sales", "2") is None
+    assert runtime.run_refusal("agents", "sales", "3") is None
+    assert rec.calls == ["sales", "sales"]
+
+
+def test_a_team_run_starts_each_toolbox_member(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _stored(
+        monkeypatch,
+        {
+            ("crew", None): {
+                "members": [
+                    {"type": "agent", "agent_id": "sales"},
+                    {"type": "team", "team_id": "inner"},
+                ]
+            },
+            ("inner", None): {
+                "members": [
+                    {"type": "agent", "agent_id": "stock"},
+                    {"type": "team", "team_id": "crew"},  # a cycle ends
+                ]
+            },
+            ("sales", None): _data(sources={"shop": PG}),
+            ("stock", None): _data(sources={"inv": PG}),
+        },
+    )
+    rec = _Recorder()
+    monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
+    assert runtime.run_refusal("teams", "crew") is None
+    assert rec.calls == ["sales", "stock"]
+
+    rec = _Recorder(ToolboxUnavailable("down"))
+    monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
+    refusal = runtime.run_refusal("teams", "crew")
+    assert refusal is not None and refusal.error_id == "toolbox_unavailable"
+
+
+def test_the_guard_checks_new_and_continued_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``RunGuardMiddleware`` asks :func:`run_refusal` before agno loads a
+    run, a continued run (agent or team) included, and answers its refusal."""
+    from fastapi.testclient import TestClient
+    from starlette.applications import Starlette
+    from starlette.responses import PlainTextResponse
+    from starlette.routing import Route
+
+    import runtime.guard as guard_mod
+
+    asked: list[tuple[str, str, str | None]] = []
+
+    def refusal(kind: str, component_id: str, version: str | None) -> Any:
+        asked.append((kind, component_id, version))
+        return ApiError(502, "toolbox_unavailable", "down")
+
+    monkeypatch.setattr(runtime, "run_refusal", refusal)
+    monkeypatch.setattr(guard_mod, "_run_refusal", lambda *a: None)
+    app = Starlette(
+        routes=[
+            Route("/{path:path}", lambda r: PlainTextResponse("ran"), methods=["POST"])
+        ]
+    )
+    client = TestClient(guard_mod.RunGuardMiddleware(app))
+    for path, data in [
+        ("/agents/sales/runs", {"message": "hi", "version": "2"}),
+        ("/agents/sales/runs/r1/continue", {"tools": "[]"}),
+        ("/teams/crew/runs", {"message": "hi"}),
+        ("/teams/crew/runs/r1/continue", {}),
+    ]:
+        answer = client.post(path, data=data)
+        assert answer.status_code == 502
+        assert answer.json()["error_id"] == "toolbox_unavailable"
+    assert asked == [
+        ("agents", "sales", "2"),
+        ("agents", "sales", None),
+        ("teams", "crew", None),
+        ("teams", "crew", None),
+    ]
+
+
+def test_a_loopback_mcp_client_ignores_proxies(monkeypatch: pytest.MonkeyPatch) -> None:
+    """agno builds every MCPTools client in ``_build_fastmcp_client``; for the
+    child's loopback URL the client takes no proxy from the environment, for
+    any other URL agno's own client (which does) is kept."""
+    import agno.tools.mcp.mcp as mcp_module
+    import httpx2
+
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+    monkeypatch.setenv("ALL_PROXY", "http://proxy.invalid:3128")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+
+    def transport_for(url: str) -> Any:
+        built = mcp_module._build_fastmcp_client(
+            "streamable-http", {"url": url}, None, 60, "legacy"
+        )
+        client = built.transport.httpx_client_factory(headers=None, auth=None)
+        return type(client._transport_for_url(httpx2.URL(url))._pool).__name__
+
+    assert transport_for("http://127.0.0.1:41234/mcp") == "AsyncConnectionPool"
+    assert transport_for("http://mcp.example.com/mcp") == "AsyncHTTPProxy"
 
 
 @pytest.mark.skipif(not service.available(), reason="toolbox is not installed")

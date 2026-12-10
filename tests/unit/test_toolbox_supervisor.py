@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from toolbox import service
-from toolbox.supervisor import Supervisor, child_env, mask, quote_value
+from toolbox.supervisor import Supervisor, binary, child_env, mask, quote_value
 
 needs_toolbox = pytest.mark.skipif(
     not service.available(), reason="the toolbox binary is not installed"
@@ -68,6 +68,101 @@ def test_mask_hides_raw_and_quoted_values() -> None:
     text = "login it's failed (it''s)"
     assert mask(text, {"P": "it's"}) == "login *** failed (***)"
     assert quote_value("a'b'") == "a''b''"
+
+
+def test_mask_hides_url_encoded_values() -> None:
+    """A driver can echo a value from a DSN's query string URL-encoded."""
+    text = 'invalid duration "sec+ret%2F%26%3D%25%3F" (sec%20ret%2F%26%3D%25%3F)'
+    assert mask(text, {"Q": "sec ret/&=%?"}) == 'invalid duration "***" (***)'
+
+
+def test_a_declared_name_cannot_replace_path_or_home(monkeypatch) -> None:
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    env = child_env({"PATH": "/nonexistent", "HOME": "/tmp/x", "A": "1"})
+    assert env["PATH"] == "/usr/bin:/bin"
+    assert env["HOME"] != "/tmp/x"
+
+
+def test_the_binary_is_an_absolute_path(tmp_path: Path, monkeypatch) -> None:
+    """The child's environment never decides which program runs."""
+    fake = tmp_path / "toolbox"
+    fake.write_text("#!/bin/sh\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    monkeypatch.delenv("IXORA_TOOLBOX_BIN", raising=False)
+    assert binary() == str(fake)
+
+
+_FAKE_TOOLBOX = """#!/usr/bin/env python3
+import http.server, sys
+port = int(sys.argv[sys.argv.index("--port") + 1])
+class Healthy(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+    def log_message(self, *args):
+        pass
+http.server.HTTPServer(("127.0.0.1", port), Healthy).serve_forever()
+"""
+
+
+def test_stop_during_ensure_leaves_no_untracked_child(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """An ensure() that fetched the agent's entry just before a stop() must
+    not start a child on the entry stop() retired: every child it starts is
+    the table's, so stop() and stop_all() end it."""
+    import subprocess
+    import threading
+
+    import toolbox.supervisor as supervisor_mod
+
+    fake = tmp_path / "fake-toolbox"
+    fake.write_text(_FAKE_TOOLBOX)
+    fake.chmod(0o755)
+    monkeypatch.setenv("IXORA_TOOLBOX_BIN", str(fake))
+    started: list[subprocess.Popen[bytes]] = []
+    real_popen = subprocess.Popen
+
+    def popen(*args, **kwargs):  # type: ignore[no-untyped-def]
+        process = real_popen(*args, **kwargs)
+        started.append(process)
+        return process
+
+    monkeypatch.setattr(supervisor_mod.subprocess, "Popen", popen)
+    sup = Supervisor(tmp_path / "data", loader=lambda _: ("sources: {}\n", {}))
+    try:
+        sup.ensure("a")
+        fetched, go = threading.Event(), threading.Event()
+        real_child = sup._child
+
+        def slow_child(agent_id: str):  # type: ignore[no-untyped-def]
+            child = real_child(agent_id)
+            if threading.current_thread().name == "late":
+                fetched.set()
+                go.wait()
+            return child
+
+        monkeypatch.setattr(sup, "_child", slow_child)
+        late = threading.Thread(target=lambda: sup.ensure("a"), name="late")
+        late.start()
+        fetched.wait(5)
+        sup.stop("a")  # a re-apply or a delete, while ensure() waits
+        go.set()
+        late.join(10)
+        monkeypatch.setattr(sup, "_child", real_child)
+
+        assert sup.state("a") == "running"
+        tracked = sup._children["a"].process
+        assert [p for p in started if p.poll() is None] == [tracked]
+        assert sup.config_path("a").exists()
+        sup.stop("a")
+        assert all(p.poll() is not None for p in started)
+    finally:
+        sup.stop_all()
+        for process in started:
+            if process.poll() is None:
+                process.kill()
 
 
 @needs_toolbox
@@ -125,6 +220,14 @@ def test_ensure_call_and_stop(supervisor: Supervisor) -> None:
     with pytest.raises(service.ToolError, match='parameter "city" is required'):
         service.call("a1", "find", {}, supervisor=supervisor)
 
+    # An apply that changed nothing leaves the child running (a run in
+    # flight keeps its session); a changed configuration stops it.
+    supervisor.restart("a1")
+    assert supervisor.state("a1") == "running"
+    assert supervisor.ensure("a1") == port
+    loader = supervisor._loader
+    assert loader is not None
+    supervisor._loader = lambda a: (loader(a)[0] + "\n", loader(a)[1])
     supervisor.restart("a1")
     assert supervisor.state("a1") == "stopped"
     assert not path.exists()

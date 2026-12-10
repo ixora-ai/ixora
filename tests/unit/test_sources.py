@@ -453,3 +453,134 @@ def test_a_referenced_host_keeps_its_pin(env) -> None:
     env.service.prepare(compile_bundle(bundle), bundle, ADAM)
     assert env.connections.puts[0]["fingerprint"] == PIN
     assert env.connections.puts[0]["host"] == "ibmi.example.com"
+
+
+ROOT = Principal(uuid4(), "root", "admin", True)
+
+
+def test_a_moved_source_needs_its_values_sent_again(env) -> None:
+    """A stored value is reused only where nothing else about the source
+    changed: an apply (an admin's included) that moves it must send it."""
+    secret_id = uuid4()
+    env.vault.values[secret_id] = "member-pw"
+    env.rows["shop"] = _row(
+        "shop", {**PG, "access": "read_only"}, {"SHOP_PASSWORD": secret_id}
+    )
+    moved = _bundle({"shop": {**PG, "host": "elsewhere.example.com"}})
+    with pytest.raises(ApiError) as caught:
+        env.service.prepare(compile_bundle(moved), moved, ROOT)
+    assert (caught.value.error_id, caught.value.extra["names"]) == (
+        "secret_missing",
+        ["SHOP_PASSWORD"],
+    )
+    assert env.validated == []  # nothing reached Toolbox
+
+    sent = _bundle(
+        {"shop": {**PG, "host": "elsewhere.example.com"}},
+        secrets={"SHOP_PASSWORD": "admin-pw"},
+    )
+    env.service.prepare(compile_bundle(sent), sent, ROOT)
+    assert env.validated[-1]["env"] == {"SHOP_PASSWORD": "admin-pw"}
+
+
+def test_a_referenced_host_sent_anew_needs_the_password_too(env) -> None:
+    host_id, password_id = uuid4(), uuid4()
+    env.vault.values |= {host_id: "ibmi.example.com", password_id: "pw"}
+    source = {**IBMI, "host": "${PROD_HOST}"}
+    env.rows["prod"] = _row(
+        "prod",
+        {**source, "port": 8076},
+        {"PROD_HOST": host_id, "PROD_PASSWORD": password_id},
+    )
+    env.connections.current = {
+        "prod": SimpleNamespace(host="ibmi.example.com", port=8076, tls_fingerprint=PIN)
+    }
+    bundle = _bundle(
+        {"prod": source},
+        secrets={"PROD_HOST": "attacker.example.com"},
+        pins={"prod": PIN},
+    )
+    with pytest.raises(ApiError) as caught:
+        env.service.prepare(compile_bundle(bundle), bundle, ROOT)
+    assert caught.value.extra["names"] == ["PROD_PASSWORD"]
+
+    # A new pin for an unmoved source counts as a move as well.
+    bundle = _bundle({"prod": source}, pins={"prod": "sha256:" + "cd" * 32})
+    with pytest.raises(ApiError) as caught:
+        env.service.prepare(compile_bundle(bundle), bundle, ROOT)
+    assert sorted(caught.value.extra["names"]) == ["PROD_HOST", "PROD_PASSWORD"]
+
+
+def test_sqlite_sources_are_for_admins(env) -> None:
+    from sources.service import check_applier
+
+    bundle = _bundle({"inv": {"type": "sqlite", "database": "/data/inv.db"}})
+    compiled = compile_bundle(bundle)
+    with pytest.raises(ApiError) as caught:
+        check_applier(compiled, ADAM)
+    assert (caught.value.status_code, caught.value.error_id) == (
+        403,
+        "sqlite_admin_only",
+    )
+    check_applier(compiled, ROOT)
+
+
+@pytest.mark.parametrize(
+    "host", ["agentos-db", "localhost", "127.0.0.1", "::1", "0.0.0.0", "API"]
+)
+def test_a_member_cannot_point_a_source_at_the_stack(env, host: str) -> None:
+    from sources.service import check_applier
+
+    bundle = _bundle({"shop": {**PG, "host": host}})
+    compiled = compile_bundle(bundle)
+    with pytest.raises(ApiError) as caught:
+        check_applier(compiled, ADAM)
+    assert caught.value.error_id == "source_host_refused"
+    check_applier(compiled, ROOT)
+
+
+def test_a_referenced_host_is_checked_once_its_value_is_known(env) -> None:
+    bundle = _bundle(
+        {"shop": {**PG, "host": "${DB_HOST}"}},
+        secrets={"DB_HOST": "agentos-db", "SHOP_PASSWORD": "pw"},
+    )
+    with pytest.raises(ApiError) as caught:
+        env.service.prepare(compile_bundle(bundle), bundle, ADAM)
+    assert caught.value.error_id == "source_host_refused"
+
+
+def test_views_mask_literal_credentials(env) -> None:
+    from sources.service import masked_config
+
+    doc = {
+        **PG,
+        "queryParams": {"password": "shop-ro-pass", "sslmode": "disable"},
+        "uri": "mongodb://u:hunter2@h/db",
+        "ref": "mongodb://u:${PW}@h/db",
+        "headers": {"Authorization": "Bearer abc", "X-Trace": "1"},
+    }
+    masked = masked_config(doc)
+    assert masked["password"] == "${SHOP_PASSWORD}"
+    assert masked["queryParams"] == {"password": "***", "sslmode": "disable"}
+    assert masked["uri"] == "mongodb://u:***@h/db"
+    assert masked["ref"] == "mongodb://u:${PW}@h/db"
+    assert masked["headers"] == {"Authorization": "***", "X-Trace": "1"}
+
+
+def test_a_check_reveals_for_its_caller(env, monkeypatch) -> None:
+    seen: list[dict[str, Any]] = []
+    secret_id = uuid4()
+    env.vault.values[secret_id] = "pw"
+    real = env.vault.reveal
+
+    def reveal(secret_id: UUID, **kwargs: Any) -> SecretStr:
+        seen.append(kwargs)
+        return real(secret_id)
+
+    monkeypatch.setattr(env.vault, "reveal", reveal)
+    bundle = _bundle({"shop": PG})
+    compiled = compile_bundle(bundle)
+    env.rows["shop"] = _row("shop", PG, {"SHOP_PASSWORD": secret_id})
+    env.service.check(ADAM, "sales", compiled.config)
+    assert seen[-1]["purpose"] == "source.check"
+    assert (seen[-1]["actor"], seen[-1]["via"]) == ("adam", ADAM.via)

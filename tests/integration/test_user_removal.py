@@ -29,6 +29,7 @@ from auth.principals import Principal, PrincipalService
 from auth.roles import role_slug, role_store
 from db.tables import (
     agent_bindings,
+    agent_sources,
     agent_wiring,
     connections,
     ixora_metadata,
@@ -727,3 +728,106 @@ def test_refusals(
         "ixora.sign_in_keys": 1,
     }
     assert admin.name not in [u.name for u in service.list_users()]
+
+
+def _secret(engine: Engine, owner: Principal, name: str) -> UUID:
+    secret_id = uuid4()
+    with engine.begin() as tx:
+        tx.execute(
+            insert(vault_secrets).values(
+                id=secret_id,
+                owner_id=owner.id,
+                kind="agent.source.secret",
+                name=name,
+                ciphertext=b"sealed",
+                key_id="k1",
+            )
+        )
+    return secret_id
+
+
+def test_removal_takes_the_ixora_v3_sources_of_the_removed_agents(
+    world: dict[str, Any],
+    service: PrincipalService,
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """alice's agent declares sources: one value is hers, one bob's (an admin
+    could have applied it), and one managed connection is bob's. Every one of
+    them goes with her agent; bob's own agent keeps its source row, with the
+    reference to alice as its applier cleared."""
+    monkeypatch.setattr(removal_mod, "get_vault", lambda: world["toolkits"]._vault)
+    alice, bob = world["alice"], world["bob"]
+    hers = _secret(bound_engine, alice, "alice-agent/SHOP_PASSWORD")
+    his = _secret(bound_engine, bob, "alice-agent/FIN_PASSWORD")
+    kept = _secret(bound_engine, bob, "bob-agent/BOB_PASSWORD")
+    managed = _connection(bound_engine, bob, "alice-agent.fin", False)
+    with bound_engine.begin() as tx:
+        tx.execute(
+            connections.update()
+            .where(connections.c.id == managed)
+            .values(managed_agent_id="alice-agent", managed_source="fin")
+        )
+        managed_secret = tx.execute(
+            select(connections.c.password_secret_id).where(connections.c.id == managed)
+        ).scalar_one()
+        tx.execute(
+            insert(agent_bindings).values(
+                agent_id="alice-agent",
+                slot="fin",
+                connection_id=managed,
+                bound_by=bob.id,
+            )
+        )
+        tx.execute(
+            insert(agent_sources),
+            [
+                {
+                    "agent_id": "alice-agent",
+                    "source": "shop",
+                    "type": "postgres",
+                    "config": {"type": "postgres"},
+                    "secret_ids": {"SHOP_PASSWORD": str(hers)},
+                    "applied_by": alice.id,
+                },
+                {
+                    "agent_id": "alice-agent",
+                    "source": "fin",
+                    "type": "ibmi",
+                    "config": {"type": "ibmi"},
+                    "secret_ids": {"FIN_PASSWORD": str(his)},
+                    "connection_id": managed,
+                    "applied_by": bob.id,
+                },
+                {
+                    "agent_id": "bob-agent",
+                    "source": "main",
+                    "type": "postgres",
+                    "config": {"type": "postgres"},
+                    "secret_ids": {"BOB_PASSWORD": str(kept)},
+                    "applied_by": alice.id,
+                },
+            ],
+        )
+
+    preview = service.remove("alice", world["root"], dry_run=True)
+    assert preview.rows["ixora.agent_sources"] == 2
+    assert preview.toolbox_agents == ["alice-agent"]
+
+    done = service.remove("alice", world["root"], dry_run=False)
+
+    assert (managed, 1) in done.pools
+    with bound_engine.connect() as conn:
+        left = conn.execute(
+            select(agent_sources.c.agent_id, agent_sources.c.applied_by)
+        ).all()
+        assert left == [("bob-agent", None)]
+        assert (
+            conn.execute(
+                select(func.count()).where(connections.c.managed_agent_id.isnot(None))
+            ).scalar_one()
+            == 0
+        )
+        secrets = set(conn.execute(select(vault_secrets.c.id)).scalars())
+        assert {hers, his, managed_secret}.isdisjoint(secrets)
+        assert kept in secrets

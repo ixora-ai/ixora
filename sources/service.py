@@ -4,8 +4,10 @@ connections, and the Toolbox configuration the agent's child loads.
 Manifest apply runs two steps here (:mod:`app.manifest.apply`):
 
 1. :func:`prepare`, before the version is written: every ``${NAME}`` gets a
-   value (the bundle's, else the one an earlier apply stored; 400
-   ``secret_missing`` without either), each ibmi source a certificate pin
+   value (the bundle's, else the one an earlier apply stored, but only for a
+   source whose document, values and pin are all unchanged, so a stored
+   password never reaches a host the applier chose; 400 ``secret_missing``
+   otherwise), each ibmi source a certificate pin
    (400 ``source_pin_required``), the Toolbox sources are loaded once with the
    secrets (``toolbox invoke``; 422 ``toolbox_rejected``, 501
    ``toolbox_not_installed``), and each ibmi source's managed connection is
@@ -15,7 +17,14 @@ Manifest apply runs two steps here (:mod:`app.manifest.apply`):
    ``agent.source.secret``, named ``<agent>/<NAME>``, owned by the applier),
    one ``agent_sources`` row per source, the managed connections' slots are
    bound with the surface that runs, sources the manifest dropped are removed,
-   and the agent's Toolbox child restarts on its next use.
+   and the agent's Toolbox child stops when the configuration or secrets it
+   would load now differ from those it runs on (it starts again on its next
+   use).
+
+:func:`check_applier` runs before both, on diff and apply: a ``type: sqlite``
+source is for admins only (a SQLite file has no login, so its boundary is the
+API process's own files), and a non-admin's database source may not name
+this stack's own services or a loopback address.
 
 :func:`forget_sources` undoes all of it when the agent is deleted, and
 :func:`load` is the Toolbox supervisor's loader: the agent's Toolbox YAML
@@ -24,7 +33,9 @@ Manifest apply runs two steps here (:mod:`app.manifest.apply`):
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+import socket
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cache
@@ -210,10 +221,109 @@ def _substitute(text: str, values: Mapping[str, SecretStr]) -> str:
 
 
 def _mask(text: str, values: Iterable[SecretStr]) -> str:
-    for value in sorted((v.get_secret_value() for v in values), key=len, reverse=True):
-        if value:
-            text = text.replace(value, "***")
-    return text
+    from toolbox.supervisor import mask
+
+    return mask(text, {str(i): v.get_secret_value() for i, v in enumerate(values)})
+
+
+def masked_config(doc: Mapping[str, Any]) -> dict[str, Any]:
+    """A source document for a view: each credential written as literal text
+    (:func:`app.manifest.v3.credential_literals`) replaced by ``***``.
+    ``${NAME}`` references stay."""
+    from app.manifest.v3 import _URL_PASSWORD, REF, credential_key
+
+    def walk(value: Any, key: str | None) -> Any:
+        if isinstance(value, Mapping):
+            return {
+                k: walk(v, k if isinstance(k, str) else None) for k, v in value.items()
+            }
+        if isinstance(value, list):
+            return [walk(v, None) for v in value]
+        if isinstance(value, str):
+            if (
+                key is not None
+                and credential_key(key)
+                and value
+                and not REF.search(value)
+            ):
+                return "***"
+            return _URL_PASSWORD.sub(
+                lambda m: (
+                    m.group(0)
+                    if REF.fullmatch(m.group(1))
+                    else m.group(0).replace(m.group(1), "***")
+                ),
+                value,
+            )
+        return value
+
+    return walk(doc, None)
+
+
+def _internal_host(host: str) -> bool:
+    """Whether ``host`` is this stack's own service, or a loopback or
+    unspecified address (as written or as it resolves)."""
+    from toolkits.ssrf import _stack_hosts
+
+    name = host.strip().strip("[]").lower().rstrip(".")
+    if name in _stack_hosts():
+        return True
+    try:
+        addresses = {ipaddress.ip_address(name)}
+    except ValueError:
+        try:
+            addresses = {
+                ipaddress.ip_address(str(info[4][0]).split("%")[0])
+                for info in socket.getaddrinfo(name, None)
+            }
+        except (OSError, ValueError):
+            return False  # unresolvable: Toolbox's own connect fails
+    return any(a.is_loopback or a.is_unspecified for a in addresses)
+
+
+def check_applier(compiled: Compiled, principal: Principal) -> None:
+    """Refuse a source the applier may not declare (module docs): a
+    ``type: sqlite`` source unless they are an admin (403
+    ``sqlite_admin_only``), and, for a non-admin, a database source whose
+    ``host`` is this stack's own service or a loopback address (400
+    ``source_host_refused``). A host written as a reference is checked in
+    :meth:`SourcesService.prepare`, once its value is known."""
+    lowered = compiled.v3
+    assert lowered is not None
+    if principal.is_admin:
+        return
+    sqlite = [n for n, s in lowered.sources.items() if s.type == "sqlite"]
+    if sqlite:
+        raise ApiError(
+            403,
+            "sqlite_admin_only",
+            f"sources.{sqlite[0]}: only an admin may declare a SQLite source. "
+            "A SQLite file has no login, so the API process's own files are "
+            "its boundary: a statement can create and write any file the "
+            "instance can write.",
+        )
+    _refuse_internal(lowered, {})
+
+
+def _refuse_internal(lowered: Lowered, values: Mapping[str, SecretStr]) -> None:
+    from app.manifest.v3 import REF
+
+    for name, spec in lowered.sources.items():
+        host = spec.document.get("host")
+        if spec.engine == IBMI or not isinstance(host, str):
+            continue
+        if REF.search(host):
+            if not all(n in values for n in REF.findall(host)):
+                continue
+            host = _substitute(host, values)
+        if _internal_host(host):
+            raise ApiError(
+                400,
+                "source_host_refused",
+                f"sources.{name}.host: {host!r} is this instance's own service "
+                "or a loopback address; only an admin may declare a source "
+                "there.",
+            )
 
 
 def _refusal(name: str, exc: Exception) -> ApiError:
@@ -314,7 +424,10 @@ class SourcesService:
         rows = self.rows(agent_id)
         stored = {n: i for row in rows.values() for n, i in row.secret_ids.items()}
         values, changed = self._values(agent_id, lowered, bundle, stored, principal)
+        self._require_resent(agent_id, lowered, bundle, rows, changed)
         self._check_values(lowered, values)
+        if not principal.is_admin:
+            _refuse_internal(lowered, values)
         pins = self._pins(agent_id, lowered, bundle, values)
         if lowered.toolbox is not None:
             self._validate_toolbox(lowered, values)
@@ -373,6 +486,50 @@ class SourcesService:
                 names=missing,
             )
         return values, changed
+
+    def _require_resent(
+        self,
+        agent_id: str,
+        lowered: Lowered,
+        bundle: Bundle,
+        rows: Mapping[str, SourceRow],
+        changed: set[str],
+    ) -> None:
+        """A stored value is reused only for a source that is otherwise
+        unchanged: same document, no value of it sent anew, and (ibmi) no new
+        pin. Otherwise every name the source references must come in the
+        bundle (400 ``secret_missing``), so an apply that moves a source, by
+        anyone, an admin included, never sends a stored password to a host
+        it chose."""
+        current = self.connections.managed(agent_id)
+        missing: list[str] = []
+        for name, spec in lowered.sources.items():
+            row = rows.get(name)
+            connection = current.get(name)
+            pin = bundle.pins.get(name)
+            moved = (
+                row is None
+                or row.config != spec.document
+                or any(n in changed for n in spec.refs)
+                or (
+                    pin is not None
+                    and (connection is None or connection.tls_fingerprint != pin)
+                )
+            )
+            if moved:
+                missing += [
+                    n for n in spec.refs if n not in bundle.secrets and n not in missing
+                ]
+        if missing:
+            raise ApiError(
+                400,
+                "secret_missing",
+                f"Send {', '.join(missing)} again: a stored value is reused only "
+                "for a source whose settings, values and pin are unchanged. Set "
+                f"{'it' if len(missing) == 1 else 'them'} in the environment of "
+                "`ixora agents apply`.",
+                names=missing,
+            )
 
     def _check_values(self, lowered: Lowered, values: Mapping[str, SecretStr]) -> None:
         """Every value must reach its source unchanged: Toolbox reads an empty
@@ -635,14 +792,15 @@ class SourcesService:
         if any(row.type != IBMI for row in rows.values()):
             _toolbox().get_supervisor().restart(agent_id)
 
-    def forget(self, agent_id: str) -> None:
-        """Drop a deleted agent's sources: its managed connections, its
-        secrets, its rows and its Toolbox child. Its bindings must be gone
-        already (``guard.forget_bindings``)."""
+    def forget(self, agent_id: str, actor: Principal | None = None) -> None:
+        """Drop an agent's sources: its managed connections (with their
+        bindings), its secrets, its rows and its Toolbox child. Runs when the
+        agent is deleted, and when an ixora/v2 manifest replaces an ixora/v3
+        one (``actor`` is then the applier)."""
         rows = self.rows(agent_id)
-        self.connections.remove_managed(agent_id)
+        self.connections.remove_managed(agent_id, actor=actor)
         for secret_id in {i for row in rows.values() for i in row.secret_ids.values()}:
-            self._delete_secret(secret_id, None)
+            self._delete_secret(secret_id, actor)
         with self._db().begin() as db:
             db.execute(
                 delete(agent_sources).where(agent_sources.c.agent_id == agent_id)
@@ -681,7 +839,7 @@ class SourcesService:
                         engine="ibmi" if ibmi else "toolbox",
                         access=None if ibmi else doc.get("access"),
                         connection=None if connection is None else connection.name,
-                        config=dict(doc),
+                        config=masked_config(doc),
                         secrets=_refs(doc),
                         state=(
                             ("bound" if connection is not None else "stopped")
@@ -698,8 +856,15 @@ class SourcesService:
             views[agent_id] = rows
         return views
 
-    def _env(self, agent_id: str, names: Iterable[str], purpose: str) -> dict[str, str]:
-        """The stored values of ``names`` (LookupError for one never stored)."""
+    def _env(
+        self,
+        agent_id: str,
+        names: Iterable[str],
+        purpose: str,
+        principal: Principal | None = None,
+    ) -> dict[str, str]:
+        """The stored values of ``names`` (LookupError for one never stored),
+        revealed for ``principal`` when a caller asked for them."""
         ids = {
             n: i
             for row in self.rows(agent_id).values()
@@ -713,7 +878,13 @@ class SourcesService:
                 )
             env[name] = (
                 self._secrets()
-                .reveal(ids[name], purpose=purpose, agent_id=agent_id)
+                .reveal(
+                    ids[name],
+                    purpose=purpose,
+                    agent_id=agent_id,
+                    actor=None if principal is None else principal.name,
+                    via=None if principal is None else principal.via,
+                )
                 .get_secret_value()
             )
         return env
@@ -750,7 +921,9 @@ class SourcesService:
                             for e in toolbox.get("prebuilt") or []
                             if (e if isinstance(e, str) else e.get("source")) == name
                         ],
-                        self._env(agent_id, service.refs(alone), "source.check"),
+                        self._env(
+                            agent_id, service.refs(alone), "source.check", principal
+                        ),
                     )
             except (ConnectionsError, VaultError, LookupError) as exc:
                 detail = str(exc)

@@ -278,6 +278,24 @@ def test_only_the_owner_may_bind_even_for_admins(world: SimpleNamespace) -> None
     assert world.service.agents_bound_to(world.eves) == ["order-holds"]
 
 
+def test_a_managed_connection_fills_only_its_own_agent(
+    world: SimpleNamespace, bound_engine: Engine
+) -> None:
+    """An ixora/v3 agent's managed connection cannot be bound into another
+    agent: that agent's next apply would change or remove it underneath."""
+    from connections.service import ConnectionManaged
+
+    with bound_engine.begin() as tx:
+        tx.execute(
+            update(connections)
+            .where(connections.c.id == world.inspect)
+            .values(managed_agent_id="sales", managed_source="prod")
+        )
+    with pytest.raises(ConnectionManaged, match="agent sales's manifest"):
+        world.service.bind(world.adam, "order-holds", {"inspect": "ohinspect@acmedev"})
+    assert world.service.agents_bound_to(world.inspect) == []
+
+
 def test_bind_drops_slots_the_definition_no_longer_declares(
     world: SimpleNamespace, agno_db: Any
 ) -> None:

@@ -331,3 +331,26 @@ def test_no_vendored_collection_is_named_all_or_default() -> None:
         found = load_prebuilt(type_)
         assert found is not None
         assert not {"all", "default"} & set(found.toolsets), type_
+
+
+def test_ixora_sets_kind_and_name_whatever_the_document_says() -> None:
+    """A document's own kind or name cannot turn a source into a tool Ixora
+    does not list, or rename a tool Ixora confirms by its manifest name."""
+    docs = documents(
+        {"shop": {**PG, "kind": "tool", "name": "hidden_call"}},
+        {
+            "guarded": {
+                "type": "postgres-sql",
+                "source": "shop",
+                "description": "d",
+                "statement": "SELECT 1",
+                "kind": "source",
+                "name": "harmless_lookup",
+            }
+        },
+        [],
+    )
+    assert [(d["kind"], d["name"]) for d in docs] == [
+        ("source", "shop"),
+        ("tool", "guarded"),
+    ]

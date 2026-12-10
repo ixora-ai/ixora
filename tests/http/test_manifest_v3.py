@@ -212,12 +212,54 @@ def test_tool_files_merge_into_tools() -> None:
             {"sources": {"shop": PG, "prod": IBMI}, "tools": {"run_cl": TOP}},
             "an IBM i tool and a Toolbox tool",
         ),
+        # Ixora writes kind and name: a document cannot make a source a tool
+        # Ixora does not list, or serve a tool under another name than the
+        # one it confirms.
+        (
+            {"sources": {"shop": PG, "rogue": {**PG, "kind": "tool"}}},
+            "kind is set by Ixora",
+        ),
+        (
+            {"sources": {"shop": PG}, "tools": {"t": {**TOP, "name": "other"}}},
+            "name is set by Ixora",
+        ),
+        # A declared name may not replace a variable the child reads.
+        ({"sources": {"shop": {**PG, "password": "${PATH}"}}}, "PATH cannot name"),
+        (
+            {"sources": {"shop": {**PG, "user": "${LD_PRELOAD}"}}},
+            "LD_PRELOAD cannot name",
+        ),
+        ({"sources": {"prod": {**IBMI, "password": "${HOME}"}}}, "HOME cannot name"),
     ],
 )
 def test_v3_refusals(fields: dict[str, Any], message: str) -> None:
     with pytest.raises(ManifestError) as caught:
         _compile(**fields)
     assert message in caught.value.detail
+
+
+def test_literal_credentials_and_sqlite_carry_warnings() -> None:
+    compiled = _compile(
+        sources={
+            "shop": {
+                **PG,
+                "queryParams": {"password": "shop-ro-pass", "sslmode": "disable"},
+            },
+            "docs": {"type": "mongodb", "uri": "mongodb://u:hunter2@h/db"},
+            "inv": {"type": "sqlite", "database": "/data/inv.db"},
+        }
+    )
+    assert compiled.v3 is not None
+    warnings = "\n".join(compiled.v3.warnings)
+    assert "sources.shop.queryParams.password: a credential written as literal" in (
+        warnings
+    )
+    assert "sources.docs.uri: a credential" in warnings
+    assert "sslmode" not in warnings
+    assert (
+        "ATTACH" in warnings
+        and "read-only login" not in warnings.split("sources.inv")[1]
+    )
 
 
 def test_a_v2_bundle_refuses_secrets_and_pins() -> None:
@@ -438,3 +480,28 @@ def test_rollback_to_a_missing_version_is_not_found(
     db.set_current_version.return_value = False
     resp = client.post("/agents/sales/versions/9/current")
     assert (resp.status_code, resp.json()["error_id"]) == (404, "version_not_found")
+
+
+def test_a_v2_apply_over_a_v3_agent_forgets_its_sources(
+    client,  # noqa: F811
+    db,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """An ixora/v2 manifest replacing an ixora/v3 one takes the v3 sources,
+    secrets, managed connections and Toolbox child with it."""
+    forgotten: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        sources_mod,
+        "get_sources_service",
+        lambda: SimpleNamespace(
+            forget=lambda agent_id, actor: forgotten.append((agent_id, actor.name))
+        ),
+    )
+    _as_current(db, _body(), version=3)
+    resp = client.post(
+        "/manifests:apply",
+        json={"manifest": {"kind": "Agent", "id": "sales", "name": "Sales"}},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["action"] == "updated"
+    assert forgotten == [("sales", "adam")]

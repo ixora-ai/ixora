@@ -10,7 +10,9 @@ One transaction on the one database the platform uses, in this order:
    and its header values are sealed again under the caller (the vault binds a
    secret to its owner).
 3. The ``ixora`` schema: bindings on the user's connections and on their
-   stored agents, those agents' model overrides, their connections (their
+   stored agents, those agents' model overrides, their ixora/v3 sources (the
+   ``agent_sources`` rows, the managed connections whoever owns them, with
+   their bindings and passwords, and the source secrets), their connections (their
    default among them), personal toolkits, vault secrets (a ``vault_audit`` row
    each; the audit trail stays), sign-in keys, one-time codes, and the role
    rows of the service accounts they ever owned. Every other reference to the
@@ -25,7 +27,8 @@ One transaction on the one database the platform uses, in this order:
    vector rows, and whatever else agno or a knowledge base keys that way.
 5. The user's row. The name is free for a new invite.
 
-After a real removal commits, the user's role assignment leaves agno's role
+After a real removal commits, the Toolbox processes of the removed agents
+stop, and the user's role assignment leaves agno's role
 store (one ``user.unassigned`` row on agno's change trail); a failure there is
 logged, not answered.
 
@@ -75,6 +78,7 @@ from vault import Vault, VaultError, VaultUnavailable, get_vault
 from db.tables import (
     SCHEMA,
     agent_bindings,
+    agent_sources,
     agent_wiring,
     connections,
     ixora_metadata,
@@ -138,6 +142,8 @@ class Removal:
     # For the caller's eviction after a real removal.
     token_hashes: list[str] = field(default_factory=list)
     pools: list[tuple[UUID, int]] = field(default_factory=list)
+    # Removed agents that ran a Toolbox process.
+    toolbox_agents: list[str] = field(default_factory=list)
 
 
 class _Rollback(Exception):
@@ -175,6 +181,14 @@ def remove_user(
             )
     except _Rollback as done:
         return done.removal
+    if removal.toolbox_agents:
+        from toolbox.service import get_supervisor
+
+        for agent_id in removal.toolbox_agents:
+            try:
+                get_supervisor().stop(agent_id)
+            except Exception:
+                logger.exception("Removed %s, but stopping %s failed", name, agent_id)
     if removal.role is not None:
         try:
             role_store().unassign(
@@ -268,6 +282,7 @@ def _remove(
             delete(agent_wiring).where(agent_wiring.c.agent_id.in_(agent_ids))
         ).rowcount,
     )
+    sources = _remove_sources(tx, agent_ids, count)
     count(
         connections.fullname,
         tx.execute(
@@ -284,7 +299,12 @@ def _remove(
     secrets = (
         tx.execute(
             delete(vault_secrets)
-            .where(vault_secrets.c.owner_id == user_id)
+            .where(
+                or_(
+                    vault_secrets.c.owner_id == user_id,
+                    vault_secrets.c.id.in_(sources.secrets),
+                )
+            )
             .returning(vault_secrets.c.id)
         )
         .scalars()
@@ -341,7 +361,61 @@ def _remove(
         disabled_schedules=disabled,
         rows=dict(sorted(rows.items())),
         token_hashes=[token_hash for _, token_hash in accounts],
-        pools=[(c.id, c.credential_version) for c in owned_connections],
+        pools=[
+            *((c.id, c.credential_version) for c in owned_connections),
+            *(p for p in sources.pools if p[0] not in set(connection_ids)),
+        ],
+        toolbox_agents=sources.toolbox_agents,
+    )
+
+
+@dataclass
+class _Sources:
+    # Vault secrets to delete: the source values and the managed passwords.
+    secrets: set[UUID]
+    pools: list[tuple[UUID, int]]
+    toolbox_agents: list[str]
+
+
+def _remove_sources(
+    tx: Connection, agent_ids: list[str], count: Callable[[str, int], None]
+) -> _Sources:
+    """The removed agents' ixora/v3 sources: their ``agent_sources`` rows,
+    and their managed connections whoever owns them (an admin who applied a
+    source to the user's agent owns it), with the bindings on those. Returns
+    the secrets the caller deletes with the user's own."""
+    rows = tx.execute(
+        delete(agent_sources)
+        .where(agent_sources.c.agent_id.in_(agent_ids))
+        .returning(
+            agent_sources.c.agent_id, agent_sources.c.type, agent_sources.c.secret_ids
+        )
+    ).all()
+    count(agent_sources.fullname, len(rows))
+    managed = tx.execute(
+        select(
+            connections.c.id,
+            connections.c.credential_version,
+            connections.c.password_secret_id,
+        ).where(connections.c.managed_agent_id.in_(agent_ids))
+    ).all()
+    ids = [m.id for m in managed]
+    count(
+        agent_bindings.fullname,
+        tx.execute(
+            delete(agent_bindings).where(agent_bindings.c.connection_id.in_(ids))
+        ).rowcount,
+    )
+    count(
+        connections.fullname,
+        tx.execute(delete(connections).where(connections.c.id.in_(ids))).rowcount,
+    )
+    secrets = {UUID(str(i)) for row in rows for i in (row.secret_ids or {}).values()}
+    secrets |= {m.password_secret_id for m in managed if m.password_secret_id}
+    return _Sources(
+        secrets=secrets,
+        pools=[(m.id, m.credential_version) for m in managed],
+        toolbox_agents=sorted({r.agent_id for r in rows if r.type != "ibmi"}),
     )
 
 

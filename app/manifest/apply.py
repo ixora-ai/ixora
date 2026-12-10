@@ -298,8 +298,23 @@ def _decide(
     if compiled.shared_store is not None:
         check_attach(compiled.shared_store, compiled.agent_id, agent_owner)
     if compiled.v3 is None:
-        return _decide_write(db, compiled, bundle, principal, write, creator, current)
-    from sources.service import diff_results, get_sources_service
+        outcome = _decide_write(
+            db, compiled, bundle, principal, write, creator, current
+        )
+        if write and (current.definition or {}).get("sources"):
+            # An ixora/v2 manifest replaced an ixora/v3 one: its sources,
+            # secrets, managed connections and Toolbox child go with it.
+            from sources.service import get_sources_service
+
+            get_sources_service().forget(compiled.agent_id, principal)
+        return outcome
+    from sources.service import (
+        check_applier,
+        diff_results,
+        get_sources_service,
+    )
+
+    check_applier(compiled, principal)
 
     if not write:
         outcome = _decide_write(

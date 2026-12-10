@@ -59,6 +59,7 @@ from sqlalchemy.engine import Engine
 
 from auth.principals import Principal
 from connections.service import (
+    ConnectionManaged,
     Connection,
     ConnectionsError,
     ConnectionTarget,
@@ -522,6 +523,10 @@ class BindingsService:
             if slot in chosen:
                 raise InvalidBinding(f"Profile '{slot}' is assigned more than once")
             connection = service.get(principal, ref)
+            if connection.managed_by is not None:
+                # It fills only its own agent's slot: that agent's next apply
+                # changes or removes it.
+                raise ConnectionManaged(connection.name, connection.managed_by)
             if connection.owner != principal.name:
                 raise NotConnectionOwner(
                     f"Connection '{ref}' belongs to {connection.owner}; only its "

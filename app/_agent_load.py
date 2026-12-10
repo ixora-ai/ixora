@@ -127,13 +127,7 @@ router calls. It returns a copy of the agent built for the request (a
 ``deep_copy`` of a code-defined agent, or a fresh load of a stored one). When
 the run guard set :data:`runtime.models.run_model` for this agent, the copy
 runs that model. The shared and stored agents keep theirs; so does the copy's
-memory manager, which ``deep_copy`` shares with the shared agent. Before that,
-an agent with Toolbox tools has its child started: when it cannot start, the
-run is refused with 502 ``toolbox_unavailable`` (501 ``toolbox_not_installed``
-without the binary) before the stream starts, because agno would otherwise
-run without the tools. Continuing a paused run of a stored agent loads it
-through ``get_agent_by_id``, not ``resolve_agent``, so that path is not
-guarded.
+memory manager, which ``deep_copy`` shares with the shared agent.
 """
 
 from __future__ import annotations
@@ -525,22 +519,6 @@ def _install_gating() -> None:
     _check_gating()
 
 
-async def _require_toolbox(agent: Any) -> None:
-    """Refuse the run before the stream starts when the agent's Toolbox child
-    cannot start: agno would run on without the tools."""
-    from toolbox.runtime import ensure_ready
-    from toolbox.service import ToolboxError, ToolboxNotInstalled
-
-    from app.errors import ApiError
-
-    try:
-        await ensure_ready(agent)
-    except ToolboxNotInstalled as exc:
-        raise ApiError(501, "toolbox_not_installed", exc.detail) from None
-    except ToolboxError as exc:
-        raise ApiError(502, "toolbox_unavailable", exc.detail) from None
-
-
 def _install_run_model() -> None:
     import agno.os.routers.agents.router as agents_router
     from agno.agent import Agent
@@ -555,7 +533,6 @@ def _install_run_model() -> None:
         from runtime.models import run_model
 
         agent = await original(agent_id, *args, **kwargs)
-        await _require_toolbox(agent)
         chosen = run_model.get()
         if chosen is not None and chosen[0] == agent_id and isinstance(agent, Agent):
             agent.model = chosen[1]
