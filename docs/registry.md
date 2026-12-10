@@ -23,11 +23,13 @@ The agno `Registry` holds the live objects that stored components reference by n
 
 Model entries are built with `agents.base.get_model`, so a model on a named endpoint (`IXORA_ENDPOINTS`) registers with its base URL, and a model on a stored provider is tagged to read its key and URL at call time.
 
-A stored agent's model does not depend on this list. Before agno rehydrates a stored agent, `app/_agent_load.py` replaces its model with a live one (`runtime/models.py:stored_model`), and agno keeps a model instance as it is:
+A stored agent's or team's model does not depend on this list. Before agno rehydrates a stored agent or team, `app/_agent_load.py` replaces its model with a live one (`runtime/models.py:stored_model`), and agno keeps a model instance as it is:
 
 - a manifest agent: its override, else its manifest's model while the catalog holds it, else the instance default; the first that builds;
+- a team manifest's team: its manifest's model while the catalog holds it, else the instance default. A stored team with no model runs the instance default, and a team whose leader model cannot be built does not load, so agno never falls back to its own default model;
 - another stored agent or team: its model, and its `reasoning_model` and `followup_model` (or `followups.model`) when set, must be in the catalog. One outside it does not load: a run answers 422 with the catalog message, and listings leave the component out. There is no fallback to the default. A catalog model that names `anthropic`, `openai` or `google`, a custom provider (resolved from agno's provider and name, so `xiaomi mimo` is `xiaomi`), an `IXORA_ENDPOINTS` name, or a name agno does not know is built through `agents.base.get_model`, so it gets its endpoint URL or stored provider;
-- a catalog model of another agno provider (for example `ollama`), and a stored team's model, are left to agno.
+- a `provider:id` string is read as the model dict `{provider, id}`, so `anthropic:claude-x` is built the same way;
+- a catalog model of another agno provider (for example `ollama`) is left to agno.
 
 So a model added or removed through the API applies on the next load in every process on the database. A removed model never leaves a manifest agent unable to load; a Studio agent or team on it stops loading until its model is changed or the model is added back.
 

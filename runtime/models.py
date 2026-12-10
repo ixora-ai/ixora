@@ -605,16 +605,20 @@ def stored_model_ref(model: Any) -> tuple[str, bool] | None:
     whether ixora builds it (``False``: agno does); ``None`` when it names no
     model.
 
-    A model dict naming ``anthropic``, ``openai`` or ``google`` (in any case),
-    an ``IXORA_ENDPOINTS`` name, a custom provider (by agno's provider and
+    A model naming ``anthropic``, ``openai`` or ``google`` (in any case), an
+    ``IXORA_ENDPOINTS`` name, a custom provider (by agno's provider and
     name), or a name agno does not resolve is built by ixora, so it gets
-    ixora's endpoint URL or stored provider. A model of another agno provider,
-    a dict with no provider (agno resolves it by name) and a ``provider:id``
-    string stay with agno.
+    ixora's endpoint URL or stored provider. A model of another agno provider
+    and a dict with no provider (agno resolves it by name) stay with agno. A
+    ``provider:id`` string is read as the dict ``{provider, id}``; one
+    without both parts stays with agno, after the catalog check refuses it.
     """
     if isinstance(model, str):
         provider, _, model_id = model.partition(":")
-        return f"{provider.strip().lower()}:{model_id.strip()}", False
+        provider, model_id = provider.strip().lower(), model_id.strip()
+        if provider and model_id:
+            return stored_model_ref({"provider": provider, "id": model_id})
+        return f"{provider}:{model_id}", False
     if not isinstance(model, Mapping) or not model.get("id"):
         return None
     from agno.models.utils import _resolve_provider_key

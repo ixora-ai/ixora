@@ -605,3 +605,17 @@ def _named_machine() -> Any:
     from agno.learn.machine import LearningMachine
 
     return LearningMachine(name="probe")
+
+
+@pytest.mark.parametrize("cls", [Agent, Team])
+def test_a_stored_provider_id_string_is_built_by_ixora(
+    catalog: list[str], built: list[str], cls: type
+) -> None:
+    """``"anthropic:claude-x"`` reads as the dict ``{provider, id}``: ixora
+    builds it, so it runs on the instance's stored provider key."""
+    catalog.append("anthropic:claude-x")
+
+    loaded = cls.from_dict({"id": "studio", "model": "anthropic:claude-x"})
+
+    assert built == ["anthropic:claude-x"]
+    assert loaded.model.provider == "live"
