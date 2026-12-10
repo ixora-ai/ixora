@@ -340,7 +340,7 @@ def masked_config(doc: Mapping[str, Any]) -> dict[str, Any]:
     parameters are not SQL driver options (:data:`_DRIVER_PARAM_TYPES`),
     where a key name does not say what a value is. ``${NAME}`` references
     stay."""
-    from app.manifest.v3 import REF, credential_key, mask_url_password
+    from app.manifest.v3 import REF, credential_key, credential_text, mask_url_password
 
     every_param = doc.get("type") not in _DRIVER_PARAM_TYPES
 
@@ -352,17 +352,15 @@ def masked_config(doc: Mapping[str, Any]) -> dict[str, Any]:
             }
         if isinstance(value, list):
             return [walk(v, None, None) for v in value]
-        if isinstance(value, str):
-            literal = bool(value) and not REF.fullmatch(value)
-            if literal and (
-                (
-                    key is not None
-                    and credential_key(key, parent)
-                    and not REF.search(value)
-                )
-                or (every_param and parent == "queryParams")
-            ):
+        # A boolean or the text true or false is never a credential; a
+        # number is one where its text would be (credential_text).
+        text = credential_text(value)
+        if text and not REF.fullmatch(text):
+            if (
+                key is not None and credential_key(key, parent) and not REF.search(text)
+            ) or (every_param and parent == "queryParams"):
                 return "***"
+        if isinstance(value, str):
             return _mask_query(mask_url_password(value))
         return value
 

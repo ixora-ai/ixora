@@ -1558,3 +1558,34 @@ def test_a_check_of_an_inline_source_is_a_sign_on_of_its_caller(
     assert not check.ok
     assert "of your sign-ons were rejected" in check.detail
     assert calls == []
+
+
+def test_the_credential_rule_looks_at_the_value() -> None:
+    """A boolean, or the text true or false, is never a credential (the
+    vendored looker.yaml writes use_client_oauth as text); a number at a
+    credential key, or under another type's queryParams, is one."""
+    from app.manifest.v3 import credential_literals
+    from sources.service import masked_config
+
+    assert credential_literals({"type": "looker", "use_client_oauth": "false"}) == []
+    assert credential_literals({"type": "looker", "useClientOAuth": True}) == []
+    assert credential_literals({"type": "elasticsearch", "apikey": 12345}) == [
+        "apikey"
+    ]
+    assert credential_literals({"type": "http", "headers": {"X-Key": 99}}) == [
+        "headers.X-Key"
+    ]
+
+    looker = masked_config({"type": "looker", "use_client_oauth": "false"})
+    assert looker["use_client_oauth"] == "false"
+    assert masked_config({"type": "looker", "useClientOAuth": True})[
+        "useClientOAuth"
+    ] is True
+    assert masked_config({"type": "elasticsearch", "apikey": 12345})["apikey"] == "***"
+    http = masked_config(
+        {"type": "http", "queryParams": {"key": 12345, "page": "2", "all": "true"}}
+    )
+    assert http["queryParams"] == {"key": "***", "page": "***", "all": "true"}
+    # A Postgres driver option stays readable.
+    pg = masked_config({"type": "postgres", "queryParams": {"pool_max_conns": "4"}})
+    assert pg["queryParams"] == {"pool_max_conns": "4"}

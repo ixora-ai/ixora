@@ -238,22 +238,37 @@ def mask_url_password(value: str) -> str:
     return value.replace(f":{password}@", ":***@", 1)
 
 
+def credential_text(value: Any) -> str | None:
+    """``value`` as the text a credential field would hold: a string, or a
+    number as its text. None for anything that is never a credential: a
+    boolean, the text ``true`` or ``false`` (a flag such as
+    ``use_client_oauth``), and a mapping or a list."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        return str(value)
+    if not isinstance(value, str) or value.strip().lower() in ("true", "false"):
+        return None
+    return value
+
+
 def credential_literals(
     doc: Any, where: str = "", parent: str | None = None
 ) -> list[str]:
     """The paths in a source document where a credential is written as
-    literal text: a credential field (:func:`credential_key`) whose string
-    holds no ``${NAME}`` reference, or a URL whose password is not one."""
+    literal text: a credential field (:func:`credential_key`) whose value
+    (:func:`credential_text`) holds no ``${NAME}`` reference, or a URL whose
+    password is not one."""
     found: list[str] = []
     if isinstance(doc, Mapping):
         for key, value in doc.items():
             path = f"{where}.{key}" if where else str(key)
+            text = credential_text(value)
             if (
                 isinstance(key, str)
                 and credential_key(key, parent)
-                and isinstance(value, str)
-                and value
-                and not REF.search(value)
+                and text
+                and not REF.search(text)
             ):
                 found.append(path)
             else:

@@ -180,20 +180,21 @@ def session_read_only(type_: str) -> bool:
 
 def source_refusal(type_: str, doc: Mapping[str, Any], read_only: bool) -> str | None:
     """Why the renderer cannot bound a Toolbox source document as it must,
-    as ``<field>: <reason>``, else None: ``queryParams`` that is not a
-    mapping of names to strings; on a ``read_only`` source, a parameter
+    as ``<field>: <reason>``, else None: on Postgres and MySQL, whose
+    ``queryParams`` Ixora reads, ``queryParams`` that is not a mapping of
+    names to strings (another type's go to Toolbox as written); on a
+    ``read_only`` source, a parameter
     that sets the read-only session setting to another value, or a SQLite
     ``mode`` other than ``ro``; a Postgres ``pool_max_conns`` above
     :data:`POOL_MAX_CONNS`."""
     params = doc.get("queryParams")
-    if params is not None:
+    setting = READ_ONLY_PARAMS.get(type_)
+    if params is not None and setting is not None:
         if not isinstance(params, Mapping) or not all(
             isinstance(k, str) and isinstance(v, str) for k, v in params.items()
         ):
             return "queryParams: must be a mapping of parameter names to strings"
-        setting = READ_ONLY_PARAMS.get(type_)
-        for key, value in params.items() if read_only and setting else ():
-            assert setting is not None
+        for key, value in params.items() if read_only else ():
             names = _READ_ONLY_NAMES[type_]
             if _param_name(key) in names:
                 if value.strip().lower() not in _READ_ONLY_VALUES:

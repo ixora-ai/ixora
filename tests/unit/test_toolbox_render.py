@@ -662,3 +662,28 @@ def test_a_source_with_only_free_form_tools_gets_no_copy() -> None:
     tools = {"free": {"type": "mssql-execute-sql", "source": "s", "description": "d"}}
     docs = documents({"s": {"type": "mssql", "host": "h"}}, tools, [])
     assert [d["name"] for d in docs if d["kind"] == "source"] == ["s"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"type": "http", "baseUrl": "https://api.example.com", "queryParams": {"page": 1}},
+        {"type": "elasticsearch", "addresses": ["https://e"], "queryParams": {"n": 2}},
+        {"type": "clickhouse", "host": "h", "queryParams": {"flag": True}},
+    ],
+)
+def test_query_params_of_other_types_pass_through_unchanged(source: dict) -> None:
+    """Ixora reads queryParams only on postgres and mysql; Toolbox
+    validates every other type's (an http document with ``page: 1`` loads
+    in Toolbox 1.19)."""
+    assert source_refusal(source["type"], source, True) is None
+    (doc,) = documents({"s": source}, {}, [])
+    assert doc["queryParams"] == source["queryParams"]
+
+
+@pytest.mark.parametrize("type_", ["postgres", "mysql"])
+def test_query_params_of_postgres_and_mysql_must_be_strings(type_: str) -> None:
+    doc = {"type": type_, "host": "h", "queryParams": {"timeout": 5}}
+    assert "must be a mapping of parameter names to strings" in str(
+        source_refusal(type_, doc, True)
+    )
