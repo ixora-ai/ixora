@@ -583,11 +583,11 @@ def _toolbox_source(name: str, doc: dict[str, Any]) -> dict[str, Any]:
         out["queryParams"] = params
     elif type_ == "sqlite" and read_only and isinstance(out.get("database"), str):
         database = out["database"]
-        if "mode=" in database:
+        if not database.startswith("file:"):
+            database = f"file:{_uri_path(database)}"
+        if _SQLITE_MODE.search(database):
             database = _SQLITE_MODE.sub(r"\1mode=ro", database)
         else:
-            if not database.startswith("file:"):
-                database = f"file:{_uri_path(database)}"
             database += ("&" if "?" in database else "?") + "mode=ro"
         out["database"] = database
     return {"kind": "source", "name": name, **_own(_walk(out, _source_string))}

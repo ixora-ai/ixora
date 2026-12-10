@@ -433,6 +433,24 @@ def test_a_sqlite_path_is_encoded_for_its_uri() -> None:
     assert sqlite_uri_refs(rw) == []
 
 
+@pytest.mark.parametrize(
+    ("database", "rendered"),
+    [
+        ("/srv/mode=prod/shop.db", "file:/srv/mode=prod/shop.db?mode=ro"),
+        ("file:/srv/mode=prod/a.db", "file:/srv/mode=prod/a.db?mode=ro"),
+        ("file:/srv/a.db?cache=shared", "file:/srv/a.db?cache=shared&mode=ro"),
+        ("file:/srv/a.db?mode=ro&cache=shared", "file:/srv/a.db?mode=ro&cache=shared"),
+    ],
+)
+def test_a_read_only_sqlite_path_with_mode_in_it_opens_read_only(
+    database: str, rendered: str
+) -> None:
+    """``mode=`` outside the query string is part of the path: the file is
+    still opened with ``mode=ro``."""
+    [source] = _docs(render({"s": {"type": "sqlite", "database": database}}, {}, []))
+    assert source["database"] == rendered
+
+
 def test_no_vendored_collection_is_named_all_or_default() -> None:
     for type_ in prebuilt_types():
         found = load_prebuilt(type_)
