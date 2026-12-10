@@ -9,7 +9,13 @@ A component whose metadata says ``managed_by: manifest`` changes only through
 - ``POST /components/{id}/configs``
 - ``PATCH /components/{id}/configs/{version}``
 
-Rollback (``…/set-current``) and delete stay allowed. After a successful
+agno's rollback, ``POST /components/{id}/configs/{version}/set-current``, is
+refused with 409 ``definition_managed`` for an ixora/v3 agent (its current or
+its target version is a v3 manifest): ixora's own rollback, ``POST
+/agents/{id}/versions/{version}/current`` (``ixora agents rollback``), refuses
+a version whose sources differ and restarts the agent's Toolbox process, and
+agno's moves the version around both. A v2 agent's rollback through agno, and
+delete, stay allowed. After a successful
 ``DELETE /components/{id}`` the agent's bindings are forgotten, as
 ``DELETE /agents/{id}`` does (``app.agents_builder_router``), so the
 connections they held can be removed.
@@ -68,6 +74,9 @@ logger = logging.getLogger(__name__)
 _COMPONENTS = re.compile(r"/components/?$")
 _COMPONENT_PATH = re.compile(
     r"/components/(?P<id>[^/]+)(?P<rest>/configs(?:/[^/]+)?)?/?$"
+)
+_SET_CURRENT = re.compile(
+    r"/components/(?P<id>[^/]+)/configs/(?P<version>[^/]+)/set-current/?$"
 )
 
 
@@ -157,6 +166,27 @@ def _model_refusal(body: bytes) -> ApiError | None:
     return None
 
 
+def _v3_rollback(component_id: str, version: str) -> bool:
+    """Whether agno's set-current of ``version`` would move an ixora/v3
+    manifest agent: its current or its target version is a v3 manifest."""
+    from app.manifest.schema import API_VERSION_V3
+    from runtime.agents import ixora_metadata
+
+    db = get_postgres_db()
+    component = db.get_component(component_id)
+    if component is None or not is_manifest_managed(component.get("metadata")):
+        return False
+    rows = [db.get_config(component_id)]
+    if version.isdigit():
+        rows.append(db.get_config(component_id, version=int(version)))
+    return any(
+        isinstance(row, dict)
+        and isinstance(config := row.get("config"), dict)
+        and ixora_metadata(config).get("manifest") == API_VERSION_V3
+        for row in rows
+    )
+
+
 def _managed(component_id: str) -> bool:
     component = get_postgres_db().get_component(component_id)
     return component is not None and is_manifest_managed(component.get("metadata"))
@@ -171,6 +201,20 @@ class DefinitionGuardMiddleware:
             await self.app(scope, receive, send)
             return
         path, method = scope["path"], scope["method"]
+        rollback = _SET_CURRENT.search(path) if method == "POST" else None
+        if rollback is not None and await asyncio.to_thread(
+            _v3_rollback, rollback["id"], rollback["version"]
+        ):
+            component_id = rollback["id"]
+            response = ApiError(
+                409,
+                "definition_managed",
+                f"'{component_id}' is an ixora/v3 agent; roll it back with "
+                f"ixora agents rollback {component_id} <version>, which checks "
+                "its sources and restarts its Toolbox process.",
+            ).response()
+            await response(scope, receive, send)
+            return
         match = _COMPONENT_PATH.search(path)
         if match is None:
             if method == "POST" and _COMPONENTS.search(path):

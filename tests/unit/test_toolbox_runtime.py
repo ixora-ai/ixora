@@ -133,31 +133,75 @@ async def test_connect_points_at_the_child(recorder: _Recorder, monkeypatch) -> 
 
 
 class _Db:
-    """agno's ``get_config`` over a dict of ``(component, version) -> config``;
-    version None is the current one."""
+    """agno's component reads over dicts: ``versions[id][v]`` is a config,
+    ``current[id]`` the current version, ``links[(id, v)]`` a version's
+    links, ``owners[id]`` the owner (None: shared), ``types[id]`` the type
+    (default agent)."""
 
-    def __init__(self, configs: dict[tuple[str, int | None], dict[str, Any]]) -> None:
-        self.configs = configs
+    def __init__(
+        self,
+        versions: dict[str, dict[int, dict[str, Any]]],
+        current: dict[str, int],
+        *,
+        links: dict[tuple[str, int], list[dict[str, Any]]] | None = None,
+        owners: dict[str, str] | None = None,
+        types: dict[str, str] | None = None,
+        sessions: dict[str, Any] | None = None,
+    ) -> None:
+        self.versions = versions
+        self.current = current
+        self.links = links or {}
+        self.owners = owners or {}
+        self.types = types or {}
+        self.sessions = sessions or {}
+
+    def get_component(self, component_id: str, user_id: str | None = None) -> Any:
+        if component_id not in self.versions:
+            return None
+        owner = self.owners.get(component_id)
+        if user_id is not None and owner not in (None, user_id):
+            return None
+        return {
+            "component_id": component_id,
+            "component_type": self.types.get(component_id, "agent"),
+            "user_id": owner,
+        }
 
     def get_config(self, component_id: str, version: int | None = None) -> Any:
-        config = self.configs.get((component_id, version))
+        version = self.current.get(component_id) if version is None else version
+        config = self.versions.get(component_id, {}).get(version)  # type: ignore[arg-type]
         return None if config is None else {"config": config, "version": version}
 
+    def get_links(self, component_id: str, version: int) -> list[dict[str, Any]]:
+        return self.links.get((component_id, version), [])
 
-def _stored(monkeypatch: pytest.MonkeyPatch, configs: dict[Any, Any]) -> None:
+    def get_session(
+        self, session_id: str, session_type: Any = None, user_id: str | None = None
+    ) -> Any:
+        found = self.sessions.get(session_id)
+        if found is None or (user_id is not None and found[0] != user_id):
+            return None
+        return found[1]
+
+
+def _stored(monkeypatch: pytest.MonkeyPatch, fake: _Db) -> _Db:
     import db.session
     import runtime.agents
 
-    monkeypatch.setattr(db.session, "get_postgres_db", lambda: _Db(configs))
-    monkeypatch.setattr(
-        runtime.agents,
-        "stored_agent",
-        lambda agent_id: (
-            SimpleNamespace(version=3, config=configs[(agent_id, None)])
-            if (agent_id, None) in configs
-            else None
-        ),
-    )
+    def stored_agent(agent_id: str, user_id: str | None = None) -> Any:
+        component = fake.get_component(agent_id, user_id)
+        if component is None or component["component_type"] != "agent":
+            return None
+        row = fake.get_config(agent_id)
+        return SimpleNamespace(version=row["version"], config=row["config"])
+
+    monkeypatch.setattr(db.session, "get_postgres_db", lambda: fake)
+    monkeypatch.setattr(runtime.agents, "stored_agent", stored_agent)
+    return fake
+
+
+def _member(child: str, version: int | None, kind: str = "member") -> dict[str, Any]:
+    return {"link_kind": kind, "child_component_id": child, "child_version": version}
 
 
 def test_run_refusal_when_the_child_cannot_start(
@@ -165,10 +209,13 @@ def test_run_refusal_when_the_child_cannot_start(
 ) -> None:
     _stored(
         monkeypatch,
-        {
-            ("sales", None): _data(sources={"shop": PG}),
-            ("plain", None): {"metadata": MANAGED},
-        },
+        _Db(
+            {
+                "sales": {3: _data(sources={"shop": PG})},
+                "plain": {3: {"metadata": MANAGED}},
+            },
+            {"sales": 3, "plain": 3},
+        ),
     )
     rec = _Recorder(ToolboxUnavailable("unable to connect: refused"))
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
@@ -191,8 +238,32 @@ def test_run_refusal_when_the_child_cannot_start(
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
     assert runtime.run_refusal("agents", "plain") is None
     assert runtime.run_refusal("agents", "nobody") is None
-    assert runtime.run_refusal("workflows", "sales") is None
+    assert runtime.run_refusal("schedules", "sales") is None
     assert rec.calls == []
+
+
+@pytest.mark.parametrize(
+    ("field", "version"),
+    [
+        ("1", 1),
+        (" 1", 1),
+        ("1 ", 1),
+        ("1.0", 1),
+        ("+1", 1),
+        ("1_0", 10),
+        ("\u00b2", None),
+        ("", None),
+        ("1.5", None),
+        ("one", None),
+        (None, None),
+    ],
+)
+def test_the_version_field_is_read_as_agno_reads_it(
+    field: str | None, version: int | None
+) -> None:
+    """agno parses ``version`` as a lax pydantic int; anything that does not
+    parse is agno's own 422, never a 500 here."""
+    assert runtime.pinned_version(field) == version
 
 
 def test_a_pinned_version_must_serve_the_current_toolbox_tools(
@@ -202,61 +273,171 @@ def test_a_pinned_version_must_serve_the_current_toolbox_tools(
     version with other Toolbox tools (and so another confirm list) is 409."""
     current = _data(sources={"shop": PG}, tools={"mark": {"source": "shop"}})
     old = _data(sources={"shop": PG}, tools={})
-    _stored(
-        monkeypatch,
-        {("sales", None): current, ("sales", 1): old, ("sales", 2): current},
-    )
+    _stored(monkeypatch, _Db({"sales": {1: old, 2: current, 3: current}}, {"sales": 3}))
     rec = _Recorder()
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
 
-    refusal = runtime.run_refusal("agents", "sales", "1")
-    assert refusal is not None
-    assert (refusal.status_code, refusal.error_id) == (409, "sources_changed")
+    for field in ("1", " 1", "1.0", "+1"):
+        refusal = runtime.run_refusal("agents", "sales", runtime.pinned_version(field))
+        assert refusal is not None
+        assert (refusal.status_code, refusal.error_id) == (409, "sources_changed")
+        assert "Run the current version" in refusal.detail
     assert rec.calls == []
     # The same Toolbox definition, or the current version itself, runs.
-    assert runtime.run_refusal("agents", "sales", "2") is None
-    assert runtime.run_refusal("agents", "sales", "3") is None
+    assert runtime.run_refusal("agents", "sales", 2) is None
+    assert runtime.run_refusal("agents", "sales", 3) is None
     assert rec.calls == ["sales", "sales"]
 
 
-def test_a_team_run_starts_each_toolbox_member(
+def test_a_team_member_pinned_at_another_toolbox_version_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _stored(
+    """agno loads a stored team's members at the versions its links pin,
+    nested teams included: one pinned at a version with other Toolbox tools
+    would get the child's current tools with its own confirm list."""
+    current = _data(sources={"shop": PG}, tools={"mark": {"source": "shop"}})
+    old = _data(sources={"shop": PG}, tools={})
+    stock = _data(sources={"inv": PG})
+    crew = {
+        "members": [
+            {"type": "agent", "agent_id": "sales"},
+            {"type": "team", "team_id": "inner"},
+        ]
+    }
+    inner = {
+        "members": [
+            {"type": "agent", "agent_id": "stock"},
+            {"type": "team", "team_id": "crew"},  # a cycle ends
+        ]
+    }
+    db = _stored(
         monkeypatch,
-        {
-            ("crew", None): {
-                "members": [
-                    {"type": "agent", "agent_id": "sales"},
-                    {"type": "team", "team_id": "inner"},
-                ]
+        _Db(
+            {
+                "crew": {1: crew, 2: crew},
+                "inner": {1: inner},
+                "sales": {1: old, 2: current},
+                "stock": {1: stock},
             },
-            ("inner", None): {
-                "members": [
-                    {"type": "agent", "agent_id": "stock"},
-                    {"type": "team", "team_id": "crew"},  # a cycle ends
-                ]
+            {"crew": 2, "inner": 1, "sales": 2, "stock": 1},
+            links={
+                ("crew", 1): [_member("sales", 1), _member("inner", 1)],
+                ("crew", 2): [_member("sales", 2), _member("inner", None)],
+                ("inner", 1): [_member("stock", 1), _member("crew", None)],
             },
-            ("sales", None): _data(sources={"shop": PG}),
-            ("stock", None): _data(sources={"inv": PG}),
-        },
+            types={"crew": "team", "inner": "team"},
+        ),
     )
     rec = _Recorder()
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
     assert runtime.run_refusal("teams", "crew") is None
     assert rec.calls == ["sales", "stock"]
 
+    # The team's version 1 pins sales at its old version.
+    refusal = runtime.run_refusal("teams", "crew", 1)
+    assert refusal is not None
+    assert (refusal.status_code, refusal.error_id) == (409, "sources_changed")
+    assert "Team 'crew' runs version 1 of 'sales'" in refusal.detail
+    assert "save the team again" in refusal.detail
+
+    # So does a nested team's link.
+    db.links[("inner", 1)] = [_member("sales", 1)]
+    refusal = runtime.run_refusal("teams", "crew")
+    assert refusal is not None and refusal.error_id == "sources_changed"
+
     rec = _Recorder(ToolboxUnavailable("down"))
     monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
+    db.links[("inner", 1)] = []  # a member saved without a link: current
     refusal = runtime.run_refusal("teams", "crew")
     assert refusal is not None and refusal.error_id == "toolbox_unavailable"
+
+
+def test_a_workflow_step_gets_the_same_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    current = _data(sources={"shop": PG}, tools={"mark": {"source": "shop"}})
+    old = _data(sources={"shop": PG}, tools={})
+    flow = {"steps": [{"name": "s", "agent_id": "sales"}]}
+    db = _stored(
+        monkeypatch,
+        _Db(
+            {"flow": {1: flow}, "sales": {1: old, 2: current}},
+            {"flow": 1, "sales": 2},
+            links={("flow", 1): [_member("sales", 1, "step_agent")]},
+            types={"flow": "workflow"},
+        ),
+    )
+    rec = _Recorder()
+    monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
+    refusal = runtime.run_refusal("workflows", "flow")
+    assert refusal is not None and refusal.error_id == "sources_changed"
+    assert "Workflow 'flow' runs version 1 of 'sales'" in refusal.detail
+
+    db.links[("flow", 1)] = [_member("sales", None, "step_agent")]
+    rec = _Recorder(ToolboxUnavailable("down"))
+    monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
+    refusal = runtime.run_refusal("workflows", "flow")
+    assert refusal is not None
+    assert (refusal.status_code, refusal.error_id) == (502, "toolbox_unavailable")
+    assert rec.calls == ["sales"]
+
+
+def test_a_component_the_caller_cannot_see_is_left_to_agno(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Another user's draft is agno's 404: its child is not started, and no
+    Toolbox error or version detail reaches the caller."""
+    current = _data(sources={"shop": PG}, tools={"mark": {"source": "shop"}})
+    old = _data(sources={"shop": PG}, tools={})
+    crew = {"members": [{"type": "agent", "agent_id": "sales"}]}
+    _stored(
+        monkeypatch,
+        _Db(
+            {"sales": {1: old, 2: current}, "crew": {1: crew}},
+            {"sales": 2, "crew": 1},
+            links={("crew", 1): [_member("sales", 1)]},
+            owners={"sales": "adam", "crew": "adam"},
+            types={"crew": "team"},
+        ),
+    )
+    rec = _Recorder(ToolboxUnavailable("login shop_ro refused at db.internal"))
+    monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
+    assert runtime.run_refusal("agents", "sales", None, "eve") is None
+    assert runtime.run_refusal("agents", "sales", 1, "eve") is None
+    assert runtime.run_refusal("teams", "crew", None, "eve") is None
+    assert rec.calls == []
+    # Its owner gets the refusals.
+    assert (
+        runtime.run_refusal("agents", "sales", 1, "adam").error_id == "sources_changed"
+    )
+    assert runtime.run_refusal("agents", "sales", None, "adam").error_id == (
+        "toolbox_unavailable"
+    )
+
+
+def test_a_continued_run_is_checked_on_its_stamped_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """agno continues a run on the version stamped at its start."""
+    from agno.run.agent import RunOutput
+    from agno.session.agent import AgentSession
+
+    stamped = RunOutput(run_id="r1", metadata={"agno_component_version": 1})
+    plain = RunOutput(run_id="r2")
+    session = AgentSession(session_id="s1", user_id="adam", runs=[stamped, plain])
+    _stored(monkeypatch, _Db({}, {}, sessions={"s1": ("adam", session)}))
+    assert runtime.stamped_version("agents", "r1", "s1", None) == 1
+    assert runtime.stamped_version("agents", "r1", "s1", "adam") == 1
+    assert runtime.stamped_version("agents", "r2", "s1", None) is None
+    assert runtime.stamped_version("agents", "nope", "s1", None) is None
+    assert runtime.stamped_version("agents", "r1", "s1", "eve") is None
+    assert runtime.stamped_version("agents", "r1", None, None) is None
 
 
 def test_the_guard_checks_new_and_continued_runs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``RunGuardMiddleware`` asks :func:`run_refusal` before agno loads a
-    run, a continued run (agent or team) included, and answers its refusal."""
+    run, a continued run (agent, team or workflow) included, with the version
+    the run loads, and answers its refusal."""
     from fastapi.testclient import TestClient
     from starlette.applications import Starlette
     from starlette.responses import PlainTextResponse
@@ -264,35 +445,61 @@ def test_the_guard_checks_new_and_continued_runs(
 
     import runtime.guard as guard_mod
 
-    asked: list[tuple[str, str, str | None]] = []
+    asked: list[tuple[str, str, int | None, str | None]] = []
 
-    def refusal(kind: str, component_id: str, version: str | None) -> Any:
-        asked.append((kind, component_id, version))
+    def refusal(
+        kind: str, component_id: str, version: int | None, user_id: str | None
+    ) -> Any:
+        asked.append((kind, component_id, version, user_id))
         return ApiError(502, "toolbox_unavailable", "down")
 
+    stamps = {"r1": 4, "r2": None}
     monkeypatch.setattr(runtime, "run_refusal", refusal)
-    monkeypatch.setattr(guard_mod, "_run_refusal", lambda *a: None)
-    app = Starlette(
-        routes=[
-            Route("/{path:path}", lambda r: PlainTextResponse("ran"), methods=["POST"])
-        ]
+    monkeypatch.setattr(
+        runtime,
+        "stamped_version",
+        lambda kind, run_id, session_id, user_id: stamps[run_id],
     )
+    monkeypatch.setattr(guard_mod, "_run_refusal", lambda *a: None)
+    monkeypatch.setattr(guard_mod, "get_scoped_user_id", lambda request: "adam")
+    seen: list[bytes] = []
+
+    async def ran(request: Any) -> Any:
+        seen.append(await request.body())
+        return PlainTextResponse("ran")
+
+    app = Starlette(routes=[Route("/{path:path}", ran, methods=["POST"])])
     client = TestClient(guard_mod.RunGuardMiddleware(app))
     for path, data in [
-        ("/agents/sales/runs", {"message": "hi", "version": "2"}),
-        ("/agents/sales/runs/r1/continue", {"tools": "[]"}),
-        ("/teams/crew/runs", {"message": "hi"}),
-        ("/teams/crew/runs/r1/continue", {}),
+        ("/agents/sales/runs", {"message": "hi", "version": " 2"}),
+        ("/agents/sales/runs", {"message": "hi", "version": "\u00b2"}),
+        ("/agents/sales/runs/r1/continue", {"tools": "[]", "session_id": "s1"}),
+        ("/teams/crew/runs", {"message": "hi", "version": "1.0"}),
+        ("/teams/crew/runs/r2/continue", {"session_id": "s1"}),
+        ("/workflows/flow/runs", {"message": "hi"}),
+        ("/workflows/flow/runs/r1/continue", {"session_id": "s1"}),
     ]:
         answer = client.post(path, data=data)
         assert answer.status_code == 502
         assert answer.json()["error_id"] == "toolbox_unavailable"
     assert asked == [
-        ("agents", "sales", "2"),
-        ("agents", "sales", None),
-        ("teams", "crew", None),
-        ("teams", "crew", None),
+        ("agents", "sales", 2, "adam"),
+        ("agents", "sales", None, "adam"),
+        ("agents", "sales", 4, "adam"),
+        ("teams", "crew", 1, "adam"),
+        ("teams", "crew", None, "adam"),
+        ("workflows", "flow", None, "adam"),
+        ("workflows", "flow", 4, "adam"),
     ]
+
+    # What passes reaches agno with its body intact.
+    monkeypatch.setattr(runtime, "run_refusal", lambda *a: None)
+    assert client.post("/teams/crew/runs", data={"message": "hi"}).text == "ran"
+    assert (
+        client.post("/workflows/flow/runs/r2/continue", data={"session_id": "s1"}).text
+        == "ran"
+    )
+    assert seen == [b"message=hi", b"session_id=s1"]
 
 
 def test_a_loopback_mcp_client_ignores_proxies(monkeypatch: pytest.MonkeyPatch) -> None:

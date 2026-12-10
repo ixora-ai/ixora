@@ -53,11 +53,16 @@ the options agno drops from a caller's form, on every run route, the
 scheduler's loopback included. Continue routes take the id from the path.
 
 Toolbox (:func:`toolbox.runtime.run_refusal`): a new or continued run of an
-agent, or of a stored team, whose Toolbox child cannot start is refused with
-502 ``toolbox_unavailable`` (501 ``toolbox_not_installed``) before agno loads
-it, because agno would run on without the tools; a run pinned to a version
-whose Toolbox sources or tools differ from the current ones is refused with
-409 ``sources_changed``.
+agent, or of a stored team or workflow, whose Toolbox child cannot start is
+refused with 502 ``toolbox_unavailable`` (501 ``toolbox_not_installed``)
+before agno loads it, because agno would run on without the tools. A run that
+would load an agent at a version whose Toolbox sources or tools differ from
+the current ones is refused with 409 ``sources_changed``: a run pinned with
+``version`` (read as agno reads the field), a continued run stamped with a
+version (agno continues it there), and a team member or workflow step whose
+link pins such a version. The body of a team or workflow run, and of every
+continue, is read and replayed to agno. An agent, team or workflow the caller
+may not see passes, and agno answers 404.
 
 Refusals carry ``unbound`` (slots; ``<agent>/<slot>`` for a team or workflow)
 and ``bind_command``. A slot whose binding no longer covers the agent's
@@ -130,7 +135,7 @@ def _drop_caller_run_ids() -> None:
 _drop_caller_run_ids()
 
 _RUNS = re.compile(r"/(agents|teams|workflows)/([^/]+)/runs/?$")
-_CONTINUE = re.compile(r"/(agents|teams)/([^/]+)/runs/[^/]+/continue/?$")
+_CONTINUE = re.compile(r"/(agents|teams|workflows)/([^/]+)/runs/([^/]+)/continue/?$")
 _EVAL_RUNS = re.compile(r"/eval-runs/?$")
 _SCHEDULES = re.compile(r"/schedules(?:/(?P<id>[^/]+))?/?$")
 
@@ -185,16 +190,20 @@ class RunGuardMiddleware:
                     if refusal is None:
                         version = await form_field(scope, body, "version")
                         refusal = await run_in_threadpool(
-                            _toolbox_refusal, kind, component_id, version
+                            _toolbox_refusal, kind, component_id, version, scope
                         )
                 elif refusal is None:
+                    body, receive = await buffered(receive)
+                    version = await form_field(scope, body, "version")
                     refusal = await run_in_threadpool(
-                        _toolbox_refusal, kind, component_id, None
+                        _toolbox_refusal, kind, component_id, version, scope
                     )
             elif method == "POST" and (resumed := _CONTINUE.search(path)):
-                kind, component_id = resumed.groups()
+                kind, component_id, run_id = resumed.groups()
+                body, receive = await buffered(receive)
+                session_id = await form_field(scope, body, "session_id")
                 refusal = await run_in_threadpool(
-                    _toolbox_refusal, kind, component_id, None
+                    _continue_refusal, kind, component_id, run_id, session_id, scope
                 )
             elif method == "POST" and _EVAL_RUNS.search(path):
                 body, receive = await buffered(receive)
@@ -217,12 +226,42 @@ class RunGuardMiddleware:
             run_model.reset(reset)
 
 
-def _toolbox_refusal(
-    kind: str, component_id: str, version: str | None
-) -> ApiError | None:
-    from toolbox.runtime import run_refusal
+def _scoped_user(scope: Scope) -> tuple[bool, str | None]:
+    """agno's scoped user id for the request; ``(False, None)`` when agno's
+    route refuses the caller itself."""
+    try:
+        return True, get_scoped_user_id(Request(scope))
+    except HTTPException:
+        return False, None
 
-    refusal: ApiError | None = run_refusal(kind, component_id, version)
+
+def _toolbox_refusal(
+    kind: str, component_id: str, version: str | None, scope: Scope
+) -> ApiError | None:
+    """The Toolbox refusal of a new run; ``version`` is its form field."""
+    from toolbox.runtime import pinned_version, run_refusal
+
+    known, user_id = _scoped_user(scope)
+    if not known:
+        return None
+    refusal: ApiError | None = run_refusal(
+        kind, component_id, pinned_version(version), user_id
+    )
+    return refusal
+
+
+def _continue_refusal(
+    kind: str, component_id: str, run_id: str, session_id: str | None, scope: Scope
+) -> ApiError | None:
+    """The Toolbox refusal of a continued run, on the version agno continues
+    it on: the one stamped on the run, else the current one."""
+    from toolbox.runtime import run_refusal, stamped_version
+
+    known, user_id = _scoped_user(scope)
+    if not known:
+        return None
+    version = stamped_version(kind, run_id, session_id, user_id)
+    refusal: ApiError | None = run_refusal(kind, component_id, version, user_id)
     return refusal
 
 

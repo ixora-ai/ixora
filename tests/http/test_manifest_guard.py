@@ -20,7 +20,27 @@ from db.session import get_postgres_db
 
 _ROWS: dict[str, dict[str, Any]] = {
     "managed": {"metadata": {"ixora": {"managed_by": "manifest", "digest": "x"}}},
+    "managed-v3": {"metadata": {"ixora": {"managed_by": "manifest", "digest": "y"}}},
     "plain": {"metadata": {"studio": {"by": "adam"}}},
+}
+
+
+def _v3(version: int) -> dict[str, Any]:
+    stamp = {"managed_by": "manifest", "manifest": "ixora/v3"}
+    return {"version": version, "config": {"metadata": {"ixora": stamp}}}
+
+
+def _v2(version: int) -> dict[str, Any]:
+    stamp = {"managed_by": "manifest", "manifest": "ixora/v2"}
+    return {"version": version, "config": {"metadata": {"ixora": stamp}}}
+
+
+# (component, version) -> config row; version None is the current one.
+_CONFIGS: dict[tuple[str, int | None], dict[str, Any]] = {
+    ("managed", None): _v2(2),
+    ("managed", 1): _v2(1),
+    ("managed-v3", None): _v3(2),
+    ("managed-v3", 1): _v3(1),
 }
 
 
@@ -71,6 +91,9 @@ def bindings(monkeypatch) -> _Bindings:
     monkeypatch.setattr(guard_mod, "get_bindings_service", lambda: fake)
     store = MagicMock()
     store.get_component.side_effect = lambda component_id: _ROWS.get(component_id)
+    store.get_config.side_effect = lambda component_id, version=None: _CONFIGS.get(
+        (component_id, version)
+    )
     monkeypatch.setattr(guard_mod, "get_postgres_db", lambda: store)
     return fake
 
@@ -120,6 +143,33 @@ def test_everything_else_passes(client, method, path) -> None:
     resp = client.request(method, path, json={})
     assert resp.status_code in (200, 404)
     assert resp.status_code == (404 if "ghost" in path else 200)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/components/managed-v3/configs/1/set-current",
+        "/full/components/managed-v3/configs/1/set-current",
+        "/components/managed-v3/configs/x/set-current",
+    ],
+)
+def test_agnos_rollback_of_a_v3_agent_is_refused(client, path) -> None:
+    """agno's set-current would move a v3 agent past ixora's sources check
+    and leave its Toolbox process on the old tools; ixora's rollback route
+    (``ixora agents rollback``) does both."""
+    resp = client.post(path)
+    assert resp.status_code == 409
+    assert resp.json()["error_id"] == "definition_managed"
+    assert "ixora agents rollback managed-v3 <version>" in resp.json()["detail"]
+
+
+def test_agnos_rollback_to_a_v3_version_is_refused(client) -> None:
+    _CONFIGS[("managed", 3)] = _v3(3)
+    try:
+        resp = client.post("/components/managed/configs/3/set-current")
+    finally:
+        del _CONFIGS[("managed", 3)]
+    assert resp.status_code == 409
 
 
 def test_delete_forgets_bindings_only_when_it_succeeds(client, bindings) -> None:

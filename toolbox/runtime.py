@@ -24,11 +24,15 @@ rows never leave the container.
 
 :func:`run_refusal` is the run guard's Toolbox check (``runtime.guard``),
 before agno loads anything, for a new run and for a continued one, of an agent
-or of a stored team with a Toolbox member: 502 ``toolbox_unavailable`` when a
-child cannot start (501 ``toolbox_not_installed`` without the binary), and 409
-``sources_changed`` for a run pinned to a version whose Toolbox sources or
-tools differ from the current version's, because the agent's one child serves
-the current version.
+or of a stored team or workflow with a Toolbox agent: 502
+``toolbox_unavailable`` when a child cannot start (501
+``toolbox_not_installed`` without the binary), and 409 ``sources_changed``
+when the run would load an agent at a version whose Toolbox sources or tools
+differ from the current version's, because the agent's one child serves the
+current version. That version is the one the run pins (``version``, read as
+agno reads it: :func:`pinned_version`), the one a continued run is stamped
+with (:func:`stamped_version`), or the one a team's or workflow's link pins
+for its member or step.
 """
 
 from __future__ import annotations
@@ -150,62 +154,179 @@ def _stored_marker(config: Any) -> dict[str, Any] | None:
     return toolbox_marker(config)
 
 
-def _team_agents(team_id: str, seen: set[str]) -> Iterator[str]:
-    """The agent ids a stored team's current version names, nested teams
-    included (code-defined teams carry no Toolbox agent)."""
+# The links agno writes for a team's members and a workflow's steps: each pins
+# its child at a version (None: the child's current version).
+_LINK_KINDS = frozenset({"member", "step_agent", "step_team", "step_workflow"})
+_KIND_TYPES = {"teams": "team", "workflows": "workflow"}
+
+
+def pinned_version(value: str | None) -> int | None:
+    """A run's ``version`` form field as agno reads it (a pydantic ``int`` in
+    lax mode: ``" 1"``, ``"1.0"`` and ``"+1"`` are 1), or None when it is
+    absent or not an integer, which agno answers itself (422)."""
+    from pydantic import TypeAdapter, ValidationError
+
+    if value is None:
+        return None
+    try:
+        return TypeAdapter(int).validate_python(value)
+    except ValidationError:
+        return None
+
+
+def stamped_version(
+    kind: str, run_id: str, session_id: str | None, user_id: str | None
+) -> int | None:
+    """The version agno continues run ``run_id`` on: the one stamped on the
+    run when it started pinned (agno's ``stamped_component_version``), else
+    None (the current version). None too when the session or the run is not
+    the caller's to read; agno answers that continue itself."""
+    from agno.db.base import SessionType
+    from agno.os.utils import stamped_component_version
+
     from db.session import get_postgres_db
 
-    if team_id in seen:
+    if not session_id:
+        return None
+    session_type = {
+        "agents": SessionType.AGENT,
+        "teams": SessionType.TEAM,
+        "workflows": SessionType.WORKFLOW,
+    }[kind]
+    session = get_postgres_db().get_session(
+        session_id, session_type=session_type, user_id=user_id
+    )
+    get_run = getattr(session, "get_run", None)
+    run = get_run(run_id) if callable(get_run) else None
+    return stamped_component_version(run)
+
+
+def _references(config: Any) -> Iterator[tuple[str, str]]:
+    """Each ``(kind, id)`` a stored team's or workflow's config names: its
+    members and steps (``agent_id``, ``team_id``, ``workflow_id``), at any
+    depth."""
+    if isinstance(config, dict):
+        for key, kind in (
+            ("agent_id", "agent"),
+            ("team_id", "team"),
+            ("workflow_id", "workflow"),
+        ):
+            if isinstance(config.get(key), str) and config[key]:
+                yield kind, config[key]
+        for value in config.values():
+            yield from _references(value)
+    elif isinstance(config, list):
+        for value in config:
+            yield from _references(value)
+
+
+def _runs_agents(
+    component_id: str, version: int | None, seen: set[tuple[str, int | None]]
+) -> Iterator[tuple[str, int | None]]:
+    """The agents a version of a stored team or workflow runs (``version``
+    None: its current one), each with the version agno loads it at: the one
+    its link pins, else None (current). Nested teams and workflows count, at
+    their pinned versions, as agno's loaders read them."""
+    from db.session import get_postgres_db
+
+    if (component_id, version) in seen:
         return
-    seen.add(team_id)
-    row = get_postgres_db().get_config(team_id)
-    config = (row or {}).get("config") or {}
-    for member in config.get("members") or []:
-        if not isinstance(member, dict):
+    seen.add((component_id, version))
+    db = get_postgres_db()
+    row = db.get_config(component_id, version=version)
+    if row is None:
+        return
+    linked: set[str] = set()
+    for link in db.get_links(component_id, row["version"]) or []:
+        child = link.get("child_component_id")
+        if link.get("link_kind") not in _LINK_KINDS or not child:
             continue
-        if member.get("type") == "agent" and member.get("agent_id"):
-            yield str(member["agent_id"])
-        elif member.get("type") == "team" and member.get("team_id"):
-            yield from _team_agents(str(member["team_id"]), seen)
+        linked.add(child)
+        pinned = link.get("child_version")
+        child_type = str((db.get_component(child) or {}).get("component_type"))
+        if child_type == "agent":
+            yield child, pinned
+        elif child_type in ("team", "workflow"):
+            yield from _runs_agents(child, pinned, seen)
+    # A member or step saved without a link loads at its current version.
+    for kind, child in _references(row.get("config")):
+        if child in linked:
+            continue
+        if kind == "agent":
+            yield child, None
+        else:
+            yield from _runs_agents(child, None, seen)
 
 
-def run_refusal(kind: str, component_id: str, version: str | None = None) -> Any:
+def _changed(kind: str, component_id: str, agent_id: str, pinned: int) -> Any:
+    from app.errors import ApiError
+
+    if kind == "agents":
+        fix = "Run the current version, or apply that version's manifest."
+    else:
+        noun = _KIND_TYPES[kind]
+        fix = (
+            f"Run the {noun}'s current version, or save the {noun} again so "
+            "it pins the agent's current version."
+        )
+    runs = (
+        f"Version {pinned} of '{agent_id}'"
+        if kind == "agents"
+        else f"{_KIND_TYPES[kind].capitalize()} '{component_id}' runs version "
+        f"{pinned} of '{agent_id}', which"
+    )
+    return ApiError(
+        409,
+        "sources_changed",
+        f"{runs} declares other Toolbox sources or tools than the agent's "
+        "current version, and the agent's Toolbox process serves the current "
+        f"version. {fix}",
+    )
+
+
+def run_refusal(
+    kind: str,
+    component_id: str,
+    version: int | None = None,
+    user_id: str | None = None,
+) -> Any:
     """The refusal (an :class:`app.errors.ApiError`) of a run of
     ``/{kind}/{component_id}`` that cannot have its Toolbox tools, else None.
-    ``version`` is an agent run's pinned version (agno's ``version`` field).
-    Starts each child it needs, so call it off the event loop."""
+
+    ``version`` is the version the run loads (a pinned run's, or the one a
+    continued run is stamped with; None: the current one). ``user_id`` is
+    agno's scoped user id (None for an admin): an agent, team or workflow
+    that caller may not see is left to agno's 404, and its child is not
+    started. A team's members and a workflow's steps are checked at the
+    versions their links pin. Starts each child it needs, so call it off the
+    event loop."""
     from app.errors import ApiError
     from db.session import get_postgres_db
     from runtime.agents import stored_agent
 
+    db = get_postgres_db()
     if kind == "agents":
-        agent_ids = [component_id]
-    elif kind == "teams":
-        agent_ids = list(dict.fromkeys(_team_agents(component_id, set())))
+        runners: list[tuple[str, int | None]] = [(component_id, version)]
+    elif kind in _KIND_TYPES:
+        if db.get_component(component_id, user_id=user_id) is None:
+            return None
+        runners = list(dict.fromkeys(_runs_agents(component_id, version, set())))
     else:
         return None
-    for agent_id in agent_ids:
-        current = stored_agent(agent_id)
+    started: set[str] = set()
+    for agent_id, pinned in runners:
+        current = stored_agent(agent_id, user_id)
         if current is None:
             continue
         marker = _stored_marker(current.config)
-        if kind == "agents" and version and version.isdigit():
-            pinned = int(version)
-            if pinned != current.version:
-                row = get_postgres_db().get_config(agent_id, version=pinned)
-                old = _stored_marker((row or {}).get("config"))
-                if old is not None and old != marker:
-                    return ApiError(
-                        409,
-                        "sources_changed",
-                        f"Version {pinned} of '{agent_id}' declares other Toolbox "
-                        "sources or tools than the current version, and the "
-                        "agent's Toolbox process serves the current version. "
-                        "Run the current version, or apply that version's "
-                        "manifest.",
-                    )
-        if marker is None:
+        if pinned is not None and pinned != current.version:
+            row = db.get_config(agent_id, version=pinned)
+            old = _stored_marker((row or {}).get("config"))
+            if old is not None and old != marker:
+                return _changed(kind, component_id, agent_id, pinned)
+        if marker is None or agent_id in started:
             continue
+        started.add(agent_id)
         try:
             get_supervisor().ensure(agent_id)
         except ToolboxNotInstalled as exc:
