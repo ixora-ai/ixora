@@ -1,0 +1,26 @@
+apiVersion: ixora/v3
+kind: Agent
+id: mysql-support
+name: Support Desk Analyst (MySQL)
+description: Answers questions about support tickets, customers and agents in the demo support database on MySQL.
+instructions: { file: instructions.md }
+
+sources:
+  # Read-only login: SELECT on support, plus PROCESS and performance_schema
+  # for the monitor tools. Its grants are what stop a write.
+  support:
+    type: mysql
+    host: tb-demo-mysql
+    port: 3306
+    database: support
+    user: support_ro
+    password: ${SUPPORT_RO_PASSWORD}
+
+tool_files: [tools/tickets.yaml]
+
+prebuilt:
+  - source: support
+    toolsets: [data, monitor]
+    confirm: [execute_sql]   # free-form SQL pauses for approval
+
+company: false

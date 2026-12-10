@@ -15,6 +15,8 @@ Each folder is a complete agent manifest: `agent.yaml` plus the files it names. 
 | [cve-advisor](cve-advisor) | Which IBM i security bulletins is this system missing fixes for? | `ptf_management` toolset, built-in `web` toolkit |
 | [ops-log](ops-log) | What was logged recently? Add an entry. | Custom SQL tools: a read tool and a write tool that calls a stored procedure. Run `setup.sql` first. |
 
+The [toolbox](toolbox) folder holds `ixora/v3` agents that carry their own database sources, for Postgres, MySQL, SQLite and IBM i; see [toolbox/README.md](toolbox/README.md).
+
 The `employee-directory` and `salary-analyst` examples need the `SAMPLE` schema. Create it on IBM i with `CALL QSYS.CREATE_SQL_SAMPLE('SAMPLE')`.
 
 ## Apply and run one

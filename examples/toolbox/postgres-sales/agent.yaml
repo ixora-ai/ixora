@@ -1,0 +1,130 @@
+apiVersion: ixora/v3
+kind: Agent
+id: postgres-sales
+name: Sales Analyst (Postgres)
+description: Answers questions about customers, products and orders in the demo shop database on Postgres.
+instructions: { file: instructions.md }
+
+sources:
+  # Read-only login: SELECT on the shop tables plus pg_monitor. Its grants are
+  # what stop a write, including one sent through the prebuilt execute_sql.
+  shop:
+    type: postgres
+    host: tb-demo-pg
+    port: 5432
+    database: shop
+    user: shop_ro
+    password: ${SHOP_RO_PASSWORD}
+  # Owner login, used only by flag_order, which pauses for approval.
+  shop_rw:
+    type: postgres
+    host: tb-demo-pg
+    port: 5432
+    database: shop
+    user: shop
+    password: ${SHOP_PASSWORD}
+    access: read_write
+
+tools:
+  top_customers:
+    type: postgres-sql
+    source: shop
+    description: Customers ranked by revenue (quantity times unit price) over all orders that were not cancelled.
+    statement: |
+      SELECT c.id, c.name, c.city, c.country,
+             count(DISTINCT o.id) AS orders,
+             sum(i.quantity * i.unit_price) AS revenue
+        FROM customers c
+        JOIN orders o ON o.customer_id = c.id AND o.status <> 'cancelled'
+        JOIN order_items i ON i.order_id = o.id
+       GROUP BY c.id, c.name, c.city, c.country
+       ORDER BY revenue DESC, c.id
+       LIMIT $1
+    parameters:
+      - name: limit
+        type: integer
+        description: Number of customers to return, such as 5.
+
+  category_revenue:
+    type: postgres-sql
+    source: shop
+    description: Revenue and units sold per product category for orders placed between two dates (inclusive), cancelled orders excluded.
+    statement: |
+      SELECT p.category,
+             sum(i.quantity) AS units,
+             sum(i.quantity * i.unit_price) AS revenue
+        FROM orders o
+        JOIN order_items i ON i.order_id = o.id
+        JOIN products p ON p.id = i.product_id
+       WHERE o.status <> 'cancelled'
+         AND o.order_date BETWEEN $1::date AND $2::date
+       GROUP BY p.category
+       ORDER BY revenue DESC
+    parameters:
+      - name: start_date
+        type: string
+        description: First order date, as YYYY-MM-DD.
+      - name: end_date
+        type: string
+        description: Last order date, as YYYY-MM-DD.
+
+  sales_by_month:
+    type: postgres-sql
+    source: shop
+    description: Order count and revenue per month of one year, cancelled orders excluded.
+    statement: |
+      SELECT to_char(o.order_date, 'YYYY-MM') AS month,
+             count(DISTINCT o.id) AS orders,
+             sum(i.quantity * i.unit_price) AS revenue
+        FROM orders o
+        JOIN order_items i ON i.order_id = o.id
+       WHERE o.status <> 'cancelled'
+         AND extract(year FROM o.order_date) = $1
+       GROUP BY 1
+       ORDER BY 1
+    parameters:
+      - name: year
+        type: integer
+        description: Calendar year, such as 2026.
+
+  order_detail:
+    type: postgres-sql
+    source: shop
+    description: One order with its customer, status, flag and line items.
+    statement: |
+      SELECT o.id AS order_id, o.order_date, o.status, o.flagged, o.flag_reason,
+             c.name AS customer, p.sku, p.name AS product,
+             i.quantity, i.unit_price, i.quantity * i.unit_price AS line_total
+        FROM orders o
+        JOIN customers c ON c.id = o.customer_id
+        JOIN order_items i ON i.order_id = o.id
+        JOIN products p ON p.id = i.product_id
+       WHERE o.id = $1
+       ORDER BY p.sku
+    parameters:
+      - name: order_id
+        type: integer
+        description: Order number.
+
+  flag_order:
+    type: postgres-sql
+    source: shop_rw
+    description: Flag one order for review with a reason. Changes data, so the run pauses for approval first.
+    statement: |
+      UPDATE orders SET flagged = true, flag_reason = $2
+       WHERE id = $1
+      RETURNING id, status, flagged, flag_reason
+    parameters:
+      - name: order_id
+        type: integer
+        description: Order number.
+      - name: reason
+        type: string
+        description: Why the order needs review.
+    confirm: true
+
+prebuilt:
+  - source: shop
+    toolsets: [data, monitor, health]
+
+company: false
