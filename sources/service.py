@@ -473,6 +473,9 @@ def _carried(address: _Address) -> list[_Address]:
     return carried
 
 
+_NOT_ONE_HOST = "is not a single host name or IP address"
+
+
 def _host_refusal(host: str, person: str) -> str | None:
     """Why a non-admin's source may not connect to ``host``, else None: it is
     not one host name or IP address, it does not resolve, or an address it
@@ -486,7 +489,7 @@ def _host_refusal(host: str, person: str) -> str | None:
         ipaddress.ip_address(name)
     except ValueError:
         if bracketed or not _HOST_NAME.fullmatch(name):
-            return "is not a single host name or IP address"
+            return _NOT_ONE_HOST
     name = name.lower().rstrip(".")
     from toolkits.ssrf import _stack_hosts
 
@@ -634,8 +637,9 @@ def _refuse_internal(
             )
         reason: str | None
         shown: str | None = None
+        host: str | None = None
         if not isinstance(raw, str):
-            reason = "is not a single host name or IP address"
+            reason = _NOT_ONE_HOST
         else:
             text = raw
             if REF.search(text):
@@ -650,12 +654,16 @@ def _refuse_internal(
             shown = _shown_host(field_name, raw, host, values)
         if reason is not None:
             # The message never shows the field's value, only a host that a
-            # strict parse of the field as written produced.
-            said = (
-                f"{shown!r} {reason}"
-                if shown is not None
-                else "has no single host that can be checked"
-            )
+            # strict parse of the field as written produced. A host it may
+            # not show keeps the reason, without the address it resolved to.
+            if shown is not None:
+                said = f"{shown!r} {reason}"
+            elif host is None or reason == _NOT_ONE_HOST:
+                said = "has no single host that can be checked"
+            else:
+                said = "the host it names " + re.sub(
+                    r"^resolves to \S+, ", "resolves to ", reason
+                )
             raise ApiError(400, "source_host_refused", f"{at}: {said}; {rule}.")
 
 

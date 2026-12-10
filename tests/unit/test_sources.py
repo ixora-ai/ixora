@@ -1630,11 +1630,12 @@ def test_the_host_check_never_prints_a_substituted_secret() -> None:
     )
     assert "'${HOST}'" in body and "loopback" in body
 
-    # A password whose value moves the host the check reads shows no host,
-    # and no part of the value.
+    # A password whose value moves the host the check reads shows the reason
+    # but no host, and no part of the value.
     shifted = {"type": "postgres", "url": "postgres://u:${PW}@db.example.com/x"}
     body = _host_refusal_body(shifted, {"PW": "x@127.0.0.1/"})
-    assert NO_HOST in body and "127.0.0.1" not in body
+    assert "the host it names resolves to a loopback or local address" in body
+    assert "127.0.0.1" not in body
 
 
 def test_the_access_warnings_fit_any_toolbox_type() -> None:
@@ -1753,5 +1754,42 @@ def test_the_host_check_shows_only_a_strictly_parsed_host() -> None:
     ):
         body = _host_refusal_body(doc, loopback)
         field = next(k for k in doc if k != "type")
-        assert f"document.{field}: {NO_HOST}" in body
+        # A host the check read keeps its reason; either way no host shows.
+        assert (
+            f"document.{field}: {NO_HOST}" in body
+            or f"document.{field}: the host it names " in body
+        )
         assert secret not in body
+
+
+def test_a_checked_host_that_cannot_be_shown_keeps_the_reason(monkeypatch) -> None:
+    """A field whose host was checked but may not be shown gets the reason
+    of the check without the host or the address it resolved to, and no part
+    of a password or of a substituted value."""
+    fake_source_dns(monkeypatch)
+    for doc, values, reason, hidden in (
+        (
+            {"type": "postgres", "url": "postgres://u:abc=@127.0.0.1/db"},
+            {},
+            "resolves to a loopback or local address",
+            ("abc", "127.0.0.1"),
+        ),
+        (
+            {"type": "postgres", "url": "postgres://u:abc==@nonexistent.invalid/db"},
+            {},
+            "does not resolve",
+            ("abc", "nonexistent"),
+        ),
+        (
+            {"type": "postgres", "host": "db-${E}.internal"},
+            {"E": "zq9val"},
+            "does not resolve",
+            ("zq9val",),
+        ),
+    ):
+        body = _host_refusal_body(doc, values)
+        field = next(k for k in doc if k != "type")
+        assert f"document.{field}: the host it names {reason}; " in body
+        assert NO_HOST not in body
+        for part in hidden:
+            assert part not in body
