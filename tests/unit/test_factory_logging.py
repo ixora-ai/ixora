@@ -30,6 +30,8 @@ def stream(monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
         "mapepire.pool",
         "app._approval_mode",
         "runtime.approvals",
+        "toolbox.supervisor",
+        "sources.service",
     ],
 )
 def test_ixora_info_lines_are_printed_once_with_their_fields(
@@ -100,3 +102,22 @@ def test_uncaught_thread_exceptions_are_logged_and_masked(
     assert "uncaught exception in thread worker" in buffer.getvalue()
     assert "RuntimeError" in buffer.getvalue()
     assert "Hunter22" not in buffer.getvalue()
+
+
+def test_a_tool_call_prints_its_audit_line(stream: io.StringIO) -> None:
+    from runtime.audit import record_call
+
+    factory.configure_logging("INFO")
+    record_call(
+        source="shop",
+        connection="shop-ro",
+        connection_id=None,
+        ran_as="devuser",
+        via="agent",
+        caller="devuser",
+    )
+
+    assert stream.getvalue() == (
+        "INFO runtime.audit: tool.call source=shop connection=shop-ro "
+        "connection_id= ran_as=devuser via=agent caller=devuser\n"
+    )

@@ -17,6 +17,13 @@ line ``tool.call`` with the same fields:
 agno's trace routes show only a few span attributes, so :func:`install`
 adds every ``ixora.*`` attribute of a span to the ``extra_data`` of its
 ``TraceNode`` (``GET /traces/{id}``, ``ixora traces get <id> --json``).
+
+The agno instrumentor opens a run's root span (with the run's id and user)
+around agno's ``_run`` functions only, so the tool spans of a continued run
+(after an approval) had no root and formed traces of their own, without a run
+id or user. :func:`trace_continues` wraps agno's continue functions of agents
+and teams with the instrumentor's run wrapper, so a continue opens a root
+span as a run does; the boot stops if one of them is gone.
 """
 
 from __future__ import annotations
@@ -106,3 +113,39 @@ def install() -> None:
 
 
 install()
+
+
+# agno's continue functions of agents and teams (agno.agent._run and
+# agno.team._run), by the run wrapper method of the instrumentor that fits.
+CONTINUES = {
+    "_continue_run": "run",
+    "_continue_run_stream": "run_stream",
+    "_acontinue_run": "arun",
+    "_acontinue_run_stream": "arun_stream",
+}
+
+
+def trace_continues() -> None:
+    """Open a root span around each continue of a run (module docs), when
+    agno's tracing has installed its instrumentor."""
+    from agno.agent import _run as agent_run
+    from agno.team import _run as team_run
+    from openinference.instrumentation.agno import AgnoInstrumentor
+    from openinference.instrumentation.agno._runs_wrapper import _RunWrapper
+    from wrapt import FunctionWrapper, wrap_function_wrapper  # type: ignore[import-untyped]
+
+    for module in (agent_run, team_run):
+        for name in CONTINUES:
+            if not callable(getattr(module, name, None)):
+                raise RuntimeError(
+                    f"agno's {module.__name__}.{name} is gone: a continued run "
+                    "would have no root span (runtime.audit)"
+                )
+    instrumentor = AgnoInstrumentor()  # one instance per process
+    if not instrumentor.is_instrumented_by_opentelemetry:
+        return
+    wrapper = _RunWrapper(tracer=instrumentor._tracer)
+    for module in (agent_run, team_run):
+        for name, kind in CONTINUES.items():
+            if not isinstance(getattr(module, name), FunctionWrapper):
+                wrap_function_wrapper(module, name, getattr(wrapper, kind))

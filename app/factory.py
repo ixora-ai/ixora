@@ -132,7 +132,9 @@ _AGNO_LEVEL_SETTERS: dict[str, Callable[..., Any]] = {
 # ``ibmi.invoke`` (every IBM i tool call), the Mapepire jobs each pool opens
 # and closes, ``auth``'s sign-ins, user changes and refusals, and the
 # approval-mode audit: ``approval.bypass`` and ``approval.bypass.call`` from
-# ``app._approval_mode``, and the setting changes from ``runtime.approvals``.
+# ``app._approval_mode``, the setting changes from ``runtime.approvals``, the
+# ``tool.call`` line of every tool call that runs on a connection
+# (``runtime.audit``), and the Toolbox processes started and stopped.
 _IXORA_LOGGERS = (
     "connections",
     "agents.tools.ibmi",
@@ -140,6 +142,9 @@ _IXORA_LOGGERS = (
     "auth",
     "app._approval_mode",
     "runtime.approvals",
+    "runtime.audit",
+    "toolbox",
+    "sources",
     "interfaces",
 )
 # A LogRecord's own attributes; any other attribute came from ``extra=``.
@@ -562,6 +567,7 @@ def create_agent_os(
     agent_os = AgentOS(**kwargs)  # type: ignore[arg-type]
     # A manifest agent's run check is a pre-hook: it must block the run.
     from runtime.audit import install as install_trace_fields
+    from runtime.audit import trace_continues
     from runtime.override import check_hooks_blocking
 
     check_hooks_blocking(agent_os)
@@ -569,8 +575,10 @@ def create_agent_os(
     from toolbox.runtime import check_per_call_session
 
     check_per_call_session()
-    # GET /traces/{id} shows the ixora.* fields of each tool call.
+    # GET /traces/{id} shows the ixora.* fields of each tool call, and a
+    # continued run has a root span as a run does.
     install_trace_fields()
+    trace_continues()
     if company:
         from app.company import wire_company
 
