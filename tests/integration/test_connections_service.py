@@ -1812,3 +1812,24 @@ def test_query_params_must_be_a_mapping_on_add_and_update(
             people["adam"], "crm", document={**_postgres(), "queryParams": params}
         )
     assert len(toolbox.loads) == 1
+
+
+def test_add_and_update_carry_the_documents_warnings(
+    service: ConnectionsService,
+    toolbox: FakeToolbox,
+    people: dict[str, Principal],
+) -> None:
+    conn = service.add(
+        people["adam"],
+        name="warehouse",
+        document={"type": "bigquery", "project": "acme-data"},
+    )
+    assert any("not enforced for type bigquery" in w for w in conn.warnings)
+    done = service.update(
+        people["adam"],
+        "warehouse",
+        document={"type": "bigquery", "project": "acme-data2", "access": "read_write"},
+    )
+    assert any("write switch of their own" in w for w in done.connection.warnings)
+    # Stored nothing of them: a read has none.
+    assert service.get(people["adam"], "warehouse").warnings == []

@@ -985,3 +985,42 @@ def test_the_process_service_hears_of_pools_signing_on(
         assert pool_mod.on_sign_on == service.signed_on
     finally:
         get_connections_service.cache_clear()
+
+
+@pytest.mark.parametrize(
+    ("document", "expected"),
+    [
+        (
+            {"type": "bigquery", "project": "p"},
+            ["access: read_only is not enforced for type bigquery"],
+        ),
+        (PG_DOC, ["access: read_only sets a session default"]),
+        (IBMI_DOC, []),
+    ],
+)
+def test_a_documents_warnings_come_back_from_its_check(
+    document: dict[str, Any], expected: list[str]
+) -> None:
+    """add and update keep what the document check reported, as apply
+    prints it for an inline source."""
+    from connections.service import ConnectionsService
+
+    _, warnings = ConnectionsService._normalized(document)
+    assert len(warnings) == len(expected)
+    for warning, text in zip(warnings, expected, strict=True):
+        assert text in warning
+
+
+def test_add_and_update_return_the_documents_warnings(
+    client: TestClient, fake: FakeService
+) -> None:
+    import dataclasses
+
+    warning = "document: access: read_only is not enforced for type bigquery; …"
+    fake.connections = [dataclasses.replace(fake.connections[0], warnings=[warning])]
+    added = client.post("/connections", json={"name": "x", "document": PG_DOC})
+    assert added.status_code == 201 and added.json()["warnings"] == [warning]
+    changed = client.patch("/connections/x", json={"document": PG_DOC})
+    assert changed.status_code == 200 and changed.json()["warnings"] == [warning]
+    # A plain read carries no warnings field.
+    assert "warnings" not in client.get("/connections/x").json()

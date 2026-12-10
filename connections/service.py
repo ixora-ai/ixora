@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import dataclasses
 import builtins
 import hashlib
 import json
@@ -286,6 +287,9 @@ class Connection:
     # Whether its owner is disabled (nothing runs on a personal or
     # agent-owned connection then).
     owner_disabled: bool = False
+    # What checking the document of an add or an update reported, such as
+    # ``access: read_only is not enforced for type bigquery`` (never stored).
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def jdbc_access(self) -> str | None:
@@ -1011,23 +1015,24 @@ class ConnectionsService:
     # -- documents and secrets ----------------------------------------------
 
     @staticmethod
-    def _normalized(document: Any) -> dict[str, Any]:
+    def _normalized(document: Any) -> tuple[dict[str, Any], list[str]]:
         """A request's document, checked as a manifest source is
         (:func:`app.manifest.v3.source_document`), with ``access`` (Toolbox)
-        or ``port`` (ibmi) filled in. An ibmi document also needs its
-        ``fingerprint``, and writes ``host`` and ``user`` out: only the
-        password is a reference. 422 ``invalid_connection`` otherwise."""
+        or ``port`` (ibmi) filled in, and the warnings it carries. An ibmi
+        document also needs its ``fingerprint``, and writes ``host`` and
+        ``user`` out: only the password is a reference. 422
+        ``invalid_connection`` otherwise."""
         from app.manifest.schema import ManifestError
         from app.manifest.v3 import REF, source_document
 
         if not isinstance(document, Mapping):
             raise InvalidConnection("document: must be an object")
         try:
-            doc, _ = source_document("document", document)
+            doc, warnings = source_document("document", document)
         except ManifestError as exc:
             raise InvalidConnection(str(exc)) from None
         if doc["type"] != IBMI:
-            return doc
+            return doc, warnings
         if "fingerprint" not in doc:
             raise InvalidConnection(
                 "document.fingerprint: an IBM i connection needs the TLS "
@@ -1044,7 +1049,7 @@ class ConnectionsService:
             "host": normalize_host(doc["host"]),
             "user": normalize_user(doc["user"]),
             "options": merged_options({}, doc.get("options")),
-        }
+        }, warnings
 
     @staticmethod
     def _values(
@@ -1306,15 +1311,17 @@ class ConnectionsService:
             raise InvalidConnection(f"scope must be one of {', '.join(SCOPES)}")
         if scope == "instance" and not owner.is_admin:
             raise _admin_required("adds an instance connection")
-        doc = self._normalized(document)
+        doc, warnings = self._normalized(document)
         type_ = str(doc["type"])
         if type_ == SQLITE and not owner.is_admin:
             raise _sqlite_admin_only(name)
         values = self._values(type_, _references(doc), secrets or {}, {})
         self._check_document(owner, scope, doc, values)
         if type_ == IBMI:
-            return self._add_ibmi(owner, name, scope, doc, values)
-        return self._add_toolbox(owner, name, scope, doc, values)
+            added = self._add_ibmi(owner, name, scope, doc, values)
+        else:
+            added = self._add_toolbox(owner, name, scope, doc, values)
+        return dataclasses.replace(added, warnings=warnings)
 
     def _add_ibmi(
         self,
@@ -1604,8 +1611,8 @@ class ConnectionsService:
         sent = dict(secrets or {})
         if document is None and not sent:
             return Updated(_to_connection(row))
-        doc = (
-            _to_connection(row).document()
+        doc, warnings = (
+            (_to_connection(row).document(), [])
             if document is None
             else self._normalized(document)
         )
@@ -1618,6 +1625,7 @@ class ConnectionsService:
             connection = self._update_ibmi(principal, row, doc, sent)
         else:
             connection = self._update_toolbox(principal, row, doc, sent)
+        connection = dataclasses.replace(connection, warnings=warnings)
         if connection.credential_version == row.credential_version:
             return Updated(connection)
         return self._replaced(connection)

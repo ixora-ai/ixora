@@ -170,6 +170,12 @@ class ConnectionView(BaseModel):
     last_used_at: datetime | None
 
 
+class AddedView(ConnectionView):
+    # What checking the document reported, as ``agents apply`` prints it
+    # for an inline source.
+    warnings: list[str]
+
+
 class Replaced(BaseModel):
     agents: list[str]
     processes: int
@@ -178,6 +184,8 @@ class Replaced(BaseModel):
 
 class UpdatedView(ConnectionView):
     replaced: Replaced
+    # What checking a sent document reported; [] when only secrets change.
+    warnings: list[str]
 
 
 class CheckResult(BaseModel):
@@ -257,10 +265,10 @@ async def probe_certificate(
     )
 
 
-@connections_router.post("", status_code=201, response_model=ConnectionView)
+@connections_router.post("", status_code=201, response_model=AddedView)
 def add_connection(
     body: AddBody, request: Request, principal: Principal = Depends(current_principal)
-) -> ConnectionView:
+) -> AddedView:
     """Check the document, sign on with it, then store the connection."""
     conn = get_connections_service().add(
         principal,
@@ -269,7 +277,9 @@ def add_connection(
         document=body.document,
         secrets=body.secrets,
     )
-    return _view(conn, request, principal)
+    return AddedView(
+        **_view(conn, request, principal).model_dump(), warnings=conn.warnings
+    )
 
 
 @connections_router.get("", response_model=list[ConnectionView])
@@ -364,6 +374,7 @@ def update_connection(
             processes=done.processes,
             agents_kept_narrow=shown(done.agents_kept_narrow),
         ),
+        warnings=done.connection.warnings,
     )
 
 
