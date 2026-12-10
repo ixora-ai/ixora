@@ -20,7 +20,9 @@ Any other type gets the tools its prebuilt file has
 ``tables`` on ``list_tables``, and ``schemas`` on ``list_schemas``, shaped as
 on postgres when its kind is ``postgres-list-schemas`` and returned as it is
 otherwise. An argument the tool does not declare in ``tools/list`` is not
-sent, and a ``list_tables`` row of another shape comes back unchanged.
+sent, and a ``list_tables`` row of another shape comes back unchanged. A
+``tables`` schema filter applies only to the rows that name a schema; it
+keeps the others, and ``meta.note`` says it was not applied to them.
 
 A schema or table name that goes into a fixed query must match
 :data:`IDENTIFIER` (422 ``invalid_identifier``). ``sql`` runs whatever the
@@ -126,11 +128,24 @@ def plan(op: Any, connection: Connection) -> tuple[str, dict[str, Any], Any]:
         case TablesOp():
             schema = op.schema_name
 
-            def tables(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            def tables(rows: list[dict[str, Any]]) -> Any:
                 out = [_table(r, type_) for r in rows]
-                if schema:
-                    out = [r for r in out if r.get("schema_name", schema) == schema]
-                return out
+                if not schema:
+                    return out
+                # Only a row that names its schema can be filtered on it.
+                unnamed = sum(1 for r in out if r.get("schema_name") is None)
+                kept = [
+                    r
+                    for r in out
+                    if r.get("schema_name") is None or r["schema_name"] == schema
+                ]
+                if not unnamed:
+                    return kept
+                return kept, (
+                    f"The schema filter {schema!r} was not applied to {unnamed} "
+                    f"of {len(out)} rows, because list_tables on {type_} gave "
+                    "them no schema_name."
+                )
 
             # run() drops output_format where the tool does not declare it.
             return need("list_tables"), {"output_format": "simple"}, tables
@@ -258,6 +273,7 @@ def _envelope(
     limit: int | None = None,
     code: str | None = None,
     message: str = "",
+    note: str | None = None,
 ) -> Envelope:
     elapsed = round((time.monotonic() - started) * 1000, 2)
     ixora = {"tool": command, "elapsed_ms": elapsed, "source": Source.RUNTIME}
@@ -281,6 +297,8 @@ def _envelope(
         data = data[:limit]
         meta["truncated"] = True
     meta["rows"] = len(data)
+    if note is not None:
+        meta["note"] = note
     return Envelope(
         {"ok": True, "command": command, "data": data, "meta": meta, "ixora": ixora}
     )
@@ -362,6 +380,9 @@ def run(principal: Principal, connection: Connection, op: Any) -> Envelope:
         )
     finally:
         lease.release()
+    note = None
     if shape is not None:
-        rows = shape(rows)
-    return _envelope(tool, connection, started, rows=rows, limit=limit)
+        # A shape returns the rows, or the rows and a note for meta.note.
+        shaped = shape(rows)
+        rows, note = shaped if isinstance(shaped, tuple) else (shaped, None)
+    return _envelope(tool, connection, started, rows=rows, limit=limit, note=note)

@@ -974,3 +974,58 @@ def test_a_spanner_explore_process_serves_the_read_only_sql_tool() -> None:
     assert tools["execute_sql_readonly"]["readOnly"] is True
     assert "execute_sql" not in tools
     assert set(tools) == {"execute_sql_readonly", "list_tables"}
+
+
+def test_explore_tables_filters_only_rows_that_name_a_schema(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A schema filter keeps the rows that name no schema and says in the
+    envelope that it was not applied to them; rows that name another schema
+    are dropped."""
+    import connections.explore_toolbox as explore_toolbox
+    import runtime.audit
+    import sources.service
+    import toolbox.service
+    from connections.explore import TablesOp
+
+    returned: list[dict[str, Any]] = []
+
+    class Lease:
+        def release(self) -> None:
+            pass
+
+    class Supervisor:
+        def lease(self, *a: Any, **k: Any) -> Lease:
+            return Lease()
+
+    service = SimpleNamespace(explore_key=lambda c: SimpleNamespace(sources=()))
+    monkeypatch.setattr(sources.service, "get_sources_service", lambda: service)
+    monkeypatch.setattr(toolbox.service, "get_supervisor", Supervisor)
+    monkeypatch.setattr(toolbox.service, "input_schema", lambda *a: None)
+    monkeypatch.setattr(toolbox.service, "call_on", lambda *a: list(returned))
+    monkeypatch.setattr(runtime.audit, "record_call", lambda *a: None)
+    monkeypatch.setattr(explore_toolbox, "_ran_as", lambda c: "app")
+
+    def explore(type_: str, rows: list[dict[str, Any]]) -> Any:
+        returned[:] = rows
+        conn = SimpleNamespace(type=type_, name="c", id=None)
+        op = TablesOp(op="tables", schema_name="shop")
+        return explore_toolbox.run(SimpleNamespace(name="alice"), conn, op)
+
+    pg = explore(
+        "postgres",
+        [
+            {"schema_name": "shop", "object_name": "orders"},
+            {"schema_name": "other", "object_name": "t"},
+        ],
+    )
+    assert pg["data"] == [{"schema_name": "shop", "object_name": "orders"}]
+    assert "note" not in pg["meta"]
+
+    oracle = explore("oracle", [{"TABLE_NAME": "EMP", "OWNER": "HR"}])
+    assert oracle["data"] == [{"TABLE_NAME": "EMP", "OWNER": "HR"}]
+    assert "not applied to 1 of 1 rows" in oracle["meta"]["note"]
+
+    oceanbase = explore("oceanbase", [{"object_details": '{"name":"t"}'}])
+    assert oceanbase["data"] == [{"schema_name": None, "object_name": "t"}]
+    assert "not applied" in oceanbase["meta"]["note"]
