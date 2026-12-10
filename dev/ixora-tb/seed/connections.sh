@@ -39,7 +39,8 @@ add() {
   fi
   if [ "$status" -eq 0 ]; then
     echo "$who: added $name"
-  elif printf '%s' "$out" | grep -q connection_name_taken; then
+  elif printf '%s' "$out" | grep -q "connection named '$name'"; then
+    # 409 connection_name_taken: the CLI prints the message, not the id.
     echo "$who: $name exists, skipped"
   else
     printf '%s\n' "$out" >&2
