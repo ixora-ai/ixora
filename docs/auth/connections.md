@@ -69,7 +69,7 @@ Sign-on limits. The IBM i counts every rejected sign-on as a profile toward its 
 
 - once 2 sign-ons in a row as that profile on that system were rejected, whoever asks. Sign-ons in progress count as rejected. The hold ends when a sign-on as that profile succeeds through Ixora (add, check, update, or a pool opening a job for an agent or for explore), or 24 hours after the last rejection.
 - while another of the caller's sign-ons is in progress.
-- once the IBM i rejected 5 of the caller's sign-ons within 15 minutes.
+- once 5 of the caller's sign-ons (to an IBM i or through Toolbox) were rejected within 15 minutes.
 
 The system is the certificate the daemon presents, whatever host name is given. The server reads it before it counts a sign-on, so a host that does not present the pin holds no one else's sign-on. Every hold gives the same message, which says nothing about other people's sign-ons.
 

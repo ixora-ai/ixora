@@ -28,6 +28,7 @@ from __future__ import annotations
 import copy
 import functools
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -52,6 +53,20 @@ _PREBUILT_KEYS = {"source", "toolsets", "exclude", "confirm"}
 
 # Source types on which ``access: read_only`` writes a session setting.
 SESSION_READ_ONLY = frozenset({"postgres", "mysql", "sqlite"})
+
+# The session setting ``access: read_only`` writes as a query parameter, by
+# source type, and the values of it that mean read-only.
+READ_ONLY_PARAMS = {
+    "postgres": ("default_transaction_read_only", "on"),
+    "mysql": ("transaction_read_only", "1"),
+}
+_READ_ONLY_VALUES = frozenset({"on", "true", "1", "yes"})
+# The largest pool of a Postgres source, and the size Ixora writes when the
+# document sets none (Toolbox's default is max(4, CPU count), which differs
+# by host). A document may lower it, never raise it.
+POOL_MAX_CONNS = 4
+# A ``mode=`` parameter of a SQLite file URI.
+_SQLITE_MODE = re.compile(r"([?&])mode=([^&#]*)")
 
 # Source types whose free-form SQL tools (type ``<type>-execute-sql``) run on
 # a copy of their source, ``<source>__free``, with a pool of its own, so a
@@ -131,6 +146,51 @@ def source_type_known(type_: str) -> bool:
 def session_read_only(type_: str) -> bool:
     """True when ``access: read_only`` writes a session setting for ``type_``."""
     return type_ in SESSION_READ_ONLY
+
+
+def source_refusal(type_: str, doc: Mapping[str, Any], read_only: bool) -> str | None:
+    """Why the renderer cannot bound a Toolbox source document as it must,
+    as ``<field>: <reason>``, else None: ``queryParams`` that is not a
+    mapping of names to strings; on a ``read_only`` source, a parameter
+    that sets the read-only session setting to another value, or a SQLite
+    ``mode`` other than ``ro``; a Postgres ``pool_max_conns`` above
+    :data:`POOL_MAX_CONNS`."""
+    params = doc.get("queryParams")
+    if params is not None:
+        if not isinstance(params, Mapping) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in params.items()
+        ):
+            return "queryParams: must be a mapping of parameter names to strings"
+        setting = READ_ONLY_PARAMS.get(type_)
+        for key, value in params.items() if read_only and setting else ():
+            assert setting is not None
+            if key.lower() == setting[0]:
+                if value.strip().lower() not in _READ_ONLY_VALUES:
+                    return (
+                        f"queryParams.{key}: access: read_only sets "
+                        f"{setting[0]} to {setting[1]}; leave it out, or use "
+                        "access: read_write"
+                    )
+            elif "transaction_read_only" in value.lower():
+                return (
+                    f"queryParams.{key}: access: read_only sets {setting[0]}; "
+                    "another parameter may not change it"
+                )
+        raw = params.get("pool_max_conns") if type_ == "postgres" else None
+        if raw is not None and not (raw.isdigit() and 1 <= int(raw) <= POOL_MAX_CONNS):
+            return (
+                f"queryParams.pool_max_conns: must be 1 to {POOL_MAX_CONNS}, "
+                "the most sessions Ixora lets one Toolbox process hold per "
+                "source"
+            )
+    database = doc.get("database")
+    if type_ == "sqlite" and read_only and isinstance(database, str):
+        if any(m.group(2) != "ro" for m in _SQLITE_MODE.finditer(database)):
+            return (
+                "database: access: read_only opens the file with mode=ro; "
+                "leave mode out, or use access: read_write"
+            )
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -491,30 +551,45 @@ def _bind_fields(text: str, found: Prebuilt, source: dict[str, Any]) -> str:
 
 
 def _toolbox_source(name: str, doc: dict[str, Any]) -> dict[str, Any]:
-    type_ = doc.get("type")
+    """A source as Toolbox gets it, bounded as :func:`source_refusal` says: a
+    ``read_only`` source always gets the read-only setting (a named source
+    narrowed from a ``read_write`` connection too), and a Postgres pool its
+    bound. Raises :class:`SourceInvalid` for a document stored before the
+    rules held that they refuse."""
+    type_ = str(doc.get("type"))
     out = {k: copy.deepcopy(v) for k, v in doc.items() if k not in _SOURCE_KEYS}
     read_only = doc.get("access", "read_only") == "read_only"
-    if type_ == "postgres":
-        out.setdefault("connectTimeout", 5)
-        params = dict(out.get("queryParams") or {})
-        # Toolbox's pool default is max(4, CPU count), which differs by host.
-        params.setdefault("pool_max_conns", "4")
-        params.setdefault("pool_max_conn_idle_time", "5m")
+    params = out.get("queryParams")
+    if params is not None:
+        params = dict(params) if isinstance(params, Mapping) else params
+        # The read-only setting is assigned below, whatever the document says.
+        setting = READ_ONLY_PARAMS.get(type_)
+        if read_only and setting and isinstance(params, dict):
+            params = {k: v for k, v in params.items() if k.lower() != setting[0]}
+        refusal = source_refusal(type_, {"queryParams": params}, False)
+        if refusal is not None:
+            raise SourceInvalid(f"Source {name!r}: {refusal}")
+    if type_ in READ_ONLY_PARAMS:
+        params = dict(params or {})
+        if type_ == "postgres":
+            out.setdefault("connectTimeout", 5)
+            params.setdefault("pool_max_conns", str(POOL_MAX_CONNS))
+            params.setdefault("pool_max_conn_idle_time", "5m")
+        else:
+            params.setdefault("timeout", "5s")
         if read_only:
-            params.setdefault("default_transaction_read_only", "on")
-        out["queryParams"] = params
-    elif type_ == "mysql":
-        params = dict(out.get("queryParams") or {})
-        params.setdefault("timeout", "5s")
-        if read_only:
-            params.setdefault("transaction_read_only", "1")
+            key, value = READ_ONLY_PARAMS[type_]
+            params[key] = value
         out["queryParams"] = params
     elif type_ == "sqlite" and read_only and isinstance(out.get("database"), str):
         database = out["database"]
-        if "mode=" not in database:
+        if "mode=" in database:
+            database = _SQLITE_MODE.sub(r"\1mode=ro", database)
+        else:
             if not database.startswith("file:"):
                 database = f"file:{_uri_path(database)}"
-            out["database"] = database + ("&" if "?" in database else "?") + "mode=ro"
+            database += ("&" if "?" in database else "?") + "mode=ro"
+        out["database"] = database
     return {"kind": "source", "name": name, **_own(_walk(out, _source_string))}
 
 

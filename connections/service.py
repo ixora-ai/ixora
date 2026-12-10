@@ -56,7 +56,15 @@ import re
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Coroutine,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cache
@@ -831,7 +839,7 @@ class ConnectionsService:
                 )
             if self._rejections.full(str(actor.id)):
                 raise SignOnThrottled(
-                    f"The IBM i rejected {SIGN_ON_REJECTIONS} of your sign-ons in "
+                    f"{SIGN_ON_REJECTIONS} of your sign-ons were rejected in "
                     f"the last {SIGN_ON_REJECTION_WINDOW // 60} minutes. Try "
                     "again later"
                 )
@@ -1158,19 +1166,39 @@ class ConnectionsService:
         if type_ == SQLITE:
             _refuse_missing_sqlite(config, values)
         env = {n: v.get_secret_value() for n, v in values.items()}
+        with self.toolbox_sign_on(actor):
+            try:
+                toolbox.validate(
+                    {"source": {"type": type_, **config, "access": access}},
+                    {},
+                    [],
+                    env,
+                )
+            except toolbox.ToolboxNotInstalled as exc:
+                raise ApiError(501, "toolbox_not_installed", exc.detail) from None
+            except toolbox.ToolboxRejected as exc:
+                raise ApiError(422, "toolbox_rejected", exc.detail) from None
+            except toolbox.SourceInvalid as exc:
+                raise InvalidConnection(f"document: {exc}") from None
+
+    @contextmanager
+    def toolbox_sign_on(self, actor: Principal) -> Iterator[None]:
+        """Hold the body as one sign-on of ``actor`` that loads Toolbox
+        sources: one at a time, and refused (``SignOnThrottled``) once their
+        rejections reach the limit. The body raising
+        ``toolbox.service.ToolboxRejected``, or the 422 ``toolbox_rejected``
+        made of one, counts as a rejection."""
+        import toolbox.service as toolbox
+
         self._admit(actor)
         rejected = False
         try:
-            toolbox.validate(
-                {"source": {"type": type_, **config, "access": access}}, {}, [], env
+            yield
+        except Exception as exc:
+            rejected = isinstance(exc, toolbox.ToolboxRejected) or (
+                isinstance(exc, ApiError) and exc.error_id == "toolbox_rejected"
             )
-        except toolbox.ToolboxNotInstalled as exc:
-            raise ApiError(501, "toolbox_not_installed", exc.detail) from None
-        except toolbox.ToolboxRejected as exc:
-            rejected = True
-            raise ApiError(422, "toolbox_rejected", exc.detail) from None
-        except toolbox.SourceInvalid as exc:
-            raise InvalidConnection(f"document: {exc}") from None
+            raise
         finally:
             with self._signing:
                 self._signing_for.discard(actor.id)

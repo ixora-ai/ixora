@@ -1788,3 +1788,26 @@ def test_an_instance_ibmi_connection_serves_everyone_after_its_admin_goes(
     )
     # Every member explores an instance connection (read call at most).
     assert service.explore_target(people["bob"], "shared").access == "read call"
+
+
+@pytest.mark.parametrize("params", [[["host", "agentos-db"]], "host=agentos-db"])
+def test_query_params_must_be_a_mapping_on_add_and_update(
+    service: ConnectionsService,
+    toolbox: FakeToolbox,
+    people: dict[str, Principal],
+    params: Any,
+) -> None:
+    """A list of pairs would slip past the host check; a string was a 500."""
+    with pytest.raises(service_mod.InvalidConnection, match="queryParams"):
+        service.add(
+            people["adam"],
+            name="crm",
+            document={**_postgres(), "queryParams": params},
+            secrets={"CRM_PASSWORD": SecretStr(CRM)},
+        )
+    _add_crm(service, people["adam"])
+    with pytest.raises(service_mod.InvalidConnection, match="queryParams"):
+        service.update(
+            people["adam"], "crm", document={**_postgres(), "queryParams": params}
+        )
+    assert len(toolbox.loads) == 1

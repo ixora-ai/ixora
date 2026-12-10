@@ -54,6 +54,7 @@ import ipaddress
 import logging
 import re
 import socket
+from contextlib import nullcontext
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cache
@@ -71,6 +72,7 @@ from auth.principals import Principal
 from connections.service import (
     Connection,
     ConnectionsError,
+    SignOnThrottled,
     InvalidConnection,
     OwnerDisabled,
     get_connections_service,
@@ -332,10 +334,16 @@ def _mask(text: str, values: Iterable[SecretStr]) -> str:
 
 
 def masked_config(doc: Mapping[str, Any]) -> dict[str, Any]:
-    """A source document for a view: each credential written as literal text
-    (:func:`app.manifest.v3.credential_literals`) replaced by ``***``.
-    ``${NAME}`` references stay."""
+    """A source document for someone who may not read its literal
+    credentials: ``***`` in place of each credential written as literal text
+    (:func:`app.manifest.v3.credential_literals`), of each value in a URL's
+    query string, and of each ``queryParams`` value of a type whose
+    parameters are not SQL driver options (:data:`_DRIVER_PARAM_TYPES`),
+    where a key name does not say what a value is. ``${NAME}`` references
+    stay."""
     from app.manifest.v3 import REF, credential_key, mask_url_password
+
+    every_param = doc.get("type") not in _DRIVER_PARAM_TYPES
 
     def walk(value: Any, key: str | None, parent: str | None) -> Any:
         if isinstance(value, Mapping):
@@ -346,17 +354,43 @@ def masked_config(doc: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(value, list):
             return [walk(v, None, None) for v in value]
         if isinstance(value, str):
-            if (
-                key is not None
-                and credential_key(key, parent)
-                and value
-                and not REF.search(value)
+            literal = bool(value) and not REF.fullmatch(value)
+            if literal and (
+                (
+                    key is not None
+                    and credential_key(key, parent)
+                    and not REF.search(value)
+                )
+                or (every_param and parent == "queryParams")
             ):
                 return "***"
-            return mask_url_password(value)
+            return _mask_query(mask_url_password(value))
         return value
 
     return dict(walk(doc, None, None))
+
+
+# Source types whose ``queryParams`` are the SQL driver's connection options
+# (``sslmode``, ``timeout``), shown unmasked unless the key names a
+# credential.
+_DRIVER_PARAM_TYPES = frozenset({"postgres", "mysql", "sqlite"})
+
+
+def _mask_query(value: str) -> str:
+    """``value`` with each value in a URL's query string that is not a
+    ``${NAME}`` reference as ``***``."""
+    from app.manifest.v3 import REF
+
+    if "://" not in value or "?" not in value:
+        return value
+    head, _, rest = value.partition("?")
+    query, hash_, fragment = rest.partition("#")
+    pairs = []
+    for pair in query.split("&"):
+        name, eq, item = pair.partition("=")
+        masked = eq and item and not REF.fullmatch(item)
+        pairs.append(f"{name}=***" if masked else pair)
+    return f"{head}?{'&'.join(pairs)}{hash_}{fragment}"
 
 
 # A host name: dot-separated labels, an optional trailing dot. Anything else
@@ -364,8 +398,18 @@ def masked_config(doc: Mapping[str, Any]) -> dict[str, Any]:
 _HOST_NAME = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.?")
 # Source fields that hold a URL, and fields that hold ``host:port`` addresses
 # (a string or a list), whose host is checked like ``host``.
-_URL_KEYS = frozenset({"uri", "url", "baseUrl", "base_url", "apiEndpoint"})
-_ADDRESS_KEYS = frozenset({"address", "addresses"})
+_URL_KEYS = frozenset(
+    {
+        "uri",
+        "url",
+        "baseUrl",
+        "base_url",
+        "apiEndpoint",
+        "dgraphUrl",
+        "connectionString",
+    }
+)
+_ADDRESS_KEYS = frozenset({"address", "addresses", "hosts"})
 # Connection parameters that name another host than ``host`` (pgx reads a
 # query parameter over the URL's host).
 _TARGET_PARAMS = frozenset({"host", "hostaddr", "service", "servicefile"})
@@ -512,7 +556,7 @@ def check_document(
         )
     if principal.is_admin and scope != "instance":
         return
-    _refuse_internal(where, document, values or {}, str(principal.id))
+    _refuse_internal(where, document, values or {}, str(principal.id), scope)
 
 
 def check_applier(compiled: Compiled, principal: Principal) -> None:
@@ -540,33 +584,56 @@ def _targets(doc: Mapping[str, Any]) -> list[tuple[str, Any]]:
             values = value if isinstance(value, list) else [value]
             found += [(key, v) for v in values]
     params = doc.get("queryParams")
-    if isinstance(params, Mapping):
-        found += [
-            (f"queryParams.{k}", None)
-            for k in params
-            if isinstance(k, str) and k.lower() in _TARGET_PARAMS
-        ]
+    if params is None:
+        return found
+    if not isinstance(params, Mapping):
+        raise ApiError(
+            400,
+            "source_host_refused",
+            "queryParams: must be a mapping of parameter names to strings.",
+        )
+    found += [
+        (f"queryParams.{k}", None)
+        for k in params
+        if not isinstance(k, str) or k.lower() in _TARGET_PARAMS
+    ]
     return found
 
 
 def _refuse_internal(
-    where: str, doc: Mapping[str, Any], values: Mapping[str, SecretStr], person: str
+    where: str,
+    doc: Mapping[str, Any],
+    values: Mapping[str, SecretStr],
+    person: str,
+    scope: str,
 ) -> None:
     """Refuse (400 ``source_host_refused``) a document whose host, URL or
     address is not one host, does not resolve, or reaches this stack itself
     or a loopback or local address (:func:`_host_refusal`), and one whose
     ``queryParams`` names another host. A field that holds a reference
-    without a value yet is skipped."""
+    without a value yet is skipped. The message names the rule of
+    ``scope``: an instance connection may not connect there, whoever adds
+    it; a personal one may only when an admin declares it."""
     from app.manifest.v3 import REF
 
+    rule = (
+        "an instance connection may not connect there"
+        if scope == "instance"
+        else "only an admin may declare a source there"
+    )
     for field_name, raw in _targets(doc):
         at = f"{where}.{field_name}"
         if raw is None:
             raise ApiError(
                 400,
                 "source_host_refused",
-                f"{at}: a connection parameter may not name a host; only an "
-                "admin may set it. Put the host in host.",
+                f"{at}: a connection parameter may not name a host"
+                + (
+                    " on an instance connection."
+                    if scope == "instance"
+                    else "; only an admin may set it."
+                )
+                + " Put the host in host.",
             )
         reason: str | None
         if not isinstance(raw, str):
@@ -587,7 +654,7 @@ def _refuse_internal(
             raise ApiError(
                 400,
                 "source_host_refused",
-                f"{at}: {value} {reason}; only an admin may declare a source there.",
+                f"{at}: {value} {reason}; {rule}.",
             )
 
 
@@ -973,6 +1040,27 @@ class SourcesService:
             else:
                 documents[name] = doc
                 own[name] = {n: values[n] for n in _refs(doc)}
+        # An inline source's values come from the applier, so loading it is
+        # one of their sign-ons, held and counted as a connection's is.
+        inline = any(not is_named(d) for d in lowered.toolbox["sources"].values())
+        try:
+            with (
+                self.connections.toolbox_sign_on(principal) if inline else nullcontext()
+            ):
+                self._validate_documents(lowered, documents, own)
+        except SignOnThrottled as exc:
+            from connections.router import _refusal as connection_refusal
+
+            raise connection_refusal(exc) from None
+
+    @staticmethod
+    def _validate_documents(
+        lowered: Checked,
+        documents: dict[str, dict[str, Any]],
+        own: dict[str, dict[str, SecretStr]],
+    ) -> None:
+        service = _toolbox()
+        assert lowered.toolbox is not None
         try:
             rendered, env = child_env_names(documents, own)
             service.validate(
@@ -1479,20 +1567,24 @@ class SourcesService:
                     rendered, env = self._documents(
                         agent_id, alone, "source.check", principal
                     )
-                    service.validate(
-                        rendered,
-                        {
-                            t: spec
-                            for t, spec in (toolbox.get("tools") or {}).items()
-                            if spec.get("source") == name
-                        },
-                        [
-                            e
-                            for e in toolbox.get("prebuilt") or []
-                            if (e if isinstance(e, str) else e.get("source")) == name
-                        ],
-                        env,
-                    )
+                    # Its values are the agent's own: one sign-on of the
+                    # caller, held and counted as a connection's check is.
+                    with self.connections.toolbox_sign_on(principal):
+                        service.validate(
+                            rendered,
+                            {
+                                t: spec
+                                for t, spec in (toolbox.get("tools") or {}).items()
+                                if spec.get("source") == name
+                            },
+                            [
+                                e
+                                for e in toolbox.get("prebuilt") or []
+                                if (e if isinstance(e, str) else e.get("source"))
+                                == name
+                            ],
+                            env,
+                        )
             except (ConnectionsError, VaultError, LookupError) as exc:
                 detail = str(exc)
             except ApiError as exc:

@@ -21,6 +21,7 @@ from app.manifest import Bundle, compile_bundle
 from auth.principals import Principal
 from connections.service import (
     ConnectionManaged,
+    ConnectionsService,
     InvalidConnection,
     managed_name,
 )
@@ -119,6 +120,11 @@ class _Connections:
         self.known: dict[UUID, Any] = {}
         self.checked: list[UUID] = []
         self.revealed: list[dict[str, Any]] = []
+        # The real admit and count steps of a sign-on (no database needed).
+        self.signing = ConnectionsService()
+
+    def toolbox_sign_on(self, actor: Principal) -> Any:
+        return self.signing.toolbox_sign_on(actor)
 
     def add(self, **fields: Any) -> Any:
         conn = _conn(**fields)
@@ -1322,3 +1328,186 @@ def test_the_built_in_connection_is_ibmi_agents_system_source(
     else:
         with pytest.raises(ConnectionRequired):
             sources_mod.builtin_connection()
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        [["host", "agentos-db"]],  # a list of pairs, which dict() would accept
+        "host=agentos-db",
+        {"sslmode": 1},
+    ],
+)
+def test_query_params_that_are_not_a_mapping_of_strings_are_refused(
+    env, params: Any
+) -> None:
+    """A list of pairs would pass the host check, which reads a mapping,
+    and reach Toolbox as a mapping; a string would crash the renderer."""
+    from app.manifest.schema import ManifestError
+    from sources.service import _targets
+
+    with pytest.raises(ManifestError, match="shop.queryParams: must be a mapping"):
+        compile_bundle(_bundle({"shop": {**PG, "queryParams": params}}))
+    with pytest.raises(InvalidConnection, match="queryParams: must be a mapping"):
+        ConnectionsService._normalized({**PG, "queryParams": params})
+    if not isinstance(params, dict):
+        with pytest.raises(ApiError) as refused:
+            _targets({**PG, "queryParams": params})
+        assert refused.value.error_id == "source_host_refused"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"type": "cassandra", "hosts": ["127.0.0.1"]},
+        {"type": "scylladb", "hosts": ["db.example.com", "agentos-db"]},
+        {"type": "dgraph", "dgraphUrl": "http://127.0.0.1:8080"},
+        {"type": "couchbase", "connectionString": "couchbase://agentos-db"},
+    ],
+)
+def test_every_host_field_of_a_source_is_checked(env, source: dict[str, Any]) -> None:
+    from sources.service import check_document
+
+    with pytest.raises(ApiError) as caught:
+        check_document(source["type"], source, ADAM, "personal")
+    assert caught.value.error_id == "source_host_refused"
+
+
+def test_the_host_refusal_names_the_rule_of_the_scope(env) -> None:
+    from sources.service import check_document
+
+    doc = {**PG, "host": "agentos-db"}
+    with pytest.raises(ApiError) as instance:
+        check_document("postgres", doc, ROOT, "instance")
+    assert instance.value.detail.endswith(
+        "; an instance connection may not connect there."
+    )
+    assert "only an admin" not in instance.value.detail
+    with pytest.raises(ApiError) as personal:
+        check_document("postgres", doc, ADAM, "personal")
+    assert personal.value.detail.endswith("; only an admin may declare a source there.")
+
+
+def test_a_non_owner_sees_no_literal_query_value(env) -> None:
+    from sources.service import masked_config
+
+    masked = masked_config(
+        {
+            "type": "http",
+            "baseUrl": "https://api.example.com/v1?sig=SIGSECRET&ref=${REF}&x",
+            "queryParams": {"code": "CODESECRET", "key2": "${API_KEY}"},
+        }
+    )
+    assert masked["baseUrl"] == "https://api.example.com/v1?sig=***&ref=${REF}&x"
+    assert masked["queryParams"] == {"code": "***", "key2": "${API_KEY}"}
+    # A SQL driver's options stay readable; only credential keys are masked.
+    sql = masked_config({**PG, "queryParams": {"sslmode": "disable", "sig": "s"}})
+    assert sql["queryParams"] == {"sslmode": "disable", "sig": "s"}
+    assert "SECRET" not in str(masked)
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        (
+            {**PG, "queryParams": {"default_transaction_read_only": "off"}},
+            "queryParams.default_transaction_read_only: access: read_only sets",
+        ),
+        (
+            {**PG, "queryParams": {"DEFAULT_TRANSACTION_READ_ONLY": "0"}},
+            "queryParams.DEFAULT_TRANSACTION_READ_ONLY: access: read_only sets",
+        ),
+        (
+            {**PG, "queryParams": {"options": "-c default_transaction_read_only=off"}},
+            "queryParams.options: access: read_only sets",
+        ),
+        (
+            {**PG, "access": "read_write", "queryParams": {"pool_max_conns": "500"}},
+            "queryParams.pool_max_conns: must be 1 to 4",
+        ),
+        (
+            {
+                "type": "mysql",
+                "host": "db.example.com",
+                "user": "u",
+                "password": "${P}",
+                "queryParams": {"transaction_read_only": "0"},
+            },
+            "queryParams.transaction_read_only: access: read_only sets",
+        ),  # fmt: skip
+        (
+            {"type": "sqlite", "database": "/tmp/a.db?mode=rwc"},
+            "database: access: read_only opens the file with mode=ro",
+        ),
+    ],
+)
+def test_a_document_may_not_undo_the_bounds_ixora_writes(
+    env, source: dict[str, Any], message: str
+) -> None:
+    from app.manifest.v3 import source_document
+    from app.manifest.schema import ManifestError
+
+    with pytest.raises(ManifestError, match=message):
+        source_document("sources.shop", source)
+    with pytest.raises(InvalidConnection):
+        ConnectionsService._normalized(source)
+    # The values that agree with the bounds are accepted.
+    source_document(
+        "sources.shop",
+        {**PG, "queryParams": {"default_transaction_read_only": "on",
+                               "pool_max_conns": "2"}},
+    )  # fmt: skip
+
+
+def test_an_inline_source_is_a_sign_on_of_its_applier(env, monkeypatch) -> None:
+    """Apply's load of an inline Toolbox source is held and counted as a
+    connection's sign-on: once ADAM's rejections reach the limit, apply is
+    429 rate_limited before Toolbox is asked again."""
+    from connections.service import SIGN_ON_REJECTIONS
+
+    tries: list[int] = []
+
+    def rejected(*_: Any) -> None:
+        tries.append(1)
+        raise toolbox_service.ToolboxRejected("password authentication failed")
+
+    monkeypatch.setattr(toolbox_service, "validate", rejected)
+    bundle = _bundle({"shop": PG}, secrets={"SHOP_PASSWORD": "wrong"})
+    for _ in range(SIGN_ON_REJECTIONS):
+        with pytest.raises(ApiError) as caught:
+            env.service.prepare(compile_bundle(bundle), bundle, ADAM)
+        assert caught.value.error_id == "toolbox_rejected"
+    with pytest.raises(ApiError) as caught:
+        env.service.prepare(compile_bundle(bundle), bundle, ADAM)
+    assert (caught.value.status_code, caught.value.error_id) == (429, "rate_limited")
+    assert len(tries) == SIGN_ON_REJECTIONS
+
+
+def test_a_check_of_an_inline_source_is_a_sign_on_of_its_caller(
+    env, monkeypatch
+) -> None:
+    from connections.service import SIGN_ON_REJECTIONS
+
+    for _ in range(SIGN_ON_REJECTIONS):
+        env.connections.signing._rejections.check(str(ADAM.id))
+    calls: list[int] = []
+    monkeypatch.setattr(toolbox_service, "validate", lambda *_: calls.append(1))
+    bundle = _bundle({"shop": PG}, secrets={"SHOP_PASSWORD": "pw"})
+    compiled = compile_bundle(bundle)
+    monkeypatch.setattr(
+        env.service,
+        "_documents",
+        lambda agent_id, alone, purpose, principal: ({}, {}),
+    )
+    monkeypatch.setattr(
+        env.service,
+        "views_of",
+        lambda configs, principal: {
+            "sales": [SimpleNamespace(name="shop", model_dump=lambda: {})]
+        },
+    )
+    monkeypatch.setattr(sources_mod, "SourceCheck", lambda **kw: SimpleNamespace(**kw))
+    [check] = env.service.check(ADAM, "sales", compiled.config)
+    assert not check.ok
+    assert "of your sign-ons were rejected" in check.detail
+    assert calls == []

@@ -55,7 +55,7 @@ from connections.service import (
     normalize_host,
     normalize_user,
 )
-from toolbox.render import FREE_SUFFIX
+from toolbox.render import FREE_SUFFIX, source_refusal
 
 IBMI = "ibmi"
 IBMI_SQL = "ibmi-sql"
@@ -354,6 +354,9 @@ def _toolbox_source(
     access = doc.get("access", "read_only")
     if access not in ACCESS:
         raise ManifestError(f"{where}.access: must be read_only or read_write.")
+    refusal = source_refusal(type_, doc, access == "read_only")
+    if refusal is not None:
+        raise ManifestError(f"{where}.{refusal}.")
     warnings = [
         f"{where}.{path}: a credential written as literal text is stored with "
         "the agent and shown to everyone who can read it; use a ${NAME} "

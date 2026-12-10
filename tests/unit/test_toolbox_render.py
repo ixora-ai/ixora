@@ -110,9 +110,8 @@ def test_read_write_and_values_the_manifest_sets_are_kept() -> None:
             **PG,
             "access": "read_write",
             "connectTimeout": 9,
-            "queryParams": {"sslmode": "disable", "pool_max_conns": "8"},
+            "queryParams": {"sslmode": "disable", "pool_max_conns": "2"},
         },
-        "pg2": {**PG, "queryParams": {"default_transaction_read_only": "off"}},
         "my": {
             "type": "mysql",
             "host": "m",
@@ -122,22 +121,43 @@ def test_read_write_and_values_the_manifest_sets_are_kept() -> None:
         },
         "lite": {"type": "sqlite", "database": "/x.db", "access": "read_write"},
     }
-    pg, pg2, my, lite = _docs(render(sources, {}, []))
+    pg, my, lite = _docs(render(sources, {}, []))
 
-    # The author's pool size wins; the idle time is the default.
+    # A smaller pool than the bound wins; the idle time is the default.
     assert pg["queryParams"] == {
         "sslmode": "disable",
-        "pool_max_conns": "8",
+        "pool_max_conns": "2",
         "pool_max_conn_idle_time": "5m",
     }
     assert pg["connectTimeout"] == 9
-    assert pg2["queryParams"] == {
-        "default_transaction_read_only": "off",
-        "pool_max_conns": "4",
-        "pool_max_conn_idle_time": "5m",
-    }
     assert my["queryParams"] == {"timeout": "2s"}
     assert lite["database"] == "/x.db"
+
+
+def test_a_read_only_source_always_renders_read_only() -> None:
+    """A named source narrowed to read_only from a read_write connection
+    whose document turns the setting off still renders it on, under every
+    spelling of the key; SQLite's mode becomes ro."""
+    sources = {
+        "pg": {**PG, "queryParams": {"Default_Transaction_Read_Only": "off"}},
+        "my": {"type": "mysql", "host": "m", "queryParams": {"transaction_read_only": "0"}},
+        "lite": {"type": "sqlite", "database": "file:/tmp/a?cache=shared&mode=rwc"},
+    }  # fmt: skip
+    pg, my, lite = _docs(render(sources, {}, []))
+
+    assert pg["queryParams"]["default_transaction_read_only"] == "on"
+    assert "Default_Transaction_Read_Only" not in pg["queryParams"]
+    assert my["queryParams"]["transaction_read_only"] == "1"
+    assert lite["database"] == "file:/tmp/a?cache=shared&mode=ro"
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"pool_max_conns": "500"}, [["host", "h"]], "host=h"],
+)
+def test_a_stored_document_out_of_bounds_does_not_render(params: object) -> None:
+    with pytest.raises(SourceInvalid):
+        render({"pg": {**PG, "access": "read_write", "queryParams": params}}, {}, [])
 
 
 def test_ibmi_sources_and_their_tools_are_left_out() -> None:
