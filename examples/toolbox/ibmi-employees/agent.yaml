@@ -30,7 +30,6 @@ tools:
         LEFT JOIN SAMPLE.EMPLOYEE E ON E.WORKDEPT = D.DEPTNO
        GROUP BY D.DEPTNO, D.DEPTNAME, D.LOCATION, M.FIRSTNME, M.LASTNAME
        ORDER BY EMPLOYEES DESC, D.DEPTNO
-    security: { readOnly: true }
 
   hired_between:
     type: ibmi-sql
@@ -50,7 +49,6 @@ tools:
       - name: end_date
         type: string
         description: "Last hire date, as YYYY-MM-DD."
-    security: { readOnly: true }
 
   project_staffing:
     type: ibmi-sql
@@ -69,7 +67,6 @@ tools:
       - name: department_id
         type: string
         description: "Department ID, such as D11."
-    security: { readOnly: true }
 
   manager_reports:
     type: ibmi-sql
@@ -86,7 +83,6 @@ tools:
       - name: manager_id
         type: string
         description: "The manager's employee number, such as 000020."
-    security: { readOnly: true }
 
 prebuilt:
   - source: hr

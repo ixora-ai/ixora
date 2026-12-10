@@ -1,6 +1,6 @@
 """sources.service: an ixora/v3 agent's secrets, agent-owned connections
-and Toolbox configuration, over fake connections, vault, bindings and
-Toolbox supervisor (no database, no network, no Toolbox binary)."""
+and Toolbox configuration, over fake connections, vault and Toolbox
+supervisor (no database, no network, no Toolbox binary)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ import pytest
 import toolbox.service as toolbox_service
 from pydantic import SecretStr
 
-import runtime.bindings as bindings_mod
 import sources.service as sources_mod
 from app.errors import ApiError
 from app.manifest import Bundle, compile_bundle
@@ -200,15 +199,8 @@ def env(monkeypatch) -> SimpleNamespace:
     stub_platform(monkeypatch)
     fake_source_dns(monkeypatch)
     vault, connections, supervisor = _Vault(), _Connections(), _Supervisor()
-    bound: list[tuple[str, str, UUID, str]] = []
     validated: list[dict[str, Any]] = []
-    bindings = SimpleNamespace(
-        bind_managed=lambda p, a, slot, cid, surface: bound.append(
-            (a, slot, cid, surface)
-        )
-    )
     monkeypatch.setattr(sources_mod, "get_connections_service", lambda: connections)
-    monkeypatch.setattr(bindings_mod, "get_bindings_service", lambda: bindings)
     monkeypatch.setattr(toolbox_service, "get_supervisor", lambda: supervisor)
     monkeypatch.setattr(toolbox_service, "available", lambda: True)
     monkeypatch.setattr(
@@ -233,7 +225,7 @@ def env(monkeypatch) -> SimpleNamespace:
     monkeypatch.setattr(sources_mod, "get_sources_service", lambda: service)
     return SimpleNamespace(
         service=service, vault=vault, connections=connections, rows=rows,
-        supervisor=supervisor, bound=bound, validated=validated, upserts=upserts,
+        supervisor=supervisor, validated=validated, upserts=upserts,
         dropped=dropped,
     )  # fmt: skip
 
@@ -364,7 +356,7 @@ def test_a_stored_secret_is_reused(env) -> None:
     compiled = compile_bundle(bundle)
     prepared = env.service.prepare(compiled, bundle, ADAM)
     assert prepared.changed == set()
-    results = env.service.store(compiled, prepared, ADAM, "surface-1")
+    results = env.service.store(compiled, prepared, ADAM)
     assert [(r.name, r.status) for r in results] == [("shop", "unchanged")]
     # Sealed again under the applier, with the same id and value.
     assert env.vault.puts == ["sales/SHOP_PASSWORD"]
@@ -375,7 +367,7 @@ def test_a_stored_secret_is_reused(env) -> None:
     assert env.supervisor.restarted == ["sales"]
 
 
-def test_store_writes_secrets_binds_and_removes_dropped_sources(env) -> None:
+def test_store_writes_secrets_and_removes_dropped_sources(env) -> None:
     old_secret = uuid4()
     env.vault.values[old_secret] = "gone"
     env.rows["legacy"] = _row(
@@ -390,7 +382,7 @@ def test_store_writes_secrets_binds_and_removes_dropped_sources(env) -> None:
     )
     compiled = compile_bundle(bundle)
     prepared = env.service.prepare(compiled, bundle, ADAM)
-    results = env.service.store(compiled, prepared, ADAM, "surface-2")
+    results = env.service.store(compiled, prepared, ADAM)
     assert [(r.name, r.engine, r.status) for r in results] == [
         ("shop", "toolbox", "created"),
         ("prod", "ibmi", "created"),
@@ -398,8 +390,6 @@ def test_store_writes_secrets_binds_and_removes_dropped_sources(env) -> None:
     ]
     assert sorted(env.vault.puts) == ["sales/PROD_PASSWORD", "sales/SHOP_PASSWORD"]
     assert env.vault.deleted == [old_secret]
-    [(agent, slot, _, surface)] = env.bound
-    assert (agent, slot, surface) == ("sales", "prod", "surface-2")
     assert ("sales", "legacy") in env.connections.removed
     assert env.upserts == ["shop", "prod"]
     prod = next(r for r in results if r.name == "prod")
@@ -416,7 +406,7 @@ def test_an_ibmi_only_agent_never_touches_toolbox(env, monkeypatch) -> None:
     )
     compiled = compile_bundle(bundle)
     prepared = env.service.prepare(compiled, bundle, ADAM)
-    env.service.store(compiled, prepared, ADAM, "s")
+    env.service.store(compiled, prepared, ADAM)
     assert env.validated == [] and env.supervisor.restarted == []
 
 
@@ -1004,7 +994,7 @@ def test_an_inline_source_that_becomes_named_loses_its_connection(env) -> None:
     crm = _named(env, "crm_ro")
     compiled, bundle = _compiled(env, {"shop": PG}, connections={"shop": "crm_ro"})
     prepared = env.service.prepare(compiled, bundle, ADAM)
-    [result] = env.service.store(compiled, prepared, ADAM, "s")
+    [result] = env.service.store(compiled, prepared, ADAM)
     assert (result.status, result.connection.id) == ("updated", str(crm.id))
     assert result.connection.agent_owned is False
     # The row points at crm_ro first, then the agent-owned connection goes,
@@ -1024,7 +1014,7 @@ def test_a_named_source_that_becomes_inline_gets_a_connection(env) -> None:
     compiled, bundle = _compiled(env, {"shop": PG}, secrets={"SHOP_PASSWORD": "pw"})
     prepared = env.service.prepare(compiled, bundle, ADAM)
     prepared.fill(compiled)
-    [result] = env.service.store(compiled, prepared, ADAM, "s")
+    [result] = env.service.store(compiled, prepared, ADAM)
     [stored] = env.connections.stored
     assert stored["connection_id"] == prepared.ids["shop"]
     assert result.connection.agent_owned is True
@@ -1045,7 +1035,7 @@ def test_a_dropped_named_source_keeps_its_connection(env) -> None:
     )  # fmt: skip
     compiled, bundle = _compiled(env, {})
     prepared = env.service.prepare(compiled, bundle, ADAM)
-    [result] = env.service.store(compiled, prepared, ADAM, "s")
+    [result] = env.service.store(compiled, prepared, ADAM)
     assert result.status == "removed"
     assert env.dropped == ["crm"] and env.connections.removed == []
     # A named connection's secrets are never the agent's.
@@ -1054,7 +1044,7 @@ def test_a_dropped_named_source_keeps_its_connection(env) -> None:
     assert env.vault.deleted == []
 
 
-def test_a_named_ibmi_source_signs_on_and_binds_its_connection(env) -> None:
+def test_a_named_ibmi_source_signs_on_and_records_its_connection(env) -> None:
     prod = env.connections.add(name="prod_ro", type="ibmi", scope="instance")
     compiled, bundle = _compiled(
         env, {"prod": {"type": "ibmi", "connection": "prod_ro"}}
@@ -1062,9 +1052,9 @@ def test_a_named_ibmi_source_signs_on_and_binds_its_connection(env) -> None:
     prepared = env.service.prepare(compiled, bundle, ADAM)
     assert env.connections.checked == [prod.id]
     assert env.connections.puts == []  # no agent-owned connection
-    [result] = env.service.store(compiled, prepared, ADAM, "surface-3")
+    [result] = env.service.store(compiled, prepared, ADAM)
     assert result.enforced_by == "statement_gate"
-    assert env.bound == [("sales", "prod", prod.id, "surface-3")]
+    assert result.connection is not None and result.connection.id == str(prod.id)
 
 
 def test_an_inline_ibmi_source_applied_again_without_its_secret_is_unchanged(
@@ -1083,7 +1073,7 @@ def test_an_inline_ibmi_source_applied_again_without_its_secret_is_unchanged(
     env.connections.status = "unchanged"
     compiled, bundle = _compiled(env, {"prod": IBMI})
     prepared = env.service.prepare(compiled, bundle, ADAM)
-    [result] = env.service.store(compiled, prepared, ADAM, "s")
+    [result] = env.service.store(compiled, prepared, ADAM)
     assert result.status == "unchanged"
     # And a rollback to a version with the same inline document passes.
     env.rows["prod"] = SourceRow(

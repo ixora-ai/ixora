@@ -43,7 +43,6 @@ from agents.tools.ibmi.envelope import (
     RUNTIME_MAPEPIRE_AUTH_FAILED,
     RUNTIME_MAPEPIRE_TIMEOUT,
     RUNTIME_MAPEPIRE_UNREACHABLE,
-    RUNTIME_PROFILE_UNBOUND,
     RUNTIME_RESULT_TOO_LARGE,
 )
 from connections.service import ConnectionNotFound, ConnectionTarget
@@ -58,13 +57,13 @@ from mapepire import (
     MapepireTimeoutError,
     QueryResult,
 )
-from runtime.bindings import Via
 from runtime.resolve import (
+    AgentNeedsConversion,
     ConnectionOwnerDisabled,
-    NoProfile,
     Resolved,
     ShadowedAgent,
-    UnboundProfile,
+    SourceConnectionGone,
+    Via,
 )
 from vault.errors import VaultUnavailable
 
@@ -132,22 +131,14 @@ class _Resolver:
 
     def __init__(self) -> None:
         self.target = TARGET
-        self.via: Via = "binding"
+        self.via: Via = "agent"
         self.raises: Exception | None = None
-        self.calls: list[tuple[Any, str | None, str | None, str | None]] = []
-        self.metadata: list[dict[str, Any] | None] = []
+        self.calls: list[tuple[Any, str | None, str | None]] = []
 
     def __call__(
-        self,
-        agent: Any,
-        tool_name: str | None,
-        *,
-        run_id: str | None = None,
-        user_id: str | None = None,
-        metadata: dict[str, Any] | None = None,
+        self, agent: Any, tool_name: str | None, *, run_id: str | None = None
     ) -> Resolved:
-        self.calls.append((agent, tool_name, run_id, user_id))
-        self.metadata.append(metadata)
+        self.calls.append((agent, tool_name, run_id))
         if self.raises is not None:
             raise self.raises
         return Resolved(self.target, self.via)
@@ -495,60 +486,44 @@ async def test_disabled_inline_yaml_tool_is_not_found(pool: _FakePool) -> None:
 # ---------------------------------------------------------------------
 
 
-async def test_unbound_profile_is_refused_before_any_round_trip(
+async def test_a_source_without_a_connection_is_refused_before_any_round_trip(
     pool: _FakePool, resolver: _Resolver
 ) -> None:
-    resolver.raises = UnboundProfile(
-        "order-holds",
-        "inspect",
-        "ixora agents bind order-holds inspect=<connection>",
-    )
+    resolver.raises = SourceConnectionGone("order-holds", "inspect")
     env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
-    assert env.error_code == RUNTIME_PROFILE_UNBOUND
+    assert env.error_code == RUNTIME_CONNECTION_UNAVAILABLE
     assert env["ixora"]["source"] == "runtime"
-    assert (
-        "ixora agents bind order-holds inspect=<connection>"
-        in (env["error"]["message"])
-    )
+    assert "--connection inspect=<name>" in env["error"]["message"]
     assert pool.calls == []
 
 
-async def test_a_disabled_owners_binding_is_refused_like_an_unbound_one(
+async def test_a_disabled_owners_connection_is_refused(
     pool: _FakePool, resolver: _Resolver
 ) -> None:
     resolver.raises = ConnectionOwnerDisabled(
-        "order-holds",
-        "inspect",
-        "bob",
-        "prod-ro",
-        "ixora agents bind order-holds inspect=<connection>",
+        "order-holds", "inspect", "bob", "prod-ro"
     )
     env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
-    assert env.error_code == RUNTIME_PROFILE_UNBOUND
-    assert env["ixora"]["source"] == "runtime"
+    assert env.error_code == RUNTIME_CONNECTION_UNAVAILABLE
     message = env["error"]["message"]
     assert "bob is disabled (connection_owner_disabled)" in message
-    assert "Rebind it: ixora agents bind order-holds inspect=<connection>" in message
     assert pool.calls == []
 
 
-async def test_a_shadowed_code_id_is_refused_before_any_round_trip(
-    pool: _FakePool, resolver: _Resolver
+@pytest.mark.parametrize(
+    ("exc", "text"),
+    [
+        (ShadowedAgent("sysadmin-member"), "code-defined agent"),
+        (AgentNeedsConversion("legacy"), "ixora/v3"),
+    ],
+)
+async def test_an_agent_that_cannot_run_is_refused_before_any_round_trip(
+    pool: _FakePool, resolver: _Resolver, exc: Exception, text: str
 ) -> None:
-    resolver.raises = ShadowedAgent("sysadmin-member")
+    resolver.raises = exc
     env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
-    assert env.error_code == RUNTIME_PROFILE_UNBOUND
-    assert "code-defined agent" in env["error"]["message"]
-    assert pool.calls == []
-
-
-async def test_a_tool_outside_every_profile_is_out_of_scope(
-    pool: _FakePool, resolver: _Resolver
-) -> None:
-    resolver.raises = NoProfile("order-holds", None)
-    env = await _toolkit().list_schemas()
-    assert env.error_code == PREFLIGHT_TOOL_NOT_IN_SCOPE
-    assert env["ixora"]["source"] == "preflight"
+    assert env.error_code == RUNTIME_CONNECTION_UNAVAILABLE
+    assert text in env["error"]["message"]
     assert pool.calls == []
 
 
@@ -556,7 +531,7 @@ async def test_a_call_without_an_agent_is_refused(
     pool: _FakePool, resolver: _Resolver
 ) -> None:
     env = await IBMiToolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
-    assert env.error_code == RUNTIME_PROFILE_UNBOUND
+    assert env.error_code == RUNTIME_CONNECTION_UNAVAILABLE
     assert resolver.calls == [] and pool.calls == []
 
 
@@ -573,23 +548,14 @@ async def test_unusable_connection_is_an_envelope(
     assert pool.calls == []
 
 
-async def test_builtins_resolve_the_default_slot_yaml_tools_their_own(
+async def test_builtins_resolve_the_default_source_yaml_tools_their_own(
     pool: _FakePool, resolver: _Resolver
 ) -> None:
     await _toolkit().list_schemas()
-    # The run's metadata goes along: it marks a background run Ixora Assistant
-    # started, which uses bindings only.
-    asked = {"agno_requested_from": {"session_id": "chat"}}
     await _toolkit(toolsets=["application_services"]).run_tool(
-        "list_commands",
-        {},
-        run_context=SimpleNamespace(run_id="r-1", user_id="adam", metadata=asked),
+        "list_commands", {}, run_context=SimpleNamespace(run_id="r-1")
     )
-    assert resolver.calls == [
-        (AGENT, None, None, None),
-        (AGENT, "list_commands", "r-1", "adam"),
-    ]
-    assert resolver.metadata == [None, asked]
+    assert resolver.calls == [(AGENT, None, None), (AGENT, "list_commands", "r-1")]
 
 
 @pytest.mark.parametrize(
@@ -621,7 +587,7 @@ async def test_client_errors_map_to_envelopes(
     assert env["meta"] == {
         "ran_as": "OHINSPECT@ACMEDEV",
         "connection": TARGET.name,
-        "via": "binding",
+        "via": "agent",
     }
     if code == "SQL_ERROR":
         assert env["error"]["details"] == {"sql_rc": -204, "sql_state": "42704"}
@@ -666,16 +632,7 @@ async def test_success_meta_records_who_ran_it(pool: _FakePool) -> None:
     env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
     assert env["meta"]["ran_as"] == "OHINSPECT@ACMEDEV"
     assert env["meta"]["connection"] == "ohinspect@acmedev"
-    assert env["meta"]["via"] == "binding"
-
-
-async def test_meta_records_a_call_run_on_the_callers_default(
-    pool: _FakePool, resolver: _Resolver
-) -> None:
-    resolver.via = "default"
-    env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
-    assert env.ok
-    assert env["meta"]["via"] == "default"
+    assert env["meta"]["via"] == "agent"
 
 
 async def test_ran_as_falls_back_to_the_host(
@@ -776,18 +733,15 @@ _UNCONFIRMED = (
     "  init:\n"
     "    description: x\n"
     "    statement: CALL QSYS2.QCMDEXC('GRTOBJAUT OBJ(PAYLIB/*ALL) USER(BOB)')\n"
-    "    security: {readOnly: true}\n"
     "  zap:\n"
     "    description: x\n"
     "    statement: DELETE FROM ORDLIB.HOLDLOG\n"
     "  report:\n"
     "    description: x\n"
     "    statement: WITH H AS (SELECT * FROM ORDLIB.HOLDLOG) SELECT * FROM H\n"
-    "    security: {readOnly: true}\n"
     "  labelled:\n"
     "    description: x\n"
     "    statement: 'SELECT1: BEGIN DELETE FROM ORDLIB.HOLDLOG END'\n"
-    "    security: {readOnly: true}\n"
 )
 
 
@@ -796,7 +750,7 @@ _UNCONFIRMED = (
 async def test_run_tool_runs_only_queries_whatever_the_access(
     pool: _FakePool, resolver: _Resolver, access: str, tool: str
 ) -> None:
-    """run_tool pauses for no one, and a YAML tool's readOnly flag is its
+    """run_tool pauses for no one, and a YAML tool's confirm flag is its
     author's word: a statement that is not a query never runs through it."""
     resolver.target = replace(TARGET, access=access)  # type: ignore[arg-type]
     agent = SimpleNamespace(id="a1", dependencies={"ibmi_tools": _UNCONFIRMED})
@@ -804,7 +758,7 @@ async def test_run_tool_runs_only_queries_whatever_the_access(
     env = await _dispatch(tool, {}, label="run_tool", agent=agent)
 
     assert env.error_code == PREFLIGHT_READ_ONLY_VIOLATION
-    assert "security.readOnly: false" in env["error"]["message"]
+    assert "confirm: true" in env["error"]["message"]
     assert "run_write_tool" in env["error"]["message"]
     assert env["meta"]["connection"] == TARGET.name
     assert pool.calls == []
@@ -830,11 +784,11 @@ async def test_write_tools_pass_the_same_gate(
         "    description: x\n"
         "    parameters: [{name: order_id, type: integer}]\n"
         "    statement: CALL ORDLIB.RELEASE_HOLD(:order_id)\n"
-        "    security: {readOnly: false}\n"
+        "    confirm: true\n"
         "  purge:\n"
         "    description: x\n"
         "    statement: DELETE FROM ORDLIB.HOLDLOG\n"
-        "    security: {readOnly: false}\n"
+        "    confirm: true\n"
     )
     agent = SimpleNamespace(id="a1", dependencies={"ibmi_tools": inline})
     env = await _dispatch(

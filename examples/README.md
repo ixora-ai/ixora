@@ -21,7 +21,7 @@ The `employee-directory` and `salary-analyst` examples need the `SAMPLE` schema.
 
 ## Apply and run one
 
-From the root of this repository, with an Ixora instance you are signed in to and a default connection:
+From the root of this repository, with an Ixora instance you are signed in to and the stored connection each example's `sources:` names (`acmedev`):
 
 ```bash
 ixora agents apply examples/daily-health

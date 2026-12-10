@@ -21,42 +21,28 @@ Both run one pipeline; diff stops before the write:
    owner, a diff included, and the first apply with a store's name makes the
    agent's owner the store's (:mod:`filesystems.stores`);
 7. classify the changes against the current definition;
-8. report the unbound slots, static checks of the slots' tools with the
-   ``requires`` they suggest, and — for slots whose authority changed, and on
-   the first apply — authority findings from the connection's user profile,
-   with a note when that profile has ``*ALLOBJ``.
+8. report static checks of each ibmi source's tools with the ``requires``
+   they suggest, and — for sources whose ``requires`` or connection changed,
+   and on the first apply — authority findings from the connection's user
+   profile, with a note when that profile has ``*ALLOBJ``.
 
 Static checks run for every diff, the definition changed or not, so an agent
 applied earlier still gets its suggested ``requires``; an apply runs them only
-when it writes.
-
-The applier authors what they apply, so their default connection runs its
-unbound slots for them (:func:`runtime.agents.covered`): those slots are
-reported as ``defaulted``, and checked through that connection — it is the
-applier's own. Other users and schedules still need the bind command. An
-unchanged apply writes nothing, so the running version keeps its author; when
-that is someone else (or no one), ``covered`` is false and a warning says the
-applier's default does not run it.
-
-A binding covers the definition its owner consented to (:mod:`runtime.bindings`).
-An apply by a connection's owner extends that owner's bindings to what it
-writes; an apply that changes the tool surface under another principal's
-binding leaves that slot unbound until its owner binds it again. Checks run
-only through connections the caller owns (or any, for an admin): a check runs
-as the connection's user profile, and its answer tells what that profile may
-do.
+when it writes. They run only through a connection the caller owns, an
+instance connection, or any connection for an admin: a check runs as the
+connection's user profile, and its answer tells what that profile may do. A
+diff of an inline source the instance has no connection for yet skips it with
+a note.
 
 Nothing here blocks on authority: ``requires`` is optional guidance (warn only).
 
-An ixora/v3 manifest also declares its sources (:mod:`sources.service`). An
-apply resolves their secrets, checks them against Toolbox and signs on to its
-IBM i sources after step 4 and before anything is written, and stores them
-after step 6, also when the definition is unchanged (a rotated password).
-When the write fails, the managed connections this apply created are removed;
-a managed connection it changed keeps the change. A diff sends no secrets: it
-reports each source as new, changed, unchanged or removed from the
-definitions alone. Its slots are bound to their managed connections, so the
-applier's default connection never runs them and there is no bind command.
+The manifest's sources (:mod:`sources.service`): an apply resolves their
+secrets, checks them against Toolbox and signs on to its IBM i sources after
+step 4 and before anything is written, and stores them after step 6, also when
+the definition is unchanged (a rotated password). When the write fails, the
+agent-owned connections this apply created are removed; one it changed keeps
+the change. A diff sends no secrets: it reports each source as new, changed,
+unchanged or removed from the definitions alone.
 
 The result names each toolkit of the definition that runs (a diff's would-be
 one) with the scope its name resolved to for the applier (and the person, for
@@ -76,7 +62,7 @@ from agno.db.base import ComponentType
 
 from app.manifest.checks import CheckResult, static_checks
 from app.manifest.compile import DEFINITION_KEY, Compiled, compile_bundle
-from app.manifest.diff import authority_slots, classify
+from app.manifest.diff import authority_sources, classify
 from app.manifest.schema import (
     ApplyResult,
     Bundle,
@@ -97,7 +83,6 @@ from db import get_postgres_db
 from filesystems.stores import check_attach, claim
 from runtime.agents import (
     code_components,
-    definition_surface,
     is_manifest_managed,
     ixora_metadata,
     require_owner,
@@ -110,7 +95,6 @@ from runtime.authority import (
     take_check_place,
     too_many_requirements,
 )
-from runtime.bindings import bind_command, get_bindings_service
 from vault.errors import VaultError
 
 Action = Literal["created", "updated", "unchanged"]
@@ -152,9 +136,6 @@ class _Current:
     source: SourceInfo | None = None
     digest: str | None = None
     definition: dict[str, Any] | None = None
-    # The surface of the version that runs now, and who applied it.
-    surface: str | None = None
-    applied_by: str | None = None
     # agno's ``components.user_id``.
     owner: str | None = None
 
@@ -167,12 +148,8 @@ class _Outcome:
     source: SourceInfo
     previous_source: SourceInfo | None
     changes: list[Change]
-    authority_slots: set[str]
-    # The surface of the version current after the apply (or a diff's would-be),
-    # and who applied that version.
-    surface: str
-    applied_by: str | None
-    # An ixora/v3 agent's sources (:mod:`sources.service`), and the personal
+    authority_sources: set[str]
+    # The agent's sources (:mod:`sources.service`), and the personal
     # connections the apply lends (a diff's would-be lends).
     sources: list[SourceResult] = field(default_factory=list)
     lends: list[Lend] = field(default_factory=list)
@@ -227,8 +204,6 @@ def _load_current(db: Any, agent_id: str, scoped_user_id: str | None) -> _Curren
         source=stamp_source(config),
         digest=stamp.get("digest"),
         definition=config.get(DEFINITION_KEY),
-        surface=definition_surface(config),
-        applied_by=stamp.get("applied_by"),
         owner=component.get("user_id"),
     )
 
@@ -300,21 +275,6 @@ def _decide(
     agent_owner = current.owner if current.exists else creator
     if compiled.shared_store is not None:
         check_attach(compiled.shared_store, compiled.agent_id, agent_owner)
-    if compiled.v3 is None:
-        outcome = _decide_write(
-            db, compiled, bundle, principal, write, creator, current
-        )
-        if write:
-            # An ixora/v2 manifest replaced an ixora/v3 one: its sources,
-            # secrets, managed connections and Toolbox child go with it. The
-            # rows decide, not the previous definition, so a re-apply retries
-            # a cleanup that failed after the v2 version was written.
-            from sources.service import get_sources_service
-
-            sources = get_sources_service()
-            if sources.rows(compiled.agent_id):
-                sources.forget(compiled.agent_id, principal)
-        return outcome
     from sources.service import (
         check_applier,
         diff_results,
@@ -347,7 +307,7 @@ def _decide(
         raise
     return replace(
         outcome,
-        sources=sources.store(compiled, prepared, principal, outcome.surface),
+        sources=sources.store(compiled, prepared, principal),
         lends=lends,
     )
 
@@ -372,8 +332,6 @@ def _decide_write(
             current.source,
             [],
             set(),
-            current.surface or definition_surface(compiled.config),
-            current.applied_by,
         )
     version = (
         _write(db, compiled, current, bundle.source.commit, principal.name, creator)
@@ -382,7 +340,6 @@ def _decide_write(
     )
     if write and compiled.shared_store is not None:
         claim(compiled.shared_store, compiled.agent_id, agent_owner)
-    surface = definition_surface(compiled.config)
     if not current.exists:
         return _Outcome(
             "created",
@@ -391,9 +348,7 @@ def _decide_write(
             bundle.source,
             None,
             [],
-            set(compiled.slots),
-            surface,
-            principal.name,
+            set(compiled.ibmi_sources),
         )
     previous = current.definition or {}
     return _Outcome(
@@ -403,123 +358,61 @@ def _decide_write(
         bundle.source,
         current.source,
         classify(previous, compiled.definition),
-        authority_slots(previous, compiled.definition),
-        surface,
-        principal.name,
+        authority_sources(previous, compiled.definition),
     )
 
 
 @dataclass(frozen=True)
-class _Wiring:
-    unbound: list[str]
-    # The applier's default connection, and the unbound slots it runs for them.
-    default: Connection | None
-    defaulted: list[str]
-    # The applier authors the version that runs: a default of theirs runs it.
-    covered: bool
+class _Targets:
     targets: dict[str, ConnectionTarget]
-    # The connection behind each target: its binding's, or the default.
+    # The connection behind each target.
     connections: dict[str, Connection]
     notes: list[StaticCheck]
-    warnings: list[str]
 
 
-def _note(slot: str, message: str) -> StaticCheck:
-    return StaticCheck(tool=None, slot=slot, level="note", message=message)
+def _note(source: str, message: str) -> StaticCheck:
+    return StaticCheck(tool=None, source=source, level="note", message=message)
 
 
-def _wiring(
-    principal: Principal, compiled: Compiled, outcome: _Outcome, *, resolve: bool
-) -> _Wiring:
-    """Which slots stay bound once ``principal`` applies ``compiled``, which
-    unbound ones their default connection runs, and, when ``resolve``, the
-    targets of the slots the caller may run checks through."""
-    surface = outcome.surface
-    service = get_bindings_service()
-    rows = service.rows(compiled.agent_id)
-    connections = get_connections_service()
-    # An ixora/v3 agent's slots run only on its managed connections.
-    default = connections.default(principal) if compiled.v3 is None else None
-    unbound: list[str] = []
-    checkable: dict[str, Connection] = {}
+def _targets(principal: Principal, compiled: Compiled) -> _Targets:
+    """The target of each ibmi source the caller may run checks through:
+    its connection (a named source's, else the agent-owned one), when the
+    caller owns it, it is an instance connection, or the caller is an
+    admin."""
+    service = get_connections_service()
+    owned = service.agent_owned(compiled.agent_id)
+    targets: dict[str, ConnectionTarget] = {}
+    connections: dict[str, Connection] = {}
     notes: list[StaticCheck] = []
-    warnings: list[str] = []
-    for slot in compiled.slots:
-        row = rows.get(slot)
-        if row is None:
-            unbound.append(slot)
-            continue
-        connection = connections.by_id(row.connection_id)
-        mine = connection.owner == principal.name
-        if row.surface != surface and not mine:
-            unbound.append(slot)
-            warnings.append(
-                f"profile '{slot}': {connection.owner}'s connection "
-                f"{connection.name} was bound to other tools; {connection.owner} "
-                "must bind it again"
+    for name in compiled.ibmi_sources:
+        spec = compiled.v3.sources[name]
+        connection = spec.connection if spec.connection is not None else owned.get(name)
+        if connection is None:
+            notes.append(
+                _note(name, "checks skipped: the apply creates its connection")
             )
-        elif mine or principal.is_admin:
-            checkable[slot] = connection
-        elif resolve:
+            continue
+        if not (
+            principal.is_admin
+            or connection.owner == principal.name
+            or connection.scope == "instance"
+        ):
             notes.append(
                 _note(
-                    slot,
+                    name,
                     f"checks skipped: {connection.name} belongs to {connection.owner}",
                 )
             )
-    # An unchanged apply writes nothing: the running version keeps its author.
-    authored = outcome.applied_by == principal.name
-    defaulted = list(unbound) if default is not None and authored else []
-    if unbound and not authored:
-        author = (
-            f"was applied by {outcome.applied_by}"
-            if outcome.applied_by
-            else "records no author"
-        )
-        warnings.append(
-            f"the running version {author}, so your default connection does "
-            "not run its unbound profiles"
-        )
-    targets: dict[str, ConnectionTarget] = {}
-    if resolve and checkable:
-        targets, unusable = service.targets(compiled.agent_id, list(checkable))
-        notes += [
-            _note(slot, f"checks skipped: the bound connection is unusable: {reason}")
-            for slot, reason in unusable.items()
-        ]
-    if resolve and default is not None and defaulted:
+            continue
         try:
-            target = connections.target(default.id, agent_id=compiled.agent_id)
+            targets[name] = service.target(connection.id, agent_id=compiled.agent_id)
         except (ConnectionsError, VaultError) as exc:
-            notes += [
-                _note(
-                    slot,
-                    f"checks skipped: your default connection {default.name} "
-                    f"is unusable: {exc}",
-                )
-                for slot in defaulted
-            ]
-        else:
-            targets |= dict.fromkeys(defaulted, target)
-            checkable |= dict.fromkeys(defaulted, default)
-            notes += [
-                _note(
-                    slot,
-                    f"profile '{slot}' is not bound: checked through your "
-                    f"default connection {default.name}",
-                )
-                for slot in defaulted
-            ]
-    return _Wiring(
-        unbound,
-        default,
-        defaulted,
-        authored,
-        targets,
-        {slot: checkable[slot] for slot in targets},
-        notes,
-        warnings,
-    )
+            notes.append(
+                _note(name, f"checks skipped: {connection.name} is unusable: {exc}")
+            )
+            continue
+        connections[name] = connection
+    return _Targets(targets, connections, notes)
 
 
 async def run(
@@ -556,49 +449,41 @@ async def run(
     )
     # A diff checks an unchanged definition too: its suggested requires.
     resolve = outcome.action != "unchanged" or not write
-    wiring = await asyncio.to_thread(
-        _wiring, principal, compiled, outcome, resolve=resolve
+    wiring = (
+        await asyncio.to_thread(_targets, principal, compiled)
+        if resolve
+        else _Targets({}, {}, [])
     )
-    if write:
-        await asyncio.to_thread(
-            get_bindings_service().reconfirm,
-            principal,
-            compiled.agent_id,
-            outcome.surface,
-        )
     checks = list(wiring.notes)
     findings: list[Finding] = []
     result = CheckResult([], [], {})
-    # Checks query only through a slot's connection: without one, there is no
-    # place to take.
+    # Checks query only through a source's connection: without one, there is
+    # no place to take.
     release = take_check_place(principal) if resolve and wiring.targets else None
     try:
         if resolve and wiring.targets and release is None:
-            first = next(slot for slot in compiled.slots if slot in wiring.targets)
+            first = next(n for n in compiled.ibmi_sources if n in wiring.targets)
             checks.append(
                 _note(first, checks_running("run the diff again for its checks"))
             )
         elif resolve:
-            result = await static_checks(
-                compiled.definition,
-                wiring.targets,
-                [slot for slot in wiring.unbound if slot not in wiring.defaulted],
-            )
+            result = await static_checks(compiled.definition, wiring.targets)
             checks += result.checks
-            profiles = compiled.definition["profiles"]
+            declared = compiled.definition.get("requires") or {}
             requires = {
-                slot: profiles[slot]["requires"]
-                for slot in compiled.slots
-                if slot in outcome.authority_slots
+                source: declared[source]
+                for source in compiled.ibmi_sources
+                if source in outcome.authority_sources and source in declared
             }
             findings = await check_slots(wiring.targets, requires)
             if (note := too_many_requirements(wiring.targets, requires)) is not None:
                 checks.append(_note(next(iter(requires)), note))
             checks += [
-                _note(slot, note)
-                for slot in compiled.slots
-                if any(f.slot == slot for f in findings)
-                and (note := allobj_note(slot, wiring.connections[slot])) is not None
+                _note(source, note)
+                for source in compiled.ibmi_sources
+                if any(f.slot == source for f in findings)
+                and (note := allobj_note(source, wiring.connections[source]))
+                is not None
             ]
     finally:
         if release is not None:
@@ -614,16 +499,7 @@ async def run(
         source=outcome.source,
         previous_source=outcome.previous_source,
         changes=outcome.changes,
-        warnings=[*compiled.warnings, *wiring.warnings],
-        unbound=wiring.unbound,
-        default_connection=None if wiring.default is None else wiring.default.name,
-        defaulted=wiring.defaulted,
-        covered=wiring.covered,
-        bind_command=(
-            bind_command(compiled.agent_id, compiled.slots, wiring.unbound)
-            if wiring.unbound and compiled.v3 is None
-            else None
-        ),
+        warnings=compiled.warnings,
         findings=findings,
         checks=checks,
         suggested_requires=result.suggested,

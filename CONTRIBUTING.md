@@ -19,7 +19,7 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 
 - Components (agents, teams, workflows, knowledge) are declared as packs under `app/packs/catalog/`. `app/factory.py` loads the selected packs at startup.
 - Agents call IBM i through `IBMiToolkit` (`agents/tools/ibmi/`). Its Mapepire backend (`agents/tools/ibmi/backends/mapepire.py`, wire client in `mapepire/`) opens jobs on the IBM i.
-- Each tool call runs on the stored connection bound to the agent's profile slot, or on the caller's default connection (`runtime/`, `connections/`). The password comes from the vault (`vault/`).
+- Each tool call runs on the stored connection that the agent's source names in its manifest (`runtime/`, `connections/`, `sources/`). The password comes from the vault (`vault/`).
 
 Details: [docs/architecture.md](docs/architecture.md). Agent runtime model: [docs/agent-runtime/README.md](docs/agent-runtime/README.md).
 
@@ -92,16 +92,7 @@ No CORS setup is needed. The default `CORS_ORIGINS=*` echoes any origin with cre
    ixora -i local connections add --host acmedev.example.com --user DEVUSER
    ```
 
-Default connections and bindings:
-
-- Your default connection runs the built-in agents and the agents you applied, for you only. No bind is needed.
-- Bind a connection to an agent's profile slot when other users run the agent, when it needs a service profile, or before you schedule it. Schedules use bindings only.
-
-  ```bash
-  ixora agents bind <agent-id> devuser@acmedev
-  ```
-
-  Only the connection's owner may bind it. Binding a built-in agent needs an admin.
+An agent's manifest names the connection each of its sources runs on (`sources: {system: {type: ibmi, connection: acmedev}}`), for every caller and for schedules.
 
 To add people and machines:
 

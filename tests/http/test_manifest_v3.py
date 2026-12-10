@@ -1,4 +1,4 @@
-"""ixora/v3 manifests: compile (lowering onto v2), diff classification, the
+"""ixora/v3 manifests: compile, diff classification, the
 schema route, and apply / diff / rollback through the manifest routes, with
 :mod:`sources.service` faked (its own tests: tests/unit/test_sources.py) and
 Toolbox's binary never run."""
@@ -88,14 +88,16 @@ def _platform(monkeypatch) -> None:
 # -- compile ---------------------------------------------------------------
 
 
-def test_a_mixed_agent_lowers_its_ibmi_source_to_a_slot() -> None:
+def test_a_mixed_agent_runs_its_ibmi_tool_on_its_ibmi_source() -> None:
     compiled = _compile(
         sources={"shop": PG, "prod": IBMI},
         tools={"top_customers": TOP, "open_holds": HOLDS},
     )
-    assert compiled.slots == ["prod"]
+    assert compiled.ibmi_sources == ["prod"]
     deps = compiled.config["dependencies"]
-    assert deps["ibmi_default_profile"] == "prod"
+    assert deps["ibmi_tool_sources"] == {"open_holds": "prod"}
+    # No prebuilt entry: no built-in IBM i tool needs a default source.
+    assert deps["ibmi_default_source"] is None
     assert deps["toolbox"] == {
         "sources": {"shop": {**PG, "access": "read_only"}},
         "tools": {"top_customers": TOP},
@@ -104,7 +106,7 @@ def test_a_mixed_agent_lowers_its_ibmi_source_to_a_slot() -> None:
     assert compiled.config["metadata"]["ixora"]["manifest"] == "ixora/v3"
     assert compiled.definition["apiVersion"] == "ixora/v3"
     assert compiled.definition["sources"]["prod"]["port"] == 8076
-    assert compiled.definition["tools"]["ibmi"]["open_holds"]["profile"] == "prod"
+    assert compiled.definition["ibmi"]["tools"]["open_holds"]["source"] == "prod"
     # The carriers of its ibmi-sql tool are there, and no built-in tool
     # without a prebuilt entry; Toolbox's are not agno tools of the config.
     names = [t["name"] for t in compiled.config["tools"]]
@@ -118,7 +120,7 @@ def test_an_ibmi_source_without_prebuilt_has_no_built_in_tools() -> None:
     compiled = _compile(sources={"prod": IBMI})
     assert compiled.config["tools"] == []
     assert compiled.config["dependencies"]["ibmi_toolsets"] == []
-    assert compiled.definition["ibmi_prebuilt"] == {"source": None, "toolsets": []}
+    assert compiled.definition["ibmi"]["prebuilt"] is None
 
 
 @pytest.mark.parametrize(
@@ -142,7 +144,7 @@ def test_the_reserved_toolsets_attach_exactly_their_tools(
     assert [t["name"] for t in compiled.config["tools"]] == tools
     # Reserved names are not YAML toolsets: they never reach the scope.
     assert compiled.config["dependencies"]["ibmi_toolsets"] == []
-    assert compiled.definition["ibmi_prebuilt"] == {
+    assert compiled.definition["ibmi"]["prebuilt"] == {
         "source": "prod",
         "toolsets": toolsets,
     }
@@ -159,7 +161,7 @@ def test_a_yaml_toolset_attaches_the_carriers_and_a_write_one_run_write_tool() -
         "list_tools",
     ]
     assert reads.config["dependencies"]["ibmi_toolsets"] == ["system_health"]
-    # security_all holds tools declared security.readOnly: false.
+    # security_all holds tools declared confirm: true.
     writes = _compile(
         sources={"prod": IBMI},
         prebuilt=[{"source": "prod", "toolsets": ["security_all"]}],
@@ -169,7 +171,7 @@ def test_a_yaml_toolset_attaches_the_carriers_and_a_write_one_run_write_tool() -
 
 def test_run_write_tool_attaches_for_an_ibmi_sql_tool_that_writes() -> None:
     write = {**HOLDS, "statement": "UPDATE ORDLIB.HOLDS SET X = 1"}
-    write["security"] = {"readOnly": False}
+    write["confirm"] = True
     compiled = _compile(sources={"prod": IBMI}, tools={"release": write})
     assert [t["name"] for t in compiled.config["tools"]] == [
         "run_tool",
@@ -197,12 +199,12 @@ def test_an_unknown_ibmi_toolset_is_refused() -> None:
         )
 
 
-def test_a_toolbox_only_agent_has_no_ibmi_tools_or_slots() -> None:
+def test_a_toolbox_only_agent_has_no_ibmi_tools_or_sources() -> None:
     compiled = _compile(sources={"shop": PG}, tools={"top_customers": TOP})
-    assert compiled.slots == []
+    assert compiled.ibmi_sources == []
     assert compiled.config["tools"] == []
-    assert compiled.config["dependencies"]["ibmi_profiles"] == []
-    assert compiled.definition["profiles"] == {}
+    assert compiled.config["dependencies"]["ibmi_tool_sources"] == {}
+    assert "requires" not in compiled.definition
     assert compiled.v3 is not None and not compiled.v3.ibmi
     assert compiled.v3.secrets == ["SHOP_PASSWORD"]
 
@@ -269,8 +271,11 @@ def test_tool_files_merge_into_tools() -> None:
             "ibmi-sql tools run on ibmi sources",
         ),
         (
-            {"sources": {"prod": IBMI}, "tools": {"t": {**HOLDS, "confirm": True}}},
-            "confirm is for Toolbox tools",
+            {
+                "sources": {"prod": IBMI},
+                "tools": {"t": {**HOLDS, "security": {"readOnly": True}}},
+            },
+            "security.readOnly is gone",
         ),
         (
             {"sources": {"shop": PG}, "prebuilt": ["nope"]},
@@ -353,15 +358,6 @@ def test_literal_credentials_and_sqlite_carry_warnings() -> None:
     )
 
 
-def test_a_v2_bundle_refuses_secrets_and_pins() -> None:
-    body = {
-        "manifest": {"kind": "Agent", "id": "a", "name": "A"},
-        "secrets": {"X": "y"},
-    }
-    with pytest.raises(ManifestError, match="ixora/v3"):
-        compile_bundle(Bundle.model_validate(body))
-
-
 # -- diff ------------------------------------------------------------------
 
 
@@ -396,8 +392,7 @@ def test_the_committed_v3_schema_is_current(client) -> None:  # noqa: F811
         (ROOT / "docs/schemas/agent-manifest.v3.schema.json").read_text()
     )
     assert committed == manifest_json_schema_v3()
-    assert client.get("/manifests/schema?version=v3").json() == committed
-    assert client.get("/manifests/schema").json()["$id"].endswith("v2.schema.json")
+    assert client.get("/manifests/schema").json() == committed
 
 
 # -- apply, diff, rollback through the routes --------------------------------
@@ -412,8 +407,8 @@ def sources(monkeypatch) -> SimpleNamespace:
         calls.append(("prepare", sorted(bundle.secrets)))
         return prepared
 
-    def store(compiled, prep, principal, surface):
-        calls.append(("store", surface))
+    def store(compiled, prep, principal):
+        calls.append(("store", compiled.agent_id))
         return [
             SourceResult(
                 name="shop", type="postgres", engine="toolbox", status="created",
@@ -445,11 +440,8 @@ def test_apply_prepares_writes_then_stores_the_sources(
     body = resp.json()
     assert body["action"] == "created"
     assert body["sources"][0]["name"] == "shop"
-    assert body["bind_command"] is None and body["default_connection"] is None
-    surface = definition_surface(
-        db.create_component_with_config.call_args.kwargs["config"]
-    )
-    assert sources.calls == [("prepare", ["SHOP_PASSWORD"]), ("store", surface)]
+    assert "bind_command" not in body and "default_connection" not in body
+    assert sources.calls == [("prepare", ["SHOP_PASSWORD"]), ("store", "sales")]
     assert "pw" not in resp.text
 
 
@@ -525,8 +517,8 @@ def _rollback_service(monkeypatch, rows: dict[str, Any]) -> Any:
     monkeypatch.setattr(
         service,
         "restore",
-        lambda principal, agent_id, config, surface: service.restored.append(  # type: ignore[attr-defined]
-            (agent_id, surface)
+        lambda principal, agent_id, config: service.restored.append(  # type: ignore[attr-defined]
+            (agent_id, definition_surface(config))
         ),
     )
     connections = SimpleNamespace(by_ids=lambda ids: {})
@@ -558,6 +550,29 @@ def test_rollback_refuses_a_version_with_other_sources(
     resp = client.post("/agents/sales/versions/1/current")
     assert resp.status_code == 409
     assert resp.json()["error_id"] == "sources_changed"
+    db.set_current_version.assert_not_called()
+
+
+def test_rollback_to_a_v2_version_needs_conversion(
+    client,  # noqa: F811
+    db,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """A version an ixora/v2 manifest wrote no longer runs: rollback refuses
+    it before any source check."""
+    service = _rollback_service(monkeypatch, {"shop": _shop_row()})
+    service.rollback_check = lambda *_: pytest.fail("no source check")  # type: ignore[attr-defined]
+    current = compile_bundle(Bundle.model_validate(_body()))
+    v2 = {"metadata": {"ixora": {"managed_by": "manifest", "manifest": "ixora/v2"}}}
+    db.get_component.return_value = {"current_version": 2, "user_id": "adam"}
+    db.get_config.side_effect = lambda agent_id, version: {
+        "config": current.config if version == 2 else v2
+    }
+    resp = client.post("/agents/sales/versions/1/current")
+    assert (resp.status_code, resp.json()["error_id"]) == (
+        409,
+        "agent_needs_conversion",
+    )
     db.set_current_version.assert_not_called()
 
 
@@ -596,59 +611,22 @@ def test_rollback_to_a_missing_version_is_not_found(
     assert (resp.status_code, resp.json()["error_id"]) == (404, "version_not_found")
 
 
-@pytest.mark.parametrize("previous", ["v3", "v2"])
-def test_a_v2_apply_over_a_v3_agent_forgets_its_sources(
+@pytest.mark.parametrize("route", ["/manifests:apply", "/manifests:diff"])
+def test_a_v2_manifest_is_refused_through_the_routes(
     client,  # noqa: F811
     db,  # noqa: F811
-    monkeypatch,
-    previous: str,
+    route: str,
 ) -> None:
-    """An ixora/v2 manifest replacing an ixora/v3 one takes the v3 sources,
-    secrets, managed connections and Toolbox child with it. The stored rows
-    decide, so when that cleanup failed after the v2 version was written
-    (the current version is then v2), a re-apply retries it."""
-    forgotten: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        sources_mod,
-        "get_sources_service",
-        lambda: SimpleNamespace(
-            rows=lambda agent_id: {"shop": object()},
-            forget=lambda agent_id, actor: forgotten.append((agent_id, actor.name)),
-        ),
-    )
-    if previous == "v3":
-        _as_current(db, _body(), version=3)
-    else:
-        _as_current(
-            db, {"manifest": {"kind": "Agent", "id": "sales", "name": "Old"}}, version=4
-        )
     resp = client.post(
-        "/manifests:apply",
-        json={"manifest": {"kind": "Agent", "id": "sales", "name": "Sales"}},
+        route, json={"manifest": {"kind": "Agent", "id": "sales", "name": "Sales"}}
     )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["action"] == "updated"
-    assert forgotten == [("sales", "adam")]
-
-
-def test_a_v2_apply_without_source_rows_forgets_nothing(
-    client,  # noqa: F811
-    db,  # noqa: F811
-    monkeypatch,
-) -> None:
-    monkeypatch.setattr(
-        sources_mod,
-        "get_sources_service",
-        lambda: SimpleNamespace(
-            rows=lambda agent_id: {},
-            forget=lambda agent_id, actor: pytest.fail("nothing to forget"),
-        ),
-    )
-    resp = client.post(
-        "/manifests:apply",
-        json={"manifest": {"kind": "Agent", "id": "sales", "name": "Sales"}},
-    )
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 400, resp.text
+    assert resp.json() == {
+        "detail": "ixora/v2 manifests are no longer applied; convert the agent "
+        "to ixora/v3 (docs/agent-builder.md)",
+        "error_id": "manifest_invalid",
+    }
+    db.create_component_with_config.assert_not_called()
 
 
 @pytest.mark.parametrize("route", ["/manifests:apply", "/manifests:diff"])

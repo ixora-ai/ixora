@@ -22,7 +22,7 @@ current_principal: ContextVar[Principal | None] = ContextVar(
 # auth audit trail.
 client_ip: ContextVar[str | None] = ContextVar("client_ip", default=None)
 # The chat interface a run came in through (``"slack"``), else ``None``. Such a
-# run has no caller: its tool calls use bindings only (runtime.resolve).
+# run has no caller (runtime.resolve).
 interface_run: ContextVar[str | None] = ContextVar("interface_run", default=None)
 
 # The claim that marks the authority agno built for a chat interface's sender.

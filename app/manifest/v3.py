@@ -1,27 +1,27 @@
-"""ixora/v3: lower a manifest that carries its own database connections onto
-the v2 compiler.
+"""ixora/v3: check a manifest's sources, tools and prebuilt entries.
 
 A v3 manifest names its connections (``sources``) and its tools in Toolbox's
 schema. A source is either inline (a whole document, whose secrets are
 ``${NAME}`` references) or named: ``{type, connection: <name>}``, a stored
 connection that :func:`sources.service.resolve_sources` resolves for the
-applier before lowering (its personal connection of that name, else the
-instance one), optionally with an ``access`` that may only narrow the
-connection's. :func:`remap` first applies the bundle's ``connections`` (``agents
-apply --connection``). :func:`lower` checks the rules :class:`~app.manifest.schema.
-AgentManifestV3` cannot express, then splits the manifest in two:
+applier first (its personal connection of that name, else the instance one),
+optionally with an ``access`` that may only narrow the connection's. An
+``ibmi`` source, inline or named, may declare ``requires``: the authority its
+tools need, which apply reports and never enforces. :func:`remap` first
+applies the bundle's ``connections`` (``agents apply --connection``).
+:func:`check` checks the rules :class:`~app.manifest.schema.AgentManifestV3`
+cannot express and splits the manifest for the compiler
+(:func:`app.manifest.compile.compile_bundle`):
 
-- the IBM i part becomes a synthetic v2 :class:`~app.manifest.schema.
-  AgentManifest`: each ``type: ibmi`` source is a profile slot of the same
-  name, each ``type: ibmi-sql`` tool an inline SQL tool on that slot, and the
-  one ibmi ``prebuilt`` entry the default slot (``tools.profile``) with its
-  YAML toolsets. The v2 compiler then compiles it unchanged, so the
-  read-only floor, the checks and the diff all hold. An ibmi source has no
-  built-in IBM i tool unless its ``prebuilt`` entry names one of the
-  reserved toolsets ``sql``, ``discovery`` and ``cl``; the carriers
-  (``list_tools``, ``describe_tool``, ``run_tool``) attach with an
-  ``ibmi-sql`` tool or a YAML toolset, and ``run_write_tool`` with a tool
-  declared ``security.readOnly: false`` (:attr:`Lowered.ibmi_tools`);
+- the IBM i part: each ``type: ibmi-sql`` tool runs on its ``source``, and
+  the one ibmi ``prebuilt`` entry names the source the built-in tools and
+  the YAML toolsets run on (``dependencies.ibmi_tool_sources`` and
+  ``ibmi_default_source``). An ibmi source has no built-in IBM i tool unless
+  its ``prebuilt`` entry names one of the reserved toolsets ``sql``,
+  ``discovery`` and ``cl``; the carriers (``list_tools``, ``describe_tool``,
+  ``run_tool``) attach with an ``ibmi-sql`` tool or a YAML toolset, and
+  ``run_write_tool`` with a tool declared ``confirm: true``
+  (:attr:`Checked.ibmi_tools`);
 - the Toolbox part (every other source type, its tools and its ``prebuilt``
   entries) is kept as written, for :mod:`toolbox` to render. It goes into the
   definition and, when there is a Toolbox source, ``dependencies.toolbox``.
@@ -37,13 +37,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from app.errors import ApiError
+from app.errors import MAX_ERRORS, ApiError
 from app.manifest.bundle import resolve_v3_tools
 from app.manifest.schema import (
-    AgentManifest,
     AgentManifestV3,
     ManifestError,
     PrebuiltRef,
+    Requires,
 )
 from connections.service import (
     DEFAULT_PORT,
@@ -62,7 +62,8 @@ ACCESS = ("read_only", "read_write")
 REF = re.compile(r"\$\{([A-Z][A-Z0-9_]*)\}")
 _WHOLE_REF = re.compile(r"\$\{[A-Z][A-Z0-9_]*\}")
 _IBMI_KEYS = ("type", "host", "port", "user", "password", "fingerprint", "options")
-# The keys of a source that names a stored connection.
+# The keys of a source that names a stored connection (and ``requires`` on
+# an ibmi one, which :func:`_requires` takes off first).
 _NAMED_KEYS = ("type", "connection", "access")
 # Ixora writes these on every Toolbox document; a manifest may not.
 _RENDERED_KEYS = ("kind", "name")
@@ -117,12 +118,12 @@ class SourceSpec:
 
 
 @dataclass(frozen=True)
-class Lowered:
-    """What :func:`lower` hands the v2 compiler."""
+class Checked:
+    """What :func:`check` hands the compiler."""
 
-    manifest: AgentManifest
     sources: dict[str, SourceSpec]
-    # Keys the definition gains: ``sources`` and ``toolbox``.
+    # The definition's keys for the sources and tools: ``sources``,
+    # ``toolbox`` and, with an ibmi source, ``requires`` and ``ibmi``.
     definition: dict[str, Any]
     # ``dependencies.toolbox``; None when no source runs on Toolbox.
     toolbox: dict[str, Any] | None
@@ -130,6 +131,13 @@ class Lowered:
     # The built-in IBM i tools the agent carries
     # (:func:`agents.tools.ibmi_studio_shared.attached_ibmi_tools`).
     ibmi_tools: list[str]
+    # The ibmi-sql tools in the SQL tools YAML form (without ``type`` and
+    # ``source``), the YAML toolsets, each IBM i tool's source, and the
+    # source the built-in tools and the toolsets run on.
+    ibmi_yaml: dict[str, dict[str, Any]]
+    toolsets: list[str]
+    ibmi_tool_sources: dict[str, str]
+    ibmi_default_source: str | None
 
     @property
     def ibmi(self) -> bool:
@@ -404,7 +412,7 @@ def source_document(
 
 def named_connections(manifest: AgentManifestV3) -> dict[str, str]:
     """Each named source's connection name, by source (the shape is checked
-    by :func:`lower`)."""
+    by :func:`check`)."""
     return {
         name: doc["connection"]
         for name, doc in manifest.sources.items()
@@ -415,7 +423,7 @@ def named_connections(manifest: AgentManifestV3) -> dict[str, str]:
 def remap(manifest: AgentManifestV3, connections: Mapping[str, str]) -> AgentManifestV3:
     """``manifest`` with each source in ``connections`` (the bundle's,
     ``agents apply --connection``) turned into ``{type, connection: <name>}``.
-    The source keeps its type, and an ``access`` it sets. 400
+    The source keeps its type, and an ``access`` and ``requires`` it sets. 400
     ``remap_unknown_source`` for a name the manifest does not declare."""
     if not connections:
         return manifest
@@ -435,7 +443,7 @@ def remap(manifest: AgentManifestV3, connections: Mapping[str, str]) -> AgentMan
         sources[name] = {
             "type": doc.get("type"),
             "connection": connection,
-            **({"access": doc["access"]} if "access" in doc else {}),
+            **{key: doc[key] for key in ("access", "requires") if key in doc},
         }
     return manifest.model_copy(update={"sources": sources})
 
@@ -494,16 +502,50 @@ def _named_source(
     }, effective
 
 
+def _requires(where: str, doc: Mapping[str, Any]) -> dict[str, Any] | None:
+    """An ibmi source's ``requires``, in full (every kind listed), or None for
+    a source of another type. Raises :class:`ManifestError` for ``requires``
+    on another type, or one that is not a :class:`Requires`."""
+    from pydantic import ValidationError
+
+    requires = doc.get("requires")
+    if doc.get("type") != IBMI:
+        if requires is not None:
+            raise ManifestError(
+                f"{where}.requires: only an ibmi source declares the authority "
+                "its tools need; a Toolbox login's grants are its boundary."
+            )
+        return None
+    try:
+        return Requires.model_validate(requires or {}).model_dump()
+    except ValidationError as exc:
+        errors = exc.errors()
+        problems = [
+            ".".join(str(p) for p in e["loc"]) + f": {e['msg']}"
+            for e in errors[:MAX_ERRORS]
+        ]
+        if len(errors) > MAX_ERRORS:
+            problems.append(f"and {len(errors) - MAX_ERRORS:,} more errors")
+        raise ManifestError(f"{where}.requires: {'; '.join(problems)}") from None
+
+
 def _sources(
     manifest: AgentManifestV3, named: Mapping[str, Connection]
-) -> tuple[dict[str, dict[str, Any]], dict[str, str], list[str]]:
-    """``(documents as the definition records them, effective access,
-    warnings)``, by source."""
+) -> tuple[
+    dict[str, dict[str, Any]], dict[str, str], dict[str, dict[str, Any]], list[str]
+]:
+    """``(documents as the definition records them, effective access, each
+    ibmi source's requires, warnings)``, by source."""
     sources: dict[str, dict[str, Any]] = {}
     access: dict[str, str] = {}
+    requires: dict[str, dict[str, Any]] = {}
     warnings: list[str] = []
-    for name, doc in manifest.sources.items():
+    for name, raw in manifest.sources.items():
         where = f"sources.{name}"
+        declared = _requires(where, raw)
+        if declared is not None:
+            requires[name] = declared
+        doc = {k: v for k, v in raw.items() if k != "requires"}
         if "connection" in doc:
             sources[name], access[name] = _named_source(where, doc, named.get(name))
             continue
@@ -514,7 +556,7 @@ def _sources(
             if sources[name]["type"] == IBMI
             else str(sources[name]["access"])
         )
-    return sources, access, warnings
+    return sources, access, requires, warnings
 
 
 def _check_tools(
@@ -546,19 +588,17 @@ def _check_tools(
                 f"{sources[source]['type']} source; ibmi-sql tools run on "
                 "ibmi sources and only there."
             )
+        if "security" in tool:
+            raise ManifestError(
+                f"{where}: security.readOnly is gone: use confirm: true on a "
+                "tool that changes data"
+            )
         if on_ibmi and "profile" in tool:
             raise ManifestError(
                 f"{where}: an ibmi-sql tool runs on its `source`; leave out `profile`."
             )
-        if "confirm" in tool:
-            if on_ibmi:
-                raise ManifestError(
-                    f"{where}: confirm is for Toolbox tools; an ibmi-sql tool "
-                    "declared `security: {readOnly: false}` pauses for approval "
-                    "through run_write_tool."
-                )
-            if not isinstance(tool["confirm"], bool):
-                raise ManifestError(f"{where}.confirm: must be true or false.")
+        if "confirm" in tool and not isinstance(tool["confirm"], bool):
+            raise ManifestError(f"{where}.confirm: must be true or false.")
 
 
 def _prebuilt(
@@ -570,7 +610,7 @@ def _prebuilt(
     agent gets the built-in IBM i tools."""
     from agents.tools.ibmi_studio_shared import RESERVED_TOOLSETS
 
-    ibmi_slot: str | None = None
+    ibmi_source: str | None = None
     reserved: list[str] = []
     toolsets: list[str] = []
     toolbox: list[dict[str, Any]] = []
@@ -592,25 +632,32 @@ def _prebuilt(
                 "IBM i built-in tools pause for approval on their own "
                 "(run_write_tool, validate_and_run_sql, run_cl)."
             )
-        if ibmi_slot not in (None, entry.source):
+        if ibmi_source not in (None, entry.source):
             raise ManifestError(
-                f"prebuilt: {ibmi_slot!r} and {entry.source!r} are both ibmi "
+                f"prebuilt: {ibmi_source!r} and {entry.source!r} are both ibmi "
                 "sources; the built-in IBM i tools and toolsets run on one."
             )
-        ibmi_slot = entry.source
+        ibmi_source = entry.source
         for name in entry.toolsets or []:
             into = reserved if name in RESERVED_TOOLSETS else toolsets
             if name not in into:
                 into.append(name)
-    return ibmi_slot, reserved, toolsets, toolbox
+    return ibmi_source, reserved, toolsets, toolbox
 
 
-def lower(
+def _toolset_tools(toolsets: list[str]) -> list[str]:
+    """The tools of the YAML ``toolsets``, in order, each once."""
+    from agents.utils.tools import get_toolsets
+
+    return list(dict.fromkeys(get_toolsets(*toolsets))) if toolsets else []
+
+
+def check(
     manifest: AgentManifestV3,
     files: Mapping[str, str],
     named: Mapping[str, Connection] | None = None,
-) -> Lowered:
-    """Check a v3 manifest and split it for the v2 compiler (module docs).
+) -> Checked:
+    """Check a v3 manifest and split it for the compiler (module docs).
     ``named`` holds the stored connection each named source resolved to.
 
     Raises :class:`ManifestError` for a source, tool or prebuilt entry the
@@ -622,10 +669,10 @@ def lower(
     from agents.tools.ibmi_studio_shared import RESERVED_TOOLSETS, attached_ibmi_tools
 
     service = _toolbox()
-    sources, access, warnings = _sources(manifest, named or {})
+    sources, access, requires, warnings = _sources(manifest, named or {})
     tools = resolve_v3_tools(manifest.tools, manifest.tool_files, files)
     _check_tools(tools, sources)
-    ibmi_slot, reserved, toolsets, toolbox_prebuilt = _prebuilt(
+    ibmi_source, reserved, toolsets, toolbox_prebuilt = _prebuilt(
         manifest.prebuilt, sources
     )
     try:
@@ -659,7 +706,16 @@ def lower(
         from app.manifest.compile import _validate_toolsets
 
         _validate_toolsets(toolsets)
-    builtins = attached_ibmi_tools(reserved, toolsets, ibmi_tools)
+    # The SQL tools YAML form of each ibmi-sql tool: its source is recorded
+    # in ibmi_tool_sources, and the statement it runs is its own.
+    yaml_tools = {
+        name: {k: v for k, v in t.items() if k not in ("type", "source")}
+        for name, t in ibmi_tools.items()
+    }
+    for name, tool in yaml_tools.items():
+        if not tool.get("statement"):
+            raise ManifestError(f"tools.{name}: needs a `statement`.")
+    builtins = attached_ibmi_tools(reserved, toolsets, yaml_tools)
     clash = sorted(
         (set(builtins) | set(ibmi_tools)) & (set(toolbox_tools) | set(prebuilt_names))
     )
@@ -668,6 +724,12 @@ def lower(
             f"{', '.join(clash)}: the agent has an IBM i tool and a Toolbox tool "
             "of that name; rename the tool or exclude the prebuilt one."
         )
+    # Every YAML tool runs on a source: an ibmi-sql tool on its own, a
+    # toolset's tool on the prebuilt source (the tool's own wins a clash).
+    tool_sources = {
+        **dict.fromkeys(_toolset_tools(toolsets), str(ibmi_source)),
+        **{name: str(t["source"]) for name, t in ibmi_tools.items()},
+    }
 
     # The reserved toolsets' built-in tools run on the prebuilt ibmi source.
     on_prebuilt = [t for r in reserved for t in RESERVED_TOOLSETS[r]]
@@ -675,7 +737,7 @@ def lower(
     for name, doc in sources.items():
         if doc["type"] == IBMI:
             on = [t for t, spec in ibmi_tools.items() if spec["source"] == name]
-            if name == ibmi_slot:
+            if name == ibmi_source:
                 on = on_prebuilt + on
         else:
             on = [t for t, spec in toolbox_tools.items() if spec["source"] == name]
@@ -691,53 +753,23 @@ def lower(
             access[name],
         )
 
-    synthetic = AgentManifest.model_validate(
-        {
-            "kind": "Agent",
-            "id": manifest.id,
-            "name": manifest.name,
-            "description": manifest.description,
-            "instructions": manifest.instructions,
-            "model": manifest.model,
-            "reasoning_model": manifest.reasoning_model,
-            "followup_model": manifest.followup_model,
-            "profiles": dict.fromkeys(ibmi_sources, {}),
-            "tools": {
-                "profile": ibmi_slot,
-                "toolsets": toolsets,
-                "ibmi": {
-                    name: {
-                        **{k: v for k, v in t.items() if k not in ("type", "source")},
-                        "profile": t["source"],
-                    }
-                    for name, t in ibmi_tools.items()
-                },
-                "toolkits": manifest.toolkits,
-            },
-            "skills": manifest.skills,
-            "knowledge": manifest.knowledge,
-            "learning": manifest.learning,
-            "company": manifest.company,
-            "filesystem": manifest.filesystem,
-            "options": manifest.options,
-            "metadata": manifest.metadata,
-        }
-    )
-    return Lowered(
-        manifest=synthetic,
-        sources=specs,
-        definition={
-            "sources": sources,
-            "toolbox": {"tools": toolbox_tools, "prebuilt": toolbox_prebuilt},
-            # The ibmi prebuilt entry's source and reserved toolsets (its YAML
-            # toolsets are the definition's tools.toolsets). Only with an
-            # ibmi source, so an agent without one keeps its digest.
-            **(
-                {"ibmi_prebuilt": {"source": ibmi_slot, "toolsets": reserved}}
-                if ibmi_sources
-                else {}
+    definition: dict[str, Any] = {
+        "sources": sources,
+        "toolbox": {"tools": toolbox_tools, "prebuilt": toolbox_prebuilt},
+    }
+    if ibmi_sources:
+        definition["requires"] = requires
+        definition["ibmi"] = {
+            "tools": ibmi_tools,
+            "prebuilt": (
+                None
+                if ibmi_source is None
+                else {"source": ibmi_source, "toolsets": [*reserved, *toolsets]}
             ),
-        },
+        }
+    return Checked(
+        sources=specs,
+        definition=definition,
         toolbox=(
             {
                 "sources": toolbox_sources,
@@ -749,4 +781,8 @@ def lower(
         ),
         warnings=warnings,
         ibmi_tools=builtins if ibmi_sources else [],
+        ibmi_yaml=yaml_tools,
+        toolsets=toolsets,
+        ibmi_tool_sources=tool_sources if ibmi_sources else {},
+        ibmi_default_source=ibmi_source,
     )

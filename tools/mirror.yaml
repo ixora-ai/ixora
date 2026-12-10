@@ -18,8 +18,6 @@ tools:
         WHERE (:replication_state_filter = '' OR REPLICATION_STATE = UPPER(:replication_state_filter))
         ORDER BY IASP_NUMBER
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -39,8 +37,6 @@ tools:
         FROM QSYS2.MIRROR_CLUSTER_INFO
         ORDER BY NODE_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -60,8 +56,6 @@ tools:
         FROM QSYS2.MIRROR_HEALTH_MONITOR_INFO
         ORDER BY MONITOR_STATE
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -81,8 +75,6 @@ tools:
         FROM QSYS2.MIRROR_TAKEOVER_INFO
         ORDER BY GROUP_NAME, IP_ADDRESS
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -102,8 +94,6 @@ tools:
         FROM QSYS2.NRG_INFO
         ORDER BY NRG_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -128,8 +118,6 @@ tools:
         WHERE (:nrg_name_filter = '' OR NRG_NAME = UPPER(:nrg_name_filter))
         ORDER BY NRG_NAME, LINK_PRIORITY
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -150,8 +138,6 @@ tools:
         FROM QSYS2.RDMA_LINK_INFO
         ORDER BY OUTBOUND_RDMA_BYTES DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -176,8 +162,6 @@ tools:
         WHERE (:iasp_filter = '' OR IASP_NAME = UPPER(:iasp_filter))
         ORDER BY IASP_NAME, LIBRARY_NAME, OBJECT_TYPE, OBJECT_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -202,8 +186,6 @@ tools:
         WHERE (:pending_only <> 'YES' OR ENDTIME IS NULL)
         ORDER BY TRACKING_TIME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -223,8 +205,6 @@ tools:
         FROM QSYS2.MIRROR_FLIGHT_RECORDER_INFO
         ORDER BY ARCHIVE_RETENTION_DAY_COUNT DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true

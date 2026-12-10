@@ -75,7 +75,6 @@ from auth.roles import (
 from db.engine import get_engine
 from db.tables import (
     LOCAL_PRINCIPAL_ID,
-    agent_bindings,
     agent_sources,
     connections,
     one_time_codes,
@@ -227,13 +226,6 @@ class SignInKeyInfo:
 
 
 @dataclass(frozen=True)
-class Binding:
-    agent_id: str
-    slot: str
-    connection: str
-
-
-@dataclass(frozen=True)
 class RoleChange:
     user: User
     # (name, token_hash) of each service account whose stored scopes changed
@@ -247,7 +239,6 @@ class Disabled:
     revoked_sign_in_keys: int
     # (name, token_hash) of each service account revoked.
     revoked: list[tuple[str, str]]
-    bindings: list[Binding]
     connections: list[str]
     schedule_owners: list[str]
     # (id, credential_version) of each of their connections, whose cached
@@ -1356,8 +1347,8 @@ class PrincipalService:
 
     def disable(self, name: str) -> Disabled:
         """Disable ``name``: void their codes and revoke their sign-in keys and
-        service accounts. What they own stays (connections, secrets); bindings
-        on their connections refuse at the next tool call. Idempotent."""
+        service accounts. What they own stays (connections, secrets); an agent
+        source on their connections refuses its next run. Idempotent."""
         with self._engine.begin() as tx:
             lock_roles(tx)
             row = self._row(tx, name)
@@ -1387,26 +1378,10 @@ class PrincipalService:
             ).all()
             revoked = sa.revoke_owned(tx, name)
             owned = _owned_connections(tx, principal_id)
-            bindings = [
-                Binding(*b)
-                for b in tx.execute(
-                    select(
-                        agent_bindings.c.agent_id,
-                        agent_bindings.c.slot,
-                        connections.c.name,
-                    )
-                    .join(
-                        connections, connections.c.id == agent_bindings.c.connection_id
-                    )
-                    .where(connections.c.owner_id == principal_id)
-                    .order_by(agent_bindings.c.agent_id, agent_bindings.c.slot)
-                )
-            ]
             result = Disabled(
                 user=self._user(tx, name),
                 revoked_sign_in_keys=len(keys),
                 revoked=revoked,
-                bindings=bindings,
                 connections=[c.name for c in owned],
                 schedule_owners=sa.schedule_owners(tx, name),
                 pools=[(c.id, c.credential_version) for c in owned],

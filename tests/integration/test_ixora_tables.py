@@ -1,17 +1,18 @@
 """``db.tables.ensure_ixora_tables`` upgrades an existing ``ixora`` schema in place.
 
 Here the test database is put back into the shape an older build left it in —
-no ``agent_bindings.surface`` or ``allow_override``, no
-``connections.is_default``, none of the principals' sign-in columns, the
-``access_tokens`` table sign-in keys replaced, and toolkits with a ``shared``
-flag and one name per instance instead of scopes — with rows in it and no
-stored fingerprint, and boot's call must bring it current without losing them.
+none of the principals' sign-in columns, the ``access_tokens`` table sign-in
+keys replaced, toolkits with a ``shared`` flag and one name per instance
+instead of scopes, untyped connections, and profile-slot bindings with default
+connections — with rows in it and no stored fingerprint, and boot's call must
+bring it current without losing them.
 The gate and the sync themselves are covered in ``test_schema_sync.py``.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterator
 from uuid import uuid4
 
@@ -21,7 +22,6 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from db.tables import (
-    agent_bindings,
     agent_sources,
     connections,
     ensure_ixora_tables,
@@ -40,7 +40,7 @@ def _columns(engine: Engine, table: str) -> set[str]:
 @pytest.fixture
 def older_schema(test_engine: Engine, db_conn: Connection) -> Iterator[Engine]:
     """The ``ixora`` tables as a sandbox created them before the late columns,
-    holding one principal's connection and a binding."""
+    holding one principal's connection."""
     owner, secret, connection = uuid4(), uuid4(), uuid4()
     with test_engine.begin() as tx:
         add_principal(tx, owner, "adam", "member")
@@ -67,15 +67,6 @@ def older_schema(test_engine: Engine, db_conn: Connection) -> Iterator[Engine]:
                 password_secret_id=secret,
             )
         )
-        tx.execute(
-            insert(agent_bindings).values(
-                agent_id="order-holds", slot="inspect", connection_id=connection
-            )
-        )
-        tx.execute(text("ALTER TABLE ixora.agent_bindings DROP COLUMN surface"))
-        tx.execute(text("ALTER TABLE ixora.agent_bindings DROP COLUMN allow_override"))
-        # Drops the partial unique index on it too.
-        tx.execute(text("ALTER TABLE ixora.connections DROP COLUMN is_default"))
         for column in ("password_hash", "activated_at", "created_by"):
             tx.execute(text(f"ALTER TABLE ixora.principals DROP COLUMN {column}"))
         tx.execute(text("ALTER TABLE ixora.vault_audit DROP COLUMN via"))
@@ -89,15 +80,9 @@ def older_schema(test_engine: Engine, db_conn: Connection) -> Iterator[Engine]:
 
 
 def test_late_columns_are_added_in_place(older_schema: Engine) -> None:
-    assert "is_default" not in _columns(older_schema, "connections")
-    assert "surface" not in _columns(older_schema, "agent_bindings")
-    assert "allow_override" not in _columns(older_schema, "agent_bindings")
-
     ensure_ixora_tables(older_schema)
     ensure_ixora_tables(older_schema)  # idempotent
 
-    assert "is_default" in _columns(older_schema, "connections")
-    assert "surface" in _columns(older_schema, "agent_bindings")
     assert {"password_hash", "activated_at", "created_by"} <= _columns(
         older_schema, "principals"
     )
@@ -105,23 +90,9 @@ def test_late_columns_are_added_in_place(older_schema: Engine) -> None:
     assert not inspect(older_schema).has_table("access_tokens", schema="ixora")
     assert inspect(older_schema).has_table("sign_in_keys", schema="ixora")
     with older_schema.connect() as db:
-        assert db.execute(
-            select(connections.c.name, connections.c.is_default)
-        ).all() == [("adam@acmedev", False)]
-        assert db.execute(
-            select(
-                agent_bindings.c.slot,
-                agent_bindings.c.surface,
-                agent_bindings.c.allow_override,
-            )
-        ).all() == [("inspect", None, False)]
-    [index] = [
-        i
-        for i in inspect(older_schema).get_indexes("connections", schema="ixora")
-        if i["name"] == "connections_owner_default_key"
-    ]
-    assert (index["column_names"], index["unique"]) == (["owner_id"], True)
-    assert "is_default" in str(index["dialect_options"]["postgresql_where"])
+        assert db.execute(select(connections.c.name)).scalars().all() == [
+            "adam@acmedev"
+        ]
 
 
 @pytest.fixture
@@ -310,10 +281,70 @@ def _ibmi_row(tx: Connection, owner: object, name: str, access: str) -> object:
     return connection
 
 
+def _bindings(tx: Connection, rows: list[tuple[str, str, object]]) -> None:
+    """``ixora.agent_bindings`` and the default connection, as main and phase
+    1 left them, holding ``rows`` (agent, slot, connection); the first
+    connection bound is its owner's default."""
+    tx.execute(
+        text(
+            "CREATE TABLE ixora.agent_bindings ("
+            "agent_id text NOT NULL, slot text NOT NULL, "
+            "connection_id uuid NOT NULL REFERENCES ixora.connections (id), "
+            "bound_by uuid REFERENCES ixora.principals (id), surface text, "
+            "allow_override boolean NOT NULL DEFAULT false, "
+            "created_at timestamptz NOT NULL DEFAULT now(), "
+            "PRIMARY KEY (agent_id, slot))"
+        )
+    )
+    tx.execute(
+        text(
+            "ALTER TABLE ixora.connections "
+            "ADD COLUMN is_default boolean NOT NULL DEFAULT false"
+        )
+    )
+    tx.execute(
+        text(
+            "CREATE UNIQUE INDEX connections_owner_default_key "
+            "ON ixora.connections (owner_id) WHERE is_default"
+        )
+    )
+    for agent_id, slot, connection in rows:
+        tx.execute(
+            text(
+                "INSERT INTO ixora.agent_bindings (agent_id, slot, connection_id) "
+                "VALUES (:agent, :slot, :connection)"
+            ),
+            {"agent": agent_id, "slot": slot, "connection": connection},
+        )
+    if rows:
+        tx.execute(
+            text("UPDATE ixora.connections SET is_default = true WHERE id = :id"),
+            {"id": rows[0][2]},
+        )
+
+
+def _assert_bindings_dropped(
+    engine: Engine, caplog: pytest.LogCaptureFixture, lines: list[str]
+) -> None:
+    """The bindings step ran: one log line per binding, no table, no column,
+    no index."""
+    dropped = [
+        r.getMessage() for r in caplog.records if "binding dropped" in r.getMessage()
+    ]
+    assert dropped == lines
+    inspector = inspect(engine)
+    assert not inspector.has_table("agent_bindings", schema="ixora")
+    assert "is_default" not in _columns(engine, "connections")
+    assert "connections_owner_default_key" not in {
+        i["name"] for i in inspector.get_indexes("connections", schema="ixora")
+    }
+
+
 @pytest.fixture
 def main_schema(test_engine: Engine, db_conn: Connection) -> Iterator[Engine]:
-    """main's ``ixora`` schema: untyped connections and no ``agent_sources``;
-    devuser holds a read-call and an all connection."""
+    """main's ``ixora`` schema: untyped connections, no ``agent_sources``,
+    and profile-slot bindings; devuser holds a read-call and an all
+    connection, and agent order-holds is bound to both."""
     owner = uuid4()
     with test_engine.begin() as tx:
         tx.execute(text("DROP TABLE ixora.agent_sources"))
@@ -321,8 +352,11 @@ def main_schema(test_engine: Engine, db_conn: Connection) -> Iterator[Engine]:
         tx.execute(text("ALTER TABLE ixora.connections DROP COLUMN agent_source"))
         _untyped_connections(tx)
         add_principal(tx, owner, "devuser", "member")
-        _ibmi_row(tx, owner, "devuser@acmedev", "read call")
-        _ibmi_row(tx, owner, "ops@acmedev", "all")
+        read = _ibmi_row(tx, owner, "devuser@acmedev", "read call")
+        ops = _ibmi_row(tx, owner, "ops@acmedev", "all")
+        _bindings(
+            tx, [("order-holds", "inspect", read), ("order-holds", "release", ops)]
+        )
         tx.execute(text("DELETE FROM ixora.schema_version"))
     try:
         yield test_engine
@@ -330,9 +364,12 @@ def main_schema(test_engine: Engine, db_conn: Connection) -> Iterator[Engine]:
         ensure_ixora_tables(test_engine)
 
 
-def test_main_connections_become_typed_ibmi_connections(main_schema: Engine) -> None:
-    ensure_ixora_tables(main_schema)
-    ensure_ixora_tables(main_schema)  # idempotent
+def test_main_connections_become_typed_ibmi_connections(
+    main_schema: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="db.tables"):
+        ensure_ixora_tables(main_schema)
+        ensure_ixora_tables(main_schema)  # idempotent
 
     with main_schema.connect() as db:
         rows = db.execute(
@@ -357,6 +394,16 @@ def test_main_connections_become_typed_ibmi_connections(main_schema: Engine) -> 
     assert {"connections_personal_name_key", "connections_instance_name_key"} <= {
         i["name"] for i in inspector.get_indexes("connections", schema="ixora")
     }
+    _assert_bindings_dropped(
+        main_schema,
+        caplog,
+        [
+            "binding dropped: agent order-holds slot inspect was bound to "
+            "devuser/devuser@acmedev",
+            "binding dropped: agent order-holds slot release was bound to "
+            "devuser/ops@acmedev",
+        ],
+    )
 
 
 @pytest.fixture
@@ -365,7 +412,7 @@ def phase1_schema(test_engine: Engine, db_conn: Connection) -> Iterator[Engine]:
     and ``agent_sources`` holding each source's document and secret ids.
     devuser applied agent sales: a Postgres source with no connection yet,
     and an ibmi source on its managed connection; agent orphan's applier is
-    gone."""
+    gone. Agent sales's v2 slot fin is bound to the managed connection."""
     owner, secret = uuid4(), uuid4()
     with test_engine.begin() as tx:
         tx.execute(text("DELETE FROM ixora.agent_sources"))
@@ -403,6 +450,7 @@ def phase1_schema(test_engine: Engine, db_conn: Connection) -> Iterator[Engine]:
             ),
             {"id": managed},
         )
+        _bindings(tx, [("sales", "fin", managed)])
         tx.execute(
             insert(vault_secrets).values(
                 id=secret,
@@ -464,9 +512,12 @@ def phase1_schema(test_engine: Engine, db_conn: Connection) -> Iterator[Engine]:
         ensure_ixora_tables(test_engine)
 
 
-def test_phase1_source_documents_move_onto_connections(phase1_schema: Engine) -> None:
-    ensure_ixora_tables(phase1_schema)
-    ensure_ixora_tables(phase1_schema)  # idempotent
+def test_phase1_source_documents_move_onto_connections(
+    phase1_schema: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="db.tables"):
+        ensure_ixora_tables(phase1_schema)
+        ensure_ixora_tables(phase1_schema)  # idempotent
 
     with phase1_schema.connect() as db:
         owned = {
@@ -514,6 +565,11 @@ def test_phase1_source_documents_move_onto_connections(phase1_schema: Engine) ->
     assert not {"managed_agent_id", "managed_source"} & _columns(
         phase1_schema, "connections"
     )
+    _assert_bindings_dropped(
+        phase1_schema,
+        caplog,
+        ["binding dropped: agent sales slot fin was bound to devuser/sales.fin"],
+    )
 
 
 def test_a_synced_schema_plans_no_step(
@@ -524,3 +580,6 @@ def test_a_synced_schema_plans_no_step(
     ensure_ixora_tables(test_engine)
     with test_engine.connect() as db:
         assert _plan(db, full=False) == []
+    # Nothing is left for the bindings step either.
+    assert not inspect(test_engine).has_table("agent_bindings", schema="ixora")
+    assert "is_default" not in _columns(test_engine, "connections")

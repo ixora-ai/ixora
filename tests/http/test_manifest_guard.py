@@ -1,7 +1,7 @@
 """The definition guard: manifest agents are read-only through agno's
 component routes, only manifest apply writes ``metadata.ixora``, a stored
 config sets no refused key or inline learning config and names no database
-but the OS database, and deleting an agent forgets its bindings."""
+but the OS database, and deleting an agent forgets its wiring and sources."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 import app.agents_builder_router as builder_mod
 import app.manifest.guard as guard_mod
+import sources.service as sources_mod
 from app.manifest.guard import DefinitionGuardMiddleware
 from db.session import get_postgres_db
 
@@ -44,15 +45,7 @@ _CONFIGS: dict[tuple[str, int | None], dict[str, Any]] = {
 }
 
 
-class _Bindings:
-    def __init__(self) -> None:
-        self.forgotten: list[str] = []
-        self.fail = False
-
-    def forget_agent(self, agent_id: str) -> None:
-        if self.fail:
-            raise RuntimeError("database is down")
-        self.forgotten.append(agent_id)
+_FORGET_SOURCES = sources_mod.forget_sources
 
 
 def _component_routes(app: FastAPI) -> None:
@@ -86,9 +79,10 @@ def _component_routes(app: FastAPI) -> None:
 
 
 @pytest.fixture
-def bindings(monkeypatch) -> _Bindings:
-    fake = _Bindings()
-    monkeypatch.setattr(guard_mod, "get_bindings_service", lambda: fake)
+def forgotten(monkeypatch) -> list[str]:
+    """The agents whose wiring and sources were forgotten."""
+    fake: list[str] = []
+    monkeypatch.setattr(sources_mod, "forget_sources", fake.append)
     store = MagicMock()
     store.get_component.side_effect = lambda component_id: _ROWS.get(component_id)
     store.get_config.side_effect = lambda component_id, version=None: _CONFIGS.get(
@@ -99,7 +93,7 @@ def bindings(monkeypatch) -> _Bindings:
 
 
 @pytest.fixture
-def client(bindings) -> TestClient:
+def client(forgotten) -> TestClient:
     app = FastAPI()
     _component_routes(app)
     # An AgentOS app mounted under its own path.
@@ -172,21 +166,26 @@ def test_agnos_rollback_to_a_v3_version_is_refused(client) -> None:
     assert resp.status_code == 409
 
 
-def test_delete_forgets_bindings_only_when_it_succeeds(client, bindings) -> None:
+def test_delete_forgets_sources_only_when_it_succeeds(client, forgotten) -> None:
     assert client.delete("/components/managed").status_code == 204
     assert client.delete("/full/components/plain").status_code == 204
     assert client.delete("/components/ghost").status_code == 404
-    assert bindings.forgotten == ["managed", "plain"]
+    assert forgotten == ["managed", "plain"]
 
 
-def test_a_failed_forget_does_not_fail_the_delete(client, bindings, caplog) -> None:
-    bindings.fail = True
-    with caplog.at_level(logging.ERROR, logger=guard_mod.__name__):
+def test_a_failed_forget_does_not_fail_the_delete(client, monkeypatch, caplog) -> None:
+    monkeypatch.setattr(sources_mod, "forget_sources", _FORGET_SOURCES)
+
+    def down() -> None:
+        raise RuntimeError("database is down")
+
+    monkeypatch.setattr(sources_mod, "get_engine", down)
+    with caplog.at_level(logging.ERROR, logger=sources_mod.__name__):
         assert client.delete("/components/managed").status_code == 204
-    assert "Could not forget the bindings of deleted agent 'managed'" in caplog.text
+    assert "Could not forget the sources of deleted agent 'managed'" in caplog.text
 
 
-def test_delete_agent_route_forgets_bindings(bindings, monkeypatch) -> None:
+def test_delete_agent_route_forgets_sources(forgotten, monkeypatch) -> None:
     store = MagicMock()
     store.delete_component.return_value = True
     monkeypatch.setattr(builder_mod, "get_postgres_db", lambda *a, **k: store)
@@ -194,11 +193,11 @@ def test_delete_agent_route_forgets_bindings(bindings, monkeypatch) -> None:
     app.include_router(builder_mod.agents_builder_router)
     client = TestClient(app)
     assert client.delete("/agents/order-holds").status_code == 204
-    assert bindings.forgotten == ["order-holds"]
+    assert forgotten == ["order-holds"]
 
     store.delete_component.return_value = False
     assert client.delete("/agents/ghost").status_code == 404
-    assert bindings.forgotten == ["order-holds"]
+    assert forgotten == ["order-holds"]
 
 
 _STAMP = {"ixora": {"managed_by": "manifest", "applied_by": "victim"}}

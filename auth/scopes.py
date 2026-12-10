@@ -96,9 +96,6 @@ _HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     # Stored IBM i connections. A ref may hold a '/' (owner/name).
     "GET /connections": ["connections:read"],
-    "GET /connections:default": ["connections:read"],
-    "PUT /connections:default": ["connections:write"],
-    "DELETE /connections:default": ["connections:write"],
     "POST /connections": ["connections:write"],
     "POST /connections/probe": ["connections:write"],
     "POST /connections/*/check": ["connections:write"],
@@ -109,8 +106,6 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "DELETE /connections/*": ["connections:delete"],
     # Every listed agent's runtime view; one agent's is agno's GET /agents/*.
     "GET /agents:runtime": ["agents:read"],
-    # Binding consents to others running on your connection.
-    "PUT /agents/*/bindings": ["connections:write"],
     # The handlers allow only the agent's owner or an admin.
     "PUT /agents/*/model": ["components:write"],
     "PUT /agents/*/approval-mode": ["components:write"],

@@ -23,8 +23,6 @@ tools:
           AND (:program_name = '' OR PROGRAM_NAME = UPPER(:program_name))
         ORDER BY LOGGED_TIME DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -60,8 +58,6 @@ tools:
           :sql_statement, :naming_mode, :decimal_point, :string_delimiter))
         ORDER BY SCHEMA, NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -84,8 +80,6 @@ tools:
         FROM TABLE(SYSTOOLS.SQLCODE_INFO(:sqlcode))
         ORDER BY 1
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -105,8 +99,6 @@ tools:
         FROM SYSIBM.SYSDUMMY1
        ORDER BY 1
        FETCH FIRST 1 ROW ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true

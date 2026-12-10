@@ -65,11 +65,7 @@ from runtime.models import follow_default
 MANAGER_NAME = "Ixora Assistant"
 
 # Ixora Assistant's background runs (``start_background_run``) run on the
-# agent's bindings only, never on the caller's default connection. Each enters
-# as a scheduled loopback request (``runtime.resolve.is_scheduled``, which the
-# run guard checks). The durable queue worker then runs it with the person's
-# own authority, so there the mark is the one agno puts in the run's metadata
-# (``runtime.resolve.started_in_background``).
+# connections of the agent's sources, as every run does.
 
 
 def company_options() -> dict[str, Any]:

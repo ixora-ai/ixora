@@ -1,7 +1,7 @@
 """The routes of an ixora/v3 agent's sources: ``GET /agents/{id}/sources``,
 ``POST /agents/{id}/sources:check``, ``POST /agents/{id}/tools/{tool}:call``,
-and ``sources`` in the runtime view. The agents, bindings and callers are the
-runtime router tests' fakes; the sources service and Toolbox are faked."""
+and ``sources`` in the runtime view. The agents, connections and callers are
+the runtime router tests' fakes; the sources service and Toolbox are faked."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from fastapi.testclient import TestClient
 import runtime.router as router_mod
 from app.manifest import Bundle, compile_bundle
 from runtime.agents import StoredAgent
-from runtime.bindings import Slot
 from sources.service import SourceCheck, SourceRow, SourcesService
 from tests.fixtures.manifests import stub_platform
 from tests.http.conftest import Callers
@@ -27,8 +26,8 @@ from tests.http.test_runtime_router import (  # noqa: F401 (fixtures)
     EVE,
     _call_as,
     agents,
-    bindings,
     client,
+    conns,
     drafts,
     received,
     runners,
@@ -64,7 +63,7 @@ def _scopes(monkeypatch) -> None:
 
 
 @pytest.fixture
-def sales(monkeypatch, agents, bindings) -> StoredAgent:  # noqa: F811
+def sales(monkeypatch, agents, conns) -> StoredAgent:  # noqa: F811
     stub_platform(monkeypatch)
     compiled = compile_bundle(
         Bundle.model_validate(
@@ -84,7 +83,9 @@ def sales(monkeypatch, agents, bindings) -> StoredAgent:  # noqa: F811
                         },
                     },
                     "tools": {"top_customers": TOP},
-                    "prebuilt": [{"source": "prod", "toolsets": ["sql"]}],
+                    "prebuilt": [
+                        {"source": "prod", "toolsets": ["sql", "cl", "security_all"]}
+                    ],
                 }
             }
         )
@@ -98,9 +99,6 @@ def sales(monkeypatch, agents, bindings) -> StoredAgent:  # noqa: F811
         owner="adam",
     )
     agents["sales"] = agent
-    bindings.slots_by_agent["sales"] = [
-        Slot(name="prod", description=None, requires={})
-    ]
     return agent
 
 
@@ -192,7 +190,7 @@ def test_sources_lists_each_source(client: TestClient, sales, toolbox) -> None: 
     assert views["prod"]["connection"]["name"] == "sales.prod"
     assert views["prod"]["state"] == "ready"
     assert "validate_and_run_sql" in [t["name"] for t in views["prod"]["tools"]]
-    # A v2 manifest agent has none.
+    # An agent with no source rows lists none.
     assert client.get("/agents/order-holds/sources").json() == []
 
 
@@ -310,15 +308,48 @@ def test_call_refusals(
     assert (resp.status_code, resp.json()["error_id"]) == (status, error_id)
 
 
-def test_call_refuses_ibmi_and_unknown_tools(
+@pytest.mark.parametrize(
+    ("tool", "status", "error_id"),
+    [
+        # They pause in a run; a direct call has no pause.
+        ("validate_and_run_sql", 409, "tool_needs_approval"),
+        ("run_cl", 409, "tool_needs_approval"),
+        # A security_all tool that changes data.
+        ("repopulate_special_authority_detail", 409, "tool_needs_approval"),
+        # A carrier is not a tool of the agent.
+        ("run_write_tool", 404, "tool_not_found"),
+        ("run_tool", 404, "tool_not_found"),
+        ("nope", 404, "tool_not_found"),
+    ],
+)
+def test_call_refuses_pausing_carrier_and_unknown_tools(
+    client: TestClient,  # noqa: F811
+    sales,
+    toolbox,
+    monkeypatch,
+    tool: str,
+    status: int,
+    error_id: str,
+) -> None:
+    """Each is refused before any IBM i connection is looked up or opened."""
+    import runtime.guard as guard_mod
+
+    def opened(*_: Any) -> Any:
+        raise AssertionError("no connection is looked up")
+
+    monkeypatch.setattr(guard_mod, "connection_refusal", opened)
+    monkeypatch.setattr(router_mod, "_run_ibmi", opened)
+    resp = client.post(f"/agents/sales/tools/{tool}:call", json={"params": {}})
+    assert (resp.status_code, resp.json()["error_id"]) == (status, error_id)
+    assert toolbox.calls == []
+
+
+def test_only_the_owner_or_an_admin_calls_a_tool(
     client: TestClient,  # noqa: F811
     callers: Callers,
     sales,
     toolbox,
 ) -> None:
-    for tool in ("validate_and_run_sql", "nope"):
-        resp = client.post(f"/agents/sales/tools/{tool}:call", json={})
-        assert (resp.status_code, resp.json()["error_id"]) == (404, "tool_not_found")
     _call_as(client, callers, EVE)
     resp = client.post("/agents/sales/tools/top_customers:call", json={})
     assert resp.status_code == 403

@@ -91,7 +91,7 @@ The shipped roles:
   - read and run on agents, teams and workflows;
   - `agents:delete`, `components:read`, `components:write` and
     `components:delete`: they apply agents and archive them. The handlers keep
-    changes (apply, rollback, model, approval mode, bindings, archive) to the
+    changes (apply, rollback, model, approval mode, archive) to the
     agent's owner or an admin; code-defined and unowned agents are
     admin-only. An owner's `bypass` approval mode removes the confirmation
     pause from the owner's own runs only; an admin's applies to everyone who
@@ -265,7 +265,7 @@ Every route has one policy (`auth/scopes.py:route_policy`), looked up in order:
    `/favicon.ico`, and agno's own public paths (`/`, `/health`,
    `/info`, `/docs`, `/redoc`, `/openapi.json`, `/docs/oauth2-redirect`,
    `/mcp/server-card`).
-2. **ixora's map** (`IXORA_SCOPE_MAPPINGS`): connections, bindings, the model
+2. **ixora's map** (`IXORA_SCOPE_MAPPINGS`): connections, the model
    override, versions, manifests, toolsets, skills, toolkits, shared file
    stores, agno's `/filesystem` browser (`agents:read`; agno filters what it
    returns by agent, user and Company access, and its own gate asks no scope
@@ -336,7 +336,7 @@ so ixora keeps the stored scopes in sync.
   for the accounts that hold it.
 - **Acting for the owner.** A service account's agno identity is `sa:<name>`:
   its sessions, memories and traces are its own. On IBM i it acts for its
-  owner: the owner's connections, default connection and bindings. The vault
+  owner: the owner's connections. The vault
   audit records the owner as principal and `sa:<name>` as `via`.
 - **Checks on every request.** The account must be unrevoked and unexpired, its
   owner enabled (`401 service_account_owner_disabled`), the owner must hold a
@@ -405,10 +405,10 @@ command.
 | `GET /auth/control-plane` | `agent_os:admin` | `200 {connected, os_id, fingerprint, join_mode, connected_by, connected_at}`; all but `connected` are `null` when not connected. `fingerprint` is `SHA256:` and the base64 SHA-256 of the key's DER. |
 | `PUT /auth/control-plane` `{os_id, public_key, join_mode?}` | `agent_os:admin`, people | `200`, the status. `join_mode` is `invite` (default) or `auto`. `public_key` is a PEM RSA public key; the one-line form os.agno.com shows is accepted (`422 invalid_public_key`). A different key or AgentOS id revokes every `control_plane` sign-in key. `409 auth_disabled` with `IXORA_AUTH=none`. |
 | `DELETE /auth/control-plane` | `agent_os:admin`, people | `200 {revoked_sign_in_keys}`; revokes every `control_plane` sign-in key and keeps the emails. `404 not_connected`. |
-| `POST /auth/users/{name}:disable` | `users:write`, people | `200 {user, revoked_sign_in_keys, revoked_service_accounts, bindings, connections, schedule_owners}`. Idempotent. |
+| `POST /auth/users/{name}:disable` | `users:write`, people | `200 {user, revoked_sign_in_keys, revoked_service_accounts, connections, schedule_owners}`. Idempotent. |
 | `POST /auth/users/{name}:enable` | `users:write`, people | `200 {user}`; a disabled user's password is cleared and no credential comes back; an enabled user is unchanged. |
 | `POST /auth/users/{name}:reset` `{expires_in_hours?}` | `users:write`, people | `201 {name, purpose, code, expires_at}`: an invite code before activation (72 h), a reset code after (24 h). |
-| `DELETE /auth/users/{name}` `?dry_run=true` | `users:delete`, people | `200 {name, role, status, dry_run, connections, service_accounts, toolkits, agents, bindings, reassigned_toolkits, disabled_schedules, rows}`. Removes the user and all their data for good ([Removing a user](#removing-a-user)). A dry run reports the same and changes nothing. |
+| `DELETE /auth/users/{name}` `?dry_run=true` | `users:delete`, people | `200 {name, role, status, dry_run, connections, service_accounts, toolkits, agents, reassigned_toolkits, disabled_schedules, rows}`. Removes the user and all their data for good ([Removing a user](#removing-a-user)). A dry run reports the same and changes nothing. |
 | `GET /auth/roles` | any caller | `200 [Role]`: `admin`, `member`, then the others by name. An admin sees every role; anyone else the roles they may give their service accounts and their own. Role: `{name, description, builtin, locked, default, privileged, scopes, users, service_accounts, grantable}`; `users` and `service_accounts` (holder counts) are `null` for a non-admin. |
 | `GET /auth/roles/{name}` | any caller | `200 Role`; `404 role_not_found` also for a role the caller may not see. |
 | `POST /auth/roles` `{name, scopes, description?}` | `agent_os:admin`, people | `201 Role`. |
@@ -505,12 +505,11 @@ own refusals carry `detail` only, for example
 `DELETE /auth/users/{name}` (`auth/removal.py`) deletes the user and
 everything stored for them in one transaction:
 
-- in the `ixora` schema: sign-in keys, one-time codes, connections (the
-  default among them), personal toolkits, every vault secret they own (each
-  delete gets a `vault_audit` row; the audit trail stays), bindings on their
-  connections (those slots become unbound) and on their stored agents, and
-  those agents' model overrides. Every other reference to them (who invited,
-  bound, or set something) becomes NULL;
+- in the `ixora` schema: sign-in keys, one-time codes, connections,
+  personal toolkits, every vault secret they own (each
+  delete gets a `vault_audit` row; the audit trail stays), and their stored
+  agents' model overrides. Every other reference to them (who invited
+  or set something) becomes NULL;
 - the stored agents, teams and workflows they or their service accounts own,
   with their versions and links. Other users' schedules aimed at them are
   disabled, as agno's own delete does;
@@ -566,8 +565,7 @@ runs as `__scheduler__`. A schedule created before its owner (person or
 service account) was never fires: the attempt fails before agno calls the
 endpoint (`app/_schedule_owner.py`), because the owner is only a name and a
 removed user's name can be given again. Under `IXORA_AUTH=none` the loopback also runs as
-`__scheduler__`: a scheduled run uses bindings only, never a default
-connection. A request carrying the internal token is exempt there from the
+`__scheduler__`. A request carrying the internal token is exempt there from the
 loopback `Host` check: agno sends a Company Task's run to itself through an
 in-process ASGI transport whose `Host` is `company`.
 
@@ -585,18 +583,15 @@ Company runs take the same path:
   not_owner`); the Task then goes back to the backlog.
 - **Every Task start**, from REST, the tick or Ixora Assistant (the team
   `superagent`), then calls the executor's run route in-process as the
-  Task's owner. The run guard treats it as a scheduled run: an IBM i executor with an unbound profile slot is
-  refused with `409 bindings_required`, and Company runs never use a default
-  connection. A Company run uses the agent's bindings, whoever owns the
-  bound connection ([below](#company-os-and-ixora-assistant)). Creating a Routine (`POST /company/routines`,
-  `POST /company/setup`) does not check bindings; an unbound executor fails
-  at each fire.
+  Task's owner. The run guard treats it as a scheduled run. A Company run uses the
+  connections the agent's sources name, whoever owns them
+  ([below](#company-os-and-ixora-assistant)).
 
 A background run on the durable queue runs in agno's worker, outside any
 request. Its IBM i calls resolve their connection for the person or service
 account that submitted it, rebuilt from the authority agno saved on the job;
 a schedule's run, a Company run and a run Ixora Assistant started in the
-background (`start_background_run`) have none and use bindings only ([docs/config.md](../docs/config.md#background-runs)).
+background (`start_background_run`) have none and run on the agent's sources ([docs/config.md](../docs/config.md#background-runs)).
 agno saves the person's own authority for the run Ixora Assistant started, so
 its mark is the key agno writes in the run's metadata (`agno_requested_from`),
 which a request cannot set or remove; a continue of the run keeps it.
@@ -662,11 +657,10 @@ caller middleware checks a schedule owner against them. `DELETE
     starts only their own Tasks, so what a member starts runs as that member.
   - Automatic acceptance acts as the person who granted it, with their
     stored role: a member's grant accepts only Tasks the member owns.
-- **A Company run uses the agent's bindings.** A Routine or Task run, a
-  member's included, runs each IBM i call on the binding in force, whoever
-  owns the bound connection (`runtime/resolve.py`). It is the same binding
-  the member reaches by running the agent directly, and the same one a plain
-  schedule uses. An unbound slot is `409 bindings_required`.
+- **A Company run uses the agent's sources.** A Routine or Task run, a
+  member's included, runs each IBM i call on the connection the agent's
+  source names, whoever owns it (`runtime/resolve.py`): the same connection
+  a direct run and a plain schedule use.
 - **Ixora Assistant** (team `superagent`) is open to every caller with
   `teams:superagent:run`, members included (since agno 3.3 `teams:run` does
   not reach a built-in component). Its Company tools and Platform Builder act
@@ -705,7 +699,7 @@ caller middleware checks a schedule owner against them. `DELETE
   started in the background (`start_background_run`) that pauses is not
   approved here: agno refuses to continue a run the durable queue ran from
   inside a chat turn, so the person continues it through its continue route
-  with `background=true`, and it still runs on bindings only.
+  with `background=true`.
 - **`notes/` is shared and writable by every caller.** Ixora Assistant keeps
   one `notes/` folder for everyone who chats with it. Anyone who can run it,
   members included, can read, write and delete files there (`wiki/` and
@@ -804,9 +798,8 @@ again (disable, demotion, expiry). No ixora client uses WebSockets. Under
 `IXORA_AUTH=none` they pass, from this machine only.
 
 A WebSocket run has no request principal, and agno lets an admin name any
-`user_id` there. Its IBM i tool calls therefore run on bindings only, never on
-a default connection. The same holds for any run whose `user_id` does not name
-the request's principal.
+`user_id` there. Its IBM i tool calls run on the agent's sources, as every
+run's do.
 
 ## Module layout
 

@@ -3,8 +3,7 @@
 - ``POST /manifests:apply`` — write a bundle as a new published version when
   its definition changed (:mod:`app.manifest.apply`).
 - ``POST /manifests:diff`` — the same body and answer, without the write.
-- ``GET /manifests/schema`` — the manifest JSON Schema (``?version=v3`` for
-  ixora/v3).
+- ``GET /manifests/schema`` — the ixora/v3 manifest JSON Schema.
 - ``GET /agents/{id}/versions`` — version history with git source
   (``ref``, ``commit``, ``dirty``).
 - ``POST /agents/{id}/versions/{version}/current`` — roll back (or forward).
@@ -17,9 +16,7 @@ rule: own, unowned, or published), so another caller's draft is
 ``agent_not_found``. Versions lists draft versions only to the agent's owner
 or an admin, or to anyone when it has no owner, as agno's ``GET
 /components/{id}/configs`` does; other callers read its published versions.
-A binding keeps covering the definition only when its connection's
-owner applies or rolls back to it, or the tool surface is unchanged
-(:mod:`runtime.bindings`). Mounted before AgentOS so these paths win.
+Mounted before AgentOS so these paths win.
 
 Refusals: ``manifest_invalid`` (400), ``not_agent_owner`` (403),
 ``version_conflict`` (409, with ``current_version``; also ``agent_id_taken`` /
@@ -35,12 +32,12 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any
 
 from agno.db.base import ComponentType, project_config_identity
 from agno.os.middleware.user_scope import get_scoped_user_id
 from agno.os.utils import may_read_draft_configs
-from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi import APIRouter, Depends, Path, Request
 
 from app.errors import ApiError, ApiRoute
 from app.manifest.apply import ApplyConflict, run, stamp_source
@@ -53,7 +50,6 @@ from app.manifest.schema import (
     RollbackRequest,
     RollbackResult,
     VersionInfo,
-    manifest_json_schema,
     manifest_json_schema_v3,
 )
 from auth.dependencies import current_principal
@@ -61,12 +57,11 @@ from auth.principals import Principal
 from db import get_postgres_db
 from runtime.agents import (
     NotAgentOwner,
-    definition_surface,
+    is_manifest_managed,
     ixora_metadata,
     require_owner,
 )
 from filesystems.stores import StorePrivate
-from runtime.bindings import get_bindings_service
 from runtime.models import MODEL_ROLES
 
 manifest_router = APIRouter(tags=["manifests"], route_class=ApiRoute)
@@ -119,11 +114,9 @@ async def diff_manifest(
 
 
 @manifest_router.get("/manifests/schema")
-async def get_manifest_schema(
-    version: Literal["v2", "v3"] = Query("v2", description="Manifest version"),
-) -> dict[str, Any]:
-    """The JSON Schema for an agent manifest (editor completion)."""
-    return manifest_json_schema() if version == "v2" else manifest_json_schema_v3()
+async def get_manifest_schema() -> dict[str, Any]:
+    """The JSON Schema for an ixora/v3 agent manifest (editor completion)."""
+    return manifest_json_schema_v3()
 
 
 def _agent_component(agent_id: str, scoped_user_id: str | None) -> dict[str, Any]:
@@ -182,14 +175,6 @@ async def list_versions(
     return await asyncio.to_thread(_versions, agent_id, get_scoped_user_id(request))
 
 
-def _sources(row: Any) -> dict[str, Any]:
-    """The ``sources`` a stored version declares ({} for none)."""
-    from sources.service import definition_sources
-
-    config = row.get("config") if isinstance(row, dict) else None
-    return definition_sources(config) if isinstance(config, dict) else {}
-
-
 def _is_v3(row: Any) -> bool:
     config = row.get("config") if isinstance(row, dict) else None
     return (
@@ -215,6 +200,15 @@ def _set_current(
     now = db.get_config(agent_id, version=previous) if previous is not None else None
     target = db.get_config(agent_id, version=version)
     # A missing target is answered below (version_not_found).
+    target_config = (target or {}).get("config") or {}
+    if is_manifest_managed(target_config.get("metadata")) and not _is_v3(target):
+        raise ApiError(
+            409,
+            "agent_needs_conversion",
+            f"Version {version} of '{agent_id}' was applied as an ixora/v2 "
+            "manifest, which no longer runs. Convert its manifest to ixora/v3 "
+            "with a sources: block and apply it again.",
+        )
     if target and _is_v3(target):
         # Rules 2 to 4 (docs/agent-runtime): its named connections exist with
         # their types, its inline sources are the current ones, and it lends
@@ -227,15 +221,6 @@ def _set_current(
             target["config"],
             (now or {}).get("config"),
             confirm_lend or [],
-        )
-    elif target and _sources(target) != _sources(now):
-        # The sources' secrets and connections are stored once, for the
-        # sources that run: only an apply changes them.
-        raise ApiError(
-            409,
-            "sources_changed",
-            f"Version {version} of '{agent_id}' declares other sources than the "
-            "current version; apply that version's manifest instead",
         )
     try:
         moved = db.set_current_version(agent_id, version)
@@ -252,14 +237,11 @@ def _set_current(
     projection = project_config_identity(config)
     if projection:
         db.upsert_component(component_id=agent_id, **projection)
-    surface = definition_surface(config)
     if ixora_metadata(config).get("manifest") == API_VERSION_V3:
-        # Its rows point at the version's connections, which fill its slots.
+        # Its rows point at the version's connections.
         from sources.service import get_sources_service
 
-        get_sources_service().restore(principal, agent_id, config, surface)
-    # The caller chose this version: their own bindings cover it.
-    get_bindings_service().reconfirm(principal, agent_id, surface)
+        get_sources_service().restore(principal, agent_id, config)
     return RollbackResult(
         agent_id=agent_id,
         version=version,
@@ -280,8 +262,7 @@ async def set_current_version(
     principal: Principal = Depends(current_principal),
 ) -> RollbackResult:
     """Make a published version current: rollback, by the agent's owner or an
-    admin. Bindings of other principals' connections cover it only if its
-    tool surface is unchanged. ``confirm_lend`` confirms lending the caller's
+    admin. ``confirm_lend`` confirms lending the caller's
     personal connections that the version names and the agent does not use
     now."""
     return await asyncio.to_thread(

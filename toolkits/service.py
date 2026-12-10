@@ -33,7 +33,7 @@ Rules:
   whoever calls: a personal toolkit lends its owner's credential to the agents
   they apply, and ``slack`` posts as the instance's Slack bot.
 - A disabled owner's personal toolkit does not run: its values are never
-  revealed, agents leave it out, and ``test`` refuses, as a binding on a
+  revealed, agents leave it out, and ``test`` refuses, as a source on a
   disabled owner's connection refuses. An instance toolkit does not depend on
   who added it.
 - The URL passes :func:`toolkits.ssrf.check_url`, with private addresses

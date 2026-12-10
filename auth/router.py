@@ -55,7 +55,6 @@ from auth.decisions import bearer_token
 from auth.dependencies import current_principal, require_person
 from auth.principals import (
     UNSET,
-    Binding,
     Client,
     KeyKind,
     Principal,
@@ -275,7 +274,6 @@ class Me(BaseModel):
     scopes: list[str]
     service_account: ServiceAccountRef | None
     sign_in_key: SignInKeyRef | None
-    default_connection: str | None
     # A person's os.agno.com account (by email), if set.
     email: str | None = None
 
@@ -391,7 +389,6 @@ class DisabledUser(BaseModel):
     user: User
     revoked_sign_in_keys: int
     revoked_service_accounts: list[str]
-    bindings: list[Binding]
     connections: list[str]
     schedule_owners: list[str]
 
@@ -406,8 +403,6 @@ class RemovedUser(BaseModel):
     service_accounts: list[str]
     toolkits: list[str]
     agents: list[str]
-    # Bindings deleted: on the user's connections, and on their agents.
-    bindings: list[Binding]
     # Instance toolkits the user added, now recorded as the caller's.
     reassigned_toolkits: list[str]
     # Other people's schedules aimed at the user's agents, now disabled.
@@ -591,7 +586,6 @@ def me(
                 prefix=info.prefix,
                 expires_at=info.expires_at,
             )
-    default = get_connections_service().default(principal)
     return Me(
         user_id=getattr(request.state, "user_id", None) or principal.name,
         name=principal.name,
@@ -600,7 +594,6 @@ def me(
         scopes=list(getattr(request.state, "scopes", None) or []),
         service_account=account,
         sign_in_key=key,
-        default_connection=None if default is None else default.name,
         email=service.email_of(principal.name) if key is not None else None,
     )
 
@@ -722,7 +715,6 @@ def disable(
         user=done.user,
         revoked_sign_in_keys=done.revoked_sign_in_keys,
         revoked_service_accounts=evict(request, done.revoked),
-        bindings=done.bindings,
         connections=done.connections,
         schedule_owners=done.schedule_owners,
     )
@@ -820,7 +812,7 @@ def remove(
     service: PrincipalService = Depends(get_principal_service),
 ) -> RemovedUser:
     """Remove the user and everything stored for them, for good: sign-in keys,
-    codes, service accounts, connections and their secrets, bindings on them,
+    codes, service accounts, connections and their secrets,
     personal toolkits, stored agents, sessions, memories, learnings, traces,
     schedules. Instance toolkits they added become the caller's. The name is
     free for a new invite."""
@@ -846,7 +838,6 @@ def remove(
         service_accounts=done.service_accounts,
         toolkits=done.toolkits,
         agents=done.agents,
-        bindings=done.bindings,
         reassigned_toolkits=done.reassigned_toolkits,
         disabled_schedules=done.disabled_schedules,
         rows=done.rows,

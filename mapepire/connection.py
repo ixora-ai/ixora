@@ -182,7 +182,7 @@ class MapepireProtocolError(MapepireConnectionError):
 class MapepireLookupBusy(MapepireConnectionError):
     """The host was not looked up because too many lookups were running (the
     person's own, or in all); a moment later it may be. Its text names the
-    host and the person, so a caller who may not learn them (a binding's user
+    host and the person, so a caller who may not learn them (an agent's user
     is not the connection's owner) says :data:`LOOKUP_BUSY` instead."""
 
 

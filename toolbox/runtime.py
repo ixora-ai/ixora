@@ -307,8 +307,10 @@ def _served(config: Any) -> Any:
 
 def needs_apply(config: Any) -> bool:
     """Whether a stored config is an ixora/v3 version compiled before its
-    sources were recorded (no ``dependencies.sources``): it runs only once its
-    manifest is applied again. An ixora/v2 version is never checked."""
+    sources were recorded (no ``dependencies.sources``), or before its IBM i
+    tools named the source each runs on (an ibmi source and no
+    ``dependencies.ibmi_tool_sources``): it runs only once its manifest is
+    applied again. An ixora/v2 version is never checked."""
     from runtime.agents import ixora_metadata, is_manifest_managed
 
     if not isinstance(config, dict) or not is_manifest_managed(config.get("metadata")):
@@ -316,7 +318,13 @@ def needs_apply(config: Any) -> bool:
     if ixora_metadata(config).get("manifest") != "ixora/v3":
         return False
     dependencies = config.get("dependencies")
-    return not isinstance(dependencies, dict) or "sources" not in dependencies
+    if not isinstance(dependencies, dict) or "sources" not in dependencies:
+        return True
+    sources = dependencies.get("sources")
+    ibmi = isinstance(sources, dict) and any(
+        isinstance(s, dict) and s.get("type") == IBMI for s in sources.values()
+    )
+    return ibmi and "ibmi_tool_sources" not in dependencies
 
 
 def needs_apply_refusal(agent_id: str) -> Any:
@@ -334,10 +342,12 @@ def needs_apply_refusal(agent_id: str) -> Any:
 
 def schedule_refusal(kind: str, component_id: str, user_id: str | None) -> Any:
     """The refusal of a schedule that runs ``/{kind}/{component_id}`` at
-    its current version: 409 ``agent_needs_apply`` for an agent it runs that
-    must be applied again (:func:`needs_apply`), else None."""
+    its current version: the first refusal
+    (:func:`runtime.guard.connection_refusal`) of an agent it runs, else
+    None."""
     from db.session import get_postgres_db
     from runtime.agents import stored_agent
+    from runtime.guard import connection_refusal
 
     if kind == "agents":
         runners: list[tuple[str, int | None]] = [(component_id, None)]
@@ -349,8 +359,11 @@ def schedule_refusal(kind: str, component_id: str, user_id: str | None) -> Any:
         return None
     for agent_id, _ in runners:
         current = stored_agent(agent_id, user_id)
-        if current is not None and needs_apply(current.config):
-            return needs_apply_refusal(agent_id)
+        refusal = (
+            None if current is None else connection_refusal(agent_id, current.config)
+        )
+        if refusal is not None:
+            return refusal
     return None
 
 
@@ -373,6 +386,7 @@ def run_refusal(
     from app.errors import ApiError
     from db.session import get_postgres_db
     from runtime.agents import stored_agent
+    from runtime.guard import connection_refusal
 
     db = get_postgres_db()
     if kind == "agents":
@@ -396,8 +410,11 @@ def run_refusal(
             old = _served(loaded)
             if old is not None and old != _served(current.config):
                 return _changed(kind, component_id, agent_id, pinned)
-        if needs_apply(loaded):
-            return needs_apply_refusal(agent_id)
+        # The version that runs: conversion, apply, a gone connection or a
+        # disabled owner refuse it before its child starts.
+        refusal = connection_refusal(agent_id, loaded)
+        if refusal is not None:
+            return refusal
         if marker is None or agent_id in started:
             continue
         started.add(agent_id)

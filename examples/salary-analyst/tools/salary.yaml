@@ -1,5 +1,7 @@
 tools:
   pay_by_job:
+    type: ibmi-sql
+    source: system
     description: >
       Headcount and salary range for each job title, highest average salary first.
       Total pay is salary plus bonus plus commission. Use for "how is each role paid".
@@ -20,9 +22,10 @@ tools:
         description: "Department ID, such as D11. Empty for every department."
         default: ""
         maxLength: 3
-    security: { readOnly: true }
 
   salary_outliers:
+    type: ibmi-sql
+    source: system
     description: >
       Employees whose salary is at least min_pct percent above or below their
       department's average salary, largest gap first. Use for "who is paid out of line".
@@ -48,9 +51,10 @@ tools:
         default: 20
         min: 1
         max: 100
-    security: { readOnly: true }
 
   top_earners:
+    type: ibmi-sql
+    source: system
     description: >
       Employees with the highest total pay (salary plus bonus plus commission),
       with their department. Use for "who earns the most".
@@ -77,4 +81,3 @@ tools:
         default: 10
         min: 1
         max: 50
-    security: { readOnly: true }

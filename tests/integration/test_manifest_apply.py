@@ -5,9 +5,10 @@ and checks what lands in agno's component store: a published version per
 changed definition, its git source, compare-and-set, rollback, the definition
 guard on agno's own edit routes, who applied each version, who owns the agent
 (and may change it, as agno's own routes decide), the stored agent loading
-with its slot wiring, and the requires a diff derives. Bindings are another
-unit's; they are faked as "nothing bound" here, and the IBM i behind the
-applier's default connection is faked where a test needs one.
+with its sources, and the requires a diff derives. The connections and
+sources services are the real ones on Postgres: the order-holds fixture's two
+ibmi sources name the instance connection ``acmedev``, whose IBM i is faked
+(statements parse to their first table, and every authority is held).
 """
 
 from __future__ import annotations
@@ -30,12 +31,12 @@ from agno.db.base import ComponentType
 from agno.os.routers.components import get_components_router
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from sqlalchemy import select, update
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 import app._agent_load  # noqa: F401  — installs the from_dict patch
 import app.manifest.apply as apply_mod
 import app.manifest.checks as checks_mod
-import app.manifest.guard as guard_mod
 import runtime.authority as authority_mod
 from app.manifest import manifest_router
 from app.manifest.guard import DefinitionGuardMiddleware
@@ -43,27 +44,118 @@ from auth.dependencies import current_principal
 from auth.principals import Principal
 from app.manifest.checks import PARSE_STATEMENT
 from auth.scopes import ADMIN_SCOPE
-from runtime.agents import AUTHOR_KEY, ixora_metadata
+from runtime.agents import ixora_metadata
 from runtime.authority import SYSTEM_TABLE_NAMES
-from runtime.bindings import Binding, BindingsService
 from tests.fixtures.manifests import ORDER_HOLDS_DIR, load_bundle
 from tests.integration.conftest import add_principal
 
 AGENT = "order-holds"
+ADAM = Principal(id=uuid4(), name="adam", role="member", is_admin=False)
+EVE = Principal(id=uuid4(), name="eve", role="member", is_admin=False)
+BEA = Principal(id=uuid4(), name="bea", role="member", is_admin=False)
+ADMIN = Principal(id=uuid4(), name="admin", role="admin", is_admin=True)
 
 
-class _Unbound(BindingsService):
-    """The real service with no slot bound; records forgotten agents."""
+class _IbmI:
+    """The IBM i behind ``acmedev``: statements parse to their first table
+    (or the procedure they call), and the profile holds every authority a
+    check asks about."""
 
-    def __init__(self) -> None:
-        super().__init__()
-        self.forgotten: list[str] = []
+    def target(self, connection_id: Any, *, agent_id: str | None = None) -> Any:
+        return SimpleNamespace(name="acmedev", user="AGENTSVC")
 
-    def rows(self, agent_id: str) -> dict[str, Binding]:
-        return {}
+    async def query(self, target: Any, sql: str, params: Any = ()) -> list[dict]:
+        if sql == PARSE_STATEMENT:
+            words = params[0].split()
+            call = words[0] == "CALL"
+            name = words[1].split("(")[0] if call else words[words.index("FROM") + 1]
+            schema, _, obj = name.partition(".")
+            kind, usage = ("PROC", "TARGET PROCEDURE") if call else ("TABLE", "QUERY")
+            return [
+                {"NAME_TYPE": kind, "SCHEMA": schema, "NAME": obj, "USAGE_TYPE": usage}
+            ]
+        if sql == SYSTEM_TABLE_NAMES:
+            return []
+        if "SYSROUTINES" in sql:
+            return [{"EXTERNAL_NAME": "ORDLIB/RELEASE"}]
+        return [{"RC": 1}]
 
-    def forget_agent(self, agent_id: str) -> None:
-        self.forgotten.append(agent_id)
+
+@pytest.fixture
+def stored(bound_engine, monkeypatch) -> SimpleNamespace:  # type: ignore[no-untyped-def]
+    """adam, eve, bea and admin; admin's instance IBM i connection
+    ``acmedev``; the real connections and sources services, with the IBM i
+    behind ``acmedev`` faked by :class:`_IbmI` (``install`` swaps it)."""
+    import os
+
+    from pydantic import SecretStr
+
+    import connections.service as connections_mod
+    import sources.service as sources_mod
+    from connections.service import ConnectionsService
+    from connections.signon import SignOn
+    from db.tables import connections as connections_table
+    from sources.service import SourcesService
+    from vault.keyring import KEY_BYTES, Keyring
+    from vault.service import Vault
+
+    with bound_engine.begin() as tx:
+        for p in (ADAM, EVE, BEA, ADMIN):
+            add_principal(tx, p.id, p.name, p.role)
+    vault = Vault(Keyring((os.urandom(KEY_BYTES),)), bound_engine)
+    service = ConnectionsService(engine=bound_engine, vault=vault)
+
+    async def presented(server: Any, person: str) -> tuple[str, str]:
+        return server.fingerprint or "", "192.0.2.10"
+
+    async def sign_on(server: Any, options: Any, address: Any) -> SignOn:
+        return SignOn(
+            system_name="ACMEDEV",
+            user=server.user,
+            release="7.5",
+            special_authorities=["*JOBCTL"],
+            group_profile=None,
+        )
+
+    monkeypatch.setattr(connections_mod, "_presented", presented)
+    monkeypatch.setattr(connections_mod, "sign_on", sign_on)
+    connection = service.add(
+        ADMIN,
+        name="acmedev",
+        scope="instance",
+        document={
+            "type": "ibmi",
+            "host": "acmedev.example.com",
+            "port": 8076,
+            "user": "agentsvc",
+            "password": "${PASSWORD}",
+            "fingerprint": "sha256:" + "a" * 64,
+        },
+        secrets={"PASSWORD": SecretStr("not-a-real-password")},
+    ).id
+    sources = SourcesService(engine=bound_engine, vault=vault)
+    for module in (apply_mod, checks_mod, authority_mod, sources_mod):
+        monkeypatch.setattr(module, "get_connections_service", lambda: service)
+    monkeypatch.setattr(sources_mod, "get_sources_service", lambda: sources)
+    monkeypatch.setattr(sources_mod, "get_engine", lambda: bound_engine)
+
+    def install(ibmi: _IbmI) -> None:
+        monkeypatch.setattr(service, "target", ibmi.target)
+        monkeypatch.setattr(service, "query", ibmi.query)
+
+    def special(*authorities: str) -> None:
+        with bound_engine.begin() as tx:
+            tx.execute(
+                update(connections_table)
+                .where(connections_table.c.id == connection)
+                .values(special_authorities=list(authorities))
+            )
+
+    install(_IbmI())
+    return SimpleNamespace(
+        connection=connection, service=service, sources=sources, install=install,
+        special=special,
+    )  # fmt: skip
 
 
 @pytest.fixture
@@ -77,21 +169,10 @@ def agno_db(test_engine, bound_engine):  # type: ignore[no-untyped-def]
 
 
 @pytest.fixture
-def bindings(monkeypatch) -> _Unbound:
-    fake = _Unbound()
-    monkeypatch.setattr(apply_mod, "get_bindings_service", lambda: fake)
-    monkeypatch.setattr(guard_mod, "get_bindings_service", lambda: fake)
-    return fake
-
-
-@pytest.fixture
 def caller() -> SimpleNamespace:
     """Who applies; tests may swap the principal and set the ``request.state``
     agno scopes callers by (none: user isolation off)."""
-    return SimpleNamespace(
-        principal=Principal(id=uuid4(), name="adam", role="member", is_admin=False),
-        state={},
-    )
+    return SimpleNamespace(principal=ADAM, state={})
 
 
 def _scoped(user_id: str, *, admin: bool = False) -> dict[str, Any]:
@@ -115,7 +196,7 @@ class _State:
 
 
 @pytest.fixture
-def client(agno_db, bindings, caller) -> Iterator[TestClient]:  # type: ignore[no-untyped-def]
+def client(agno_db, stored, caller) -> Iterator[TestClient]:  # type: ignore[no-untyped-def]
     from registry import create_registry
 
     app = FastAPI()
@@ -153,7 +234,7 @@ def test_apply_diff_versions_and_rollback(client, agno_db) -> None:
         V1,
     )
     assert created["previous_source"] is None
-    assert created["unbound"] == ["inspect", "release"]
+    assert {s["name"] for s in created["sources"]} == {"inspect", "release"}
 
     row = agno_db.get_component(AGENT)
     assert row["current_version"] == 1
@@ -235,8 +316,10 @@ def test_apply_diff_versions_and_rollback(client, agno_db) -> None:
 
 
 def test_manifest_agents_are_read_only_through_agno_routes(
-    client, agno_db, bindings
+    client, agno_db, bound_engine
 ) -> None:
+    from db.tables import agent_sources
+
     apply(client, load_bundle(ORDER_HOLDS_DIR))
     config = agno_db.get_config(AGENT, version=1)["config"]
     refused = [
@@ -251,11 +334,19 @@ def test_manifest_agents_are_read_only_through_agno_routes(
     assert "defined by a manifest" in refused[0].json()["detail"]
     assert agno_db.get_component(AGENT)["name"] == "Order Holds"
 
+    # A v3 agent rolls back through ixora, which checks its sources.
     resp = client.post(f"/components/{AGENT}/configs/1/set-current")
-    assert resp.status_code == 200, resp.text
+    assert (resp.status_code, resp.json()["error_id"]) == (409, "definition_managed")
 
     assert client.delete(f"/components/{AGENT}").status_code == 204
-    assert bindings.forgotten == [AGENT]
+    # Deleting the agent forgets its sources.
+    with bound_engine.connect() as db:
+        assert (
+            db.execute(
+                select(agent_sources).where(agent_sources.c.agent_id == AGENT)
+            ).all()
+            == []
+        )
     archived = client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_DIR))
     assert archived.status_code == 409
     assert "is archived" in archived.json()["detail"]
@@ -276,7 +367,7 @@ def test_an_id_taken_by_another_component_is_refused(client, agno_db) -> None:
     assert client.patch(f"/components/{AGENT}", json={"name": "S"}).status_code == 200
 
 
-def test_the_stored_agent_loads_with_its_slot_wiring(client, agno_db) -> None:
+def test_the_stored_agent_loads_with_its_sources(client, agno_db, stored) -> None:
     from registry import create_registry
 
     apply(client, load_bundle(ORDER_HOLDS_DIR, ref="v1.0.0"))
@@ -284,8 +375,14 @@ def test_the_stored_agent_loads_with_its_slot_wiring(client, agno_db) -> None:
     assert agent is not None
     assert str(agent.instructions).startswith("You manage order holds")
     deps = agent.dependencies or {}
-    assert deps["ibmi_tool_profiles"]["release_hold"] == "release"
-    assert [p["name"] for p in deps["ibmi_profiles"]] == ["inspect", "release"]
+    assert deps["ibmi_tool_sources"]["release_hold"] == "release"
+    assert {
+        name: (source["type"], source["connection"])
+        for name, source in deps["sources"].items()
+    } == {
+        "inspect": ("ibmi", str(stored.connection)),
+        "release": ("ibmi", str(stored.connection)),
+    }
     assert "release_hold:" in deps["ibmi_tools"]
     # release_hold writes, so it runs through run_write_tool, which confirms.
     tools = {getattr(tool, "name", None): tool for tool in agent.tools or []}
@@ -302,8 +399,6 @@ def test_the_stored_agent_loads_with_its_slot_wiring(client, agno_db) -> None:
         "model_hint",
         "applied_by",
     }
-    # Coverage reads who applied it from what the load stamped.
-    assert deps[AUTHOR_KEY] == "adam"
 
 
 def _author(agno_db: Any, version: int | None = None) -> Any:
@@ -317,7 +412,7 @@ def test_each_version_names_who_applied_it(client, agno_db, caller) -> None:
     assert agno_db.get_component(AGENT)["metadata"]["ixora"]["applied_by"] == "adam"
 
     # An identical apply by eve writes nothing: v1 stays adam's.
-    caller.principal = Principal(id=uuid4(), name="eve", role="member", is_admin=False)
+    caller.principal = EVE
     same = apply(client, load_bundle(ORDER_HOLDS_DIR, ref="main", commit="beef"))
     assert (same["action"], same["version"]) == ("unchanged", 1)
     assert _author(agno_db) == "adam"
@@ -334,9 +429,9 @@ def test_the_creator_owns_the_agent_and_agnos_rule_decides_who_changes_it(
     apply(client, load_bundle(ORDER_HOLDS_DIR))
     assert agno_db.get_component(AGENT)["user_id"] == "adam"
 
-    # eve may run and read it, not change it: ixora's routes and agno's own
-    # set-current route refuse her alike.
-    caller.principal = Principal(id=uuid4(), name="eve", role="member", is_admin=False)
+    # eve may run and read it, not change it: ixora's routes refuse her, and
+    # agno's own set-current route refuses everyone a v3 agent's rollback.
+    caller.principal = EVE
     caller.state = _scoped("eve")
     refused = [
         client.post("/manifests:apply", json=edited("main", "c0ffee")),
@@ -346,13 +441,12 @@ def test_the_creator_owns_the_agent_and_agnos_rule_decides_who_changes_it(
         (403, "not_agent_owner")
     ] * 2
     agnos = client.post(f"/components/{AGENT}/configs/1/set-current")
-    assert agnos.status_code == 403
-    assert agnos.json()["detail"] == "Cannot modify component owned by another user"
+    assert (agnos.status_code, agnos.json()["error_id"]) == (409, "definition_managed")
     assert [c["version"] for c in agno_db.list_configs(AGENT)] == [1]
 
     # An admin may change it; the owner stays.
-    caller.principal = Principal(id=uuid4(), name="root", role="admin", is_admin=True)
-    caller.state = _scoped("root", admin=True)
+    caller.principal = ADMIN
+    caller.state = _scoped("admin", admin=True)
     assert apply(client, edited("main", "c0ffee"))["version"] == 2
     assert agno_db.get_component(AGENT)["user_id"] == "adam"
 
@@ -368,7 +462,7 @@ def test_an_agent_a_service_account_applies_is_the_accounts(
     caller.state = _scoped("sa:ci-nightly")
     apply(client, load_bundle(ORDER_HOLDS_DIR))
     assert agno_db.get_component(AGENT)["user_id"] == "sa:ci-nightly"
-    # The person behind the account applied it: their default runs it.
+    # The person behind the account applied it.
     assert _author(agno_db) == "adam"
 
     caller.state = _scoped("adam")
@@ -377,8 +471,8 @@ def test_an_agent_a_service_account_applies_is_the_accounts(
 
 
 def test_only_manifest_apply_writes_the_stamp(client, agno_db) -> None:
-    """The stamp decides whose default connection runs an agent: agno's own
-    component routes refuse to write it."""
+    """The stamp says a manifest defines the agent and who applied it: agno's
+    own component routes refuse to write it."""
     stamp = {"ixora": {"managed_by": "manifest", "applied_by": "adam"}}
     config = {"name": "Forged", "instructions": "x", "metadata": stamp}
     forged = client.post(
@@ -415,79 +509,17 @@ def test_only_manifest_apply_writes_the_stamp(client, agno_db) -> None:
     assert _author(agno_db) is None
 
 
-def test_unbound_slots_follow_the_manifest_order(client, agno_db) -> None:
-    body = load_bundle(ORDER_HOLDS_DIR)
-    profiles = body["manifest"]["profiles"]
-    body["manifest"]["profiles"] = {"release": profiles["release"], **profiles}
-
-    created = apply(client, body)
-
-    assert created["unbound"] == ["release", "inspect"]
-    assert created["bind_command"] == (
-        "ixora agents bind order-holds release=<connection> inspect=<connection>"
-    )
-    deps = agno_db.get_config(AGENT)["config"]["dependencies"]
-    assert [p["name"] for p in deps["ibmi_profiles"]] == ["release", "inspect"]
-
-
-class _Default:
-    """adam's default connection, and the IBM i behind it: statements parse
-    to their first table (or the procedure they call), and ADAM holds every
-    authority a check asks about."""
-
-    def __init__(self, special_authorities: list[str]) -> None:
-        self.connection = SimpleNamespace(
-            id=uuid4(),
-            name="adam@acmedev",
-            user="ADAM",
-            special_authorities=special_authorities,
-        )
-
-    def default(self, owner: Principal) -> Any:
-        return self.connection if owner.name == "adam" else None
-
-    def target(self, connection_id: Any, *, agent_id: str | None = None) -> Any:
-        return SimpleNamespace(name="adam@acmedev", user="ADAM")
-
-    async def query(self, target: Any, sql: str, params: Any = ()) -> list[dict]:
-        if sql == PARSE_STATEMENT:
-            words = params[0].split()
-            call = words[0] == "CALL"
-            name = words[1].split("(")[0] if call else words[words.index("FROM") + 1]
-            schema, _, obj = name.partition(".")
-            kind, usage = ("PROC", "TARGET PROCEDURE") if call else ("TABLE", "QUERY")
-            return [
-                {"NAME_TYPE": kind, "SCHEMA": schema, "NAME": obj, "USAGE_TYPE": usage}
-            ]
-        if sql == SYSTEM_TABLE_NAMES:
-            return []
-        if "SYSROUTINES" in sql:
-            return [{"EXTERNAL_NAME": "ORDLIB/RELEASE"}]
-        return [{"RC": 1}]
-
-
-@pytest.fixture
-def default(monkeypatch) -> Callable[..., _Default]:
-    def install(*special_authorities: str) -> _Default:
-        fake = _Default(list(special_authorities))
-        for module in (apply_mod, checks_mod, authority_mod):
-            monkeypatch.setattr(module, "get_connections_service", lambda: fake)
-        return fake
-
-    return install
-
-
 def _allobj(result: dict[str, Any]) -> list[str]:
-    return [c["slot"] for c in result["checks"] if "*ALLOBJ" in c["message"]]
+    return [c["source"] for c in result["checks"] if "*ALLOBJ" in c["message"]]
 
 
 def test_a_diff_derives_requires_even_when_nothing_changed(
-    client, agno_db, default
+    client, agno_db, stored
 ) -> None:
-    default("*ALLOBJ", "*JOBCTL")
+    stored.special("*ALLOBJ", "*JOBCTL")
 
     created = apply(client, load_bundle(ORDER_HOLDS_DIR))
-    # The first apply checks both slots through adam's default, which has
+    # The first apply checks both sources through acmedev, whose profile has
     # *ALLOBJ: every finding is ok, and a note says that proves nothing.
     assert {(f["slot"], f["status"]) for f in created["findings"]} == {
         ("inspect", "ok"),
@@ -522,23 +554,19 @@ def test_a_diff_derives_requires_even_when_nothing_changed(
 
 
 def test_findings_as_a_profile_without_allobj_carry_no_note(
-    client, agno_db, default
+    client, agno_db, stored
 ) -> None:
-    default("*JOBCTL")
     created = apply(client, load_bundle(ORDER_HOLDS_DIR))
     assert created["findings"] and _allobj(created) == []
 
 
 @pytest.fixture
-def catalog(agno_db, bound_engine, no_provider_env):  # type: ignore[no-untyped-def]
+def catalog(agno_db, stored, no_provider_env):  # type: ignore[no-untyped-def]
     """The catalog, and the admin who changes it."""
 
     from runtime.models import ModelCatalog
 
-    admin = Principal(id=uuid4(), name="admin", role="admin", is_admin=True)
-    with bound_engine.begin() as tx:
-        add_principal(tx, admin.id, "admin", "admin")
-    return SimpleNamespace(service=ModelCatalog(), admin=admin)
+    return SimpleNamespace(service=ModelCatalog(), admin=ADMIN)
 
 
 def test_a_model_added_after_the_apply_runs_on_the_next_load(
@@ -655,17 +683,13 @@ def test_aliased_tool_yaml_written_through_agnos_config_route_is_not_expanded(
 # ---------------------------------------------------------------------------
 
 
-class _Gated(_Default):
-    """Everyone's default connection; its statements parse only once ``gate``
-    opens, so a diff holds its check place meanwhile."""
+class _Gated(_IbmI):
+    """acmedev's IBM i; its statements parse only once ``gate`` opens, so a
+    diff holds its check place meanwhile."""
 
     def __init__(self) -> None:
-        super().__init__(["*JOBCTL"])
         self.gate = asyncio.Event()
         self.waiting = 0  # statements waiting at the gate
-
-    def default(self, owner: Principal) -> Any:
-        return self.connection
 
     async def query(self, target: Any, sql: str, params: Any = ()) -> list[dict]:
         if sql == PARSE_STATEMENT:
@@ -719,18 +743,15 @@ async def _until(done: Callable[[], bool]) -> None:
     "base_middleware", [True, False], ids=["agno-middleware", "bare"]
 )
 async def test_a_persons_diffs_run_their_checks_two_at_a_time(
-    agno_db, bindings, monkeypatch, base_middleware: bool
+    agno_db, stored, base_middleware: bool
 ) -> None:
     """Two of Adam's diffs run their checks; one's client hangs up, and that
     diff still runs and keeps its place. His third goes ahead unchecked, with
     a note; Bea's runs its checks. The places come back as the diffs end and
     their responses are read."""
     gated = _Gated()
-    for module in (apply_mod, checks_mod, authority_mod):
-        monkeypatch.setattr(module, "get_connections_service", lambda: gated)
-    adam = Principal(id=uuid4(), name="adam", role="member", is_admin=False)
-    bea = Principal(id=uuid4(), name="bea", role="member", is_admin=False)
-    server = _served(agno_db, {"adam": adam, "bea": bea}, base_middleware)
+    stored.install(gated)
+    server = _served(agno_db, {"adam": ADAM, "bea": BEA}, base_middleware)
     serving = asyncio.create_task(server.serve())
     clients: list[tuple[asyncio.StreamReader, asyncio.StreamWriter]] = []
     try:
@@ -791,7 +812,7 @@ async def test_a_persons_diffs_run_their_checks_two_at_a_time(
         await serving
 
     running = (
-        "not checked: 2 other diffs, applies or binds of yours are running their "
+        "not checked: 2 other diffs or applies of yours are running their "
         "checks; run the diff again for its checks"
     )
     assert third["references"] == [] and third["findings"] == []
@@ -803,12 +824,9 @@ async def test_a_persons_diffs_run_their_checks_two_at_a_time(
         assert running not in [c["message"] for c in checked["checks"]]
 
 
-class _Wide(_Default):
-    """Everyone's default connection; each ``BIGLIB`` statement names 33
-    objects, with names at their 128-character limit."""
-
-    def default(self, owner: Principal) -> Any:
-        return self.connection
+class _Wide(_IbmI):
+    """acmedev's IBM i; each ``BIGLIB`` statement names 33 objects, with
+    names at their 128-character limit."""
 
     async def query(self, target: Any, sql: str, params: Any = ()) -> list[dict]:
         if sql == PARSE_STATEMENT and "BIGLIB." in params[0]:
@@ -826,7 +844,7 @@ class _Wide(_Default):
 
 
 async def test_a_diff_keeps_its_place_until_its_response_has_been_read(
-    agno_db, bindings, monkeypatch
+    agno_db, stored
 ) -> None:
     """A response near the cap (about 2,000 references) that nobody reads
     stays in the server until its client reads it or hangs up, and so does the
@@ -838,16 +856,15 @@ async def test_a_diff_keeps_its_place_until_its_response_has_been_read(
     the bytes). The server's listening socket and the client's socket
     therefore get small buffers: a connection the server accepts inherits its
     listener's SO_SNDBUF, and a fixed size turns the kernel's growth off."""
-    wide = _Wide(["*JOBCTL"])
-    for module in (apply_mod, checks_mod, authority_mod):
-        monkeypatch.setattr(module, "get_connections_service", lambda: wide)
-    adam = Principal(id=uuid4(), name="adam", role="member", is_admin=False)
+    stored.install(_Wide())
+    adam = ADAM
     body = load_bundle(ORDER_HOLDS_DIR)
     for n in range(60):  # 1,980 objects
-        body["manifest"]["tools"].setdefault("ibmi", {})[f"wide_{n:02d}"] = {
+        body["manifest"].setdefault("tools", {})[f"wide_{n:02d}"] = {
+            "type": "ibmi-sql",
+            "source": "inspect",
             "description": "One of many.",
             "statement": f"SELECT * FROM BIGLIB.W{n:02d}",
-            "profile": "inspect",
         }
     payload = json.dumps(body).encode()
     request = (
@@ -920,9 +937,10 @@ def test_a_manifest_at_the_real_limits_is_accepted(client, agno_db) -> None:
 def _tools(n: int, start: int = 0) -> dict[str, dict[str, str]]:
     return {
         f"t{i:04d}": {
+            "type": "ibmi-sql",
+            "source": "inspect",
             "description": "x",
             "statement": f"SELECT * FROM ORDLIB.T{i:04d}",
-            "profile": "inspect",
         }
         for i in range(start, start + n)
     }
@@ -939,39 +957,39 @@ def test_a_manifest_over_1000_tools_is_refused_before_compile(client) -> None:
     """Each tool costs compile about 1.8 KB and the checks a query, so a
     manifest holds at most 1,000 (the largest real one holds 6)."""
     body = load_bundle(ORDER_HOLDS_DIR)
-    body["manifest"]["tools"]["ibmi"] = _tools(1001)
+    body["manifest"]["tools"] = _tools(1001)
 
     resp = client.post("/manifests:diff", json=body)
 
     assert (resp.status_code, resp.json()["error_id"]) == (422, "invalid_request")
     assert resp.json()["detail"] == (
-        "body.manifest.tools: Value error, ibmi: at most 1,000 entries; this has 1,001"
+        "body.manifest: Value error, tools: at most 1,000 entries; this has 1,001"
     )
 
 
 def test_tools_from_files_count_toward_the_1000(client) -> None:
     body = load_bundle(ORDER_HOLDS_DIR)
-    body["manifest"]["tools"]["ibmi"] = _tools(600)
-    body["manifest"]["tools"]["ibmi_files"] = ["more.yaml"]
+    body["manifest"]["tools"] = _tools(600)
+    body["manifest"]["tool_files"] = ["more.yaml"]
     body["files"]["more.yaml"] = yaml.safe_dump({"tools": _tools(401, start=600)})
 
     resp = client.post("/manifests:diff", json=body)
 
     assert (resp.status_code, resp.json()["error_id"]) == (400, "manifest_invalid")
     assert resp.json()["detail"] == (
-        "tools.ibmi_files[more.yaml]: a manifest holds at most 1,000 tools "
-        "(tools.ibmi and tools.ibmi_files together)."
+        "tool_files[more.yaml]: a manifest holds at most 1,000 tools "
+        "(tools and tool_files together)."
     )
 
 
 def test_a_manifest_over_2000_declared_requirements_is_refused(client) -> None:
-    """All four kinds, over all profiles: MAX_CHECKED, the checks' cap (the
+    """All four kinds, over all sources: MAX_CHECKED, the checks' cap (the
     largest real manifest declares 9)."""
     body = load_bundle(ORDER_HOLDS_DIR)
-    profiles = body["manifest"]["profiles"]
+    sources = body["manifest"]["sources"]
     declared = sum(
         len(p.get("requires", {}).get(kind, []))
-        for p in profiles.values()
+        for p in sources.values()
         for kind in (
             "objects",
             "sql_privileges",
@@ -979,13 +997,13 @@ def test_a_manifest_over_2000_declared_requirements_is_refused(client) -> None:
             "function_usage",
         )
     )
-    profiles["inspect"]["requires"]["objects"] += _objects(2001 - declared)
+    sources["inspect"]["requires"]["objects"] += _objects(2001 - declared)
 
     resp = client.post("/manifests:diff", json=body)
 
     assert (resp.status_code, resp.json()["error_id"]) == (422, "invalid_request")
     assert resp.json()["detail"] == (
-        "body.manifest: Value error, the profiles declare at most 2,000 "
+        "body.manifest.sources: Value error, the sources declare at most 2,000 "
         "requirements together (objects, sql_privileges, special_authorities and "
         "function_usage); these declare 2,001"
     )
@@ -993,17 +1011,17 @@ def test_a_manifest_over_2000_declared_requirements_is_refused(client) -> None:
 
 def test_a_manifest_at_the_tool_and_requirement_limits_is_accepted(client) -> None:
     body = load_bundle(ORDER_HOLDS_DIR)
-    tools = body["manifest"]["tools"]
-    present = len(tools.get("ibmi") or {}) + 4  # its two tool files hold 4
-    tools["ibmi"] = {**(tools.get("ibmi") or {}), **_tools(500)}
-    tools["ibmi_files"] = [*tools.get("ibmi_files", []), "more.yaml"]
+    manifest = body["manifest"]
+    present = len(manifest.get("tools") or {}) + 4  # its two tool files hold 4
+    manifest["tools"] = {**(manifest.get("tools") or {}), **_tools(500)}
+    manifest["tool_files"] = [*manifest.get("tool_files", []), "more.yaml"]
     body["files"]["more.yaml"] = yaml.safe_dump(
         {"tools": _tools(500 - present, start=500)}
     )
-    profiles = body["manifest"]["profiles"]
+    sources = body["manifest"]["sources"]
     declared = sum(
         len(p.get("requires", {}).get(kind, []))
-        for p in profiles.values()
+        for p in sources.values()
         for kind in (
             "objects",
             "sql_privileges",
@@ -1011,7 +1029,7 @@ def test_a_manifest_at_the_tool_and_requirement_limits_is_accepted(client) -> No
             "function_usage",
         )
     )
-    profiles["inspect"]["requires"]["objects"] += _objects(2000 - declared)
+    sources["inspect"]["requires"]["objects"] += _objects(2000 - declared)
 
     resp = client.post("/manifests:diff", json=body)
 
@@ -1022,14 +1040,15 @@ def test_a_refused_manifest_lists_at_most_20_errors(client) -> None:
     """300 invalid declared objects: one error each, of which the 422 lists
     the first 20 and counts the rest."""
     body = load_bundle(ORDER_HOLDS_DIR)
-    body["manifest"]["profiles"]["inspect"]["requires"]["objects"] = [
+    body["manifest"]["sources"]["inspect"]["requires"]["objects"] = [
         {"object": "LIB/O", "authority": "*USE"} for _ in range(300)
     ]
 
     resp = client.post("/manifests:diff", json=body)
 
-    assert (resp.status_code, resp.json()["error_id"]) == (422, "invalid_request")
+    assert (resp.status_code, resp.json()["error_id"]) == (400, "manifest_invalid")
     problems = resp.json()["detail"].split("; ")
+    assert problems[0] == "sources.inspect.requires: objects.0.type: Field required"
     assert len(problems) == 21
     assert problems[-1] == "and 280 more errors"
 

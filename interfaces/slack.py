@@ -12,19 +12,17 @@ bot at ``/slack/<id>`` and gives it to the AgentOS before ``get_app()``. A bot
 that cannot be built (its target is gone, a secret cannot be read) is skipped
 and reported by :func:`statuses`; it never stops the boot. Under
 ``IXORA_AUTH=none`` no bot is mounted: a run with no caller is ``local``'s
-there, so every Slack member would run on ``local``'s default connection.
+there, so every Slack member would act as ``local``.
 
 Who a Slack message runs as. agno verifies Slack's request signature in the
 route and its middleware lets the route through; the routes are public to
 ixora's caller middleware too (:data:`auth.scopes.INTERFACE_PATHS`). So the
-run has no caller: :func:`auth.context.mark_interface` marks it, and
-:func:`runtime.resolve.run_caller` answers ``None``. The mark is also written
+run has no caller: :func:`auth.context.mark_interface` marks it. The mark is also written
 on the authority agno built for the sender, because agno runs an Ixora
 Assistant turn, and the background runs it starts, in the durable queue
 worker: the ticket carries that authority, and
-:func:`auth.context.interface_origin` reads the mark there. Its tool calls run only on
-the connections the agent is bound to, as a scheduled run's do, and an unbound
-slot refuses the call. Nobody's default connection is used. A run's ``user_id``
+:func:`auth.context.interface_origin` reads the mark there. Its tool calls run on
+the connections of the agent's sources, as every run's do. A run's ``user_id``
 is the Slack member id. ``default_role`` names the role agno checks a member's
 permissions with; Ixora Assistant, which runs other agents, needs one.
 

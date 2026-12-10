@@ -4,8 +4,8 @@ Principals (people) with their sign-in keys and one-time codes, the auth audit
 trail, the shipped role templates applied and each service account's role (a
 person's role lives in agno's role store: :mod:`auth.roles`), the vault
 (encrypted secrets and their audit trail), stored database connections, toolkits
-(external MCP servers), shared file stores, per-agent wiring (profile-slot bindings and model
-overrides), model providers, the models admins add to the catalog, the runtime
+(external MCP servers), shared file stores, per-agent wiring (model overrides
+and approval modes), each agent's sources, model providers, the models admins add to the catalog, the runtime
 settings admins change without a restart (the default model), the embedder
 that built each knowledge base's vector table, and the knowledge bases people
 create. UUID primary keys are generated
@@ -328,9 +328,6 @@ connections = Table(
     _updated_at(),
     Column("last_checked_at", DateTime(timezone=True)),
     Column("last_used_at", DateTime(timezone=True)),
-    # The owner's default connection: it runs the owner's own agents (and
-    # code agents) on slots no binding fills. One per owner.
-    Column("is_default", Boolean, nullable=False, server_default=false()),
     CheckConstraint(
         "scope IN ('personal', 'instance')", name="connections_scope_check"
     ),
@@ -348,13 +345,6 @@ connections = Table(
         "AND password_secret_id IS NOT NULL)",
         name="connections_ibmi_check",
     ),
-)
-
-connections_owner_default = Index(
-    "connections_owner_default_key",
-    connections.c.owner_id,
-    unique=True,
-    postgresql_where=connections.c.is_default,
 )
 
 # A name is unique once among instance connections and once per owner among
@@ -382,33 +372,6 @@ connections_agent_source = Index(
     connections.c.agent_source,
     unique=True,
     postgresql_where=connections.c.agent_id.is_not(None),
-)
-
-agent_bindings = Table(
-    "agent_bindings",
-    ixora_metadata,
-    Column("agent_id", Text, nullable=False),
-    Column("slot", Text, nullable=False),
-    Column(
-        "connection_id",
-        ForeignKey(
-            connections.c.id,
-            ondelete="RESTRICT",
-            name="agent_bindings_connection_id_fkey",
-        ),
-        nullable=False,
-    ),
-    # The stored agent's definition surface the binding's owner consented to
-    # (runtime.agents.definition_surface); null for a code component.
-    Column("surface", Text),
-    # Override: a person who runs the agent uses their own default connection
-    # instead, when they have one (runtime.resolve).
-    Column("allow_override", Boolean, nullable=False, server_default=false()),
-    Column("bound_by", ForeignKey(principals.c.id)),
-    Column(
-        "bound_at", DateTime(timezone=True), nullable=False, server_default=func.now()
-    ),
-    PrimaryKeyConstraint("agent_id", "slot", name="agent_bindings_pkey"),
 )
 
 toolkits = Table(
@@ -631,7 +594,7 @@ schema_version = Table(
 
 # Bump when a sync's explicit steps (marked in :func:`_plan`) change: they are
 # not table definitions, so only this makes an existing database sync again.
-SYNC_STEPS = 3
+SYNC_STEPS = 4
 
 # The advisory lock a sync holds ("ixora.db"): of two processes that find the
 # fingerprint stale at once, one syncs and the other then finds it current. Not
@@ -791,6 +754,8 @@ def _plan(conn: Connection, *, full: bool) -> list[_Change]:
         changes.append(_type_connections())
     if "config" in {c["name"] for c in columns.get((SCHEMA, "agent_sources"), [])}:
         changes.append(_move_source_documents(conn))
+    # Explicit step: profile-slot bindings and default connections are gone.
+    changes += _drop_bindings(conn, existing, connection_columns)
 
     indexes = inspector.get_multi_indexes(schema=SCHEMA)
     foreign_keys = inspector.get_multi_foreign_keys(schema=SCHEMA)
@@ -927,6 +892,55 @@ _MANAGED_NAME = (
     "ELSE 'agent-' || left(encode(sha256(convert_to(s.agent_id, 'UTF8')), 'hex'), 12)"
     " || '.' || s.source END"
 )
+
+
+def _drop_bindings(
+    conn: Connection, existing: set[str], connection_columns: set[str]
+) -> list[_Change]:
+    """Explicit step (SYNC_STEPS 4). Profile-slot bindings and default
+    connections are gone: each ``agent_bindings`` row is logged (``binding
+    dropped: agent <id> slot <slot> was bound to <owner>/<connection>``, the
+    line an operator converts a v2 agent from), then the table is dropped;
+    then the index ``connections_owner_default_key`` and the column
+    ``connections.is_default`` are."""
+    changes: list[_Change] = []
+    if "agent_bindings" in existing:
+        rows = conn.execute(
+            text(
+                f"SELECT b.agent_id, b.slot, p.name, c.name "
+                f"FROM {SCHEMA}.agent_bindings b "
+                f"JOIN {SCHEMA}.connections c ON c.id = b.connection_id "
+                f"LEFT JOIN {SCHEMA}.principals p ON p.id = c.owner_id "
+                "ORDER BY b.agent_id, b.slot"
+            )
+        ).all()
+        for agent_id, slot, owner, connection in rows:
+            logger.warning(
+                "binding dropped: agent %s slot %s was bound to %s/%s",
+                agent_id,
+                slot,
+                owner,
+                connection,
+            )
+        changes.append(
+            (
+                f"dropped table {SCHEMA}.agent_bindings ({len(rows)} bindings)",
+                [text(f"DROP TABLE {SCHEMA}.agent_bindings")],
+            )
+        )
+    if "is_default" in connection_columns:
+        changes.append(
+            (
+                f"dropped {SCHEMA}.connections.is_default and its index",
+                [
+                    text(
+                        f"DROP INDEX IF EXISTS {SCHEMA}.connections_owner_default_key"
+                    ),
+                    text(f"ALTER TABLE {SCHEMA}.connections DROP COLUMN is_default"),
+                ],
+            )
+        )
+    return changes
 
 
 def _move_source_documents(conn: Connection) -> _Change:

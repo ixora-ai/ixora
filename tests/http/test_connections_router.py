@@ -41,7 +41,6 @@ from connections.service import (
     ConnectionManaged,
     ConnectionNameTaken,
     ConnectionNotFound,
-    ConnectionNotOwned,
     ConnectionsService,
     InvalidConnection,
     SignOnFailed,
@@ -107,7 +106,6 @@ def _connection(
             updated_at=NOW,
             last_checked_at=NOW,
             last_used_at=None,
-            is_default=True,
         ),
         **fields,
     )
@@ -129,7 +127,6 @@ def _postgres(owner: Principal = ROOT, **fields: Any) -> Connection:
         special_authorities=[],
         options={},
         tls_fingerprint=None,
-        is_default=False,
         config={
             "host": "db.example.com",
             "port": 5432,
@@ -150,7 +147,6 @@ class FakeService:
     )
     error: Exception | None = None
     connections: list[Connection] = field(default_factory=lambda: [_connection()])
-    has_default: bool = True
     users: dict[UUID, list[str]] = field(default_factory=dict)
 
     def _record(self, method: str, *args: Any, **kwargs: Any) -> None:
@@ -194,17 +190,6 @@ class FakeService:
 
     def used_by(self, connection_id: UUID) -> list[str]:
         return self.users.get(connection_id, [])
-
-    def default(self, owner: Principal) -> Connection | None:
-        self._record("default", owner)
-        return self.connections[0] if self.has_default else None
-
-    def set_default(self, owner: Principal, ref: str) -> Connection:
-        self._record("set_default", owner, ref)
-        return self.connections[0]
-
-    def clear_default(self, owner: Principal) -> None:
-        self._record("clear_default", owner)
 
 
 @pytest.fixture
@@ -266,7 +251,7 @@ def test_add_passes_the_secrets_as_secrets_and_never_returns_them(
     assert response.status_code == 201
     body = response.json()
     assert body["name"] == "ohinspect@acmedev"
-    assert body["is_default"] is True  # the first connection became the default
+    assert "is_default" not in body
     assert "hunter2" not in response.text
     [(method, (owner,), kwargs)] = fake.calls
     assert (method, owner) == ("add", ADAM)
@@ -307,7 +292,6 @@ def test_the_view_of_an_ibmi_connection(client: TestClient, fake: FakeService) -
             "group_profile": None,
         },
         "used_by": ["order-holds"],
-        "is_default": True,
         "credential_version": 1,
         "created_at": "2026-09-23T00:00:00Z",
         "updated_at": "2026-09-23T00:00:00Z",
@@ -583,7 +567,7 @@ def test_remove_in_use_names_the_agents(client: TestClient, fake: FakeService) -
     assert response.status_code == 409
     assert response.json() == {
         "detail": "Connection is in use by agent(s): order-holds, audit; remove "
-        "it from their manifests or bindings first",
+        "it from their manifests first",
         "error_id": "connection_in_use",
         "agents": ["order-holds", "audit"],
     }
@@ -611,76 +595,15 @@ def test_every_route_needs_a_principal(
 
 
 # --------------------------------------------------------------------------
-# /connections:default
+# /connections:default is gone
 # --------------------------------------------------------------------------
 
 
-def test_default_is_read_set_and_cleared(client: TestClient, fake: FakeService) -> None:
-    got = client.get("/connections:default")
-    assert got.status_code == 200
-    assert (got.json()["name"], got.json()["is_default"]) == ("ohinspect@acmedev", True)
-
-    put = client.put("/connections:default", json={"connection": "ohinspect@acmedev"})
-    assert put.status_code == 200
-    assert put.json()["name"] == "ohinspect@acmedev"
-
-    cleared = client.delete("/connections:default")
-    assert cleared.status_code == 204
-    assert fake.calls == [
-        ("default", (ADAM,), {}),
-        ("set_default", (ADAM, "ohinspect@acmedev"), {}),
-        ("clear_default", (ADAM,), {}),
-    ]
-
-
-def test_no_default_is_404(client: TestClient, fake: FakeService) -> None:
-    fake.has_default = False
-    response = client.get("/connections:default")
-    assert response.status_code == 404
-    assert response.json() == {
-        "detail": "You have no default connection. Set one: "
-        "ixora connections default <name>",
-        "error_id": "no_default_connection",
+def test_there_is_no_default_connection_route() -> None:
+    paths = {
+        getattr(route, "path", None) for route in router_mod.connections_router.routes
     }
-
-
-@pytest.mark.parametrize(
-    ("error", "status", "error_id"),
-    [
-        (ConnectionNotOwned("belongs to eve"), 403, "connection_not_owned"),
-        (ConnectionNotFound("Connection 'x' not found"), 404, "connection_not_found"),
-    ],
-)
-def test_set_default_refusals(
-    client: TestClient, fake: FakeService, error: Exception, status: int, error_id: str
-) -> None:
-    fake.error = error
-    response = client.put("/connections:default", json={"connection": "eve/x"})
-    assert response.status_code == status
-    assert response.json() == {"detail": str(error), "error_id": error_id}
-
-
-@pytest.mark.parametrize("body", [{}, {"connection": ""}, {"connection": "x", "y": 1}])
-def test_set_default_validates_the_body(
-    client: TestClient, fake: FakeService, body: dict[str, Any]
-) -> None:
-    response = client.put("/connections:default", json=body)
-    assert response.status_code == 422
-    assert response.json()["error_id"] == "invalid_request"
-    assert fake.calls == []
-
-
-def test_default_routes_need_a_principal(
-    client_as: Callable[[Principal | None], TestClient], fake: FakeService
-) -> None:
-    anonymous = client_as(None)
-    assert anonymous.get("/connections:default").status_code == 401
-    assert (
-        anonymous.put("/connections:default", json={"connection": "x"}).status_code
-        == 401
-    )
-    assert anonymous.delete("/connections:default").status_code == 401
-    assert fake.calls == []
+    assert "/connections:default" not in paths
 
 
 # ---------------------------------------------------------------------------

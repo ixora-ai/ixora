@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 import yaml
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 from websockets.asyncio.server import ServerConnection
 
 from agents.tools.ibmi_studio_shared import _validate_tools_yaml
@@ -26,12 +26,11 @@ from app.errors import _invalid_request
 from app.manifest.bundle import resolve_tools
 from app.manifest.checks import static_checks
 from app.manifest.diff import classify
-from app.manifest.schema import Bundle, ManifestError, ManifestTools
+from app.manifest.schema import Bundle, ManifestError, ManifestTools, Requires
 from connections.explore import ExploreRequest
 from mapepire import close_all_pools
-from runtime.router import BindRequest
 from tests.unit.test_manifest_check_limits import _definition, _target
-from tests.unit.test_manifest_format_limits import _bundle, _manifest, _tools
+from tests.unit.test_manifest_format_limits import _bundle, _manifest
 from tests.unit.test_mapepire_hostile_daemon import _reply, _rows, _serve
 
 # ---------------------------------------------------------------------------
@@ -40,11 +39,9 @@ from tests.unit.test_mapepire_hostile_daemon import _reply, _rows, _serve
 
 
 def test_a_tool_name_is_at_most_1024_characters() -> None:
-    at = _bundle()
-    _tools(at)["ibmi"] = {"t" * 1024: {"statement": "SELECT 1"}}
-    Bundle.model_validate(at)
+    ManifestTools.model_validate({"ibmi": {"t" * 1024: {"statement": "SELECT 1"}}})
     over = _bundle()
-    _tools(over)["ibmi"] = {"t" * 100_000: {"statement": "SELECT 1"}}
+    _manifest(over)["tools"] = {"t" * 100_000: {"statement": "SELECT 1"}}
     with pytest.raises(ValidationError) as caught:
         Bundle.model_validate(over)
     [message] = [e["msg"] for e in caught.value.errors()]
@@ -78,21 +75,24 @@ def test_explores_tool_request_takes_the_same_tool_name_limit() -> None:
     assert "a tool's name is at most 1,024 characters" in str(caught.value)
 
 
-def _requires(**kinds: Any) -> Callable[[dict[str, Any]], None]:
-    def change(body: dict[str, Any]) -> None:
-        _manifest(body)["profiles"] = {"p": {"requires": kinds}}
-
-    return change
-
-
 NAMES: list[tuple[str, Callable[[int], Callable[[dict[str, Any]], None]]]] = [
-    ("toolset", lambda n: lambda b: _tools(b).update(toolsets=["s" * n])),
-    ("toolkit", lambda n: lambda b: _tools(b).update(toolkits=["k" * n])),
-    ("toolkit ref", lambda n: lambda b: _tools(b).update(toolkits=[{"name": "k" * n}])),
+    (
+        "toolset",
+        lambda n: (
+            lambda b: _manifest(b).update(
+                prebuilt=[{"source": "s", "toolsets": ["s" * n]}]
+            )
+        ),
+    ),
+    ("toolkit", lambda n: lambda b: _manifest(b).update(toolkits=["k" * n])),
+    (
+        "toolkit ref",
+        lambda n: lambda b: _manifest(b).update(toolkits=[{"name": "k" * n}]),
+    ),
     (
         "toolkit tool",
         lambda n: (
-            lambda b: _tools(b).update(
+            lambda b: _manifest(b).update(
                 toolkits=[{"name": "k", "include_tools": ["t" * n]}]
             )
         ),
@@ -104,37 +104,6 @@ NAMES: list[tuple[str, Callable[[int], Callable[[dict[str, Any]], None]]]] = [
             lambda b: _manifest(b).update(skills=[{"name": "s", "owner": "o" * n}])
         ),
     ),
-    (
-        "object",
-        lambda n: _requires(
-            objects=[
-                {"object": "L/" + "O" * (n - 2), "type": "*FILE", "authority": "*USE"}
-            ]
-        ),
-    ),
-    (
-        "object type",
-        lambda n: _requires(
-            objects=[
-                {"object": "L/O", "type": "*" + "A" * (n - 1), "authority": "*USE"}
-            ]
-        ),
-    ),
-    (
-        "authority",
-        lambda n: _requires(
-            objects=[{"object": "L/O", "type": "*FILE", "authority": "*" * n}]
-        ),
-    ),
-    (
-        "privilege",
-        lambda n: _requires(sql_privileges=[{"privilege": "S" * n, "on": "TABLE A.B"}]),
-    ),
-    (
-        "privilege on",
-        lambda n: _requires(sql_privileges=[{"privilege": "SELECT", "on": "T" * n}]),
-    ),
-    ("function usage", lambda n: _requires(function_usage=["Q" * n])),
 ]
 
 
@@ -153,11 +122,55 @@ def test_a_repeated_name_is_at_most_1024_characters(
     )
 
 
-def test_a_binds_slot_and_connection_names_are_bounded() -> None:
-    BindRequest.model_validate({"bindings": {"s" * 1024: "c" * 1024}})
-    for bindings in ({"s" * 1025: "c"}, {"s": "c" * 1025}):
-        with pytest.raises(ValidationError):
-            BindRequest.model_validate({"bindings": bindings})
+REQUIRES: list[tuple[str, Callable[[int], dict[str, Any]]]] = [
+    (
+        "object",
+        lambda n: {
+            "objects": [
+                {"object": "L/" + "O" * (n - 2), "type": "*FILE", "authority": "*USE"}
+            ]
+        },
+    ),
+    (
+        "object type",
+        lambda n: {
+            "objects": [
+                {"object": "L/O", "type": "*" + "A" * (n - 1), "authority": "*USE"}
+            ]
+        },
+    ),
+    (
+        "authority",
+        lambda n: {
+            "objects": [{"object": "L/O", "type": "*FILE", "authority": "*" * n}]
+        },
+    ),
+    (
+        "privilege",
+        lambda n: {"sql_privileges": [{"privilege": "S" * n, "on": "TABLE A.B"}]},
+    ),
+    (
+        "privilege on",
+        lambda n: {"sql_privileges": [{"privilege": "SELECT", "on": "T" * n}]},
+    ),
+    ("function usage", lambda n: {"function_usage": ["Q" * n]}),
+]
+
+
+@pytest.mark.parametrize(
+    ("make",), [(m,) for _, m in REQUIRES], ids=[i for i, _ in REQUIRES]
+)
+def test_a_requirement_name_is_at_most_1024_characters(
+    make: Callable[[int], dict[str, Any]],
+) -> None:
+    """An ibmi source's ``requires`` is a :class:`Requires`, which compile
+    validates."""
+    Requires.model_validate(make(1024))
+    with pytest.raises(ValidationError) as caught:
+        Requires.model_validate(make(1025))
+    assert any(
+        "at most 1024 characters" in error["msg"] for error in caught.value.errors()
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -178,14 +191,10 @@ def test_inline_instructions_are_at_most_256_kib_like_a_file() -> None:
     )
 
 
-@pytest.mark.parametrize("where", ["agent", "profile"])
-def test_a_description_is_at_most_2048_characters(where: str) -> None:
+def test_a_description_is_at_most_2048_characters() -> None:
     def body(n: int) -> dict[str, Any]:
         b = _bundle()
-        if where == "agent":
-            _manifest(b)["description"] = "d" * n
-        else:
-            _manifest(b)["profiles"] = {"p": {"description": "d" * n}}
+        _manifest(b)["description"] = "d" * n
         return b
 
     Bundle.model_validate(body(2048))
@@ -219,9 +228,9 @@ def test_tool_statements_share_the_diffs_5000_lines() -> None:
     def definition(prefix: str) -> dict[str, Any]:
         statement = _text([f"{prefix}{i}" for i in range(1000)])
         return {
-            "tools": {
-                "ibmi": {
-                    name: {"statement": statement, "profile": "p"}
+            "ibmi": {
+                "tools": {
+                    name: {"statement": statement, "source": "p"}
                     for name in ("t1", "t2", "t3")
                 }
             }
@@ -284,7 +293,7 @@ async def test_a_daemons_text_in_a_note_is_cut_and_escaped() -> None:
     async with _serve(failing) as daemon:
         try:
             result = await static_checks(
-                _definition({"T": "one"}), {"one": _target(daemon, 12)}, []
+                _definition({"T": "one"}), {"one": _target(daemon, 12)}
             )
         finally:
             await close_all_pools()
@@ -320,19 +329,10 @@ def test_400000_unknown_keys_are_one_error_built_quickly() -> None:
     assert time.monotonic() - started < 1
 
 
-@pytest.mark.parametrize(
-    ("model", "body"),
-    [
-        (ExploreRequest, {"op": "schemas", **{f"k{i}": 0 for i in range(1000)}}),
-        (BindRequest, {"bindings": {"p": "c"}, **{f"k{i}": 0 for i in range(1000)}}),
-    ],
-    ids=["explore", "bind"],
-)
-def test_explore_and_bind_refuse_unknown_keys_with_one_error(
-    model: type[BaseModel], body: dict[str, Any]
-) -> None:
+def test_explore_refuses_unknown_keys_with_one_error() -> None:
+    body = {"op": "schemas", **{f"k{i}": 0 for i in range(1000)}}
     with pytest.raises(ValidationError) as caught:
-        model.model_validate(body)
+        ExploreRequest.model_validate(body)
     [error] = caught.value.errors()
     assert error["msg"] == "Value error, 1,000 unknown keys: 'k0', 'k1', 'k2', ..."
 

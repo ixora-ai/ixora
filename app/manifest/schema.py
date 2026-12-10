@@ -1,4 +1,4 @@
-"""Manifest v2 — the pydantic schema for an agent manifest (``agent.yaml``).
+"""The pydantic schema for an agent manifest (``agent.yaml``, ``ixora/v3``).
 
 The manifest is an input format. The CLI sends it with the files it references
 as one bundle (:class:`Bundle`); :mod:`app.manifest.compile` turns the bundle
@@ -8,15 +8,17 @@ a data migration.
 
 Conventions:
 
-- ``kind`` is required and ``apiVersion`` optional (``ixora/v2``).
+- ``apiVersion: ixora/v3`` and ``kind`` are required. An ``ixora/v2``
+  manifest is refused with 400 ``manifest_invalid`` (:func:`refuse_v2`).
 - Keys are snake_case. Fields that map one-to-one onto an agno ``Agent`` field
   travel under ``options`` with agno's names; only fields with Ixora semantics
   are top-level.
 - ``extra="forbid"`` on every model: a typo'd key is a 422, never a silently
   dropped field.
-- A manifest names no host, user profile, credential, schedule, or model
-  binding. ``profiles`` declares slots and the authority each needs; which
-  connection fills a slot is instance wiring (``ixora agents bind``).
+- A manifest names no credential, schedule or model binding. Its
+  ``sources`` name stored connections, or carry a document whose secrets are
+  ``${NAME}`` references; an ``ibmi`` source may declare the authority its
+  tools need (``requires``).
 """
 
 from __future__ import annotations
@@ -29,16 +31,13 @@ from typing import Annotated, Any, Literal
 from agno.registry._reserved import RESERVED_MANAGER_IDS
 from agno.utils.string import validate_component_id
 from annotated_types import MaxLen
+from pydantic_core import PydanticCustomError
 from pydantic import (
     BaseModel,
-    ValidationError,
-    ValidatorFunctionWrapHandler,
     ConfigDict,
-    Discriminator,
     Field,
     SecretStr,
     StringConstraints,
-    Tag,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -47,16 +46,14 @@ from pydantic import (
 from connections.signon import SpecialAuthority
 from runtime.authority import MAX_CHECKED, Finding
 
-API_VERSION: Literal["ixora/v2"] = "ixora/v2"
 # The most each list and map of a manifest holds, and the most JSON each
 # free-form field holds: at least 10 times the largest real value, or bounded by
 # a catalogue or store (the table in docs/agent-builder.md says which). Every
 # entry costs compile, and many cost the checks, memory; a body past one is
 # refused before pydantic builds its entries (_Strict) and before compile. The
-# declared requirements of all profiles together are at most MAX_CHECKED, the
-# checks' cap, and tools.ibmi with its ibmi_files at most MAX_MANIFEST_TOOLS
-# (bundle.resolve_tools).
-MAX_PROFILES = 32
+# declared requirements of all ibmi sources together are at most MAX_CHECKED,
+# the checks' cap, and the tools with their tool_files at most
+# MAX_MANIFEST_TOOLS (bundle.resolve_v3_tools).
 MAX_BUNDLE_FILES = 256
 MAX_MANIFEST_TOOLS = 1000
 # The JSON values (each mapping, list and scalar, at any depth) of all SQL tools
@@ -67,6 +64,11 @@ MAX_TOOL_VALUES = 32768
 TOO_MANY_TOOL_VALUES = (
     f"the SQL tools hold at most {MAX_TOOL_VALUES:,} JSON values together "
     "(tools.ibmi and tools.ibmi_files)"
+)
+# The same cap on an ixora/v3 manifest's tools and tool files.
+TOO_MANY_V3_TOOL_VALUES = (
+    f"the tools hold at most {MAX_TOOL_VALUES:,} JSON values together "
+    "(tools and tool_files)"
 )
 # toolsets, toolkits and skills: each is named once and must exist, so the
 # toolset catalogue, the toolkit store and the skill store bound them; this is
@@ -79,14 +81,13 @@ MAX_JSON_BYTES = 64 * 1024  # metadata, options, one inline tool, as canonical J
 # privilege or function usage in each finding, and toolset, toolkit and skill
 # names. The longest real one is a curated tool's 52 characters.
 MAX_NAME_LENGTH = 1024
-# The agent's and a profile's description; the longest real is 149 characters.
+# The agent's description; the longest real is 149 characters.
 MAX_DESCRIPTION = 2048
 # A bundle file, and instructions written inline: a model's context is far
 # smaller, and the longest real instructions are 1,277 bytes.
 MAX_FILE_BYTES = 256 * 1024
 _REQUIRES_KINDS = ("objects", "sql_privileges", "special_authorities", "function_usage")
 
-SlotName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]
 Name = Annotated[str, StringConstraints(max_length=MAX_NAME_LENGTH)]
 # Where a skill or toolkit lives; a bare name resolves personal → instance → builtin.
 Scope = Literal["personal", "instance", "builtin"]
@@ -338,7 +339,7 @@ class SqlPrivilege(_Strict):
 
 
 class Requires(_Strict):
-    """What a slot's user profile needs. Guidance: reported, never enforced."""
+    """What an ibmi source's user profile needs. Guidance: reported, never enforced."""
 
     objects: list[RequiredObject] = Field(default_factory=list, max_length=MAX_CHECKED)
     sql_privileges: list[SqlPrivilege] = Field(
@@ -354,21 +355,7 @@ class Requires(_Strict):
     )
 
 
-class Profile(_Strict):
-    """A slot: the authority a set of the agent's tools needs."""
-
-    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION)
-    requires: Requires = Field(default_factory=Requires)
-
-
 class ManifestTools(_Strict):
-    profile: SlotName | None = Field(
-        default=None,
-        description=(
-            "Slot for the built-in IBM i tools, the toolsets, and tools without "
-            "their own `profile:`. Defaults to the only slot when there is one."
-        ),
-    )
     toolsets: list[Name] = Field(
         default_factory=list,
         max_length=MAX_NAMED,
@@ -474,132 +461,9 @@ class FileSystemSpec(_Strict):
     )
 
 
-class AgentManifest(_Strict):
-    """``kind: Agent`` — an IBM i agent: instructions, skills, and SQL tools."""
-
-    apiVersion: Literal["ixora/v2"] = Field(
-        default=API_VERSION, description="Manifest schema version."
-    )
-    kind: Literal["Agent"]
-    id: str = Field(description="Stable agent id (URL-safe, no whitespace).")
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION)
-    instructions: str | FileRef | None = Field(
-        default=None, description="System instructions, inline or `{file: path}`."
-    )
-    model: str | None = Field(
-        default=None,
-        description=(
-            "Preferred `provider:model-id`, used only when the instance's "
-            "catalog has it; otherwise the instance default runs."
-        ),
-    )
-    reasoning_model: str | None = Field(
-        default=None,
-        description=(
-            "`provider:model-id` that plans before the agent answers (agno's "
-            "reasoning_model). Used only when the instance's catalog has it; "
-            "otherwise the agent runs with no reasoning step."
-        ),
-    )
-    followup_model: str | None = Field(
-        default=None,
-        description=(
-            "`provider:model-id` that suggests follow-up prompts after each "
-            "answer (agno's followup_model). Used only when the instance's "
-            "catalog has it; otherwise the agent suggests none."
-        ),
-    )
-    profiles: dict[SlotName, Profile] = Field(
-        default_factory=dict,
-        max_length=MAX_PROFILES,
-        description=(
-            "Profile slots. None declared means one implicit slot, `default`."
-        ),
-    )
-    tools: ManifestTools = Field(default_factory=ManifestTools)
-    skills: list[Name | SkillRef] = Field(
-        default_factory=list,
-        max_length=MAX_NAMED,
-        description=(
-            "Platform skills: a name (its latest version), `owner/name` or "
-            "{name, owner} for another member's personal skill, {name, "
-            "version} to pin, {name, scope} to pick a scope, or {path} for "
-            "the CLI to push."
-        ),
-    )
-    knowledge: str | None = Field(
-        default=None, description="Knowledge base display name."
-    )
-    learning: bool | None = Field(
-        default=None, description="`true` wires the shared learning machine."
-    )
-    company: bool = Field(
-        default=True,
-        description=(
-            "Company tools: read Goals, Projects and Tasks and propose a "
-            "Project or Task. false leaves them off."
-        ),
-    )
-    filesystem: FileSystemSpec = Field(
-        default_factory=FileSystemSpec,
-        description=(
-            "Files the agent reads and writes across runs: the shared Company "
-            "files and an agno FileSystem store."
-        ),
-    )
-    options: dict[str, Any] = Field(
-        default_factory=dict,
-        description=(
-            "Raw agno Agent fields under agno's own names (num_history_runs, "
-            "markdown, …). Keys with a top-level field of their own are refused."
-        ),
-    )
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-    @field_validator("options", "metadata", mode="before")
-    @classmethod
-    def _small_json(cls, value: Any, info: ValidationInfo) -> Any:
-        return within_json_bytes(value, str(info.field_name))
-
-    @field_validator("instructions", mode="before")
-    @classmethod
-    def _short_instructions(cls, value: Any) -> Any:
-        return short_instructions(value)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _few_requirements(cls, data: Any) -> Any:
-        """Counted before any requirement is validated; a shape that is not
-        lists in mappings is left to validation to report."""
-        profiles = data.get("profiles") if isinstance(data, dict) else None
-        declared = 0
-        for profile in profiles.values() if isinstance(profiles, dict) else []:
-            requires = profile.get("requires") if isinstance(profile, dict) else None
-            if isinstance(requires, dict):
-                declared += sum(
-                    len(entries)
-                    for kind in _REQUIRES_KINDS
-                    if isinstance(entries := requires.get(kind), list)
-                )
-        if declared > MAX_CHECKED:
-            raise ValueError(
-                f"the profiles declare at most {MAX_CHECKED:,} requirements "
-                f"together (objects, sql_privileges, special_authorities and "
-                f"function_usage); these declare {declared:,}"
-            )
-        return data
-
-    @field_validator("id")
-    @classmethod
-    def _component_id(cls, value: str) -> str:
-        return component_id(value)
-
-
 API_VERSION_V3: Literal["ixora/v3"] = "ixora/v3"
 MAX_SOURCES = 32
-# A source name doubles as an IBM i profile slot name (SlotName) and as part of
-# a managed connection's name.
+# A source name is part of an agent-owned connection's name.
 SourceName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,29}$")]
 ToolName = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,63}$")]
 # A ``${NAME}`` a source document references; its value is a secret.
@@ -669,7 +533,10 @@ class AgentManifestV3(_Strict):
             "password, fingerprint, options). Inline secrets are `${NAME}` "
             "references; the CLI sends their values. `access: "
             "read_only|read_write` (default read_only) on an inline Toolbox "
-            "source; the login's grants are the boundary."
+            "source; the login's grants are the boundary. An ibmi source, "
+            "inline or named, may declare `requires` (objects, "
+            "sql_privileges, special_authorities, function_usage): the "
+            "authority its tools need, reported at apply."
         ),
     )
     tools: dict[ToolName, dict[str, Any]] = Field(
@@ -678,7 +545,8 @@ class AgentManifestV3(_Strict):
         description=(
             "Tool documents keyed by name: each needs `type`, `source` and "
             "`description`. `type: ibmi-sql` is an IBM i SQL tool on an ibmi "
-            "source; `confirm: true` pauses a Toolbox tool for approval."
+            "source; `confirm: true` pauses the tool for approval (an "
+            "ibmi-sql tool then runs through run_write_tool)."
         ),
     )
     tool_files: list[str] = Field(
@@ -729,6 +597,29 @@ class AgentManifestV3(_Strict):
     def _short_instructions(cls, value: Any) -> Any:
         return short_instructions(value)
 
+    @field_validator("sources", mode="before")
+    @classmethod
+    def _few_requirements(cls, value: Any) -> Any:
+        """The ``requires`` of all ibmi sources are counted before any is
+        validated; a shape that is not lists in mappings is left to the
+        compiler to report."""
+        declared = 0
+        for source in value.values() if isinstance(value, dict) else []:
+            requires = source.get("requires") if isinstance(source, dict) else None
+            if isinstance(requires, dict):
+                declared += sum(
+                    len(entries)
+                    for kind in _REQUIRES_KINDS
+                    if isinstance(entries := requires.get(kind), list)
+                )
+        if declared > MAX_CHECKED:
+            raise ValueError(
+                f"the sources declare at most {MAX_CHECKED:,} requirements "
+                f"together (objects, sql_privileges, special_authorities and "
+                f"function_usage); these declare {declared:,}"
+            )
+        return value
+
     @field_validator("sources", "tools", mode="before")
     @classmethod
     def _small_documents(cls, value: Any, info: ValidationInfo) -> Any:
@@ -737,8 +628,11 @@ class AgentManifestV3(_Strict):
         if info.field_name == "tools":
             refuse_long_tool_names(list(value))
             if tool_values(value) > MAX_TOOL_VALUES:
-                raise ValueError(TOO_MANY_TOOL_VALUES)
+                raise ValueError(TOO_MANY_V3_TOOL_VALUES)
         for name, doc in value.items():
+            # A source's ``requires`` has its own cap (:meth:`_few_requirements`).
+            if info.field_name == "sources" and isinstance(doc, dict):
+                doc = {k: v for k, v in doc.items() if k != "requires"}
             within_json_bytes(doc, f"{info.field_name} {name!r}")
         return value
 
@@ -756,25 +650,47 @@ class SourceInfo(_Strict):
     dirty: bool = False
 
 
-def _manifest_version(value: Any) -> str:
-    version = (
-        value.get("apiVersion")
-        if isinstance(value, dict)
-        else getattr(value, "apiVersion", None)
+V2_REFUSED = (
+    "ixora/v2 manifests are no longer applied; convert the agent to ixora/v3 "
+    "(docs/agent-builder.md)"
+)
+# The keys only an ixora/v2 manifest has, at the top level and under ``tools``
+# (where an ixora/v3 manifest keeps tool documents, each a mapping with a
+# ``type``).
+_V2_KEYS = ("profiles",)
+_V2_TOOL_KEYS = ("profile", "toolsets", "ibmi", "ibmi_files", "toolkits")
+
+
+def is_v2(manifest: Any) -> bool:
+    """Whether ``manifest`` (as sent) is an ixora/v2 manifest: its
+    ``apiVersion`` is ``ixora/v2`` or missing, or it has a key only v2 has."""
+    if not isinstance(manifest, dict):
+        return False
+    if manifest.get("apiVersion") in (None, "ixora/v2"):
+        return True
+    if any(key in manifest for key in _V2_KEYS):
+        return True
+    tools = manifest.get("tools")
+    return isinstance(tools, dict) and any(
+        not (isinstance(tools[key], dict) and "type" in tools[key])
+        for key in _V2_TOOL_KEYS
+        if key in tools
     )
-    return "v3" if version == API_VERSION_V3 else "v2"
 
 
-AnyManifest = Annotated[
-    Annotated[AgentManifest, Tag("v2")] | Annotated[AgentManifestV3, Tag("v3")],
-    Discriminator(_manifest_version),
-]
+def refuse_v2(manifest: Any) -> Any:
+    """``manifest`` unchanged, unless it is ixora/v2 (:func:`is_v2`): then a
+    validation error that :mod:`app.errors` answers as 400
+    ``manifest_invalid`` with :data:`V2_REFUSED`."""
+    if is_v2(manifest):
+        raise PydanticCustomError("manifest_invalid", V2_REFUSED)
+    return manifest
 
 
 class Bundle(_Strict):
     """``POST /manifests:apply`` / ``:diff`` body: a manifest and its files."""
 
-    manifest: AnyManifest
+    manifest: AgentManifestV3
     files: dict[str, str] = Field(
         default_factory=dict,
         max_length=MAX_BUNDLE_FILES,
@@ -790,7 +706,7 @@ class Bundle(_Strict):
         default_factory=dict,
         max_length=MAX_NAMED,
         description=(
-            "ixora/v3 only: the value of each `${NAME}` its sources reference. "
+            "The value of each `${NAME}` its sources reference. "
             "A name left out keeps the value stored by an earlier apply. Never "
             "sent on a diff."
         ),
@@ -799,7 +715,7 @@ class Bundle(_Strict):
         default_factory=dict,
         max_length=MAX_SOURCES,
         description=(
-            "ixora/v3 only: the TLS certificate (sha256:…) the CLI confirmed "
+            "The TLS certificate (sha256:…) the CLI confirmed "
             "for each new or moved ibmi source."
         ),
     )
@@ -807,7 +723,7 @@ class Bundle(_Strict):
         default_factory=dict,
         max_length=MAX_SOURCES,
         description=(
-            "ixora/v3 only: source name to the stored connection it runs on, "
+            "Source name to the stored connection it runs on, "
             "replacing the manifest's `connection` or inline fields "
             "(`ixora agents apply --connection <source>=<name>`)."
         ),
@@ -816,28 +732,15 @@ class Bundle(_Strict):
         default_factory=list,
         max_length=MAX_SOURCES,
         description=(
-            "ixora/v3 only: the ids of the personal connections the applier "
+            "The ids of the personal connections the applier "
             "agrees to lend to everyone who may run the agent."
         ),
     )
 
-    @field_validator("manifest", mode="wrap")
+    @field_validator("manifest", mode="before")
     @classmethod
-    def _manifest_locations(
-        cls, value: Any, handler: ValidatorFunctionWrapHandler
-    ) -> Any:
-        """A manifest's errors name the field (``manifest.stage``, not
-        ``manifest.v2.stage``): the union's tag is left out."""
-        try:
-            return handler(value)
-        except ValidationError as exc:
-            errors = exc.errors()
-            if not all(e["loc"][:1] in (("v2",), ("v3",)) for e in errors):
-                raise
-            raise ValidationError.from_exception_data(
-                exc.title,
-                [{**e, "loc": e["loc"][1:]} for e in errors],  # type: ignore[typeddict-item]
-            ) from None
+    def _not_v2(cls, value: Any) -> Any:
+        return refuse_v2(value)
 
 
 ChangeClass = Literal["content", "surface", "authority"]
@@ -854,10 +757,10 @@ CheckLevel = Literal["warning", "note"]
 
 
 class StaticCheck(BaseModel):
-    """One observation from checking a tool's SQL against its slot's requires."""
+    """One observation from checking a tool's SQL against its source's requires."""
 
     tool: str | None
-    slot: str
+    source: str
     level: CheckLevel
     message: str
 
@@ -867,10 +770,11 @@ ReferenceUsage = Literal["read", "write", "execute"]
 
 
 class Reference(BaseModel):
-    """One object a tool's statement names, and the authority its slot needs for it."""
+    """One object a tool's statement names, and the authority its source's
+    login needs for it."""
 
     tool: str
-    slot: str
+    source: str
     object: str = Field(
         description="As the statement names it, qualified: ORDLIB.ORDER_HEADERS."
     )
@@ -975,30 +879,11 @@ class ApplyResult(BaseModel):
     )
     changes: list[Change]
     warnings: list[str]
-    unbound: list[str]
-    default_connection: str | None = Field(
-        description="The applier's default connection, if they have one."
-    )
-    defaulted: list[str] = Field(
-        description=(
-            "Unbound slots the applier's default connection runs for them; "
-            "other users and schedules need the bind command."
-        )
-    )
-    covered: bool = Field(
-        description=(
-            "Whether the applier's default connection may run the unbound slots "
-            "of the version that runs: they applied it. False after an "
-            "unchanged re-apply of a version someone else applied, or one that "
-            "records no author: setting a default does not make it runnable."
-        )
-    )
-    bind_command: str | None
     findings: list[Finding]
     checks: list[StaticCheck]
     suggested_requires: dict[str, Requires] = Field(
         description=(
-            "What each checked slot's tools use, in `requires` form; {} when "
+            "What each checked ibmi source's tools use, in `requires` form; {} when "
             "nothing was checked."
         )
     )
@@ -1019,7 +904,7 @@ class ApplyResult(BaseModel):
     )
     sources: list[SourceResult] = Field(
         default_factory=list,
-        description="An ixora/v3 agent's sources; empty for ixora/v2.",
+        description="The agent's sources and the connection each runs on.",
     )
     lends: list[Lend] = Field(
         default_factory=list,
@@ -1059,17 +944,6 @@ class RollbackResult(BaseModel):
     version: int
     previous_version: int | None
     source: SourceInfo
-
-
-def manifest_json_schema() -> dict[str, Any]:
-    """The editor-facing JSON Schema for a v2 manifest."""
-    schema = AgentManifest.model_json_schema()
-    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    schema["$id"] = (
-        "https://github.com/ixora-ai/ixora/docs/schemas/agent-manifest.v2.schema.json"
-    )
-    schema["title"] = "Ixora agent manifest (ixora/v2)"
-    return schema
 
 
 def manifest_json_schema_v3() -> dict[str, Any]:

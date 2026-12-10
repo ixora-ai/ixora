@@ -23,6 +23,7 @@ from app.manifest.schema import (
     MAX_MANIFEST_TOOLS,
     MAX_TOOL_VALUES,
     TOO_MANY_TOOL_VALUES,
+    TOO_MANY_V3_TOOL_VALUES,
     FileRef,
     ManifestError,
     ManifestTools,
@@ -169,7 +170,7 @@ def resolve_v3_tools(
             raise ManifestError(f"{field}: {exc}.") from None
         values = tool_values(block, values)
         if values > MAX_TOOL_VALUES:
-            raise ManifestError(f"{field}: {TOO_MANY_TOOL_VALUES}.")
+            raise ManifestError(f"{field}: {TOO_MANY_V3_TOOL_VALUES}.")
         for name, tool in block.items():
             if not isinstance(name, str) or not _TOOL_NAME.match(name):
                 raise ManifestError(

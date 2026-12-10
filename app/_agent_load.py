@@ -81,15 +81,10 @@ After the original builds the agent:
   anything is attached.
 - **Surface.** ``dependencies[runtime.agents.SURFACE_KEY]`` is set to the
   surface of the config the agent was built from, replacing any value the
-  config carries. A tool call runs on a binding only when this matches the
-  surface the binding's owner consented to (:mod:`runtime.resolve`).
-  ``dependencies`` survives agno's ``deep_copy``; the caller's run
-  ``dependencies`` never reach the agent object.
-- **Author.** ``dependencies[runtime.agents.AUTHOR_KEY]`` is set to the
-  config's ``metadata.ixora.applied_by`` (the principal who applied that
-  version), or removed when it has none. Coverage (whose default connection
-  may run the agent) reads it here, not from ``agent.metadata``: agno merges
-  the session's metadata into that on every run.
+  config carries; its presence marks an agent agno loaded from the store
+  (:mod:`app._approval_mode`). ``dependencies`` survives agno's
+  ``deep_copy``; the caller's run ``dependencies`` never reach the agent
+  object.
 - **Manifest.** ``dependencies[runtime.agents.MANIFEST_KEY]`` is set to
   ``True`` when a manifest defines the config (``metadata.ixora``, which the
   definition guard refuses to forge), and removed otherwise. A tool call
@@ -369,16 +364,13 @@ def _install() -> None:
     @functools.wraps(original)
     def _patched(cls: Any, data: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
         from runtime.agents import (
-            AUTHOR_KEY,
             MANIFEST_KEY,
             SURFACE_KEY,
             definition_surface,
             is_manifest_managed,
-            ixora_metadata,
         )
 
         surface = definition_surface(data or {})
-        author = ixora_metadata(data or {}).get("applied_by")
         config = _with_live_roles(_with_live_model(_without_refused("agent", data)))
         agent = original(cls, config, *args, **kwargs)
         _attach_skills(agent, data)
@@ -391,13 +383,11 @@ def _install() -> None:
             for key, value in (
                 agent.dependencies if isinstance(agent.dependencies, dict) else {}
             ).items()
-            if key not in (AUTHOR_KEY, MANIFEST_KEY)
+            if key != MANIFEST_KEY
         }
         dependencies[SURFACE_KEY] = surface
         if is_manifest_managed((data or {}).get("metadata")):
             dependencies[MANIFEST_KEY] = True
-        if isinstance(author, str):
-            dependencies[AUTHOR_KEY] = author
         agent.dependencies = dependencies
         return agent
 

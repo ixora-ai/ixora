@@ -18,11 +18,6 @@ credential written as literal text in a document is shown only to the
 connection's owner (an admin for an instance connection); everyone else sees
 ``***``.
 
-``/connections:default`` reads (``GET``), sets (``PUT {"connection": ref}``),
-and clears (``DELETE``) the caller's own default connection, a personal IBM i
-one; the first such connection a principal adds while they have none becomes
-it.
-
 Refusals answer ``{"detail", "error_id"}`` plus ``agents`` (in use),
 ``agent`` (agent-owned), ``names`` (secrets), or ``expected``/``actual``
 (certificate mismatch). A stored value that no longer decrypts is
@@ -134,12 +129,6 @@ class AddBody(BaseModel):
     secrets: dict[str, SecretStr] = {}
 
 
-class DefaultBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    connection: str = Field(min_length=1, description="Connection name or id.")
-
-
 class UpdateBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -175,8 +164,6 @@ class ConnectionView(BaseModel):
     secrets: list[str]
     ibmi: IbmiProfile | None
     used_by: list[str]
-    # The owner's default connection (a personal IBM i one).
-    is_default: bool
     credential_version: int
     created_at: datetime
     updated_at: datetime
@@ -246,7 +233,6 @@ def _view(conn: Connection, request: Request, principal: Principal) -> Connectio
         secrets=conn.secret_names(),
         ibmi=_profile(conn),
         used_by=used_by,
-        is_default=conn.is_default,
         credential_version=conn.credential_version,
         created_at=conn.created_at,
         updated_at=conn.updated_at,
@@ -276,9 +262,7 @@ async def probe_certificate(
 def add_connection(
     body: AddBody, request: Request, principal: Principal = Depends(current_principal)
 ) -> ConnectionView:
-    """Check the document, sign on with it, then store the connection. A
-    personal IBM i connection becomes the caller's default when they have
-    none (``is_default``)."""
+    """Check the document, sign on with it, then store the connection."""
     conn = get_connections_service().add(
         principal,
         name=body.name,
@@ -310,41 +294,6 @@ def list_connections(
             principal, all_owners=all_owners, type=type, scope=_scope(scope)
         )
     ]
-
-
-@connections_router.get(":default", response_model=ConnectionView)
-def get_default_connection(
-    request: Request, principal: Principal = Depends(current_principal)
-) -> ConnectionView:
-    """The caller's default connection."""
-    default = get_connections_service().default(principal)
-    if default is None:
-        raise ApiError(
-            404,
-            "no_default_connection",
-            "You have no default connection. Set one: ixora connections default <name>",
-        )
-    return _view(default, request, principal)
-
-
-@connections_router.put(":default", response_model=ConnectionView)
-def set_default_connection(
-    body: DefaultBody,
-    request: Request,
-    principal: Principal = Depends(current_principal),
-) -> ConnectionView:
-    """Make one of the caller's own personal IBM i connections their default."""
-    conn = get_connections_service().set_default(principal, body.connection)
-    return _view(conn, request, principal)
-
-
-@connections_router.delete(":default", status_code=204)
-def clear_default_connection(
-    principal: Principal = Depends(current_principal),
-) -> Response:
-    """Leave the caller without a default connection (idempotent)."""
-    get_connections_service().clear_default(principal)
-    return Response(status_code=204)
 
 
 @connections_router.post("/{ref:path}/check", response_model=CheckResult)

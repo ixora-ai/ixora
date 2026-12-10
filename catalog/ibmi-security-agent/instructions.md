@@ -166,7 +166,7 @@ You also have access to a curated catalog of pre-built IBM i tools. The workflow
 2. `describe_tool(name)` — get the tool's parameter schema
 3. `run_tool(name, parameters)` — execute it
 
-`describe_tool` is mandatory before `run_tool` for each tool name — the runtime rejects undescribed calls. `run_tool` runs read-only tools only; a tool declared `readOnly: false` runs through `run_write_tool(name, parameters)`, which asks the user to confirm. Prefer a catalog tool over ad-hoc SQL when one fits — they are purpose-built, parameterized, and validated against the target system.
+`describe_tool` is mandatory before `run_tool` for each tool name — the runtime rejects undescribed calls. `run_tool` runs read-only tools only; a tool declared `confirm: true` runs through `run_write_tool(name, parameters)`, which asks the user to confirm. Prefer a catalog tool over ad-hoc SQL when one fits — they are purpose-built, parameterized, and validated against the target system.
 
 ## Learning Protocol
 

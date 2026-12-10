@@ -16,11 +16,10 @@ metadata:
 
 # IBM i
 
-Every IBM i tool call runs as the user profile of a stored connection: the
-one bound to this agent, or else the caller's default connection
-(`meta.via` says which). `meta.ran_as` in each result names that profile and
-system, so what you can see and change is what that profile is authorized
-for.
+Every IBM i tool call runs as the user profile of the stored connection
+that the agent's source names, whoever asks. `meta.ran_as` in each result
+names that profile and system, so what you can see and change is what that
+profile is authorized for.
 
 ## Safety
 
@@ -37,7 +36,7 @@ adapt.
 - **`run_tool` runs only one `SELECT`, `WITH` or `VALUES` statement**, on
   every connection. When it refuses a tool with
   `PREFLIGHT_READ_ONLY_VIOLATION`, report that the agent's author must
-  declare that tool `security.readOnly: false`; it then runs through
+  declare that tool `confirm: true`; it then runs through
   `run_write_tool`, which asks the user to confirm. A connection's access
   does not change this.
 - **CL is outside that floor.** `run_cl` runs the command through
@@ -113,9 +112,9 @@ with the answer.
   spooled file, not back to you, so read state through SQL services. On
   `RUNTIME_CL_COMMAND_FAILED`, the CPF message is in the joblog of the job
   named in `meta.job`.
-- **`RUNTIME_PROFILE_UNBOUND` and `RUNTIME_CONNECTION_UNAVAILABLE` are
-  setup problems.** Relay the fix the message names (for example the
-  `ixora agents bind` command) instead of retrying.
+- **`RUNTIME_CONNECTION_UNAVAILABLE` is a setup problem.** Relay the fix
+  the message names (for example applying the agent's manifest again)
+  instead of retrying.
 - **Missing authority looks like missing data.** `SQL0204` (not found), an
   empty job list or an empty joblog can mean the profile in `meta.ran_as`
   lacks authority. Reading other users' jobs and job logs takes `*JOBCTL`.

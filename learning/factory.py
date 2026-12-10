@@ -59,7 +59,7 @@ _STORE_FIELDS = (
 _on_default: list[LearningMachine] = []
 
 # Every agent and team shares one learning namespace. Per-system scoping
-# depended on the per-request IBM i connection, which bindings replaced.
+# depended on the per-request IBM i connection, which agent sources replaced.
 LEARNING_NAMESPACE = "ibmi"
 
 

@@ -38,12 +38,6 @@ outside this service fails to decrypt. Add, update and check sign on through a
 one-off Toolbox load of the one source (``toolbox.service.validate``), which
 counts toward the same per-principal sign-on limit as an IBM i sign-on.
 
-Each owner has at most one *default* connection, a personal IBM i one that is
-not agent-owned. It runs the owner's own agents, and the code-defined ones,
-on profile slots no binding fills (:mod:`runtime.resolve`); it is never
-shared. The first such connection an owner adds while they have none becomes
-it.
-
 Synchronous methods that sign on or close pools run the Mapepire coroutines on
 the application's event loop (where the pools live) when called from a request
 worker thread, and on a fresh loop otherwise. Do not call them from a coroutine.
@@ -84,7 +78,7 @@ from auth.principals import Principal
 from auth.rate_limit import RateLimiter
 from connections.signon import SignOn, sign_on
 from db.engine import get_engine, violates_constraint
-from db.tables import agent_bindings, agent_sources, connections, principals
+from db.tables import agent_sources, connections, principals
 from mapepire import pool as mapepire_pool
 from mapepire import (
     DaemonServer,
@@ -173,14 +167,14 @@ class ConnectionNameTaken(ConnectionsError):
 
 
 class ConnectionInUse(ConnectionsError):
-    """Agents run on the connection: their sources hold it, or their slots
-    are bound to it (HTTP 409 ``connection_in_use``, ``{"agents": [...]}``)."""
+    """Agents run on the connection: their sources hold it (HTTP 409
+    ``connection_in_use``, ``{"agents": [...]}``)."""
 
     def __init__(self, agent_ids: Sequence[str]) -> None:
         self.agent_ids = list(agent_ids)
         super().__init__(
             f"Connection is in use by agent(s): {', '.join(self.agent_ids)}; "
-            "remove it from their manifests or bindings first"
+            "remove it from their manifests first"
         )
 
 
@@ -209,13 +203,12 @@ class ConnectionManaged(ConnectionsError):
 
 
 class ConnectionNotOwned(ConnectionsError):
-    """Only the owner may change a connection, use it as their default, or
-    explore with it (HTTP 403)."""
+    """Only the owner may change a connection or explore with it (HTTP 403)."""
 
 
 class OwnerDisabled(ConnectionsError):
     """The connection's owner is disabled: nothing runs on it until the
-    owner is enabled again (a binding refuses at tool-call time)."""
+    owner is enabled again (a tool call refuses at call time)."""
 
     def __init__(self, owner: str, name: str) -> None:
         self.owner = owner
@@ -267,8 +260,6 @@ class Connection:
     updated_at: datetime
     last_checked_at: datetime | None
     last_used_at: datetime | None
-    # Whether this is its owner's default connection.
-    is_default: bool
     type: str = IBMI
     scope: str = "personal"
     # ``read_only`` or ``read_write`` (for ibmi, read_write when the JDBC
@@ -284,6 +275,9 @@ class Connection:
     agent_id: str | None = None
     agent_source: str | None = None
     owner_id: UUID | None = None
+    # Whether its owner is disabled (nothing runs on a personal or
+    # agent-owned connection then).
+    owner_disabled: bool = False
 
     @property
     def jdbc_access(self) -> str | None:
@@ -589,7 +583,6 @@ def _to_connection(row: Row[Any]) -> Connection:
         updated_at=row.updated_at,
         last_checked_at=row.last_checked_at,
         last_used_at=row.last_used_at,
-        is_default=row.is_default,
         type=row.type,
         scope=row.scope,
         access=row.access,
@@ -598,6 +591,7 @@ def _to_connection(row: Row[Any]) -> Connection:
         agent_id=row.agent_id,
         agent_source=row.agent_source,
         owner_id=row.owner_id,
+        owner_disabled=row.owner_disabled_at is not None,
     )
 
 
@@ -665,13 +659,6 @@ _ROWS = select(
 ).join(principals, connections.c.owner_id == principals.c.id)
 
 
-def _lock_owner(tx: DbConnection, owner_id: UUID) -> None:
-    """Serialize changes to one owner's default connection until ``tx`` ends."""
-    tx.execute(
-        select(principals.c.id).where(principals.c.id == owner_id).with_for_update()
-    )
-
-
 def _visible(principal: Principal) -> ColumnElement[bool]:
     """The rows ``principal`` may read: every instance connection, and their
     own personal and agent-owned ones (an admin, everyone's)."""
@@ -717,18 +704,6 @@ def _name_taken(exc: IntegrityError, name: str, scope: str) -> Exception:
     if violates_constraint(exc, "connections_instance_name_key"):
         return ConnectionNameTaken(f"An instance connection named '{name}' exists")
     return exc
-
-
-def _refuse_unbindable(row: Row[Any]) -> None:
-    """Bindings and the default connection take a personal IBM i connection
-    someone added (422 ``invalid_connection`` otherwise)."""
-    if row.agent_id is not None:
-        raise ConnectionManaged(row.name, row.agent_id)
-    if row.type != IBMI or row.scope != "personal":
-        raise InvalidConnection(
-            f"Connection '{row.name}' is a {row.scope} {row.type} connection; "
-            "bindings and the default connection take a personal IBM i one"
-        )
 
 
 def _refuse_missing_sqlite(
@@ -1278,8 +1253,7 @@ class ConnectionsService:
 
         ``scope: instance`` is for admins (403 ``admin_required``), a SQLite
         document too (403 ``sqlite_admin_only``). Every reference needs its
-        value in ``secrets``. A personal IBM i connection becomes its owner's
-        default while they have none.
+        value in ``secrets``.
         """
         validate_name(name)
         if scope not in SCOPES:
@@ -1316,8 +1290,6 @@ class ConnectionsService:
         connection_id = uuid4()
         try:
             with self._db().begin() as tx:
-                _lock_owner(tx, owner.id)
-                first = scope == "personal" and self._default_row(tx, owner.id) is None
                 secret = vault.put(
                     owner_id=owner.id,
                     kind=PASSWORD_KIND,
@@ -1344,7 +1316,6 @@ class ConnectionsService:
                         options=options,
                         tls_fingerprint=pin,
                         password_secret_id=secret.id,
-                        is_default=first,
                         **_profile(info),
                     )
                 )
@@ -1435,7 +1406,7 @@ class ConnectionsService:
 
     def by_id(self, connection_id: UUID) -> Connection:
         """The connection with this id, whoever owns it: for wiring that holds
-        the id (bindings, sources), never for a caller's reference."""
+        the id (an agent's sources), never for a caller's reference."""
         return _to_connection(self._by_id(connection_id))
 
     def by_ids(self, connection_ids: Iterable[UUID]) -> dict[UUID, Connection]:
@@ -1448,71 +1419,14 @@ class ConnectionsService:
             return {row.id: _to_connection(row) for row in rows}
 
     def used_by(self, connection_id: UUID) -> builtins.list[str]:
-        """The agents that run on the connection: those whose sources hold
-        it, and (until bindings go) those whose bound slots it fills."""
-        from runtime.bindings import get_bindings_service
-
+        """The agents whose sources hold the connection."""
         with self._db().connect() as db:
             sourced = db.execute(
                 select(agent_sources.c.agent_id)
                 .where(agent_sources.c.connection_id == connection_id)
                 .distinct()
             ).scalars()
-            agents = set(sourced)
-        agents |= set(get_bindings_service().agents_bound_to(connection_id))
-        return sorted(agents)
-
-    @staticmethod
-    def _default_row(db: DbConnection, owner_id: UUID) -> Row[Any] | None:
-        return db.execute(
-            _ROWS.where(connections.c.owner_id == owner_id, connections.c.is_default)
-        ).one_or_none()
-
-    def default(self, owner: Principal) -> Connection | None:
-        """The owner's default connection, if they have one."""
-        with self._db().connect() as db:
-            row = self._default_row(db, owner.id)
-        return None if row is None else _to_connection(row)
-
-    def set_default(self, owner: Principal, ref: str) -> Connection:
-        """Make one of the owner's own personal IBM i connections their default.
-
-        ``ref`` resolves as for :meth:`get`; an admin who names another
-        owner's connection is refused: a default is never shared.
-        """
-        row = self._find(owner, ref)
-        _refuse_unbindable(row)
-        if row.owner_id != owner.id:
-            raise ConnectionNotOwned(
-                f"Connection '{ref}' belongs to {row.owner}; your default "
-                "connection must be one of your own"
-            )
-        with self._db().begin() as tx:
-            _lock_owner(tx, owner.id)
-            # The owner's preference, not a change to the sign-on: keep updated_at.
-            tx.execute(
-                update(connections)
-                .where(connections.c.owner_id == owner.id, connections.c.is_default)
-                .values(is_default=False, updated_at=connections.c.updated_at)
-            )
-            chosen = tx.execute(
-                update(connections)
-                .where(connections.c.id == row.id)
-                .values(is_default=True, updated_at=connections.c.updated_at)
-            )
-            if chosen.rowcount != 1:
-                # Removed since it was found: keep the current default.
-                raise ConnectionNotFound(f"Connection '{ref}' not found")
-        return self.by_id(row.id)
-
-    def clear_default(self, owner: Principal) -> None:
-        """The owner has no default connection afterwards (idempotent)."""
-        with self._db().begin() as tx:
-            tx.execute(
-                update(connections)
-                .where(connections.c.owner_id == owner.id, connections.c.is_default)
-                .values(is_default=False, updated_at=connections.c.updated_at)
-            )
+            return sorted(set(sourced))
 
     def check(
         self, principal: Principal, ref: str, scope: str | None = None
@@ -1809,33 +1723,22 @@ class ConnectionsService:
 
     def remove(self, principal: Principal, ref: str, scope: str | None = None) -> None:
         """Delete the connection and its stored values; refused while an
-        agent's source holds it or an agent runs on it through a binding.
-
-        Bindings that run nothing — of an agent that no longer exists, or one
-        whose tools changed since it was bound — are deleted with it. Removing
-        the owner's default leaves them without one.
-        """
-        from runtime.bindings import get_bindings_service
-
+        agent's source holds it."""
         row = self._find(principal, ref, scope)
         self._may_change(principal, row, ref)
         agents = self.used_by(row.id)
         if agents:
             raise ConnectionInUse(agents)
-        bindings = get_bindings_service()
         vault = self._secrets()
         try:
             with self._db().begin() as tx:
-                bindings.release_idle(row.id, tx)
                 # The row references the password: it goes first.
                 tx.execute(delete(connections).where(connections.c.id == row.id))
                 for secret_id in _secrets_of(row):
                     _delete_secret(vault, secret_id, principal, tx)
         except IntegrityError as exc:
-            # A bind or an apply landed after the check above.
-            if violates_constraint(
-                exc, "agent_bindings_connection_id_fkey"
-            ) or violates_constraint(exc, "agent_sources_connection_id_fkey"):
+            # An apply landed after the check above.
+            if violates_constraint(exc, "agent_sources_connection_id_fkey"):
                 raise ConnectionInUse(self.used_by(row.id)) from None
             raise
         if row.type == IBMI:
@@ -1881,7 +1784,7 @@ class ConnectionsService:
         something changed: the host, port, user, pin, options, or the password
         (compared with the stored one). A new connection is ``actor``'s; a new
         host, port or user changes it in place (the password is sealed to the
-        new ones, and the old pools close), so its bindings stay.
+        new ones, and the old pools close), so the agent's rows stay.
         :meth:`put_agent_owned` then stores the document and moves it to the
         applier.
         """
@@ -1941,7 +1844,6 @@ class ConnectionsService:
                         options=jdbc_options,
                         tls_fingerprint=pin,
                         password_secret_id=secret.id,
-                        is_default=False,
                         agent_id=agent_id,
                         agent_source=source,
                         **_profile(info),
@@ -2068,7 +1970,7 @@ class ConnectionsService:
     ) -> builtins.list[str]:
         """Delete the agent's agent-owned connections (one ``source``'s, or
         all) with the ``agent_sources`` rows that hold them (first: the
-        foreign key restricts), their bindings, their password, and each
+        foreign key restricts), their password, and each
         source value no other agent-owned connection of the agent lists (two
         inline sources share a name's value). Returns their names."""
         where = connections.c.agent_id == agent_id
@@ -2081,11 +1983,6 @@ class ConnectionsService:
             with self._db().begin() as tx:
                 tx.execute(
                     delete(agent_sources).where(agent_sources.c.connection_id == row.id)
-                )
-                tx.execute(
-                    delete(agent_bindings).where(
-                        agent_bindings.c.connection_id == row.id
-                    )
                 )
                 tx.execute(delete(connections).where(connections.c.id == row.id))
                 kept = {

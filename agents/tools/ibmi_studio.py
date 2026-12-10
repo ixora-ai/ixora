@@ -9,9 +9,9 @@ snapshotted and portable across hosts.
 
 The overrides build the component ``config`` through the same
 ``agents.tools.ibmi_studio_shared`` helpers the manifest compiler
-(``app.manifest.compile``) uses. Studio agents declare no profiles: their IBM
-i tools run on the connection bound to the implicit ``default`` slot
-(``ixora agents bind <id> <connection>``). An agent a manifest defines is not
+(``app.manifest.compile``) uses. A Studio agent with IBM i tools has no
+connection to run them on: a run of it is refused with
+``agent_needs_conversion`` until it is written as a manifest. An agent a manifest defines is not
 edited here: it changes only through ``ixora agents apply``, as the HTTP
 definition guard (``app.manifest.guard``) keeps it.
 """

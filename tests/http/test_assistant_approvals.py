@@ -798,10 +798,10 @@ def test_a_background_run_uses_bindings_only_and_is_approved_in_the_chat(
     from agno.job_queue.store import InMemoryQueueStore
     from agno.run import RunContext
 
-    from runtime.resolve import run_caller
+    from runtime.resolve import acting_principal
 
-    # (agno marked the run, its caller without the mark, its caller)
-    callers_seen: list[tuple[bool, Any, Any]] = []
+    # (agno marked the run, who its tool calls act for)
+    callers_seen: list[tuple[bool, Any]] = []
 
     def record(run_context: Any) -> None:
         metadata = run_context.metadata or {}
@@ -809,8 +809,7 @@ def test_a_background_run_uses_bindings_only_and_is_approved_in_the_chat(
             (
                 REQUESTED_FROM_METADATA_KEY in metadata,
                 # The person, as for a background run they submit themselves.
-                run_caller(run_context.user_id),
-                run_caller(run_context.user_id, metadata),
+                acting_principal(),
             )
         )
 
@@ -889,7 +888,7 @@ def test_a_background_run_uses_bindings_only_and_is_approved_in_the_chat(
         receipt = model.last("start_background_run")
         assert receipt["started"] is True, receipt
         wait(client, "PAUSED")
-        assert callers_seen == [(True, person, None)]
+        assert callers_seen == [(True, person)]
 
         model.script = [
             [("check_background_run", {"run_id": receipt["run_id"]})],
@@ -913,8 +912,8 @@ def test_a_background_run_uses_bindings_only_and_is_approved_in_the_chat(
                 "session_id": receipt["session_id"],
                 "status": "PENDING",
             }
-            # The call the person approved ran in the worker, on bindings only.
-            assert callers_seen[1:] == [(True, person, None)]
+            # The call the person approved ran in the worker, for the person.
+            assert callers_seen[1:] == [(True, person)]
         else:
             shown = _assert_rejected(model, "ok")
             assert "background" in shown["outcome"] and "status" not in shown
@@ -938,7 +937,7 @@ def test_a_background_run_uses_bindings_only_and_is_approved_in_the_chat(
         seen = len(callers_seen)
         chat(client, first["session_id"])
         assert model.last("run_team")["session_id"] == receipt["session_id"]
-        assert callers_seen[seen:] == [(False, MEMBER, MEMBER)]
+        assert callers_seen[seen:] == [(False, MEMBER)]
 
 
 @pytest.mark.parametrize("confirmed", [True, False])
@@ -959,16 +958,9 @@ def test_a_background_agent_run_is_approved_in_the_chat(
 
     import app.factory as factory
     import auth.principals as principals_mod
-    import runtime.guard as guard_mod
     from agno.job_queue.store import InMemoryQueueStore
 
-    class _NoBindings:
-        def bindings(self, agent_id: str, user_id: Any) -> dict[str, Any]:
-            return {}
-
     monkeypatch.setattr(principals_mod, "get_principal_service", lambda: callers.store)
-    # The child declares no profile slot, so its scheduled run needs no binding.
-    monkeypatch.setattr(guard_mod, "get_bindings_service", _NoBindings)
     store = InMemoryQueueStore()
     stamped: list[dict[str, Any]] = []
     continue_job = store.continue_job

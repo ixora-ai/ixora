@@ -1,12 +1,13 @@
 """The connections service against real Postgres and a real vault.
 
 The IBM i side is a fake ``sign_on`` (the live tier covers the real one); pool
-closes and bindings are recorded fakes. What is pinned here: the password is
+closes are recorded fakes, and an agent uses a connection through a real
+``agent_sources`` row. What is pinned here: the password is
 sealed in the vault bound to the connection's host, port, user, and pinned
 certificate and never stored in the clear; references resolve per owner; changes sign on before they
 are stored, bump the credential version, and close the old pool; ``target`` is
-cached per version and audited on every reveal; each owner has at most one
-default connection, their own.
+cached per version and audited on every reveal; a connection an agent's
+source holds is not removed.
 """
 
 from __future__ import annotations
@@ -31,7 +32,6 @@ from sqlalchemy.exc import IntegrityError
 
 import connections.router as router_mod
 import connections.service as service_mod
-import runtime.bindings
 from auth.context import current_principal
 from auth.principals import Principal
 from connections.service import (
@@ -47,7 +47,7 @@ from connections.service import (
 )
 from connections.signon import SignOn
 from db.tables import (
-    agent_bindings,
+    agent_sources,
     connections,
     principals,
     vault_audit,
@@ -167,17 +167,6 @@ class FakeIBMi:
         )
 
 
-@dataclass
-class FakeBindings:
-    bound: dict[UUID, list[str]] = field(default_factory=dict)
-
-    def agents_bound_to(self, connection_id: UUID) -> list[str]:
-        return self.bound.get(connection_id, [])
-
-    def release_idle(self, connection_id: UUID, db: Any) -> None:
-        pass
-
-
 @pytest.fixture
 def ibmi(monkeypatch: pytest.MonkeyPatch) -> FakeIBMi:
     fake = FakeIBMi()
@@ -196,13 +185,6 @@ def closed_pools(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(service_mod, "close_pool", close_pool)
     return closed
-
-
-@pytest.fixture
-def bindings(monkeypatch: pytest.MonkeyPatch) -> FakeBindings:
-    fake = FakeBindings()
-    monkeypatch.setattr(runtime.bindings, "get_bindings_service", lambda: fake)
-    return fake
 
 
 @pytest.fixture
@@ -835,14 +817,33 @@ def test_a_person_whose_sign_ons_keep_being_rejected_is_held_off(
 # ---------------------------------------------------------------------------
 
 
-def test_remove_is_refused_while_agents_are_bound(
+def _use(engine: Engine, agent_id: str, connection_id: UUID) -> None:
+    """Agent ``agent_id``'s source ``system`` runs on the connection."""
+    with engine.begin() as db:
+        db.execute(
+            insert(agent_sources).values(
+                agent_id=agent_id,
+                source="system",
+                type="ibmi",
+                connection_id=connection_id,
+            )
+        )
+
+
+def _unuse(engine: Engine) -> None:
+    with engine.begin() as db:
+        db.execute(delete(agent_sources))
+
+
+def test_remove_is_refused_while_agents_use_it(
     add: Callable[..., service_mod.Connection],
     service: ConnectionsService,
-    bindings: FakeBindings,
     people: dict[str, Principal],
+    bound_engine: Engine,
 ) -> None:
     conn = add()
-    bindings.bound[conn.id] = ["order-holds", "audit"]
+    _use(bound_engine, "order-holds", conn.id)
+    _use(bound_engine, "audit", conn.id)
 
     with pytest.raises(ConnectionInUse) as info:
         service.remove(people["adam"], conn.name)
@@ -854,7 +855,6 @@ def test_remove_is_refused_while_agents_are_bound(
 def test_remove_deletes_the_row_and_the_secret_and_closes_the_pool(
     add: Callable[..., service_mod.Connection],
     service: ConnectionsService,
-    bindings: FakeBindings,
     closed_pools: list[str],
     people: dict[str, Principal],
     bound_engine: Engine,
@@ -874,52 +874,23 @@ def test_remove_deletes_the_row_and_the_secret_and_closes_the_pool(
     ]
 
 
-def _bind_row(engine: Engine, agent_id: str, connection_id: UUID) -> None:
-    with engine.begin() as db:
-        db.execute(
-            insert(agent_bindings).values(
-                agent_id=agent_id, slot="default", connection_id=connection_id
-            )
-        )
-
-
-def test_remove_releases_bindings_of_agents_that_no_longer_exist(
+def test_an_apply_that_lands_during_remove_is_connection_in_use(
     add: Callable[..., service_mod.Connection],
     service: ConnectionsService,
     people: dict[str, Principal],
     bound_engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An archived agent, or a code agent whose pack left the deployment,
-    cannot be unbound through its id any more; its binding must not hold the
-    connection for good."""
-    real = runtime.bindings.BindingsService(engine=bound_engine)
-    monkeypatch.setattr(runtime.bindings, "get_bindings_service", lambda: real)
+    conn = add()
+    # The check saw no source; the apply committed before the delete ran.
+    _use(bound_engine, "order-holds", conn.id)
+    used_by = service.used_by
+    seen = iter([[]])
     monkeypatch.setattr(
-        runtime.bindings, "stored_agent", lambda agent_id, user_id: None
+        service,
+        "used_by",
+        lambda connection_id: next(seen, None) or used_by(connection_id),
     )
-    conn = add()
-    _bind_row(bound_engine, "pack-removed", conn.id)
-    assert real.agents_bound_to(conn.id) == []
-
-    service.remove(people["adam"], conn.name)
-
-    with bound_engine.connect() as db:
-        assert db.execute(select(agent_bindings)).all() == []
-
-
-def test_a_bind_that_lands_during_remove_is_connection_in_use(
-    add: Callable[..., service_mod.Connection],
-    service: ConnectionsService,
-    bindings: FakeBindings,
-    people: dict[str, Principal],
-    bound_engine: Engine,
-) -> None:
-    conn = add()
-    # The check saw no binding; the bind committed before the delete ran.
-    _bind_row(bound_engine, "order-holds", conn.id)
-    seen = iter([[], ["order-holds"]])
-    bindings.agents_bound_to = lambda connection_id: next(seen)  # type: ignore[method-assign]
 
     with pytest.raises(ConnectionInUse) as info:
         service.remove(people["adam"], conn.name)
@@ -1056,7 +1027,6 @@ def _attribution(engine: Engine) -> list[tuple[str, str | None, str | None]]:
 def test_the_audit_names_the_person_and_what_acts_for_them(
     service: ConnectionsService,
     people: dict[str, Principal],
-    bindings: FakeBindings,
     bound_engine: Engine,
 ) -> None:
     """adam's service account acts for adam: every vault operation it causes
@@ -1215,7 +1185,6 @@ def test_an_options_change_retires_the_explore_pool_too(
 
 def test_routes_drive_the_service_end_to_end(
     service: ConnectionsService,
-    bindings: FakeBindings,
     closed_pools: list[str],
     people: dict[str, Principal],
     monkeypatch: pytest.MonkeyPatch,
@@ -1243,23 +1212,18 @@ def test_routes_drive_the_service_end_to_end(
     )
     assert added.status_code == 201, added.text
     conn_id = UUID(added.json()["id"])
-    default = client.get("/connections:default")
-    bindings.bound[conn_id] = ["order-holds"]
+    _use(service._db(), "order-holds", conn_id)
 
     listed = client.get("/connections")
     updated = client.patch(
         "/connections/adam/ohinspect@acmedev", json={"secrets": {"PASSWORD": "n3w"}}
     )
     in_use = client.delete("/connections/ohinspect@acmedev")
-    bindings.bound.clear()
+    _unuse(service._db())
     removed = client.delete(f"/connections/{conn_id}")
 
     assert [c["used_by"] for c in listed.json()] == [["order-holds"]]
-    assert added.json()["is_default"] is True
-    assert default.json()["id"] == str(conn_id)
-    assert client.get("/connections:default").json()["error_id"] == (
-        "no_default_connection"
-    )
+    assert "is_default" not in added.json()
     assert updated.json()["credential_version"] == 2
     assert (in_use.status_code, in_use.json()["agents"]) == (409, ["order-holds"])
     assert removed.status_code == 204
@@ -1273,118 +1237,6 @@ def test_routes_drive_the_service_end_to_end(
     ]
     for response in (added, listed, updated, in_use):
         assert PASSWORD not in response.text and "n3w" not in response.text
-
-
-# ---------------------------------------------------------------------------
-# default connection
-# ---------------------------------------------------------------------------
-
-
-def test_the_first_connection_becomes_the_owners_default(
-    add: Callable[..., service_mod.Connection],
-    service: ConnectionsService,
-    people: dict[str, Principal],
-) -> None:
-    first = add()
-    second = add(name="second")
-    bobs = add(owner="bob")  # per owner
-
-    assert (first.is_default, second.is_default, bobs.is_default) == (
-        True,
-        False,
-        True,
-    )
-    assert service.default(people["adam"]) == first
-    assert [c.is_default for c in service.list(people["adam"])] == [True, False]
-
-
-def test_set_default_moves_it_and_keeps_updated_at(
-    add: Callable[..., service_mod.Connection],
-    service: ConnectionsService,
-    people: dict[str, Principal],
-) -> None:
-    first = add()
-    second = add(name="second")
-
-    moved = service.set_default(people["adam"], "second")
-
-    assert moved.is_default and moved.updated_at == second.updated_at
-    assert service.get(people["adam"], str(first.id)).is_default is False
-    assert service.get(people["adam"], str(first.id)).updated_at == first.updated_at
-    assert service.default(people["adam"]) == moved
-    assert service.set_default(people["adam"], "second") == moved  # idempotent
-
-
-def test_a_default_is_always_the_callers_own(
-    add: Callable[..., service_mod.Connection],
-    service: ConnectionsService,
-    people: dict[str, Principal],
-) -> None:
-    bobs = add(owner="bob")
-    # A member cannot even see bob's connection.
-    with pytest.raises(ConnectionNotFound):
-        service.set_default(people["adam"], "bob/ohinspect@acmedev")
-    # An admin can reach it, but not make it theirs.
-    with pytest.raises(ConnectionNotOwned, match="belongs to bob"):
-        service.set_default(people["root"], str(bobs.id))
-    assert service.default(people["root"]) is None
-
-
-def test_a_default_removed_while_it_is_set_keeps_the_current_one(
-    add: Callable[..., service_mod.Connection],
-    service: ConnectionsService,
-    people: dict[str, Principal],
-    bound_engine: Engine,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The connection is found, then removed before the default moves: the
-    owner keeps their default and the caller is told it is gone."""
-    first = add()
-    add(name="second")
-    find = service._find
-
-    def find_then_remove(owner: Principal, ref: str) -> Any:
-        row = find(owner, ref)
-        with bound_engine.begin() as db:
-            db.execute(delete(connections).where(connections.c.id == row.id))
-        return row
-
-    monkeypatch.setattr(service, "_find", find_then_remove)
-    with pytest.raises(ConnectionNotFound):
-        service.set_default(people["adam"], "second")
-    assert service.default(people["adam"]) == first
-
-
-def test_clear_and_remove_leave_the_owner_without_a_default(
-    add: Callable[..., service_mod.Connection],
-    service: ConnectionsService,
-    people: dict[str, Principal],
-    bindings: FakeBindings,
-) -> None:
-    add()
-    service.clear_default(people["adam"])
-    service.clear_default(people["adam"])  # idempotent
-    assert service.default(people["adam"]) is None
-    # With no default, the next connection added becomes it.
-    second = add(name="second")
-    assert second.is_default
-    # Removing it drops the default; no other connection is promoted.
-    service.remove(people["adam"], "second")
-    assert service.default(people["adam"]) is None
-
-
-def test_one_default_per_owner_is_enforced_by_the_database(
-    add: Callable[..., service_mod.Connection], bound_engine: Engine
-) -> None:
-    add()
-    second = add(name="second")
-    with pytest.raises(IntegrityError, match="connections_owner_default_key"):
-        with bound_engine.begin() as db:
-            db.execute(
-                update(connections)
-                .where(connections.c.id == second.id)
-                .values(is_default=True)
-            )
 
 
 def test_a_revealed_password_is_masked_in_its_basic_auth_form(
@@ -1577,8 +1429,6 @@ def test_a_postgres_connection_loads_once_and_seals_its_secret(
             )
         )
     assert kind == "connection.secret"
-    # A Postgres connection is not one an IBM i agent profile takes.
-    assert service.default(people["adam"]) is None
 
 
 def test_a_host_that_reaches_the_stack_is_refused(

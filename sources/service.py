@@ -25,8 +25,7 @@ Manifest apply runs two steps here (:mod:`app.manifest.apply`):
    ``agent.source.secret``, named ``<agent>/<NAME>``, sealed again under the
    applier), each source's document and secret ids to its agent-owned
    connection (which moves to the applier), one ``agent_sources`` row per
-   source, the ibmi slots are bound with the surface that runs, sources the
-   manifest dropped are removed (their row before their connection), and
+   source, sources the manifest dropped are removed (their row before their connection), and
    the agent's Toolbox child stops when the configuration or secrets it would
    load now differ from those it runs on (it starts again on its next use).
 
@@ -85,7 +84,7 @@ from vault.errors import SecretNotFound
 if TYPE_CHECKING:
     from app.manifest.compile import Compiled
     from app.manifest.schema import AgentManifestV3
-    from app.manifest.v3 import Lowered, SourceSpec
+    from app.manifest.v3 import Checked, SourceSpec
 
 logger = logging.getLogger(__name__)
 
@@ -173,23 +172,23 @@ def source_tools(definition: Mapping[str, Any]) -> dict[str, list[str]]:
     """The tools each source of an ixora/v3 definition runs, by source: on
     the ibmi prebuilt source the built-in tools of its reserved toolsets,
     then each source's own tools, then its prebuilt ones (as
-    :func:`app.manifest.v3.lower` lists them)."""
+    :func:`app.manifest.v3.check` lists them)."""
     from agents.tools.ibmi_studio_shared import RESERVED_TOOLSETS
 
     sources: dict[str, Any] = definition.get("sources") or {}
-    tools: dict[str, Any] = definition.get("tools") or {}
+    ibmi: dict[str, Any] = definition.get("ibmi") or {}
     toolbox: dict[str, Any] = definition.get("toolbox") or {}
     out: dict[str, list[str]] = {name: [] for name in sources}
-    prebuilt = definition.get("ibmi_prebuilt") or {}
+    prebuilt = ibmi.get("prebuilt") or {}
     if prebuilt.get("source") in out:
         out[prebuilt["source"]] += [
             tool
             for name in prebuilt.get("toolsets") or []
             for tool in RESERVED_TOOLSETS.get(name, ())
         ]
-    for name, tool in (tools.get("ibmi") or {}).items():
-        if tool.get("profile") in out:
-            out[tool["profile"]].append(name)
+    for name, tool in (ibmi.get("tools") or {}).items():
+        if tool.get("source") in out:
+            out[tool["source"]].append(name)
     for name, tool in (toolbox.get("tools") or {}).items():
         if tool.get("source") in out:
             out[tool["source"]].append(name)
@@ -269,10 +268,10 @@ def _descriptions(definition: Mapping[str, Any]) -> dict[str, str]:
     from agents.tools.ibmi_studio_shared import _IBMI_TOOLS
 
     found = {t["name"]: str(t.get("description") or "") for t in _IBMI_TOOLS}
-    tools: dict[str, Any] = definition.get("tools") or {}
+    ibmi: dict[str, Any] = definition.get("ibmi") or {}
     toolbox: dict[str, Any] = definition.get("toolbox") or {}
     for spec in [
-        *(tools.get("ibmi") or {}).items(),
+        *(ibmi.get("tools") or {}).items(),
         *(toolbox.get("tools") or {}).items(),
     ]:
         found[spec[0]] = str(spec[1].get("description") or "")
@@ -520,7 +519,6 @@ def check_applier(compiled: Compiled, principal: Principal) -> None:
     agent-owned connection: personal), before its values are known. A named
     source's connection was checked when it was stored."""
     lowered = compiled.v3
-    assert lowered is not None
     for name, spec in lowered.sources.items():
         if not spec.inline:
             continue
@@ -794,7 +792,7 @@ class SourcesService:
     def _values(
         self,
         agent_id: str,
-        lowered: Lowered,
+        lowered: Checked,
         bundle: Bundle,
         stored: Mapping[str, UUID],
         principal: Principal,
@@ -838,7 +836,7 @@ class SourcesService:
     def _require_resent(
         self,
         agent_id: str,
-        lowered: Lowered,
+        lowered: Checked,
         bundle: Bundle,
         rows: Mapping[str, SourceRow],
         changed: set[str],
@@ -879,7 +877,7 @@ class SourcesService:
                 names=missing,
             )
 
-    def _check_values(self, lowered: Lowered, values: Mapping[str, SecretStr]) -> None:
+    def _check_values(self, lowered: Checked, values: Mapping[str, SecretStr]) -> None:
         """Every value must reach its source unchanged: Toolbox reads an empty
         one as missing and folds a line break (toolbox.service.secret_value_ok)."""
         on_toolbox = {
@@ -906,7 +904,7 @@ class SourcesService:
     def _pins(
         self,
         agent_id: str,
-        lowered: Lowered,
+        lowered: Checked,
         bundle: Bundle,
         values: Mapping[str, SecretStr],
     ) -> dict[str, str]:
@@ -946,7 +944,7 @@ class SourcesService:
 
     def _validate_toolbox(
         self,
-        lowered: Lowered,
+        lowered: Checked,
         values: Mapping[str, SecretStr],
         principal: Principal,
     ) -> None:
@@ -1016,18 +1014,14 @@ class SourcesService:
     # -- apply, step 2 -------------------------------------------------------
 
     def store(
-        self, compiled: Compiled, prepared: Prepared, principal: Principal, surface: str
+        self, compiled: Compiled, prepared: Prepared, principal: Principal
     ) -> list[SourceResult]:
-        """Store the secrets, connections and rows, bind the ibmi slots to
-        ``surface``, remove the dropped sources, restart the Toolbox child
+        """Store the secrets, connections and rows, remove the dropped sources, restart the Toolbox child
         (module docs, step 2). A named source's row points at its stored
         connection; when it was inline before, its agent-owned connection is
         deleted once the row no longer holds it. Returns each source's
         status, the removed ones last."""
-        from runtime.bindings import get_bindings_service
-
         lowered = compiled.v3
-        assert lowered is not None
         agent_id = compiled.agent_id
         stored = self._stored(prepared.rows)
         # Every value is sealed again under the applier, who owns the
@@ -1047,7 +1041,6 @@ class SourcesService:
             for name in lowered.secrets
         }
         results: list[SourceResult] = []
-        bindings = get_bindings_service()
         replaced: list[str] = []  # inline sources that are named now
         for name, spec in lowered.sources.items():
             signed, did = prepared.connections.get(name, (None, None))
@@ -1086,8 +1079,6 @@ class SourcesService:
                 except (ConnectionsError, VaultError) as exc:
                     raise _refusal(name, exc) from None
             self._upsert(agent_id, spec, connection, spec.access, principal)
-            if spec.engine == IBMI:
-                bindings.bind_managed(principal, agent_id, name, connection.id, surface)
             results.append(_result(spec, status, connection))
         for name in replaced:
             # The row holds the named connection now (the foreign key
@@ -1233,16 +1224,11 @@ class SourcesService:
         principal: Principal,
         agent_id: str,
         config: Mapping[str, Any],
-        surface: str,
     ) -> None:
         """After a rollback (:meth:`rollback_check` passed): the agent's rows
-        point at the connections of the version that runs now, its ibmi slots
-        are bound to them with that version's surface, an inline source the
+        point at the connections of the version that runs now, an inline source the
         version no longer has loses its agent-owned connection, and the
         Toolbox child restarts."""
-        from runtime.bindings import get_bindings_service
-
-        bindings = get_bindings_service()
         mapping = _mapping(config)
         rows = self.rows(agent_id)
         found = self.connections.by_ids(
@@ -1264,8 +1250,6 @@ class SourcesService:
                 str(entry["access"]),
                 principal,
             )
-            if entry["type"] == IBMI:
-                bindings.bind_managed(principal, agent_id, name, connection.id, surface)
         for name, row in rows.items():
             if name in mapping and mapping[name].get("inline"):
                 continue
@@ -1280,10 +1264,8 @@ class SourcesService:
 
     def forget(self, agent_id: str, actor: Principal | None = None) -> None:
         """Drop an agent's sources: its rows, then its agent-owned connections
-        (with their bindings), its secrets and its Toolbox child. A named
-        connection stays. Runs when the
-        agent is deleted, and when an ixora/v2 manifest replaces an ixora/v3
-        one (``actor`` is then the applier)."""
+        its secrets and its Toolbox child. A named connection stays. Runs
+        when the agent is deleted."""
         rows = self.rows(agent_id)
         self.connections.remove_agent_owned(agent_id, actor=actor)
         for secret_id in set(self._stored(rows).values()):
@@ -1547,7 +1529,6 @@ def diff_results(
     """Each source's status on a diff, from the definitions alone (no
     secrets): ``new``, ``changed``, ``unchanged`` or ``removed``."""
     lowered = compiled.v3
-    assert lowered is not None
     before: dict[str, Any] = dict((previous or {}).get("sources") or {})
     results = [
         _result(
@@ -1601,7 +1582,6 @@ def lends_of(compiled: Compiled, rows: Mapping[str, SourceRow]) -> list[Lend]:
     source's personal connection (always the applier's own) that no current
     row of the agent holds."""
     lowered = compiled.v3
-    assert lowered is not None
     held = {row.connection_id for row in rows.values()}
     return [
         _lend(compiled.agent_id, name, spec.connection)
@@ -1747,9 +1727,14 @@ def load(agent_id: str) -> tuple[str, dict[str, str]] | None:
 
 
 def forget_sources(agent_id: str) -> None:
-    """:meth:`SourcesService.forget`, logged rather than raised: the delete
-    it follows has already committed."""
+    """Drop a deleted agent's wiring row (its model override and approval
+    mode), then its sources (:meth:`SourcesService.forget`); logged rather
+    than raised: the delete it follows has already committed."""
+    from db.tables import agent_wiring
+
     try:
+        with get_engine().begin() as db:
+            db.execute(delete(agent_wiring).where(agent_wiring.c.agent_id == agent_id))
         get_sources_service().forget(agent_id)
     except Exception:
         logger.exception("Could not forget the sources of deleted agent %r", agent_id)

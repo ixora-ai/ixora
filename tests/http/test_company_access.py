@@ -20,7 +20,6 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
-from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -41,7 +40,7 @@ from auth.context import current_principal
 from auth.principals import Principal
 from auth.roles import TEMPLATES
 from tests.http.conftest import INTERNAL_TOKEN, Callers
-from tests.http.test_company import _chat, _os, _reached, _Scripted
+from tests.http.test_company import _chat, _os, _Scripted
 
 MEMBER = Principal(uuid4(), "devuser", "member", False, credential_id=str(uuid4()))
 OTHER = Principal(uuid4(), "opsuser", "member", False, credential_id=str(uuid4()))
@@ -931,110 +930,6 @@ def test_a_tasks_own_run_writes_its_folder_whoever_it_acts_for(
             files.write(path, "x")
         with pytest.raises(NotOwner):
             asyncio.run(files.awrite(path, "y"))
-
-
-# --------------------------------------------------------------------------
-# Bindings for a member's Company run
-# --------------------------------------------------------------------------
-
-
-@pytest.fixture
-def bindings(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
-    """The run guard's bindings, by agent id: each slot's connection (an
-    object with its ``owner``), or ``None`` when unbound. The guard reads
-    ``ibmi-agent`` as a stored agent (a code agent needs no binding: it runs
-    on the built-in connection)."""
-    import runtime.guard
-
-    slots: dict[str, dict[str, Any]] = {}
-    monkeypatch.setattr(runtime.guard, "code_components", lambda agent_id: [])
-    monkeypatch.setattr(
-        runtime.guard,
-        "get_bindings_service",
-        lambda: SimpleNamespace(
-            bindings=lambda agent_id, user_id=None: slots.get(agent_id, {})
-        ),
-    )
-    return slots
-
-
-def _routine_authority(person: str) -> dict[str, Any]:
-    """agno's snapshot of a Routine run's authority, saved from ``person``."""
-    return {
-        "context": asdict(AuthorizationContext(principal_id=person)),
-        "service_account": False,
-        "enforce_tools": True,
-        "company_executor": True,
-        "company_task_id": None,
-        "company_goal_id": "p1",
-        "company_routine": True,
-        "company_routine_unscoped": False,
-        "company_routine_id": "r1",
-    }
-
-
-def _fire(
-    app: FastAPI, callers: Callers, owner: Principal, authority: dict[str, Any] | None
-) -> Any:
-    """The scheduler's (or a Task start's) request to the IBM i agent's run
-    route as ``owner``, carrying ``authority``."""
-    scheduled = Principal(owner.id, owner.name, owner.role, False, via="__scheduler__")
-    headers = callers.headers(scheduled)
-    if authority is not None:
-        headers["X-Agno-Run-Authorization"] = json.dumps(authority)
-    return TestClient(app).post(
-        "/agents/ibmi-agent/runs",
-        data={"message": "run", "stream": "false", "background": "true"},
-        headers=headers,
-    )
-
-
-def test_a_members_company_run_uses_the_agents_bindings(
-    company: FastAPI, callers: Callers, bindings: dict[str, dict[str, Any]]
-) -> None:
-    """A member's Routine or Task run runs an agent bound to another person's
-    connection; an unbound slot is still refused."""
-    seen = _reached(company, "/agents/{agent_id}/runs")
-    task = {
-        **_routine_authority("devuser"),
-        "company_task_id": "t1",
-        "company_routine": False,
-        "company_routine_id": None,
-    }
-
-    bindings["ibmi-agent"] = {"default": SimpleNamespace(owner="admin")}
-    for authority in (_routine_authority("devuser"), task):
-        assert _fire(company, callers, MEMBER, authority).status_code == 202
-
-    bindings["ibmi-agent"] = {"default": None, "jobs": SimpleNamespace(owner="admin")}
-    for authority in (_routine_authority("devuser"), task):
-        unbound = _fire(company, callers, MEMBER, authority)
-        assert (unbound.status_code, unbound.json()["error_id"]) == (
-            409,
-            "bindings_required",
-        )
-    assert len(seen) == 2
-
-
-def test_an_admins_company_run_and_a_plain_schedule_keep_todays_rules(
-    company: FastAPI, callers: Callers, bindings: dict[str, dict[str, Any]]
-) -> None:
-    seen = _reached(company, "/agents/{agent_id}/runs")
-
-    # An admin's Routine on a binding to anyone's connection.
-    bindings["ibmi-agent"] = {"default": SimpleNamespace(owner="opsuser")}
-    assert (
-        _fire(company, callers, ADMIN, _routine_authority("admin")).status_code == 202
-    )
-    # A member's plain schedule on an agent an admin bound.
-    bindings["ibmi-agent"] = {"default": SimpleNamespace(owner="admin")}
-    plain = {**_routine_authority("devuser")}
-    for key in [k for k in plain if k.startswith("company")]:
-        del plain[key]
-    assert (
-        _fire(company, callers, MEMBER, {**plain, "scheduled": True}).status_code == 202
-    )
-    assert len(seen) == 2
 
 
 def test_the_boot_stops_when_company_records_cannot_be_held_to_owners(

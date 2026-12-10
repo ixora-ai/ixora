@@ -10,17 +10,16 @@ One transaction on the one database the platform uses, in this order:
    recorded as the caller's, and its secrets are sealed again under the
    caller (the vault binds a secret to its owner; a connection's keep their
    ids).
-3. The ``ixora`` schema: bindings on the user's connections and on their
-   stored agents, those agents' model overrides, their ixora/v3 sources (the
-   ``agent_sources`` rows, then the agent-owned connections whoever owns
-   them, with their bindings, passwords and source secrets), the sources of
+3. The ``ixora`` schema: the user's stored agents' model overrides, their
+   sources (the ``agent_sources`` rows, then the agent-owned connections
+   whoever owns them, with their passwords and source secrets), the sources of
    other users' ixora/v3 agents that hold a connection the user owns (an
    admin who applied a member's agent last owns its connections; that agent
-   needs an apply with its secrets again), their personal connections (their
-   default among them), personal toolkits, vault secrets (a ``vault_audit`` row
+   needs an apply with its secrets again), their personal connections,
+   personal toolkits, vault secrets (a ``vault_audit`` row
    each; the audit trail stays), sign-in keys, one-time codes, and the role
    rows of the service accounts they ever owned. Every other reference to the
-   user (who invited, bound, or set something) becomes NULL.
+   user (who invited or set something) becomes NULL.
 4. agno's tables and the other tables keyed by an agno ``user_id``, for the
    user's name and each ``sa:<name>`` of a service account they ever owned:
    the stored agents, teams and workflows they own (links, versions, and the
@@ -66,7 +65,6 @@ from app.errors import ApiError
 from auth import service_accounts as sa
 from auth.principals import (
     BOOTSTRAP_ADMIN,
-    Binding,
     Principal,
     PrincipalService,
     Status,
@@ -81,7 +79,6 @@ from db.session import get_postgres_db
 from vault import Vault, VaultError, VaultUnavailable, get_vault
 from db.tables import (
     SCHEMA,
-    agent_bindings,
     agent_sources,
     agent_wiring,
     connections,
@@ -136,7 +133,6 @@ class Removal:
     toolkits: list[str]
     # Stored agents, teams and workflows the user (or their accounts) owned.
     agents: list[str]
-    bindings: list[Binding]
     # Instance toolkits the user added, now recorded as the caller's.
     reassigned_toolkits: list[str]
     # Other people's schedules aimed at the removed agents, now disabled.
@@ -253,36 +249,6 @@ def _remove(
     owned_connections = _owned_connections(tx, user_id)
     connection_ids = [c.id for c in owned_connections]
 
-    # ixora: bindings go before the connections they reference.
-    owner = principals.alias("owner")
-    bound = or_(
-        agent_bindings.c.connection_id.in_(connection_ids),
-        agent_bindings.c.agent_id.in_(agent_ids),
-    )
-    bindings = [
-        Binding(
-            b.agent_id,
-            b.slot,
-            b.connection if b.owner_id == user_id else f"{b.owner}/{b.connection}",
-        )
-        for b in tx.execute(
-            select(
-                agent_bindings.c.agent_id,
-                agent_bindings.c.slot,
-                connections.c.name.label("connection"),
-                connections.c.owner_id,
-                owner.c.name.label("owner"),
-            )
-            .join(connections, connections.c.id == agent_bindings.c.connection_id)
-            .join(owner, owner.c.id == connections.c.owner_id)
-            .where(bound)
-            .order_by(agent_bindings.c.agent_id, agent_bindings.c.slot)
-        )
-    ]
-    count(
-        agent_bindings.fullname,
-        tx.execute(delete(agent_bindings).where(bound)).rowcount,
-    )
     count(
         agent_wiring.fullname,
         tx.execute(
@@ -365,7 +331,6 @@ def _remove(
         service_accounts=sorted({n for n, _ in accounts}),
         toolkits=toolkit_names,
         agents=sorted(cid for cid, _ in owned_agents),
-        bindings=bindings,
         reassigned_toolkits=reassigned,
         disabled_schedules=disabled,
         rows=dict(sorted(rows.items())),
@@ -411,7 +376,7 @@ def _remove_sources(
 ) -> _Sources:
     """The removed agents' ixora/v3 sources: their ``agent_sources`` rows
     (first: the foreign key restricts), then their agent-owned connections
-    whoever owns them, with the bindings on those. Returns the secrets the
+    whoever owns them. Returns the secrets the
     caller deletes with the user's own."""
     rows = tx.execute(
         delete(agent_sources)
@@ -429,12 +394,6 @@ def _remove_sources(
         ).where(connections.c.agent_id.in_(agent_ids))
     ).all()
     ids = [m.id for m in owned]
-    count(
-        agent_bindings.fullname,
-        tx.execute(
-            delete(agent_bindings).where(agent_bindings.c.connection_id.in_(ids))
-        ).rowcount,
-    )
     count(
         connections.fullname,
         tx.execute(delete(connections).where(connections.c.id.in_(ids))).rowcount,
@@ -468,7 +427,7 @@ def _accounts(tx: Connection, owner_name: str) -> list[tuple[str, str]]:
 
 def _code_defined(component_id: str) -> bool:
     """A code-defined agent keeps its wiring: a stored component that shared
-    its id is not the agent the bindings serve (``app.manifest.guard``)."""
+    its id is not the agent the wiring serves (``app.manifest.guard``)."""
     from runtime.agents import code_components
 
     return bool(code_components(component_id))

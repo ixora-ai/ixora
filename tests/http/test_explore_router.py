@@ -412,7 +412,6 @@ HOLDS = {
         {"name": "limit", "type": "integer", "default": 10},
     ],
     "statement": "SELECT * FROM ORDLIB.ORDHDR WHERE CUST = :customer FETCH FIRST :limit ROWS ONLY",
-    "security": {"readOnly": True},
 }
 
 
@@ -548,7 +547,7 @@ def test_a_tool_without_a_statement_is_manifest_invalid(
 def test_a_write_tool_is_refused_before_the_reveal(
     post: Post, service: FakeService, pool: FakePool
 ) -> None:
-    write = {**HOLDS, "security": {"readOnly": False}}
+    write = {**HOLDS, "confirm": True}
 
     env = post(**_tool_body("holds", {"holds": write}, parameters={"customer": "A"}))
 

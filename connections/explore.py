@@ -201,7 +201,7 @@ def _refused_tool(op: ToolOp, spec: dict[str, Any]) -> Envelope | None:
     if is_write_tool(spec):
         return PreflightError(
             PREFLIGHT_READ_ONLY_VIOLATION,
-            f"Tool '{op.tool}' changes data (security.readOnly: false) and "
+            f"Tool '{op.tool}' changes data (confirm: true) and "
             "exploration is read-only. Its test is the verify run without "
             "--bypass-confirmations: the agent's run_write_tool pauses there for "
             "your approval.",

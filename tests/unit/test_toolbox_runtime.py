@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +21,7 @@ from toolbox.runtime import ToolboxMCPTools, attach, confirm_tools, toolbox_tool
 from toolbox.supervisor import Supervisor, ToolboxNotInstalled, ToolboxUnavailable
 
 PG = {"type": "postgres", "host": "h", "port": 5432, "password": "${P}"}
-MANAGED = {"ixora": {"managed_by": "manifest"}}
+MANAGED = {"ixora": {"managed_by": "manifest", "manifest": "ixora/v3"}}
 
 
 def _data(**toolbox: Any) -> dict[str, Any]:
@@ -27,7 +29,7 @@ def _data(**toolbox: Any) -> dict[str, Any]:
         "id": "sales",
         "name": "Sales",
         "metadata": MANAGED,
-        "dependencies": {"toolbox": toolbox},
+        "dependencies": {"toolbox": toolbox, "sources": {}},
     }
 
 
@@ -212,7 +214,7 @@ def test_run_refusal_when_the_child_cannot_start(
         _Db(
             {
                 "sales": {3: _data(sources={"shop": PG})},
-                "plain": {3: {"metadata": MANAGED}},
+                "plain": {3: {"metadata": MANAGED, "dependencies": {"sources": {}}}},
             },
             {"sales": 3, "plain": 3},
         ),
@@ -460,7 +462,7 @@ def test_the_guard_checks_new_and_continued_runs(
         "stamped_version",
         lambda kind, run_id, session_id, user_id: stamps[run_id],
     )
-    monkeypatch.setattr(guard_mod, "_run_refusal", lambda *a: None)
+    monkeypatch.setattr(guard_mod, "_builtin_refusal", lambda *a: None)
     monkeypatch.setattr(guard_mod, "get_scoped_user_id", lambda request: "adam")
     seen: list[bytes] = []
 
@@ -574,8 +576,8 @@ def test_a_v3_version_without_sources_needs_an_apply(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A v3 version stored before sources were recorded is refused at run,
-    continue (its stamped version) and schedule; v2 versions and v3 ones
-    with ``sources: {}`` run."""
+    continue (its stamped version) and schedule; v3 ones with ``sources: {}``
+    run, and a v2 version is refused for conversion at all three."""
     stale = _v3(ibmi_toolsets=[])
     _stored(
         monkeypatch,
@@ -601,17 +603,55 @@ def test_a_v3_version_without_sources_needs_an_apply(
     pinned = runtime.run_refusal("agents", "sales", 1)
     assert pinned is not None and pinned.error_id == "agent_needs_apply"
     assert runtime.run_refusal("agents", "sales") is None
-    assert runtime.run_refusal("agents", "legacy") is None
     scheduled = runtime.schedule_refusal("agents", "old", None)
     assert scheduled is not None and scheduled.error_id == "agent_needs_apply"
     assert runtime.schedule_refusal("agents", "sales", None) is None
-    assert runtime.schedule_refusal("agents", "legacy", None) is None
+    for refusal in (
+        runtime.run_refusal("agents", "legacy"),
+        runtime.run_refusal("agents", "legacy", 1),
+        runtime.schedule_refusal("agents", "legacy", None),
+    ):
+        assert refusal is not None
+        assert (refusal.status_code, refusal.error_id) == (
+            409,
+            "agent_needs_conversion",
+        )
+        assert refusal.detail.startswith(
+            "Agent legacy was applied as an ixora/v2 manifest, which no longer runs."
+        )
+
+
+def test_a_v3_version_whose_ibmi_tools_name_no_source_needs_an_apply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A version with an ibmi source, compiled before its IBM i tools named
+    the source each runs on (no ``ibmi_tool_sources``), is refused at run,
+    continue and schedule; the same version with the map runs."""
+    system = {"system": {"type": "ibmi", "connection": str(uuid4())}}
+    _stored(
+        monkeypatch,
+        _Db(
+            {
+                "orders": {1: _v3(sources=system)},
+            },
+            {"orders": 1},
+        ),
+    )
+    monkeypatch.setattr(runtime, "get_supervisor", lambda: _Recorder())
+    for refusal in (
+        runtime.run_refusal("agents", "orders"),
+        runtime.run_refusal("agents", "orders", 1),
+        runtime.schedule_refusal("agents", "orders", None),
+    ):
+        assert refusal is not None
+        assert (refusal.status_code, refusal.error_id) == (409, "agent_needs_apply")
+    assert not runtime.needs_apply(_v3(sources=system, ibmi_tool_sources={}))
 
 
 def test_a_schedule_of_an_agent_that_needs_an_apply_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The guard asks :func:`schedule_refusal` before the bindings check."""
+    """The guard asks :func:`schedule_refusal` for a schedule's target."""
     import runtime.guard as guard_mod
 
     monkeypatch.setattr(guard_mod, "get_scoped_user_id", lambda request: "adam")
@@ -620,9 +660,7 @@ def test_a_schedule_of_an_agent_that_needs_an_apply_is_refused(
         "schedule_refusal",
         lambda kind, component_id, user_id: ApiError(409, "agent_needs_apply", "x"),
     )
-    monkeypatch.setattr(
-        guard_mod, "_bindings_required", lambda *a, **k: pytest.fail("not reached")
-    )
+    monkeypatch.setattr(guard_mod, "builtin_refusal", lambda *a: None)
     body = b'{"endpoint": "/agents/sales/runs", "method": "POST"}'
     refusal = guard_mod._schedule_refusal(body, None, SimpleNamespace(app=None))
     assert refusal is not None and refusal.error_id == "agent_needs_apply"

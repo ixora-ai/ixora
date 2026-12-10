@@ -1,5 +1,5 @@
-"""``/agents/{id}/bindings|model|runtime|inspect`` and the run and schedule guard,
-over HTTP.
+"""``/agents/{id}/model|runtime|inspect`` and the run and schedule guard, over
+HTTP.
 
 Requests authenticate as in token mode (the ``callers`` fixture): an access
 JWT, a service-account token or the scheduler's internal token, through
@@ -7,14 +7,13 @@ agno's ``AuthMiddleware`` and ixora's caller middleware, with user isolation
 on. ``/full/...`` reaches a second app mounted under a path prefix, each with
 its own auth and run guard.
 
-The services behind the routes are faked; their database behaviour is covered
-in ``tests/integration/test_bindings.py``.
+The services behind the routes are faked: the stored connections a manifest
+agent's sources name (``conns``), its source views, and agno's components.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -30,27 +29,17 @@ from agno.team import Team
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
+import db.session as db_session
+import runtime.agents as agents_mod
 import runtime.guard as guard_mod
 import runtime.models as models_mod
 import runtime.router as router_mod
+import toolbox.runtime as toolbox_runtime
 from auth.principals import SCHEDULER_PRINCIPAL, Principal
 from auth.roles import role_slug
-from connections.service import Connection, ConnectionNotFound
+from connections.service import Connection
 from filesystems.stores import FileStore
 from runtime.agents import CodeComponent, StoredAgent
-from runtime.authority import Finding
-from runtime.bindings import (
-    AgentNotFound,
-    BindResult,
-    CallerWiring,
-    Effective,
-    InvalidBinding,
-    NotAnIbmiAgent,
-    NotConnectionOwner,
-    OverrideRefused,
-    Slot,
-    SlotHeld,
-)
 from runtime.guard import RunGuardMiddleware
 from runtime.models import ModelNotInCatalog, ModelUnavailable, run_model
 from tests.fakes.approvals import FakeApprovals
@@ -87,22 +76,9 @@ INSPECT = Connection(
     updated_at=NOW,
     last_checked_at=None,
     last_used_at=None,
-    is_default=False,
-)
-MINE = replace(INSPECT, id=UUID(int=2), name="adam@acmedev", is_default=True)
-SLOTS = [
-    Slot("inspect", "Read orders", {"objects": [{"object": "ORDLIB/ORDHDR"}]}),
-    Slot("release", "Release holds", {}),
-]
-FINDING = Finding(
-    "inspect",
-    "object",
-    "ORDLIB/ORDHDR (*FILE)",
-    "*USE",
-    "missing",
-    "GRTOBJAUT OBJ(ORDLIB/ORDHDR) OBJTYPE(*FILE) USER(OHINSPECT) AUT(*USE)",
 )
 _MANIFEST_STAMP = {
+    "manifest": "ixora/v3",
     "managed_by": "manifest",
     "model_hint": "anthropic:claude-x",
     "source": {"ref": "v1.1.0", "commit": "3f9c2e1", "dirty": False},
@@ -117,120 +93,33 @@ MANIFEST_AGENT = StoredAgent(
     config={
         "model": {"id": "claude-x", "provider": "Anthropic"},
         "metadata": {"ixora": _MANIFEST_STAMP},
+        # Both ibmi sources run on adam's connection INSPECT.
+        "dependencies": {
+            "sources": {
+                source: {
+                    "type": "ibmi",
+                    "connection": str(INSPECT.id),
+                    "inline": False,
+                    "access": "read_only",
+                }
+                for source in ("inspect", "release")
+            },
+            "ibmi_tool_sources": {},
+        },
     },
     ixora=_MANIFEST_STAMP,
     owner="adam",
 )
-
-
-class _Bindings:
-    """Slots and bindings in memory; ``for_caller`` follows the real rule: a
-    caller's default fills unbound slots of a code agent or one they applied,
-    and a scoped caller finds no other caller's draft."""
-
-    def __init__(self) -> None:
-        self.slots_by_agent: dict[str, list[Slot]] = {"order-holds": SLOTS}
-        # Draft agent id -> its owner.
-        self.drafts: dict[str, str] = {}
-        self.bound: dict[str, dict[str, Connection]] = {}
-        self.defaults: dict[str, Connection] = {}
-        self.authors: dict[str, str] = {"order-holds": "adam"}
-        self.code: set[str] = set()
-        self.bind_error: Exception | None = None
-        # The connection bind puts in each assigned slot.
-        self.bind_to: Connection = INSPECT
-        self.bind_calls: list[tuple[Principal, str, Mapping[str | None, str]]] = []
-        # allow_override of each bind call, and the bound slots allowing it.
-        self.allow_override_calls: list[bool] = []
-        self.overridable: dict[str, set[str]] = {}
-        # Agents whose current version uses a personal toolkit.
-        self.override_ignored: set[str] = set()
-        self.checked: list[tuple[str, list[str]]] = []
-        self.checked_requires: dict[str, Mapping[str, Any]] = {}
-        # The agent ids of each for_callers call.
-        self.batches: list[list[str]] = []
-
-    def slots(self, agent_id: str) -> list[Slot] | None:
-        return self.slots_by_agent.get(agent_id)
-
-    def bindings(
-        self, agent_id: str, user_id: str | None = None
-    ) -> dict[str, Connection | None]:
-        if user_id is not None and self.drafts.get(agent_id, user_id) != user_id:
-            return {}
-        bound = self.bound.get(agent_id, {})
-        return {s.name: bound.get(s.name) for s in self.slots(agent_id) or []}
-
-    def for_caller(
-        self, agent_id: str, caller: Principal | None, user_id: str | None = None
-    ) -> CallerWiring | None:
-        slots = self.slots(agent_id)
-        owner = self.drafts.get(agent_id, user_id)
-        if slots is None or (user_id is not None and owner != user_id):
-            return None
-        bound = self.bindings(agent_id)
-        default = None if caller is None else self.defaults.get(caller.name)
-        covered = caller is not None and (
-            agent_id in self.code or self.authors.get(agent_id) == caller.name
-        )
-        fallback = Effective(default, "default") if default and covered else None
-        return CallerWiring(
-            slots=slots,
-            bound=bound,
-            effective={
-                slot: Effective(c, "binding") if c else fallback
-                for slot, c in bound.items()
-            },
-            covered=covered,
-            default=default,
-            override=frozenset(self.overridable.get(agent_id, set())),
-            override_ignored=agent_id in self.override_ignored,
-        )
-
-    def for_callers(
-        self, definitions: Mapping[str, Any], caller: Principal | None
-    ) -> dict[str, CallerWiring]:
-        self.batches.append(list(definitions))
-        wirings = {
-            agent_id: self.for_caller(agent_id, caller) for agent_id in definitions
-        }
-        return {agent_id: w for agent_id, w in wirings.items() if w is not None}
-
-    def bind(
-        self,
-        principal: Principal,
-        agent_id: str,
-        assignments: Mapping[str | None, str],
-        *,
-        allow_override: bool = False,
-    ) -> BindResult:
-        self.bind_calls.append((principal, agent_id, dict(assignments)))
-        self.allow_override_calls.append(allow_override)
-        if self.bind_error is not None:
-            raise self.bind_error
-        slots = self.slots(agent_id) or []
-        assigned = [key or slots[0].name for key in assignments]
-        overridable = self.overridable.setdefault(agent_id, set())
-        for slot in assigned:
-            self.bound.setdefault(agent_id, {})[slot] = self.bind_to
-            if allow_override:
-                overridable.add(slot)
-            else:
-                overridable.discard(slot)
-        return BindResult(slots, assigned)
-
-    def targets(
-        self, agent_id: str, slots: list[str]
-    ) -> tuple[dict[str, Any], dict[str, str]]:
-        return {slot: SimpleNamespace(agent_id=agent_id) for slot in slots}, {}
-
-    async def check_slots(
-        self, targets: Mapping[str, Any], requires: Mapping[str, Mapping[str, Any]]
-    ) -> list[Finding]:
-        agent_id = next(iter(targets.values())).agent_id
-        self.checked.append((agent_id, list(requires)))
-        self.checked_requires = dict(requires)
-        return [FINDING]
+# Applied as an ixora/v2 manifest: it no longer runs.
+_V2_STAMP = {**_MANIFEST_STAMP, "manifest": "ixora/v2"}
+V2_AGENT = StoredAgent(
+    id="old-holds",
+    name="Old Holds",
+    version=2,
+    config={"metadata": {"ixora": _V2_STAMP}},
+    ixora=_V2_STAMP,
+    owner="adam",
+)
 
 
 class _Wiring:
@@ -283,14 +172,27 @@ class _Schedules:
     ) -> dict[str, Any] | None:
         return next((r for r in self._owned(user_id) if r["id"] == schedule_id), None)
 
+    def get_config(self, component_id: str, version: int | None = None) -> None:
+        return None
+
 
 @pytest.fixture
-def bindings(monkeypatch: pytest.MonkeyPatch) -> _Bindings:
-    fake = _Bindings()
-    monkeypatch.setattr(router_mod, "get_bindings_service", lambda: fake)
-    monkeypatch.setattr(router_mod, "check_slots", fake.check_slots)
-    monkeypatch.setattr(guard_mod, "get_bindings_service", lambda: fake)
-    return fake
+def conns(monkeypatch: pytest.MonkeyPatch) -> dict[UUID, Connection]:
+    """The stored connections by id: INSPECT unless a test takes it away.
+    The source views read nothing."""
+    import connections.service as connections_mod
+
+    rows: dict[UUID, Connection] = {INSPECT.id: INSPECT}
+    fake = SimpleNamespace(
+        by_ids=lambda ids: {i: rows[i] for i in ids if i in rows},
+    )
+    monkeypatch.setattr(connections_mod, "get_connections_service", lambda: fake)
+    monkeypatch.setattr(
+        router_mod,
+        "get_sources_service",
+        lambda: SimpleNamespace(views_of=lambda configs, principal: {}),
+    )
+    return rows
 
 
 @pytest.fixture
@@ -347,7 +249,12 @@ def agents(monkeypatch: pytest.MonkeyPatch, drafts: set[str]) -> dict[str, Any]:
     monkeypatch.setattr(router_mod, "code_components", code_components)
     monkeypatch.setattr(guard_mod, "code_components", code_components)
     monkeypatch.setattr(router_mod, "stored_agent", stored_agent)
+    # The guard and the Toolbox refusal read the agent that runs too.
+    monkeypatch.setattr(guard_mod, "stored_agent", stored_agent)
+    monkeypatch.setattr(agents_mod, "stored_agent", stored_agent)
     monkeypatch.setattr(router_mod, "get_postgres_db", lambda: _Schedules([]))
+    monkeypatch.setattr(db_session, "get_postgres_db", lambda: _Schedules([]))
+    monkeypatch.setattr(toolbox_runtime, "stamped_version", lambda *_: None)
     return registry
 
 
@@ -386,7 +293,7 @@ def served() -> dict[str, list[str]]:
 @pytest.fixture
 def client(
     served: dict[str, list[str]],
-    bindings: _Bindings,
+    conns: dict[UUID, Connection],
     wiring: _Wiring,
     agents: dict[str, Any],
     callers: Callers,
@@ -439,403 +346,6 @@ def _call_as(
     scopes: list[str] | None = None,
 ) -> None:
     client.headers.update(callers.headers(principal, scopes))
-
-
-# ---------------------------------------------------------------------------
-# bindings
-# ---------------------------------------------------------------------------
-
-
-def test_get_bindings_lists_every_slot(client: TestClient, bindings: _Bindings) -> None:
-    bindings.bound["order-holds"] = {"inspect": INSPECT}
-    rows = client.get("/agents/order-holds/bindings").json()
-    assert [(r["slot"], r["description"]) for r in rows] == [
-        ("inspect", "Read orders"),
-        ("release", "Release holds"),
-    ]
-    assert rows[0]["connection"]["name"] == "ohinspect@acmedev"
-    assert rows[0]["connection"]["user"] == "OHINSPECT"
-    assert rows[0]["connection"]["is_default"] is False
-    assert rows[0]["requires"] == {"objects": [{"object": "ORDLIB/ORDHDR"}]}
-    assert rows[0]["effective"]["via"] == "binding"
-    assert rows[0]["effective"]["connection"]["name"] == "ohinspect@acmedev"
-    assert rows[1]["connection"] is None
-    assert rows[1]["effective"] is None  # adam has no default yet
-
-
-def test_rows_show_what_each_slot_runs_on_for_the_caller(
-    client: TestClient, bindings: _Bindings, callers: Callers
-) -> None:
-    """adam applied order-holds: his default fills its unbound slot, for him."""
-    bindings.bound["order-holds"] = {"inspect": INSPECT}
-    bindings.defaults = {"adam": MINE, "eve": replace(MINE, owner="eve")}
-
-    rows = client.get("/agents/order-holds/bindings").json()
-    assert [(r["slot"], r["effective"]["via"]) for r in rows] == [
-        ("inspect", "binding"),
-        ("release", "default"),
-    ]
-    assert rows[1]["effective"]["connection"]["name"] == "adam@acmedev"
-    assert rows[1]["connection"] is None
-
-    _call_as(client, callers, EVE)
-    rows = client.get("/agents/order-holds/bindings").json()
-    assert [r["effective"] and r["effective"]["via"] for r in rows] == [
-        "binding",
-        None,
-    ]
-
-
-# adam's connection, with a value in each field only its owner and admins read.
-SECRET = replace(
-    INSPECT,
-    host="secret-host.example.com",
-    port=18076,
-    user="QSECRET",
-    system_name="SECRETSYS",
-    release="7.9",
-    special_authorities=["*ALLOBJ", "*SECADM"],
-    group_profile="QSECGRP",
-    options={"access": "read only", "libraries": "SECRETLIB"},
-    tls_fingerprint="sha256:" + "f" * 64,
-    credential_version=97,
-    last_used_at=datetime(2026, 9, 9, 9, 9, 9, tzinfo=UTC),
-)
-SECRET_VALUES = (
-    str(SECRET.id),
-    "secret-host",
-    "18076",
-    "QSECRET",
-    "SECRETSYS",
-    "7.9",
-    "*ALLOBJ",
-    "*SECADM",
-    "QSECGRP",
-    "SECRETLIB",
-    "f" * 64,
-    "97",
-    "2026-09-09",
-)
-REDUCED = {"owner": "adam", "name": "ohinspect@acmedev"}
-VIEW_ROUTES = (
-    "/agents/order-holds/bindings",
-    "/agents/order-holds/runtime",
-    "/agents:runtime",
-)
-
-
-def _profiles(client: TestClient, route: str) -> list[dict[str, Any]]:
-    body = client.get(route).json()
-    if route.endswith("/bindings"):
-        return body
-    [view] = [body] if isinstance(body, dict) else body
-    return view["profiles"]
-
-
-@pytest.mark.parametrize("route", VIEW_ROUTES)
-def test_another_owners_connection_shows_only_whose_it_is_and_its_name(
-    client: TestClient, bindings: _Bindings, callers: Callers, route: str
-) -> None:
-    """eve reads adam's agent, bound to adam's connection: she learns its owner
-    and name (as ``409 profile_bound`` tells), not where it signs on, as whom,
-    or with what authority (``GET /connections/{ref}`` is 404 to her)."""
-    bindings.bound["order-holds"] = {"inspect": SECRET}
-    _call_as(client, callers, EVE)
-
-    resp = client.get(route)
-
-    assert resp.status_code == 200
-    assert [v for v in SECRET_VALUES if v in resp.text] == []
-    [inspect, _] = _profiles(client, route)
-    assert inspect["connection"] == REDUCED
-    assert inspect["effective"] == {"connection": REDUCED, "via": "binding"}
-
-
-@pytest.mark.parametrize("route", VIEW_ROUTES)
-@pytest.mark.parametrize("principal", [ADAM, ADMIN])
-def test_its_owner_and_an_admin_see_the_full_connection(
-    client: TestClient,
-    bindings: _Bindings,
-    callers: Callers,
-    route: str,
-    principal: Principal,
-) -> None:
-    bindings.bound["order-holds"] = {"inspect": SECRET}
-    _call_as(client, callers, principal)
-
-    [inspect, _] = _profiles(client, route)
-
-    assert inspect["connection"]["host"] == "secret-host.example.com"
-    assert inspect["connection"]["special_authorities"] == ["*ALLOBJ", "*SECADM"]
-    assert inspect["effective"]["connection"] == inspect["connection"]
-
-
-def test_an_override_shows_the_callers_default_in_full_and_the_binding_reduced(
-    client: TestClient, bindings: _Bindings, callers: Callers
-) -> None:
-    """The binding allows override and eve has a default: the slot runs on
-    hers, which she sees in full; the binding stays adam's."""
-    bindings.bound["order-holds"] = {"inspect": SECRET}
-    hers = replace(MINE, owner="eve", name="eve@acmedev")
-    wiring = bindings.for_caller("order-holds", EVE)
-    assert wiring is not None
-    overridden = replace(
-        wiring,
-        effective={**wiring.effective, "inspect": Effective(hers, "default")},
-        override=frozenset({"inspect"}),
-    )
-    bindings.for_caller = lambda *args, **kwargs: overridden  # type: ignore[method-assign]
-    _call_as(client, callers, EVE)
-
-    [inspect, _] = client.get("/agents/order-holds/bindings").json()
-
-    assert inspect["connection"] == REDUCED
-    assert inspect["allow_override"] is True
-    assert inspect["effective"]["via"] == "default"
-    assert inspect["effective"]["connection"]["name"] == "eve@acmedev"
-    assert inspect["effective"]["connection"]["host"] == "acmedev.example.com"
-
-
-@pytest.mark.parametrize(
-    ("scopes", "full"),
-    [
-        (["agents:order-holds:read"], False),
-        (["agents:read", "connections:read"], True),
-    ],
-)
-def test_an_account_sees_its_owners_connection_in_full_only_with_connections_read(
-    client: TestClient,
-    bindings: _Bindings,
-    callers: Callers,
-    scopes: list[str],
-    full: bool,
-) -> None:
-    """adam's account acts for adam, but ``GET /connections`` needs
-    ``connections:read``: an account scoped to one agent reads no more of his
-    connections through the agent's views."""
-    bindings.bound["order-holds"] = {"inspect": SECRET}
-    _call_as(client, callers, ADAM_SA, scopes)
-
-    for route in ("/agents/order-holds/bindings", "/agents/order-holds/runtime"):
-        [inspect, _] = _profiles(client, route)
-        assert (inspect["connection"] != REDUCED) is full, route
-        if not full:
-            assert inspect["connection"] == REDUCED
-
-
-def test_a_bind_shows_another_owners_connection_in_another_slot_reduced(
-    client: TestClient, bindings: _Bindings
-) -> None:
-    """An admin bound adam's ``inspect`` to the admin's own connection; adam
-    binds ``release`` to his and gets back the admin's by owner and name."""
-    bindings.bound["order-holds"] = {"inspect": replace(SECRET, owner="admin")}
-    bindings.bind_to = MINE
-
-    resp = client.put(
-        "/agents/order-holds/bindings", json={"bindings": {"release": "adam@acmedev"}}
-    )
-
-    assert resp.status_code == 200
-    assert [v for v in SECRET_VALUES if v in resp.text] == []
-    [inspect, release] = resp.json()["bindings"]
-    assert inspect["connection"] == {"owner": "admin", "name": "ohinspect@acmedev"}
-    assert release["connection"]["host"] == "acmedev.example.com"
-
-
-def test_get_bindings_of_an_unknown_agent_is_404(client: TestClient) -> None:
-    resp = client.get("/agents/nope/bindings")
-    assert resp.status_code == 404
-    assert resp.json() == {
-        "detail": "Agent 'nope' not found",
-        "error_id": "agent_not_found",
-    }
-
-
-def test_put_bindings_binds_and_reports_findings(
-    client: TestClient, bindings: _Bindings
-) -> None:
-    resp = client.put(
-        "/agents/order-holds/bindings",
-        json={"bindings": {"inspect": "ohinspect@acmedev"}},
-    )
-    assert resp.status_code == 200
-    body = resp.json()
-    assert bindings.bind_calls == [
-        (ADAM, "order-holds", {"inspect": "ohinspect@acmedev"})
-    ]
-    assert bindings.checked == [("order-holds", ["inspect"])]
-    # The stored definition's requires are checked for the slots just bound.
-    assert bindings.checked_requires == {"inspect": SLOTS[0].requires}
-    assert body["findings"] == [
-        {
-            "slot": "inspect",
-            "kind": "object",
-            "target": "ORDLIB/ORDHDR (*FILE)",
-            "required": "*USE",
-            "status": "missing",
-            "fix": FINDING.fix,
-        }
-    ]
-    assert [(r["slot"], r["connection"] is not None) for r in body["bindings"]] == [
-        ("inspect", True),
-        ("release", False),
-    ]
-    assert [r["effective"] and r["effective"]["via"] for r in body["bindings"]] == [
-        "binding",
-        None,
-    ]
-    assert body["bind_command"] == (
-        "ixora agents bind order-holds release=<connection>"
-    )
-    assert body["notes"] == []  # OHINSPECT has no *ALLOBJ
-
-
-def test_a_bind_over_the_persons_check_places_binds_unchecked(
-    client: TestClient, bindings: _Bindings, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """F20 (B1): with both of adam's check places taken (two diffs, applies or
-    binds running their checks), the bind is still made, with no findings and
-    a note saying why."""
-    import runtime.authority as authority_mod
-
-    held = [authority_mod.take_check_place(ADAM) for _ in range(2)]
-    try:
-        resp = client.put(
-            "/agents/order-holds/bindings",
-            json={"bindings": {"inspect": "ohinspect@acmedev"}},
-        )
-    finally:
-        for release in held:
-            assert release is not None
-            release()
-
-    assert resp.status_code == 200
-    body = resp.json()
-    assert bindings.bind_calls == [
-        (ADAM, "order-holds", {"inspect": "ohinspect@acmedev"})
-    ]
-    assert bindings.checked == []  # check_slots did not run
-    assert body["findings"] == []
-    assert body["notes"] == [
-        "not checked: 2 other diffs, applies or binds of yours are running their "
-        "checks; bind again for its findings"
-    ]
-    assert not authority_mod._checking
-
-
-def test_findings_checked_as_allobj_carry_a_note(
-    client: TestClient, bindings: _Bindings
-) -> None:
-    """Every object check passes for *ALLOBJ: its findings prove nothing."""
-    bindings.bind_to = replace(INSPECT, special_authorities=["*ALLOBJ", "*JOBCTL"])
-    body = client.put(
-        "/agents/order-holds/bindings",
-        json={"bindings": {"inspect": "ohinspect@acmedev"}},
-    ).json()
-    assert body["notes"] == [
-        "profile 'inspect' was checked as OHINSPECT (ohinspect@acmedev), which has "
-        "*ALLOBJ: every object check passes, so these findings say nothing about "
-        "least privilege. Check it under a profile without *ALLOBJ."
-    ]
-
-
-def test_an_empty_key_names_the_only_slot(
-    client: TestClient, bindings: _Bindings, agents: dict[str, Any], callers: Callers
-) -> None:
-    agents["ibmi-agent"] = _CODE_AGENT  # a code agent: only an admin binds it
-    _call_as(client, callers, ADMIN)
-    bindings.slots_by_agent["ibmi-agent"] = [Slot("default", None, {})]
-    resp = client.put(
-        "/agents/ibmi-agent/bindings", json={"bindings": {"": "adam@acmedev"}}
-    )
-    assert resp.status_code == 200
-    assert bindings.bind_calls[-1][2] == {None: "adam@acmedev"}
-    assert bindings.checked == [("ibmi-agent", ["default"])]
-
-
-@pytest.mark.parametrize(
-    ("error", "status", "error_id"),
-    [
-        (AgentNotFound("Agent 'x' not found"), 404, "agent_not_found"),
-        (ConnectionNotFound("Connection 'x' not found"), 404, "connection_not_found"),
-        (NotConnectionOwner("belongs to eve"), 403, "connection_not_owned"),
-        (NotAnIbmiAgent("no IBM i tools"), 400, "not_an_ibmi_agent"),
-        (InvalidBinding("no profile 'x'"), 400, "unknown_slot"),
-        (
-            OverrideRefused("order-holds uses the personal toolkit github"),
-            400,
-            "override_personal_toolkit",
-        ),
-    ],
-)
-def test_bind_errors_map_to_http(
-    client: TestClient,
-    bindings: _Bindings,
-    error: Exception,
-    status: int,
-    error_id: str,
-) -> None:
-    bindings.bind_error = error
-    resp = client.put(
-        "/agents/order-holds/bindings", json={"bindings": {"inspect": "x"}}
-    )
-    assert resp.status_code == status
-    assert resp.json() == {"detail": str(error), "error_id": error_id}
-    assert bindings.checked == []
-
-
-def test_a_slot_another_principal_holds_is_409(
-    client: TestClient, bindings: _Bindings
-) -> None:
-    bindings.bind_error = SlotHeld(
-        "order-holds", "inspect", replace(INSPECT, owner="eve")
-    )
-    resp = client.put(
-        "/agents/order-holds/bindings", json={"bindings": {"inspect": "mine"}}
-    )
-    assert resp.status_code == 409
-    assert resp.json() == {
-        "detail": "order-holds: profile 'inspect' is bound to eve's connection "
-        "ohinspect@acmedev; only its owner or an admin may bind it to another connection",
-        "error_id": "profile_bound",
-        "owner": "eve",
-    }
-
-
-def test_bind_allows_override_only_when_asked(
-    client: TestClient, bindings: _Bindings
-) -> None:
-    """Each row says whether its binding allows override; binding again
-    without the flag turns it off."""
-    body = client.put(
-        "/agents/order-holds/bindings",
-        json={
-            "bindings": {"inspect": "ohinspect@acmedev", "release": "x"},
-            "allow_override": True,
-        },
-    ).json()
-    assert [(r["slot"], r["allow_override"]) for r in body["bindings"]] == [
-        ("inspect", True),
-        ("release", True),
-    ]
-
-    body = client.put(
-        "/agents/order-holds/bindings",
-        json={"bindings": {"inspect": "ohinspect@acmedev"}},
-    ).json()
-    assert [(r["slot"], r["allow_override"]) for r in body["bindings"]] == [
-        ("inspect", False),
-        ("release", True),
-    ]
-    assert bindings.allow_override_calls == [True, False]
-
-
-@pytest.mark.parametrize("body", [{"bindings": {}}, {"bindings": {"a": "b"}, "x": 1}])
-def test_put_bindings_validates_the_body(client: TestClient, body: dict) -> None:
-    resp = client.put("/agents/order-holds/bindings", json=body)
-    assert resp.status_code == 422
-    assert resp.json()["error_id"] == "invalid_request"
-    assert isinstance(resp.json()["detail"], str)
 
 
 # ---------------------------------------------------------------------------
@@ -967,43 +477,6 @@ def test_only_the_owner_or_an_admin_changes_the_default_model(
     assert wiring.overrides == {}  # set, then cleared; or never touched
 
 
-@pytest.mark.parametrize(
-    ("agent_id", "principal", "allowed"),
-    [
-        ("order-holds", ADAM, True),
-        ("order-holds", EVE, False),
-        ("order-holds", ADMIN, True),
-        ("shared", ADAM, False),
-        ("ibmi-agent", ADAM, False),
-        ("ibmi-agent", ADMIN, True),
-    ],
-)
-def test_only_the_owner_or_an_admin_binds_the_agent(
-    client: TestClient,
-    bindings: _Bindings,
-    agents: dict[str, Any],
-    callers: Callers,
-    agent_id: str,
-    principal: Principal,
-    allowed: bool,
-) -> None:
-    # A binding is wiring every caller runs on: a member must not steer other
-    # callers' runs of an agent they do not own onto their own connection.
-    agents["shared"] = replace(MANIFEST_AGENT, id="shared", owner=None)
-    agents["ibmi-agent"] = _CODE_AGENT
-    bindings.slots_by_agent.setdefault(agent_id, [Slot("default", None, {})])
-    _call_as(client, callers, principal, ["connections:write"])
-    resp = client.put(
-        f"/agents/{agent_id}/bindings", json={"bindings": {"": "mine@acmedev"}}
-    )
-    if allowed:
-        assert resp.status_code != 403, resp.text
-    else:
-        assert resp.status_code == 403
-        assert resp.json()["error_id"] == "not_agent_owner"
-        assert bindings.bind_calls == []
-
-
 def test_a_refusal_names_the_owner(
     client: TestClient, agents: dict[str, Any], callers: Callers
 ) -> None:
@@ -1027,10 +500,8 @@ def test_a_refusal_names_the_owner(
 
 def test_runtime_view_of_a_manifest_agent(
     client: TestClient,
-    bindings: _Bindings,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    bindings.bound["order-holds"] = {"inspect": INSPECT}
     other = {"endpoint": "/agents/other/runs", "user_id": "adam"}
     schedules = [
         *(
@@ -1065,10 +536,11 @@ def test_runtime_view_of_a_manifest_agent(
         "3f9c2e1",
         False,
     )
-    assert [p["slot"] for p in view["profiles"]] == ["inspect", "release"]
-    assert view["unbound"] == ["release"]
-    assert view["bind_command"] == "ixora agents bind order-holds release=<connection>"
-    assert (view["runnable"], view["schedulable"]) == (False, False)
+    # Its sources' connection exists and its owner is enabled.
+    assert view["runnable"] is True
+    assert view["sources"] == []
+    for gone in ("profiles", "unbound", "bind_command", "schedulable", "can_bind"):
+        assert gone not in view
     assert view["model"] == {"id": "anthropic:claude-x", "rule": "manifest"}
     assert view["schedules"] == [
         {
@@ -1128,7 +600,10 @@ def test_the_runtime_view_lists_the_callers_own_schedules(
 
 
 def test_runtime_view_of_a_code_agent(
-    client: TestClient, bindings: _Bindings, agents: dict[str, Any], wiring: _Wiring
+    client: TestClient,
+    agents: dict[str, Any],
+    wiring: _Wiring,
+    builtin: dict[str, Any],
 ) -> None:
     agents["ibmi-agent"] = [
         CodeComponent(
@@ -1137,26 +612,19 @@ def test_runtime_view_of_a_code_agent(
             carries_ibmi=True,
         )
     ]
-    bindings.slots_by_agent["ibmi-agent"] = [Slot("default", None, {})]
     wiring.overrides["ibmi-agent"] = "openai:gpt-x"
 
     view = client.get("/agents/ibmi-agent/runtime").json()
 
     assert (view["source"], view["version"]) == ("code", None)
     assert view["name"] == "IBM i Agent"
-    assert view["unbound"] == ["default"]
-    assert view["bind_command"] == "ixora agents bind ibmi-agent <connection>"
-    assert (view["runnable"], view["schedulable"]) == (False, False)
+    # It runs on source system of the applied ibmi-agent: none yet.
+    assert view["runnable"] is False
     assert view["model"] == {"id": "openai:gpt-x", "rule": "override"}
-
-    # A code agent runs on any caller's default; a schedule still needs a bind.
-    bindings.code.add("ibmi-agent")
-    bindings.defaults["adam"] = MINE
-    view = client.get("/agents/ibmi-agent/runtime").json()
-    assert (view["runnable"], view["schedulable"]) == (True, False)
-    assert view["profiles"][0]["effective"]["via"] == "default"
-    assert view["unbound"] == ["default"]
     assert view["filesystem"] == {"company": "none", "store": None}
+
+    builtin["row"] = SimpleNamespace(connection_id=uuid4(), access="read_only")
+    assert client.get("/agents/ibmi-agent/runtime").json()["runnable"] is True
 
 
 def _with_files(agent: StoredAgent, marker: dict[str, Any]) -> StoredAgent:
@@ -1255,11 +723,11 @@ def test_runtime_view_shows_an_agent_or_user_store_without_reading_stores(
 
 def test_a_code_agent_on_the_default_reports_the_stored_default(
     client: TestClient,
-    bindings: _Bindings,
     agents: dict[str, Any],
     wiring: _Wiring,
     callers: Callers,
     monkeypatch: pytest.MonkeyPatch,
+    builtin: dict[str, Any],
 ) -> None:
     """After ``PUT /models/default``, the view and a clear name the model the
     agent now runs, not the environment default it was built with."""
@@ -1274,7 +742,6 @@ def test_a_code_agent_on_the_default_reports_the_stored_default(
             carries_ibmi=True,
         )
     ]
-    bindings.slots_by_agent["ibmi-agent"] = [Slot("default", None, {})]
     monkeypatch.setattr(base, "_stored_default", "anthropic:claude-stored")
 
     view = client.get("/agents/ibmi-agent/runtime").json()
@@ -1286,40 +753,30 @@ def test_a_code_agent_on_the_default_reports_the_stored_default(
     assert resp.json() == {"model": "anthropic:claude-stored", "rule": "default"}
 
 
-@pytest.mark.parametrize(
-    ("principal", "can_bind"), [(ADAM, True), (EVE, False), (ADMIN, True)]
-)
-def test_runtime_view_says_who_may_bind_and_whether_override_is_ignored(
-    client: TestClient,
-    bindings: _Bindings,
-    callers: Callers,
-    principal: Principal,
-    can_bind: bool,
+@pytest.mark.parametrize("gone", [True, False])
+def test_an_agent_on_a_missing_or_disabled_connection_is_not_runnable(
+    client: TestClient, conns: dict[UUID, Connection], gone: bool
 ) -> None:
-    """order-holds is adam's: he or an admin binds it. Its binding allows
-    override, but its current version uses a personal toolkit."""
-    bindings.bound["order-holds"] = {"inspect": INSPECT}
-    bindings.overridable["order-holds"] = {"inspect"}
-    bindings.override_ignored.add("order-holds")
-    _call_as(client, callers, principal)
-
-    view = client.get("/agents/order-holds/runtime").json()
-
-    assert view["can_bind"] is can_bind
-    assert view["override_ignored"] is True
-    assert [(p["slot"], p["allow_override"]) for p in view["profiles"]] == [
-        ("inspect", True),
-        ("release", False),
-    ]
+    if gone:
+        del conns[INSPECT.id]
+    else:
+        conns[INSPECT.id] = replace(INSPECT, owner_disabled=True)
+    assert client.get("/agents/order-holds/runtime").json()["runnable"] is False
+    # An instance connection runs whatever its creator's status.
+    conns[INSPECT.id] = replace(INSPECT, scope="instance", owner_disabled=True)
+    assert client.get("/agents/order-holds/runtime").json()["runnable"] is True
 
 
-def test_a_fully_bound_agent_is_runnable_and_schedulable(
-    client: TestClient, bindings: _Bindings
+@pytest.mark.parametrize("stamp", ["ixora/v2", "needs-apply"])
+def test_a_v2_or_unapplied_version_is_not_runnable(
+    client: TestClient, agents: dict[str, Any], stamp: str
 ) -> None:
-    bindings.bound["order-holds"] = {"inspect": INSPECT, "release": INSPECT}
-    view = client.get("/agents/order-holds/runtime").json()
-    assert (view["runnable"], view["schedulable"]) == (True, True)
-    assert view["bind_command"] is None
+    if stamp == "ixora/v2":
+        agents["order-holds"] = replace(V2_AGENT, id="order-holds")
+    else:
+        config = {**MANIFEST_AGENT.config, "dependencies": {}}
+        agents["order-holds"] = replace(MANIFEST_AGENT, config=config)
+    assert client.get("/agents/order-holds/runtime").json()["runnable"] is False
 
 
 def test_runtime_view_of_an_unknown_agent_is_404(client: TestClient) -> None:
@@ -1483,14 +940,14 @@ def _code_agent(name: str) -> list[CodeComponent]:
 @pytest.fixture
 def listed(
     served: dict[str, list[str]],
-    bindings: _Bindings,
+    builtin: dict[str, Any],
     agents: dict[str, Any],
     drafts: set[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A code agent both instances serve, adam's manifest agent (one slot
-    bound, override allowed), eve's, a shared Studio agent with no IBM i
-    tools, and adam's unpublished draft; one schedule."""
+    """A code agent both instances serve (ibmi-agent is applied), adam's
+    manifest agent, eve's, a shared Studio agent with no IBM i tools, and
+    adam's unpublished draft; one schedule."""
     agents["ibmi-agent"] = _code_agent("IBM i Agent")
     agents["eve-agent"] = replace(MANIFEST_AGENT, id="eve-agent", owner="eve")
     agents["studio"] = StoredAgent(
@@ -1500,19 +957,7 @@ def listed(
     drafts.add("holds-draft")
     for ids in served.values():
         ids.append("ibmi-agent")
-    bindings.code.add("ibmi-agent")
-    bindings.slots_by_agent.update(
-        {
-            "ibmi-agent": [Slot("default", None, {})],
-            "eve-agent": SLOTS,
-            "studio": [],
-            "holds-draft": [],
-        }
-    )
-    bindings.authors["eve-agent"] = "eve"
-    bindings.bound["order-holds"] = {"inspect": INSPECT}
-    bindings.overridable["order-holds"] = {"inspect"}
-    bindings.defaults = {"adam": MINE}
+    builtin["row"] = SimpleNamespace(connection_id=uuid4(), access="read_only")
     schedule = {
         "id": "daily",
         "name": "daily",
@@ -1536,69 +981,50 @@ def listed(
 def test_the_bulk_view_is_each_listed_agents_single_view(
     client: TestClient,
     callers: Callers,
-    bindings: _Bindings,
     listed: None,
     principal: Principal,
     ids: list[str],
 ) -> None:
     """Code agents first, then the stored agents the caller sees, each as its
-    single view shows it to the caller; the bindings are read once."""
+    single view shows it to the caller."""
     _call_as(client, callers, principal)
 
     views = client.get("/agents:runtime").json()
 
     assert [v["id"] for v in views] == ids
-    assert bindings.batches == [ids]
     assert views == [client.get(f"/agents/{a}/runtime").json() for a in ids]
 
 
 def test_the_bulk_view_is_per_caller(
-    client: TestClient, callers: Callers, listed: None
+    client: TestClient, callers: Callers, conns: dict[UUID, Connection], listed: None
 ) -> None:
-    """adam's default runs the code agent and his agent's unbound slot; he
-    binds his own agent, an admin binds any, and schedules are per agent."""
+    """Whether each agent runs, its model and the caller's own schedules."""
     by_id = {v["id"]: v for v in client.get("/agents:runtime").json()}
 
     code, mine, studio = by_id["ibmi-agent"], by_id["order-holds"], by_id["studio"]
-    assert code["source"] == "code"
-    assert code["profiles"][0]["effective"]["via"] == "default"
-    assert (code["runnable"], code["schedulable"], code["can_bind"]) == (
-        True,
-        False,
-        False,
-    )
-    assert [
-        (p["slot"], p["allow_override"], p["effective"]["via"])
-        for p in mine["profiles"]
-    ] == [("inspect", True, "binding"), ("release", False, "default")]
-    assert mine["unbound"] == ["release"]
-    assert mine["bind_command"] == "ixora agents bind order-holds release=<connection>"
-    assert (mine["runnable"], mine["can_bind"]) == (True, True)
+    assert (code["source"], code["runnable"]) == ("code", True)
+    assert (mine["source"], mine["runnable"]) == ("manifest", True)
     assert mine["model"] == {"id": "anthropic:claude-x", "rule": "manifest"}
     assert [s["id"] for s in mine["schedules"]] == ["daily"]
-    assert (studio["source"], studio["profiles"], studio["runnable"]) == (
-        "stored",
-        [],
-        True,
-    )
+    assert (studio["source"], studio["runnable"]) == ("stored", True)
     assert studio["schedules"] == []
     assert (studio["description"], code["description"]) == ("Built in Studio", None)
 
-    _call_as(client, callers, ADMIN)  # no default connection
+    del conns[INSPECT.id]
+    _call_as(client, callers, ADMIN)
     by_id = {v["id"]: v for v in client.get("/agents:runtime").json()}
-    assert all(v["can_bind"] for v in by_id.values())
-    assert by_id["ibmi-agent"]["profiles"][0]["effective"] is None
+    assert by_id["order-holds"]["runnable"] is False
     assert by_id["eve-agent"]["runnable"] is False
+    assert by_id["ibmi-agent"]["runnable"] is True
 
 
 def test_the_bulk_view_lists_the_code_agents_its_instance_serves(
     client: TestClient,
     served: dict[str, list[str]],
     agents: dict[str, Any],
-    bindings: _Bindings,
+    builtin: dict[str, Any],
 ) -> None:
     agents["other"] = _code_agent("Other")
-    bindings.slots_by_agent["other"] = []
     served["/full"].append("other")
     assert [v["id"] for v in client.get("/agents:runtime").json()] == ["order-holds"]
     assert [v["id"] for v in client.get("/full/agents:runtime").json()] == [
@@ -1624,7 +1050,6 @@ def test_the_bulk_view_lists_the_code_agents_its_instance_serves(
 def test_the_bulk_view_lists_the_agents_an_account_may_read(
     client: TestClient,
     callers: Callers,
-    bindings: _Bindings,
     listed: None,
     scopes: list[str],
     ids: list[str],
@@ -1638,7 +1063,6 @@ def test_the_bulk_view_lists_the_agents_an_account_may_read(
 
     assert views.status_code == 200, views.text
     assert [v["id"] for v in views.json()] == ids
-    assert bindings.batches == [ids]
     assert [v["id"] for v in client.get("/full/agents:runtime").json()] == ids
 
 
@@ -1703,13 +1127,12 @@ def test_the_bulk_view_refuses_a_role_that_reads_no_agent(
         (ADMIN, None, True),
         (EVE, None, False),
         # adam's own account: the draft is adam's, not sa:ci-nightly's.
-        (ADAM_SA, ["agents:read", "connections:write", "components:write"], False),
+        (ADAM_SA, ["agents:read", "components:write"], False),
     ],
 )
 def test_a_draft_is_its_owners_on_every_single_agent_route(
     client: TestClient,
     callers: Callers,
-    bindings: _Bindings,
     wiring: _Wiring,
     listed: None,
     principal: Principal,
@@ -1717,32 +1140,27 @@ def test_a_draft_is_its_owners_on_every_single_agent_route(
     found: bool,
 ) -> None:
     """As on agno's routes: another caller's draft is not found, read or
-    changed, and nothing is bound or set on it."""
-    bindings.slots_by_agent["holds-draft"] = [Slot("default", None, {})]
+    changed, and nothing is set on it."""
     _call_as(client, callers, principal, scopes)
 
     responses = [
         client.get("/agents/holds-draft/runtime"),
-        client.get("/agents/holds-draft/bindings"),
         client.get("/agents/holds-draft/inspect"),
-        client.put(
-            "/agents/holds-draft/bindings", json={"bindings": {"": "mine@acmedev"}}
-        ),
         client.put("/agents/holds-draft/model", json={"model": "anthropic:claude-x"}),
     ]
 
     if found:
-        assert [r.status_code for r in responses[:3]] == [200, 200, 200]
+        assert [r.status_code for r in responses[:2]] == [200, 200]
         assert all(r.status_code != 404 for r in responses), responses[-1].text
     else:
         assert [(r.status_code, r.json()["error_id"]) for r in responses] == [
             (404, "agent_not_found")
-        ] * 5
-        assert (bindings.bind_calls, wiring.overrides) == ([], {})
+        ] * 3
+        assert wiring.overrides == {}
 
 
 def test_routes_need_a_principal(
-    bindings: _Bindings, wiring: _Wiring, agents: dict[str, Any]
+    conns: dict[UUID, Connection], wiring: _Wiring, agents: dict[str, Any]
 ) -> None:
     app = FastAPI()
     app.include_router(router_mod.runtime_router)
@@ -1761,45 +1179,54 @@ def test_routes_need_a_principal(
 # ---------------------------------------------------------------------------
 
 
-BIND_BOTH = "ixora agents bind order-holds inspect=<connection> release=<connection>"
-
-
-def test_run_of_an_unbound_agent_is_refused(client: TestClient) -> None:
-    """adam applied it but has no default: both fixes are named."""
+def test_a_run_on_a_missing_connection_is_refused(
+    client: TestClient, conns: dict[UUID, Connection]
+) -> None:
+    assert client.post("/agents/order-holds/runs").json() == {"ran": "order-holds"}
+    del conns[INSPECT.id]
     resp = client.post("/agents/order-holds/runs", data={"message": "hi"})
     assert resp.status_code == 409
-    assert resp.json() == {
-        "detail": (
-            "order-holds is not runnable: 2 profiles unbound (inspect, release). "
-            f"Run: {BIND_BOTH} (a binding applies to every user of this "
-            "instance) or set your default: ixora connections default <name>"
-        ),
-        "error_id": "profile_unbound",
-        "unbound": ["inspect", "release"],
-        "bind_command": BIND_BOTH,
-    }
+    body = resp.json()
+    assert (body["error_id"], body["agent"]) == (
+        "source_connection_gone",
+        "order-holds",
+    )
+    assert "inspect" in body["detail"]
 
 
-def test_the_authors_default_makes_the_agent_runnable(
-    client: TestClient, bindings: _Bindings
+def test_a_run_on_a_disabled_owners_connection_is_refused(
+    client: TestClient, conns: dict[UUID, Connection]
 ) -> None:
-    bindings.defaults["adam"] = MINE
+    conns[INSPECT.id] = replace(INSPECT, owner_disabled=True)
     resp = client.post("/agents/order-holds/runs", data={"message": "hi"})
-    assert resp.json() == {"ran": "order-holds"}
+    assert (resp.status_code, resp.json()["error_id"]) == (
+        409,
+        "connection_owner_disabled",
+    )
 
 
-def test_another_users_default_does_not_run_your_agent(
-    client: TestClient, bindings: _Bindings, callers: Callers
+def test_a_v2_agent_needs_conversion_at_run_continue_and_schedule(
+    client: TestClient, agents: dict[str, Any], callers: Callers
 ) -> None:
-    _call_as(client, callers, EVE)
-    bindings.defaults["eve"] = replace(MINE, owner="eve")
-    resp = client.post("/agents/order-holds/runs")
-    assert resp.status_code == 409
+    agents["old-holds"] = V2_AGENT
+    for principal in (ADAM, SCHEDULER_PRINCIPAL):
+        _call_as(client, callers, principal)
+        for resp in (
+            client.post("/agents/old-holds/runs", data={"message": "hi"}),
+            client.post("/agents/old-holds/runs/r1/continue"),
+        ):
+            assert resp.status_code == 409, resp.text
+            assert resp.json()["error_id"] == "agent_needs_conversion"
+    _call_as(client, callers, ADAM)
+    resp = client.post("/schedules", json=_schedule("/agents/old-holds/runs"))
+    assert (resp.status_code, resp.json()["error_id"]) == (
+        409,
+        "agent_needs_conversion",
+    )
     assert resp.json()["detail"] == (
-        "order-holds is not runnable: 2 profiles unbound (inspect, release). "
-        "Your default connection runs only the agents you applied and those "
-        f"shipped with the instance. Run: {BIND_BOTH} (a binding applies to "
-        "every user of this instance)"
+        "Agent old-holds was applied as an ixora/v2 manifest, which no longer "
+        "runs. Convert its manifest to ixora/v3 with a sources: block and apply "
+        "it again."
     )
 
 
@@ -1816,48 +1243,42 @@ def test_another_users_default_does_not_run_your_agent(
 def test_the_guard_finds_only_a_draft_the_caller_may_see(
     client: TestClient,
     callers: Callers,
-    bindings: _Bindings,
+    agents: dict[str, Any],
+    drafts: set[str],
     principal: Principal,
     scopes: list[str] | None,
     found: bool,
 ) -> None:
     """The guard reads the agent with the caller's scoped user id, as agno's
     run route does: another caller's draft passes to agno (which answers 404)
-    rather than a 409 that names its slots."""
-    bindings.slots_by_agent["holds-draft"] = [Slot("default", None, {})]
-    bindings.drafts["holds-draft"] = "adam"
+    rather than a 409 that describes it."""
+    agents["holds-draft"] = replace(V2_AGENT, id="holds-draft")
+    drafts.add("holds-draft")
     _call_as(client, callers, principal, scopes)
 
     resp = client.post("/agents/holds-draft/runs", data={"message": "hi"})
 
     if found:
-        assert (resp.status_code, resp.json()["error_id"]) == (409, "profile_unbound")
+        assert (resp.status_code, resp.json()["error_id"]) == (
+            409,
+            "agent_needs_conversion",
+        )
     else:
         assert resp.json() == {"ran": "holds-draft"}
 
 
-def test_scheduled_runs_need_every_slot_bound(
-    client: TestClient, bindings: _Bindings, callers: Callers
+def test_a_scheduled_run_runs_on_the_agents_connections(
+    client: TestClient, conns: dict[UUID, Connection], callers: Callers
 ) -> None:
-    """The schedule's owner has a default that covers the agent; not enough."""
+    """Who fires the run does not choose the connection: the sources do."""
     _call_as(client, callers, SCHEDULER_PRINCIPAL)
-    bindings.defaults["adam"] = MINE
-    bindings.bound["order-holds"] = {"inspect": INSPECT}
-    resp = client.post("/agents/order-holds/runs")
-    assert resp.status_code == 409
-    assert resp.json() == {
-        "detail": (
-            "Run refused: order-holds has 1 profile unbound (release), and "
-            "scheduled and Company runs use bindings only, never a default "
-            "connection. "
-            "Run: ixora agents bind order-holds release=<connection>"
-        ),
-        "error_id": "bindings_required",
-        "unbound": ["release"],
-        "bind_command": "ixora agents bind order-holds release=<connection>",
-    }
-    bindings.bound["order-holds"]["release"] = INSPECT
     assert client.post("/agents/order-holds/runs").json() == {"ran": "order-holds"}
+    del conns[INSPECT.id]
+    resp = client.post("/agents/order-holds/runs")
+    assert (resp.status_code, resp.json()["error_id"]) == (
+        409,
+        "source_connection_gone",
+    )
 
 
 @pytest.fixture
@@ -1903,45 +1324,29 @@ def test_a_code_team_runs_only_once_ibmi_agent_is_applied(
         assert resp.json() == {"ran": "ibmi-team"}
 
 
-def test_a_single_slot_agent_is_told_to_bind_without_a_slot_name(
-    client: TestClient, bindings: _Bindings
+def test_a_version_pinned_run_is_checked_on_the_version_it_loads(
+    client: TestClient, agents: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bindings.slots_by_agent["holds-one"] = [Slot("default", None, {})]
-    resp = client.post("/full/agents/holds-one/runs")  # under a mount prefix
-    assert resp.status_code == 409
-    assert resp.json()["bind_command"] == "ixora agents bind holds-one <connection>"
+    """The current version runs; version 1 was applied as ixora/v2."""
 
+    class _Versions(_Schedules):
+        def get_config(self, component_id: str, version: int | None = None) -> Any:
+            return {"config": V2_AGENT.config} if version == 1 else None
 
-def test_a_version_pinned_run_is_left_to_its_tool_calls(
-    client: TestClient, bindings: _Bindings, callers: Callers
-) -> None:
-    """The current version is adam's; eve pins one she applied. That version's
-    author decides at each tool call, so the guard lets it through."""
-    _call_as(client, callers, EVE)
-    bindings.defaults["eve"] = replace(MINE, owner="eve")
+    monkeypatch.setattr(db_session, "get_postgres_db", lambda: _Versions([]))
     run = "/agents/order-holds/runs"
-    assert client.post(run, data={"message": "hi"}).status_code == 409
-    assert client.post(run, data={"message": "hi", "version": ""}).status_code == 409
+    assert client.post(run, data={"message": "hi"}).json() == {"ran": "order-holds"}
     resp = client.post(run, data={"message": "hi", "version": "1"})
-    assert resp.json() == {"ran": "order-holds"}
-    resp = client.post(
-        run, data={"version": "1"}, files={"files": ("a.txt", b"x", "text/plain")}
+    assert (resp.status_code, resp.json()["error_id"]) == (
+        409,
+        "agent_needs_conversion",
     )
-    assert resp.json() == {"ran": "order-holds"}
-    # Scheduled runs use bindings only, whatever version they name.
-    _call_as(client, callers, SCHEDULER_PRINCIPAL)
-    resp = client.post(run, data={"message": "hi", "version": "1"})
-    assert resp.json()["error_id"] == "bindings_required"
 
 
-def test_bound_unknown_and_continued_runs_pass(
-    client: TestClient, bindings: _Bindings
-) -> None:
-    bindings.bound["order-holds"] = {"inspect": INSPECT, "release": INSPECT}
+def test_runnable_unknown_and_continued_runs_pass(client: TestClient) -> None:
     assert client.post("/agents/order-holds/runs").json() == {"ran": "order-holds"}
     # Not an agent this instance knows: agno answers.
     assert client.post("/agents/nope/runs").status_code == 200
-    bindings.bound.clear()
     assert client.post("/agents/order-holds/runs/r1/continue").status_code == 200
 
 
@@ -1968,11 +1373,9 @@ def catalog(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 def test_a_run_picks_a_catalog_model_and_agno_never_sees_the_field(
     client: TestClient,
-    bindings: _Bindings,
     catalog: dict[str, Any],
     received: list[tuple[dict[str, Any], Any]],
 ) -> None:
-    bindings.bound["order-holds"] = {"inspect": INSPECT, "release": INSPECT}
     haiku = catalog["anthropic:claude-haiku"] = SimpleNamespace(id="claude-haiku")
     run = "/agents/order-holds/runs"
 
@@ -1995,10 +1398,8 @@ def test_a_run_picks_a_catalog_model_and_agno_never_sees_the_field(
 
 def test_a_run_without_a_model_keeps_the_agents(
     client: TestClient,
-    bindings: _Bindings,
     received: list[tuple[dict[str, Any], Any]],
 ) -> None:
-    bindings.bound["order-holds"] = {"inspect": INSPECT, "release": INSPECT}
     client.post("/agents/order-holds/runs", data={"message": "hi"})
     client.post("/agents/order-holds/runs", data={"message": "hi", "model": ""})
     assert received == [({"message": "hi"}, None)] * 2
@@ -2013,7 +1414,6 @@ def test_a_run_without_a_model_keeps_the_agents(
 )
 def test_a_run_model_outside_the_catalog_is_refused(
     client: TestClient,
-    bindings: _Bindings,
     catalog: dict[str, Any],
     received: list[tuple[dict[str, Any], Any]],
     model: str,
@@ -2021,7 +1421,7 @@ def test_a_run_model_outside_the_catalog_is_refused(
 ) -> None:
     catalog["anthropic:claude-haiku"] = SimpleNamespace(id="claude-haiku")
     catalog["anthropic:no-key"] = RuntimeError("ANTHROPIC_API_KEY is not set")
-    # Refused before the binding check would answer.
+    # Refused before the connection check would answer.
     resp = client.post(
         "/agents/order-holds/runs", data={"message": "hi", "model": model}
     )
@@ -2045,29 +1445,18 @@ def _schedule(endpoint: str, **fields: Any) -> dict[str, Any]:
     return {"name": "daily", "cron_expr": "0 7 * * *", "endpoint": endpoint, **fields}
 
 
-def test_scheduling_an_unbound_agent_is_refused(
-    client: TestClient, bindings: _Bindings
+def test_scheduling_an_agent_on_a_missing_connection_is_refused(
+    client: TestClient, conns: dict[UUID, Connection]
 ) -> None:
-    """Even for its author with a default: schedules use bindings only."""
-    bindings.defaults["adam"] = MINE
+    del conns[INSPECT.id]
     resp = client.post("/schedules", json=_schedule("/agents/order-holds/runs"))
     assert resp.status_code == 409
-    assert resp.json() == {
-        "detail": (
-            "Cannot schedule: order-holds has 2 profiles unbound (inspect, "
-            "release), and scheduled and Company runs use bindings only, never "
-            f"a default connection. Run: {BIND_BOTH}"
-        ),
-        "error_id": "bindings_required",
-        "unbound": ["inspect", "release"],
-        "bind_command": BIND_BOTH,
-    }
+    assert resp.json()["error_id"] == "source_connection_gone"
 
 
-def test_a_schedule_of_a_bound_agent_reaches_agno_with_its_body(
-    client: TestClient, bindings: _Bindings
+def test_a_schedule_of_a_runnable_agent_reaches_agno_with_its_body(
+    client: TestClient,
 ) -> None:
-    bindings.bound["order-holds"] = {"inspect": INSPECT, "release": INSPECT}
     body = _schedule("/agents/order-holds/runs", payload={"message": "x" * 70_000})
     resp = client.post("/full/schedules", json=body)
     assert resp.status_code == 200
@@ -2083,11 +1472,13 @@ def test_a_schedule_of_a_bound_agent_reaches_agno_with_its_body(
         _schedule("/agents/nope/runs"),  # agno answers
     ],
 )
-def test_schedule_updates_that_run_nothing_unbound_pass(
+def test_schedule_updates_that_run_nothing_refused_pass(
     client: TestClient,
+    conns: dict[UUID, Connection],
     stored_schedules: list[dict[str, Any]],
     body: dict[str, Any],
 ) -> None:
+    del conns[INSPECT.id]
     stored_schedules.append(
         {"id": "s1", "endpoint": "/sessions", "method": "POST", "user_id": "adam"}
     )
@@ -2096,22 +1487,28 @@ def test_schedule_updates_that_run_nothing_unbound_pass(
     assert resp.json() == {"received": body}
 
 
-def test_repointing_a_schedule_at_an_unbound_agent_is_refused(
-    client: TestClient, stored_schedules: list[dict[str, Any]]
+def test_repointing_a_schedule_at_a_v2_agent_is_refused(
+    client: TestClient,
+    agents: dict[str, Any],
+    stored_schedules: list[dict[str, Any]],
 ) -> None:
+    agents["old-holds"] = V2_AGENT
     stored_schedules.append(
         {"id": "s1", "endpoint": "/sessions", "method": "POST", "user_id": "adam"}
     )
-    resp = client.patch("/schedules/s1", json={"endpoint": "/agents/order-holds/runs"})
+    resp = client.patch("/schedules/s1", json={"endpoint": "/agents/old-holds/runs"})
     assert resp.status_code == 409
-    assert resp.json()["error_id"] == "bindings_required"
+    assert resp.json()["error_id"] == "agent_needs_conversion"
 
 
 def test_an_update_is_checked_against_the_schedule_it_leaves(
-    client: TestClient, stored_schedules: list[dict[str, Any]]
+    client: TestClient,
+    conns: dict[UUID, Connection],
+    stored_schedules: list[dict[str, Any]],
 ) -> None:
     """A method-only PATCH that makes a GET schedule POST to an agent's runs,
     or an endpoint-only PATCH on a POST schedule, runs the agent."""
+    del conns[INSPECT.id]
     stored_schedules.append(
         {
             "id": "s1",
@@ -2125,7 +1522,7 @@ def test_an_update_is_checked_against_the_schedule_it_leaves(
     )
     resp = client.patch("/schedules/s1", json={"method": "post"})
     assert resp.status_code == 409
-    assert resp.json()["unbound"] == ["inspect", "release"]
+    assert resp.json()["error_id"] == "source_connection_gone"
     # Stays a GET, or is not a run endpoint: runs nothing.
     for schedule_id, body in (
         ("s2", {"method": "POST"}),
@@ -2148,7 +1545,9 @@ def test_an_update_is_checked_against_the_schedule_it_leaves(
 def test_the_schedule_guard_finds_only_what_the_caller_may_see(
     client: TestClient,
     callers: Callers,
-    bindings: _Bindings,
+    agents: dict[str, Any],
+    drafts: set[str],
+    conns: dict[UUID, Connection],
     stored_schedules: list[dict[str, Any]],
     principal: Principal,
     scopes: list[str] | None,
@@ -2156,9 +1555,10 @@ def test_the_schedule_guard_finds_only_what_the_caller_may_see(
 ) -> None:
     """The guard reads the agent and the stored schedule with the caller's
     scoped user id, as agno's schedule routes do: another caller's draft or
-    schedule passes to agno rather than a 409 that names its slots."""
-    bindings.slots_by_agent["holds-draft"] = [Slot("default", None, {})]
-    bindings.drafts["holds-draft"] = "adam"
+    schedule passes to agno rather than a 409 that describes it."""
+    agents["holds-draft"] = replace(V2_AGENT, id="holds-draft")
+    drafts.add("holds-draft")
+    del conns[INSPECT.id]
     stored_schedules.append(
         {
             "id": "s1",
@@ -2174,10 +1574,7 @@ def test_the_schedule_guard_finds_only_what_the_caller_may_see(
         client.patch("/schedules/s1", json={"method": "POST"}),
     ):
         if found:
-            assert (resp.status_code, resp.json()["error_id"]) == (
-                409,
-                "bindings_required",
-            )
+            assert resp.status_code == 409, resp.text
         else:
             assert resp.status_code == 200
             assert "received" in resp.json()
@@ -2188,12 +1585,13 @@ def test_the_schedule_guard_finds_only_what_the_caller_may_see(
     ["/agents/order%2Dholds/runs", "/%61gents/order-holds/runs"],
 )
 def test_a_percent_encoded_endpoint_is_checked_as_it_fires(
-    client: TestClient, endpoint: str
+    client: TestClient, conns: dict[UUID, Connection], endpoint: str
 ) -> None:
     """The server decodes the path the schedule fires at."""
+    del conns[INSPECT.id]
     resp = client.post("/schedules", json=_schedule(endpoint))
     assert resp.status_code == 409
-    assert resp.json()["unbound"] == ["inspect", "release"]
+    assert resp.json()["error_id"] == "source_connection_gone"
 
 
 def test_a_malformed_schedule_body_is_left_to_agno(client: TestClient) -> None:
@@ -2226,13 +1624,11 @@ def test_team_and_workflow_schedules_need_ibmi_agent_applied(
 def test_any_runner_picks_a_run_model(
     client: TestClient,
     callers: Callers,
-    bindings: _Bindings,
     catalog: dict[str, Any],
     received: list[tuple[dict[str, Any], Any]],
 ) -> None:
     """eve holds ``agents:run``, not ownership: the model is hers for the run."""
     _call_as(client, callers, EVE)
-    bindings.bound["order-holds"] = {"inspect": INSPECT, "release": INSPECT}
     haiku = catalog["anthropic:claude-haiku"] = SimpleNamespace(id="claude-haiku")
     resp = client.post(
         "/agents/order-holds/runs",
@@ -2410,7 +1806,6 @@ def test_approval_mode_of_a_team_is_404(
 def test_a_team_member_copy_shows_its_agents_mode_and_takes_none(
     client: TestClient,
     agents: dict[str, Any],
-    bindings: _Bindings,
     approval_modes: FakeApprovals,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2423,7 +1818,6 @@ def test_a_team_member_copy_shows_its_agents_mode_and_takes_none(
             obj=Agent(id="ibm-i-agent"), default_model=None, carries_ibmi=False
         )
     ]
-    bindings.slots_by_agent["ibm-i-agent"] = []
     approval_modes.modes["ibmi-agent"] = "bypass"
 
     resp = client.put("/agents/ibm-i-agent/approval-mode", json={"mode": "confirm"})

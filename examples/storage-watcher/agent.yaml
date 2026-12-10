@@ -1,10 +1,12 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ixora-ai/ixora/main/docs/schemas/agent-manifest.v2.schema.json
-apiVersion: ixora/v2
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ixora-ai/ixora/main/docs/schemas/agent-manifest.v3.schema.json
+apiVersion: ixora/v3
 kind: Agent
 id: storage-watcher
 name: Storage Watcher
 description: Rates ASP, disk, and job temporary storage against fixed thresholds and says what to look at first.
 instructions: { file: instructions.md }
-tools:
-  toolsets: [storage_management]
+sources:
+  system: {type: ibmi, connection: acmedev}
+prebuilt:
+  - {source: system, toolsets: [storage_management]}
 company: false

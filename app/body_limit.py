@@ -45,7 +45,6 @@ ALLOWANCES: dict[tuple[str, str], int] = {
     # by six. F20 relies on this limit: its routes have no check of their own.
     ("POST", "/manifests:apply"): 4 * MIB,
     ("POST", "/manifests:diff"): 4 * MIB,
-    ("PUT", "/agents/*/bindings"): 4 * MIB,
     ("POST", "/connections/**/explore"): 4 * MIB,
     ("POST", "/skills"): 4 * MIB,
     # Multipart uploads: run attachments and knowledge files, at the size a

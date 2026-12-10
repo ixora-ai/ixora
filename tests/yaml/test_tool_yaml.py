@@ -125,11 +125,11 @@ class TestYamlStructure:
             )
 
     def test_readonly_tools_no_write_keywords(self, yaml_file: Path) -> None:
-        """Tools marked readOnly should not contain SQL write keywords in their statement."""
+        """A tool without confirm: true is a read: no SQL write keyword in its
+        statement."""
         data = load_yaml(yaml_file)
         for tool_name, tool_def in get_all_tools_from_yaml(data).items():
-            security = tool_def.get("security", {})
-            if not security.get("readOnly", False):
+            if tool_def.get("confirm") is True:
                 continue
             statement = tool_def.get("statement", "").upper()
             for kw in _WRITE_KEYWORDS:
@@ -139,14 +139,15 @@ class TestYamlStructure:
                 )
 
     def test_readonly_hints_consistent(self, yaml_file: Path) -> None:
-        """When both security.readOnly and annotations.readOnlyHint exist, they must agree."""
+        """annotations.readOnlyHint, when set, says the tool is not confirm: true."""
         data = load_yaml(yaml_file)
         for tool_name, tool_def in get_all_tools_from_yaml(data).items():
-            security_ro = tool_def.get("security", {}).get("readOnly")
+            confirm = tool_def.get("confirm") is True
             annotation_ro = tool_def.get("annotations", {}).get("readOnlyHint")
-            if security_ro is not None and annotation_ro is not None:
-                assert security_ro == annotation_ro, (
-                    f"Tool '{tool_name}': security.readOnly={security_ro} != annotations.readOnlyHint={annotation_ro}"
+            if annotation_ro is not None:
+                assert annotation_ro is not confirm, (
+                    f"Tool '{tool_name}': confirm={confirm} but "
+                    f"annotations.readOnlyHint={annotation_ro}"
                 )
 
 
@@ -199,10 +200,12 @@ def _schema_errors(document: dict[str, Any]) -> list[str]:
     return [e.message for e in Draft7Validator(schema).iter_errors(document)]
 
 
-def test_schema_takes_profile_and_refuses_source_and_sources() -> None:
+def test_schema_takes_confirm_and_refuses_profile_security_and_sources() -> None:
     tool = {"description": "One row", "statement": "VALUES 1"}
-    assert _schema_errors({"tools": {"t": {**tool, "profile": "inspect"}}}) == []
+    assert _schema_errors({"tools": {"t": {**tool, "confirm": True}}}) == []
     assert _schema_errors({"tools": {"t": tool}}) == []
+    assert _schema_errors({"tools": {"t": {**tool, "profile": "inspect"}}})
+    assert _schema_errors({"tools": {"t": {**tool, "security": {"readOnly": True}}}})
     assert _schema_errors({"tools": {"t": {**tool, "source": "ibmi-system"}}})
     sources = {"s": {"host": "h", "user": "u", "password": "p"}}
     assert _schema_errors({"sources": sources, "tools": {"t": tool}})

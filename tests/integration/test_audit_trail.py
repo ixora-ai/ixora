@@ -64,11 +64,6 @@ def build(
     monkeypatch.setenv("IXORA_VAULT_KEY_FILE", str(tmp_path / "vault.key"))
     monkeypatch.setattr(router_mod, "_client_limiter", RateLimiter(1000, 60))
     monkeypatch.setattr(
-        router_mod,
-        "get_connections_service",
-        lambda: SimpleNamespace(default=lambda principal: None),
-    )
-    monkeypatch.setattr(
         factory,
         "get_model_wiring",
         lambda: SimpleNamespace(apply_overrides=lambda: None),

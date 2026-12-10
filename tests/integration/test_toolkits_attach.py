@@ -120,10 +120,11 @@ def _config(
     """Compiled as ``applier`` and stamped as applied by ``stamped`` (default
     the applier), as apply writes it."""
     manifest = {
+        "apiVersion": "ixora/v3",
         "kind": "Agent",
         "id": agent_id,
         "name": agent_id.title(),
-        "tools": {"toolkits": refs},
+        "toolkits": refs,
     }
     config = compile_bundle(
         Bundle.model_validate({"manifest": manifest}), principal=applier

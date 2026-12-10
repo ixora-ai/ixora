@@ -308,7 +308,12 @@ def load(monkeypatch: pytest.MonkeyPatch, db: SqliteDb) -> Callable[..., Agent]:
     monkeypatch.setattr(agent_load, "_with_live_model", lambda data: data)
 
     def _load(**fields: Any) -> Agent:
-        manifest = {"kind": "Agent", "id": "order-desk", "name": "Order desk"}
+        manifest = {
+            "apiVersion": "ixora/v3",
+            "kind": "Agent",
+            "id": "order-desk",
+            "name": "Order desk",
+        }
         config = compile_bundle(
             Bundle.model_validate({"manifest": {**manifest, **fields}})
         ).config
@@ -434,16 +439,9 @@ def test_a_members_chat_proposes_a_backlog_task_they_own(
     member_writes: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import runtime.guard
     import runtime.models as models_mod
 
     monkeypatch.setattr(models_mod, "_followers", [])
-    # The agent has no profile slots: the run guard lets it through.
-    monkeypatch.setattr(
-        runtime.guard,
-        "get_bindings_service",
-        lambda: SimpleNamespace(for_caller=lambda agent_id, caller, user_id: None),
-    )
     probe = Agent(id="order-desk", name="Order desk", telemetry=False)
     app = build(agents=[probe], **COMPANY)
     monkeypatch.setattr(

@@ -2,7 +2,7 @@
 maximum, far above real use, refused before pydantic builds its entries.
 
 Each entry costs compile, and many cost the checks, memory: 131,071 empty
-profiles in a 2 MB body peaked at 863 MiB. The table of limits and the largest
+v2 profiles in a 2 MB body peaked at 863 MiB. The table of limits and the largest
 real value of each is in docs/agent-builder.md.
 """
 
@@ -19,22 +19,38 @@ from pydantic import BaseModel, ValidationError
 from agents.tools.ibmi_studio_shared import _validate_tools_yaml
 from app.manifest.bundle import resolve_tools
 from app.manifest.compile import compile_bundle
-from app.manifest.schema import Bundle, ManifestError, ManifestTools, Requires
+from app.manifest.schema import (
+    AgentManifestV3,
+    Bundle,
+    ManifestError,
+    ManifestTools,
+    Requires,
+)
 from connections.explore import ExploreRequest
-from runtime.router import BindRequest
-from tests.fixtures.manifests import ORDER_HOLDS_DIR, load_bundle
+from tests.fixtures.manifests import (
+    ORDER_HOLDS_DIR,
+    load_bundle,
+    stub_named_connections,
+)
 
 
 def _bundle() -> dict[str, Any]:
-    return {"manifest": {"kind": "Agent", "id": "limits", "name": "Limits"}}
+    return {
+        "manifest": {
+            "apiVersion": "ixora/v3",
+            "kind": "Agent",
+            "id": "limits",
+            "name": "Limits",
+        }
+    }
 
 
 def _manifest(body: dict[str, Any]) -> dict[str, Any]:
     return body["manifest"]
 
 
-def _tools(body: dict[str, Any]) -> dict[str, Any]:
-    return body["manifest"].setdefault("tools", {})
+def _source(n: int) -> dict[str, Any]:
+    return {"type": "ibmi", "connection": "acmedev", **({"requires": {}} if n else {})}
 
 
 def _objects(n: int) -> list[dict[str, str]]:
@@ -52,24 +68,27 @@ def _json_of(size: int) -> dict[str, str]:
 def _at_the_limits() -> dict[str, Any]:
     body = _bundle()
     manifest = _manifest(body)
-    manifest["profiles"] = {f"p{i:02d}": {} for i in range(32)}
-    manifest["profiles"]["p00"] = {"requires": {"objects": _objects(1997)}}
-    manifest["profiles"]["p01"] = {
-        "requires": {
-            "sql_privileges": [{"privilege": "SELECT", "on": "TABLE A.B"}],
-            "special_authorities": ["*JOBCTL"],
-            "function_usage": ["QIBM_DB_SQLADM"],
-        }
+    sources = {f"s{i:02d}": _source(0) for i in range(32)}
+    sources["s00"]["requires"] = {"objects": _objects(1997)}
+    sources["s01"]["requires"] = {
+        "sql_privileges": [{"privilege": "SELECT", "on": "TABLE A.B"}],
+        "special_authorities": ["*JOBCTL"],
+        "function_usage": ["QIBM_DB_SQLADM"],
     }
+    manifest["sources"] = sources
     manifest["skills"] = [f"skill-{i}" for i in range(256)]
     manifest["metadata"] = _json_of(64 * 1024)
     manifest["options"] = _json_of(64 * 1024)
-    tools = _tools(body)
-    tools["toolsets"] = [f"set-{i}" for i in range(256)]
-    tools["ibmi"] = {f"t{i:04d}": {"statement": "SELECT 1"} for i in range(1000)}
-    tools["ibmi"]["t0000"] = _json_of(64 * 1024)
-    tools["ibmi_files"] = [f"f{i}.yaml" for i in range(256)]
-    tools["toolkits"] = [
+    manifest["prebuilt"] = [
+        {"source": "s00", "toolsets": [f"set-{i}" for i in range(256)]}
+    ]
+    manifest["tools"] = {
+        f"t{i:04d}": {"type": "ibmi-sql", "source": "s00", "statement": "SELECT 1"}
+        for i in range(1000)
+    }
+    manifest["tools"]["t0000"] = _json_of(64 * 1024)
+    manifest["tool_files"] = [f"f{i}.yaml" for i in range(256)]
+    manifest["toolkits"] = [
         {
             "name": "kit",
             "include_tools": [f"a{n}" for n in range(1024)],
@@ -99,9 +118,9 @@ def _set(
 
 OVER: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
     (
-        "profiles",
-        _set(_manifest, "profiles", {f"p{i}": {} for i in range(33)}),
-        "profiles: at most 32 entries; this has 33",
+        "sources",
+        _set(_manifest, "sources", {f"s{i}": _source(0) for i in range(33)}),
+        "sources: at most 32 entries; this has 33",
     ),
     (
         "files",
@@ -115,60 +134,59 @@ OVER: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
     ),
     (
         "toolsets",
-        _set(_tools, "toolsets", [f"t{i}" for i in range(257)]),
+        _set(
+            _manifest,
+            "prebuilt",
+            [{"source": "s", "toolsets": [f"t{i}" for i in range(257)]}],
+        ),
         "toolsets: at most 256 entries; this has 257",
     ),
     (
-        "toolsets repeated",
-        _set(_tools, "toolsets", ["a", "b", "a"]),
-        "listed more than once: 'a'",
-    ),
-    (
-        "tools.ibmi",
-        _set(_tools, "ibmi", {f"t{i}": {} for i in range(1001)}),
-        "ibmi: at most 1,000 entries; this has 1,001",
+        "tools",
+        _set(_manifest, "tools", {f"t{i}": {} for i in range(1001)}),
+        "tools: at most 1,000 entries; this has 1,001",
     ),
     (
         "one tool",
-        _set(_tools, "ibmi", {"big": _json_of(64 * 1024 + 1)}),
-        "tool 'big': at most 64 KiB as JSON; this is 65,537 bytes",
+        _set(_manifest, "tools", {"big": _json_of(64 * 1024 + 1)}),
+        "tools 'big': at most 64 KiB as JSON; this is 65,537 bytes",
     ),
     (
-        "ibmi_files",
-        _set(_tools, "ibmi_files", [f"f{i}" for i in range(257)]),
-        "ibmi_files: at most 256 entries; this has 257",
+        "tool_files",
+        _set(_manifest, "tool_files", [f"f{i}" for i in range(257)]),
+        "tool_files: at most 256 entries; this has 257",
     ),
     (
         "toolkits",
-        _set(_tools, "toolkits", [f"k{i}" for i in range(257)]),
+        _set(_manifest, "toolkits", [f"k{i}" for i in range(257)]),
         "toolkits: at most 256 entries; this has 257",
     ),
     (
         "include_tools",
-        _set(_tools, "toolkits", [{"name": "k", "include_tools": ["t"] * 1025}]),
+        _set(_manifest, "toolkits", [{"name": "k", "include_tools": ["t"] * 1025}]),
         "include_tools: at most 1,024 entries; this has 1,025",
     ),
     (
         "exclude_tools",
-        _set(_tools, "toolkits", [{"name": "k", "exclude_tools": ["t"] * 1025}]),
+        _set(_manifest, "toolkits", [{"name": "k", "exclude_tools": ["t"] * 1025}]),
         "exclude_tools: at most 1,024 entries; this has 1,025",
     ),
     (
         "confirm",
-        _set(_tools, "toolkits", [{"name": "k", "confirm": ["t"] * 1025}]),
+        _set(_manifest, "toolkits", [{"name": "k", "confirm": ["t"] * 1025}]),
         "confirm: at most 1,024 entries; this has 1,025",
     ),
     (
-        "requires, all profiles",
+        "requires, all sources",
         _set(
             _manifest,
-            "profiles",
+            "sources",
             {
-                "p": {"requires": {"objects": _objects(1500)}},
-                "q": {"requires": {"objects": _objects(501)}},
+                "p": {**_source(1), "requires": {"objects": _objects(1500)}},
+                "q": {**_source(1), "requires": {"objects": _objects(501)}},
             },
         ),
-        "the profiles declare at most 2,000 requirements together",
+        "the sources declare at most 2,000 requirements together",
     ),
     (
         "metadata",
@@ -223,17 +241,12 @@ def _tool_op(**fields: Any) -> dict[str, Any]:
             "ibmi: at most 1,000 entries",
         ),
         (
-            BindRequest,
-            {"bindings": {f"p{i}": "c" for i in range(33)}},
-            "bindings: at most 32 entries; this has 33",
-        ),
-        (
             Requires,
             {"objects": _objects(2001)},
             "objects: at most 2,000 entries; this has 2,001",
         ),
     ],
-    ids=["explore files", "explore parameters", "explore tools", "bind", "requires"],
+    ids=["explore files", "explore parameters", "explore tools", "requires"],
 )
 def test_other_bodies_are_bounded_too(
     model: type[BaseModel], body: dict[str, Any], message: str
@@ -246,16 +259,14 @@ def test_other_bodies_are_bounded_too(
 
 
 def test_a_count_is_refused_before_any_entry_is_validated() -> None:
-    """33 profiles that are each invalid give only the count's refusal: no
+    """33 sources that are each invalid give only the count's refusal: no
     entry was built (pydantic's own max_length would validate them all first)."""
     body = _bundle()
-    body["manifest"]["profiles"] = {
-        f"p{i}": {"requires": "not a mapping"} for i in range(33)
-    }
+    body["manifest"]["sources"] = {f"s{i}": "not a mapping" for i in range(33)}
     with pytest.raises(ValidationError) as caught:
         Bundle.model_validate(body)
     assert [e["msg"] for e in caught.value.errors()] == [
-        "Value error, profiles: at most 32 entries; this has 33"
+        "Value error, sources: at most 32 entries; this has 33"
     ]
 
 
@@ -296,15 +307,19 @@ def test_a_tool_with_21000_bad_parameters_reports_20_errors_cheaply() -> None:
     assert time.monotonic() - started < 2
 
 
-def test_an_inline_tools_errors_end_with_there_being_more() -> None:
-    """Apply names inline tools' errors by their place in tools.ibmi; the
-    line that says there are more is not a place."""
+def test_an_inline_tools_errors_end_with_there_being_more(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Apply names inline tools' errors by their place in tools; the line
+    that says there are more is not a place."""
+    stub_named_connections(monkeypatch)
     body = load_bundle(ORDER_HOLDS_DIR)
-    body["manifest"]["tools"]["ibmi"] = {
+    body["manifest"]["tools"] = {
         "d": {
+            "type": "ibmi-sql",
+            "source": "inspect",
             "description": "x",
             "statement": "SELECT 1",
-            "profile": "inspect",
             "parameters": [{}] * 30,
         }
     }
@@ -312,7 +327,7 @@ def test_an_inline_tools_errors_end_with_there_being_more() -> None:
         compile_bundle(Bundle.model_validate(body))
     errors = caught.value.detail.split("; ")
     assert len(errors) == 21
-    assert all(e.startswith("tools.ibmi.d.parameters.") for e in errors[:20])
+    assert all(e.startswith("tools.d.parameters.") for e in errors[:20])
     assert errors[20] == "and more: only the first 20 errors are listed"
 
 
@@ -354,4 +369,21 @@ def test_tools_from_files_count_toward_the_json_values() -> None:
     assert caught.value.detail == (
         "tools.ibmi_files[more.yaml]: the SQL tools hold at most 32,768 JSON "
         "values together (tools.ibmi and tools.ibmi_files)."
+    )
+
+
+def test_a_v3_manifests_tools_hold_at_most_32768_json_values() -> None:
+    manifest = {
+        "apiVersion": "ixora/v3",
+        "kind": "Agent",
+        "id": "probe",
+        "name": "Probe",
+        "sources": {"system": {"type": "ibmi", "connection": "acmedev"}},
+        "tools": {"a": _values_tool(16_384), "b": _values_tool(16_385)},
+    }
+    with pytest.raises(ValidationError) as caught:
+        AgentManifestV3.model_validate(manifest)
+    assert caught.value.errors()[0]["msg"] == (
+        "Value error, the tools hold at most 32,768 JSON values together "
+        "(tools and tool_files)"
     )

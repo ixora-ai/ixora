@@ -18,8 +18,6 @@ tools:
         WHERE :library_filter = '*ALL' OR OUTPUT_QUEUE_LIBRARY_NAME = UPPER(:library_filter)
         ORDER BY NUMBER_OF_FILES DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -50,8 +48,6 @@ tools:
           RESET_STATISTICS => '*NO'))
         ORDER BY CREATE_TIMESTAMP DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -82,8 +78,6 @@ tools:
           AND (:user_filter = '' OR USER_NAME = UPPER(:user_filter))
         ORDER BY CREATE_TIMESTAMP DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -108,8 +102,6 @@ tools:
         FROM TABLE(QSYS2.SPOOLED_FILE_INFO(JOB_NAME => :job_name))
         ORDER BY FILE_NUMBER
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -143,8 +135,6 @@ tools:
           SPOOLED_FILE_NUMBER => :spooled_file_number))
         ORDER BY ORDINAL_POSITION
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -166,8 +156,6 @@ tools:
         GROUP BY USER_NAME
         ORDER BY TOTAL_SIZE_BYTES DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -193,8 +181,6 @@ tools:
           AND (:library_filter = '*ALL' OR SYSTEM_TABLE_SCHEMA = UPPER(:library_filter))
         ORDER BY SYSTEM_TABLE_SCHEMA, SYSTEM_TABLE_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true

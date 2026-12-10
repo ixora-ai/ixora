@@ -393,7 +393,7 @@
       "title": "Followup Model"
     },
     "sources": {
-      "description": "Database connections keyed by name. Either a stored connection (`{type, connection: <name>}`, with an optional `access` that may only narrow the connection's), or an inline document: a Toolbox source (`type: postgres`, \u2026) or `type: ibmi` (host, port, user, password, fingerprint, options). Inline secrets are `${NAME}` references; the CLI sends their values. `access: read_only|read_write` (default read_only) on an inline Toolbox source; the login's grants are the boundary.",
+      "description": "Database connections keyed by name. Either a stored connection (`{type, connection: <name>}`, with an optional `access` that may only narrow the connection's), or an inline document: a Toolbox source (`type: postgres`, \u2026) or `type: ibmi` (host, port, user, password, fingerprint, options). Inline secrets are `${NAME}` references; the CLI sends their values. `access: read_only|read_write` (default read_only) on an inline Toolbox source; the login's grants are the boundary. An ibmi source, inline or named, may declare `requires` (objects, sql_privileges, special_authorities, function_usage): the authority its tools need, reported at apply.",
       "maxProperties": 32,
       "patternProperties": {
         "^[a-z][a-z0-9_]{0,29}$": {
@@ -405,7 +405,7 @@
       "type": "object"
     },
     "tools": {
-      "description": "Tool documents keyed by name: each needs `type`, `source` and `description`. `type: ibmi-sql` is an IBM i SQL tool on an ibmi source; `confirm: true` pauses a Toolbox tool for approval.",
+      "description": "Tool documents keyed by name: each needs `type`, `source` and `description`. `type: ibmi-sql` is an IBM i SQL tool on an ibmi source; `confirm: true` pauses the tool for approval (an ibmi-sql tool then runs through run_write_tool).",
       "maxProperties": 1000,
       "patternProperties": {
         "^[a-zA-Z][a-zA-Z0-9_]{0,63}$": {

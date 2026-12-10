@@ -1,7 +1,7 @@
 """HTTP-tier tests for the agents builder router (``DELETE /agents/{id}`` and
 the ``/toolsets`` catalog).
 
-The agno ``db`` layer and the bindings service are mocked so these stay fast
+The agno ``db`` layer and ``forget_sources`` are mocked so these stay fast
 and deterministic. Creating and updating agents is ``POST /manifests:apply`` —
 see ``tests/http/test_manifest_router.py``.
 """
@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 import agents.tools.ibmi_studio_shared as shared_mod
 import app.agents_builder_router as router_mod
-import app.manifest.guard as guard_mod
+import sources.service as sources_mod
 
 
 @pytest.fixture
@@ -28,10 +28,11 @@ def tools_dir(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def bindings(monkeypatch) -> MagicMock:
-    """The bindings service ``DELETE /agents/{id}`` forgets the agent in."""
+def forgetting(monkeypatch) -> MagicMock:
+    """What ``DELETE /agents/{id}`` forgets the agent's wiring and sources
+    with (``forgetting.forget``)."""
     service = MagicMock()
-    monkeypatch.setattr(guard_mod, "get_bindings_service", lambda: service)
+    monkeypatch.setattr(sources_mod, "forget_sources", service.forget)
     return service
 
 
@@ -61,7 +62,7 @@ def mock_db(
 # --------------------------------------------------------------------------
 
 
-def test_delete_existing_204(client, monkeypatch, bindings):
+def test_delete_existing_204(client, monkeypatch, forgetting):
     db = mock_db(monkeypatch, existing={"component_id": "foo"}, deleted=True)
     resp = client.delete("/agents/foo")
     assert resp.status_code == 204
@@ -69,10 +70,10 @@ def test_delete_existing_204(client, monkeypatch, bindings):
     # lets agno refuse to re-enable the schedules the cascade disabled (#254).
     db.delete_component.assert_called_once_with("foo", user_id=None)
     # Its wiring goes, so the connections it held can be removed.
-    bindings.forget_agent.assert_called_once_with("foo")
+    forgetting.forget.assert_called_once_with("foo")
 
 
-def test_delete_pinned_by_live_team_409(client, monkeypatch, bindings):
+def test_delete_pinned_by_live_team_409(client, monkeypatch, forgetting):
     from agno.db.base import ComponentDependencyError
 
     db = mock_db(monkeypatch, existing={"component_id": "foo"})
@@ -82,7 +83,7 @@ def test_delete_pinned_by_live_team_409(client, monkeypatch, bindings):
     resp = client.delete("/agents/foo")
     assert resp.status_code == 409
     assert "referenced by ops-team" in resp.json()["detail"]
-    bindings.forget_agent.assert_not_called()
+    forgetting.forget.assert_not_called()
 
 
 def test_delete_absent_404(client, monkeypatch):
@@ -92,7 +93,7 @@ def test_delete_absent_404(client, monkeypatch):
     assert "not found" in resp.json()["detail"]
 
 
-def test_delete_looks_up_agents_only(client, monkeypatch, bindings):
+def test_delete_looks_up_agents_only(client, monkeypatch, forgetting):
     """F42: a team or workflow id is 404 here; agents:delete archives agents
     only. The type filter is agno's, so the lookup must carry it."""
     from agno.db.base import ComponentType
@@ -140,7 +141,7 @@ def as_caller(tools_dir):
     return build
 
 
-def test_a_member_archives_their_own_agent(as_caller, monkeypatch, bindings):
+def test_a_member_archives_their_own_agent(as_caller, monkeypatch, forgetting):
     db = mock_db(monkeypatch, existing={"component_id": "foo", "user_id": "bob"})
 
     assert as_caller("bob").delete("/agents/foo").status_code == 204
@@ -148,7 +149,7 @@ def test_a_member_archives_their_own_agent(as_caller, monkeypatch, bindings):
     db.delete_component.assert_called_once_with("foo", user_id="bob")
 
 
-def test_a_members_409_redacts_ids_they_may_not_see(as_caller, monkeypatch, bindings):
+def test_a_members_409_redacts_ids_they_may_not_see(as_caller, monkeypatch, forgetting):
     """F41: the 409 names only the parents the caller may see, as agno's
     DELETE /components/{id} does (its _conflict_detail)."""
     from agno.db.base import ComponentDependencyError
@@ -171,7 +172,7 @@ def test_a_members_409_redacts_ids_they_may_not_see(as_caller, monkeypatch, bind
     assert resp.json()["detail"] == (
         "Cannot delete foo: referenced by bob-team, another component"
     )
-    bindings.forget_agent.assert_not_called()
+    forgetting.forget.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -182,7 +183,7 @@ def test_a_members_409_redacts_ids_they_may_not_see(as_caller, monkeypatch, bind
     ],
 )
 def test_a_member_cannot_archive_anothers_or_a_shared_agent(
-    as_caller, monkeypatch, bindings, owner, detail
+    as_caller, monkeypatch, forgetting, owner, detail
 ):
     db = mock_db(monkeypatch, existing={"component_id": "foo", "user_id": owner})
 
@@ -191,10 +192,10 @@ def test_a_member_cannot_archive_anothers_or_a_shared_agent(
     assert resp.status_code == 403
     assert resp.json()["detail"] == detail
     db.delete_component.assert_not_called()
-    bindings.forget_agent.assert_not_called()
+    forgetting.forget.assert_not_called()
 
 
-def test_an_admin_archives_anyones_agent(as_caller, monkeypatch, bindings):
+def test_an_admin_archives_anyones_agent(as_caller, monkeypatch, forgetting):
     db = mock_db(monkeypatch, existing={"component_id": "foo", "user_id": "eve"})
 
     assert as_caller("admin", admin=True).delete("/agents/foo").status_code == 204
@@ -212,7 +213,7 @@ def test_an_admin_archives_anyones_agent(as_caller, monkeypatch, bindings):
     ],
 )
 def test_another_callers_draft_is_not_found(
-    as_caller, monkeypatch, bindings, user_id, admin, status
+    as_caller, monkeypatch, forgetting, user_id, admin, status
 ):
     """The agent is read as agno's routes read it: another caller's draft is
     404, as an unknown id is, not a 403 that says it exists."""
@@ -231,7 +232,7 @@ def test_another_callers_draft_is_not_found(
     if status == 404:
         assert resp.json()["detail"] == "Agent 'foo' not found"
         db.delete_component.assert_not_called()
-        bindings.forget_agent.assert_not_called()
+        forgetting.forget.assert_not_called()
 
 
 def test_apply_route_is_gone(client):

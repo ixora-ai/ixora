@@ -43,7 +43,7 @@ IBMI_TOOLKIT_NAME = "ibmi"
 
 # The fixed IBM i toolkit surface every builder-created (database) agent gets.
 # ``discover_services`` is deliberately left off — builder agents reach SQL
-# through validate_and_run_sql. A YAML tool with ``security.readOnly: false``
+# through validate_and_run_sql. A YAML tool with ``confirm: true``
 # runs only through run_write_tool (with confirmation). ORDER AND CONTENTS ARE
 # PART OF THE REHYDRATION CONTRACT.
 _IBMI_TOOL_NAMES: tuple[str, ...] = (
@@ -173,8 +173,6 @@ tools:
         min: 1
         max: 500
         description: "Maximum rows to return"
-    security:
-      readOnly: true
 """
 
 _COMMON_YAML_MISTAKES: list[str] = [

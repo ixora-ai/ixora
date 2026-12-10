@@ -1,4 +1,4 @@
-"""Check a connection's user profile against a slot's declared ``requires``.
+"""Check a connection's user profile against an ibmi source's declared ``requires``.
 
 Warn-only (DECISIONS #16): every requirement becomes one :class:`Finding` —
 ``ok``, ``missing`` with the line that grants it, or ``unknown`` when it cannot
@@ -141,21 +141,21 @@ def allobj_note(slot: str, connection: Connection) -> str | None:
     if "*ALLOBJ" not in connection.special_authorities:
         return None
     return (
-        f"profile '{slot}' was checked as {connection.user} ({connection.name}), "
+        f"source '{slot}' was checked as {connection.user} ({connection.name}), "
         "which has *ALLOBJ: every object check passes, so these findings say "
         "nothing about least privilege. Check it under a profile without *ALLOBJ."
     )
 
 
 # A person (a principal id, which their service accounts share) runs the
-# checks of at most CHECK_RUNS_PER_PERSON diffs, applies or binds at once: the
+# checks of at most CHECK_RUNS_PER_PERSON diffs or applies at once: the
 # findings and references one run keeps are bounded (MAX_CHECKED), and its
 # response carries them, so a run keeps its place until that response has been read
-# (connections.explore.ExploreResponseHold). Over the limit the diff, apply or
-# bind goes ahead unchecked: checks are warnings only.
+# (connections.explore.ExploreResponseHold). Over the limit the diff or apply
+# goes ahead unchecked: checks are warnings only.
 CHECK_RUNS_PER_PERSON = 2
 _checking: Counter[UUID] = Counter()  # runs checking, by principal id; event loop only
-# What one check run (a diff, apply or bind) checks at most: requirements here,
+# What one check run (a diff or apply) checks at most: requirements here,
 # in slot and list order (each a query or two, and a finding of about 340
 # bytes), and in app.manifest.checks the declared requirements, tools and the
 # objects their statements name together (each a lookup, a comparison, a query
@@ -188,7 +188,7 @@ def take_check_place(principal: Principal) -> Callable[[], None] | None:
 def checks_running(again: str) -> str:
     """The note for a run that found no place: ``again`` says how to get them."""
     return (
-        f"not checked: {CHECK_RUNS_PER_PERSON} other diffs, applies or binds of "
+        f"not checked: {CHECK_RUNS_PER_PERSON} other diffs or applies of "
         f"yours are running their checks; {again}"
     )
 
@@ -207,7 +207,7 @@ def too_many_requirements(
     if declared <= MAX_CHECKED:
         return None
     return (
-        f"not checked: the profiles declare more than {MAX_CHECKED:,} "
+        f"not checked: the sources declare more than {MAX_CHECKED:,} "
         f"requirements; the first {MAX_CHECKED:,} were checked"
     )
 
@@ -216,9 +216,8 @@ async def check_slots(
     targets: Mapping[str, ConnectionTarget],
     requires: Mapping[str, Mapping[str, Any]],
 ) -> list[Finding]:
-    """:func:`check_requires` for each slot in ``requires`` that has a target:
-    after a bind, the stored slots' requirements; on apply and diff, the
-    incoming manifest's. At most :data:`MAX_CHECKED` of them, in slot and list
+    """:func:`check_requires` for each ibmi source in ``requires`` that has a
+    target: on apply and diff, the incoming manifest's. At most :data:`MAX_CHECKED` of them, in slot and list
     order (:func:`too_many_requirements`)."""
     findings: list[Finding] = []
     left = MAX_CHECKED

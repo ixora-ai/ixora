@@ -18,8 +18,6 @@ tools:
         WHERE :library_filter = '*ALL' OR COMMAND_LIBRARY = UPPER(:library_filter)
         ORDER BY COMMAND_LIBRARY, COMMAND_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -44,8 +42,6 @@ tools:
         WHERE :library_filter = '*ALL' OR DATA_AREA_LIBRARY = UPPER(:library_filter)
         ORDER BY DATA_AREA_LIBRARY, DATA_AREA_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -73,8 +69,6 @@ tools:
         FROM TABLE(QSYS2.DATA_AREA_INFO(UPPER(:data_area_name), :data_area_library))
         ORDER BY DATA_AREA_LIBRARY
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -100,8 +94,6 @@ tools:
         WHERE :library_filter = '*ALL' OR DATA_QUEUE_LIBRARY = UPPER(:library_filter)
         ORDER BY CURRENT_MESSAGES DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -126,8 +118,6 @@ tools:
         WHERE :env_type_filter = '' OR ENVIRONMENT_VARIABLE_TYPE = UPPER(:env_type_filter)
         ORDER BY ENVIRONMENT_VARIABLE_TYPE, ENVIRONMENT_VARIABLE_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -158,8 +148,6 @@ tools:
           AND (:program_type_filter = '' OR PROGRAM_TYPE = UPPER(:program_type_filter))
         ORDER BY PROGRAM_LIBRARY, PROGRAM_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -185,8 +173,6 @@ tools:
         WHERE :exit_point_filter = '' OR EXIT_POINT_NAME LIKE UPPER(:exit_point_filter)
         ORDER BY EXIT_POINT_NAME, EXIT_PROGRAM_NUMBER
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -212,8 +198,6 @@ tools:
         WHERE :status_filter = '' OR STATUS = UPPER(:status_filter)
         ORDER BY START_TIMESTAMP DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true

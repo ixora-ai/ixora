@@ -33,8 +33,6 @@ tools:
         default: 10
         min: 1
         max: 100
-    security:
-      readOnly: true
 """
 
 

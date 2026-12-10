@@ -1,29 +1,30 @@
-"""Manifest v2 bundle → agno component config, definition, and digest.
+"""Manifest bundle → agno component config, definition, and digest.
 
-:func:`compile_bundle` is read-only. It resolves the bundle's files, validates
-the manifest against its own profile slots and the platform catalogs
-(toolsets, knowledge bases, skills, toolkits), and returns:
+:func:`compile_bundle` is read-only. It resolves the bundle's files, checks the
+manifest's sources and tools (:func:`app.manifest.v3.check`) and the platform
+catalogs (toolsets, knowledge bases, skills, toolkits), and returns:
 
 - ``config`` — the agno ``Agent`` config :mod:`app.manifest.apply` stores as a
   published component version, assembled by the helpers the Studio agent uses
   (``agents.tools.ibmi_studio_shared``). ``dependencies`` carries the IBM i
-  scope plus the slot wiring the toolkit reads at call time
-  (``ibmi_profiles`` — a list, so slots keep the manifest's order through
-  JSONB — ``ibmi_tool_profiles``, ``ibmi_default_profile``), the skill and
-  toolkit markers the load hook attaches (``skills``, ``toolkits``), the
-  Company opt-out it reads (``company: false``, stored only then), the file
-  systems it attaches (``filesystem``, :mod:`filesystems.attach`), and
-  ``metadata.ixora`` stamps the version (manifest, digest, git source, model
-  preference). agno projects that metadata onto the component row, which is
-  where the definition guard reads ``managed_by``. ``id`` is the agent's id,
-  so the load hook knows it before agno sets it on the loaded agent.
+  scope plus where each IBM i tool runs (``ibmi_tool_sources``, and
+  ``ibmi_default_source`` for the built-in tools and the toolsets), each
+  source's connection and access (``sources``), the Toolbox sources and tools
+  (``toolbox``), the skill and toolkit markers the load hook attaches
+  (``skills``, ``toolkits``), the Company opt-out it reads (``company:
+  false``, stored only then), the file systems it attaches (``filesystem``,
+  :mod:`filesystems.attach`), and ``metadata.ixora`` stamps the version
+  (manifest, digest, git source, model preference). agno projects that
+  metadata onto the component row, which is where the definition guard reads
+  ``managed_by``. ``id`` is the agent's id, so the load hook knows it before
+  agno sets it on the loaded agent.
 - ``definition`` — the canonical normalized manifest: instructions inlined,
-  tools merged with every tool's slot explicit, skills pinned to a version,
-  and every skill and toolkit named with the scope (and, for a personal one,
-  the person) its name resolved to for the applier.
-  It is stored beside the config as ``ixora_definition`` (not in
-  ``metadata``, which agno copies into every session and run) and is what the
-  next apply compares against.
+  tool files merged, each named source with the connection it resolved to,
+  each ibmi source's ``requires`` in full, skills pinned to a version, and
+  every skill and toolkit named with the scope (and, for a personal one, the
+  person) its name resolved to for the applier. It is stored beside the
+  config as ``ixora_definition`` (not in ``metadata``, which agno copies into
+  every session and run) and is what the next apply compares against.
 - ``digest`` — sha256 of the definition's canonical JSON. An equal digest means
   an apply has nothing to write.
 """
@@ -49,15 +50,12 @@ from agents.tools.ibmi_studio_shared import (
     _derive_scope_from_yaml,
     _resolve_model_dict,
 )
-from app.manifest.bundle import resolve_instructions, resolve_tools
+from app.manifest.bundle import resolve_instructions
 from app.manifest.schema import (
-    API_VERSION,
     API_VERSION_V3,
-    AgentManifest,
     AgentManifestV3,
     Bundle,
     ManifestError,
-    Profile,
     SkillRef,
     SkillUse,
     ToolkitRef,
@@ -67,11 +65,10 @@ from auth.principals import Principal
 from db import get_postgres_db
 from skills import secret_scan
 from runtime.agents import MANAGED_BY, REFUSED_CONFIG_KEYS
-from runtime.bindings import DEFAULT_SLOT
 from runtime.models import MODEL_ROLES, catalog_model_ids
 
 if TYPE_CHECKING:
-    from app.manifest.v3 import Lowered
+    from app.manifest.v3 import Checked
 
 DEFINITION_KEY = "ixora_definition"
 
@@ -120,8 +117,9 @@ class Compiled:
     config: dict[str, Any]
     definition: dict[str, Any]
     digest: str
-    # Profile slots in the manifest's order (``definition`` sorts its keys).
-    slots: list[str]
+    # The sources and tools the manifest's checks split out
+    # (:mod:`app.manifest.v3`).
+    v3: Checked
     warnings: list[str] = field(default_factory=list)
     # The toolkits the agent calls and the skills it reads, in the manifest's
     # order, with the scope each name resolved to.
@@ -129,8 +127,11 @@ class Compiled:
     skills: list[SkillUse] = field(default_factory=list)
     # The shared file store the agent attaches (``filesystem.store.name``).
     shared_store: str | None = None
-    # An ixora/v3 manifest's sources and secrets (:mod:`app.manifest.v3`).
-    v3: Lowered | None = None
+
+    @property
+    def ibmi_sources(self) -> list[str]:
+        """The ibmi sources, in the manifest's order."""
+        return [n for n, s in self.v3.sources.items() if s.engine == "ibmi"]
 
 
 def canonical_json(value: Any) -> str:
@@ -151,7 +152,7 @@ def _validate_toolsets(toolsets: list[str]) -> None:
     unknown = [name for name in toolsets if name not in available]
     if unknown:
         raise ManifestError(
-            f"tools.toolsets: unknown toolsets {', '.join(unknown)}. "
+            f"prebuilt: unknown toolsets {', '.join(unknown)}. "
             f"Available: {', '.join(sorted(available))}."
         )
 
@@ -348,7 +349,7 @@ def _resolve_toolkits(
     return markers, uses
 
 
-def _filesystem(manifest: AgentManifest) -> tuple[dict[str, Any] | None, list[str]]:
+def _filesystem(manifest: AgentManifestV3) -> tuple[dict[str, Any] | None, list[str]]:
     """``(dependencies.filesystem, warnings)``: the setting as the load hook
     reads it (:mod:`filesystems.attach`), ``None`` when it turns nothing on.
 
@@ -373,13 +374,13 @@ def _filesystem(manifest: AgentManifest) -> tuple[dict[str, Any] | None, list[st
     if spec.store is not None:
         marker["store"] = spec.store.model_dump(exclude_none=True)
         store_tools = set(FileSystemTools.FULL_TOOLS)
-        for ref in manifest.tools.toolkits:
+        for ref in manifest.toolkits:
             if isinstance(ref, str):
                 continue
             clash = sorted(store_tools.intersection(ref.include_tools or []))
             if clash:
                 raise ManifestError(
-                    f"tools.toolkits: {ref.name!r} offers {', '.join(clash)}, "
+                    f"toolkits: {ref.name!r} offers {', '.join(clash)}, "
                     "which the file store registers too; an agent with "
                     "filesystem.store holds no other file tools."
                 )
@@ -437,7 +438,7 @@ _ROLE_OFF = {
 }
 
 
-def _roles(manifest: AgentManifest) -> list[str]:
+def _roles(manifest: AgentManifestV3) -> list[str]:
     """Warnings for the model roles this instance's catalog does not have: such
     a role is switched off, never run on another model. A role in the catalog
     must resolve. The runtime resolves each role again when the agent loads
@@ -477,8 +478,9 @@ def _model(hint: str | None) -> tuple[dict[str, Any], list[str]]:
 
 
 def _not_queries(tools: dict[str, dict[str, Any]]) -> list[str]:
-    """A warning for each tool not declared a write whose statement is not one
-    SELECT, WITH or VALUES: ``run_tool`` refuses it on every connection."""
+    """A warning for each ibmi-sql tool without ``confirm: true`` whose
+    statement is not one SELECT, WITH or VALUES: ``run_tool`` refuses it on
+    every connection."""
     warnings: list[str] = []
     for name, tool in tools.items():
         if is_write_tool(tool):
@@ -486,68 +488,11 @@ def _not_queries(tools: dict[str, dict[str, Any]]) -> list[str]:
         err = require_read_only_sql(str(tool["statement"]))
         if err is not None and err.code == PREFLIGHT_READ_ONLY_VIOLATION:
             warnings.append(
-                f"tools.ibmi.{name}: run_tool runs only one SELECT, WITH or "
-                "VALUES statement, so it will refuse this tool on every "
-                "connection. Declare it `security.readOnly: false` to run it "
-                "through run_write_tool, which asks the user to confirm each call."
+                f"tools.{name}: the statement changes data or calls a "
+                "procedure, and without confirm: true the IBM i refuses it at "
+                "run time."
             )
     return warnings
-
-
-# ---------------------------------------------------------------------------
-# Profile slots
-# ---------------------------------------------------------------------------
-
-
-def _profiles(manifest: AgentManifest, implicit: bool = True) -> dict[str, Profile]:
-    """The declared slots; with none, the implicit ``default`` (unless an
-    ixora/v3 agent has no ibmi source: then it has no slot at all)."""
-    if manifest.profiles or not implicit:
-        return dict(manifest.profiles)
-    return {DEFAULT_SLOT: Profile()}
-
-
-def _slot_tools(
-    manifest: AgentManifest,
-    tools: dict[str, dict[str, Any]],
-    slots: list[str],
-) -> tuple[str | None, dict[str, dict[str, Any]]]:
-    """``(default slot, tools with their slot explicit)``.
-
-    The default slot is ``tools.profile``, else the only slot. Every tool runs
-    under its own ``profile:`` or the default; with several slots and no
-    default, a tool must name its slot.
-    """
-    declared = ", ".join(slots)
-    default = manifest.tools.profile
-    if default is not None and default not in slots:
-        raise ManifestError(
-            f"tools.profile: {default!r} is not a declared profile ({declared})."
-        )
-    if default is None and len(slots) == 1:
-        default = slots[0]
-    slotted: dict[str, dict[str, Any]] = {}
-    for name, tool in tools.items():
-        slot = tool.get("profile") or default
-        if slot is None:
-            raise ManifestError(
-                f"tools: {name!r} has no profile; set `profile:` on it or "
-                f"`tools.profile` ({declared})."
-            )
-        if slot not in slots:
-            raise ManifestError(
-                f"tools: {name!r} names profile {slot!r}, which is not declared "
-                f"({declared})."
-            )
-        if not tool.get("statement"):
-            raise ManifestError(f"tools: {name!r} has no statement.")
-        slotted[name] = {**tool, "profile": slot}
-    if manifest.tools.toolsets and default is None:
-        raise ManifestError(
-            "tools.toolsets: set `tools.profile` to choose the profile the "
-            f"toolsets run under ({declared})."
-        )
-    return default, slotted
 
 
 # ---------------------------------------------------------------------------
@@ -572,65 +517,37 @@ def _refuse_secrets(instructions: str, description: str | None) -> None:
 def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Compiled:
     """Compile a bundle as ``principal`` (the applier); raises
     :class:`ManifestError` for anything the schema cannot catch (a missing
-    file, an undeclared slot, an unknown toolset, skill, toolkit or knowledge
-    base, a toolkit the applier may not use, conflicting options).
+    file, a tool on an undeclared source, an unknown toolset, skill, toolkit
+    or knowledge base, a toolkit the applier may not use, conflicting
+    options).
 
-    An ixora/v3 manifest is lowered onto the same compiler
-    (:func:`app.manifest.v3.lower`), after the bundle's ``connections``
-    remap its sources and each named source resolves for ``principal``; its
-    definition adds ``sources`` (a named source with its connection's id,
-    so the digest covers it) and ``toolbox``, and its config
-    ``dependencies.sources`` and, when a source runs on Toolbox,
-    ``dependencies.toolbox``."""
-    if isinstance(bundle.manifest, AgentManifestV3):
-        from app.manifest.v3 import lower, remap
-        from sources.service import resolve_sources
+    The bundle's ``connections`` first remap the manifest's sources, and each
+    named source resolves for ``principal``; the definition records a named
+    source with its connection's id, so the digest covers it."""
+    from app.manifest.v3 import check, remap
+    from sources.service import resolve_sources
 
-        manifest = remap(bundle.manifest, bundle.connections)
-        lowered = lower(manifest, bundle.files, resolve_sources(manifest, principal))
-        return _compile(lowered.manifest, bundle, principal, lowered)
-    if bundle.secrets or bundle.pins or bundle.connections or bundle.confirm_lend:
-        raise ManifestError(
-            "secrets, pins, connections and confirm_lend belong to an ixora/v3 "
-            "manifest's sources; an ixora/v2 agent runs on connections bound "
-            "with `ixora agents bind`."
-        )
-    return _compile(bundle.manifest, bundle, principal, None)
-
-
-def _compile(
-    manifest: AgentManifest,
-    bundle: Bundle,
-    principal: Principal | None,
-    v3: Lowered | None,
-) -> Compiled:
-    """Compile a v2 manifest (or the v2 part of a lowered v3 one)."""
+    manifest = remap(bundle.manifest, bundle.connections)
+    checked = check(manifest, bundle.files, resolve_sources(manifest, principal))
     instructions = resolve_instructions(manifest.instructions, bundle.files)
     _refuse_secrets(instructions, manifest.description)
-    profiles = _profiles(manifest, implicit=v3 is None or v3.ibmi)
-    default_slot, tools = _slot_tools(
-        manifest, resolve_tools(manifest.tools, bundle.files), list(profiles)
-    )
+    tools = checked.ibmi_yaml
     ibmi_yaml: str | None = None
     if tools:
         ibmi_yaml, errors = _canonicalize_tools_dict({"tools": tools})
         if errors:
-            # Files were validated on their own; what is left is inline tools.
             # Each error is a path and its message; the last may say there
             # are more, which is not a path.
             raise ManifestError(
                 "; ".join(
-                    f"tools.ibmi.{e.removeprefix('tools.')}"
-                    if e.startswith("tools.")
-                    else e
+                    f"tools.{e.removeprefix('tools.')}" if e.startswith("tools.") else e
                     for e in errors
                 )
             )
-    toolsets = list(manifest.tools.toolsets)
-    _validate_toolsets(toolsets)
+    toolsets = checked.toolsets
     knowledge = _validate_knowledge(manifest.knowledge) if manifest.knowledge else None
     skills, skill_uses = _resolve_skills(manifest.skills, principal)
-    toolkits, toolkit_uses = _resolve_toolkits(manifest.tools.toolkits, principal)
+    toolkits, toolkit_uses = _resolve_toolkits(manifest.toolkits, principal)
     known, overrides = _split_options(
         manifest.options, manifest.learning, manifest.followup_model
     )
@@ -640,7 +557,7 @@ def _compile(
     definition: dict[str, Any] = json.loads(
         canonical_json(
             {
-                "apiVersion": API_VERSION if v3 is None else API_VERSION_V3,
+                "apiVersion": API_VERSION_V3,
                 "kind": "Agent",
                 "id": manifest.id,
                 "name": manifest.name,
@@ -654,26 +571,20 @@ def _compile(
                     for role in MODEL_ROLES
                     if getattr(manifest, role) is not None
                 },
-                "profiles": {slot: p.model_dump() for slot, p in profiles.items()},
-                "tools": {
-                    "profile": default_slot,
-                    "toolsets": toolsets,
-                    "ibmi": tools,
-                    "toolkits": [
-                        {
-                            "name": t["name"],
-                            **_scoped(t["scope"], t.get("owner")),
-                            "include_tools": (
-                                None
-                                if t.get("include_tools") is None
-                                else sorted(t["include_tools"])
-                            ),
-                            "exclude_tools": sorted(t.get("exclude_tools", [])),
-                            "confirm": sorted(t.get("confirm", [])),
-                        }
-                        for t in toolkits
-                    ],
-                },
+                "toolkits": [
+                    {
+                        "name": t["name"],
+                        **_scoped(t["scope"], t.get("owner")),
+                        "include_tools": (
+                            None
+                            if t.get("include_tools") is None
+                            else sorted(t["include_tools"])
+                        ),
+                        "exclude_tools": sorted(t.get("exclude_tools", [])),
+                        "confirm": sorted(t.get("confirm", [])),
+                    }
+                    for t in toolkits
+                ],
                 "skills": [
                     {
                         "name": use.name,
@@ -697,16 +608,16 @@ def _compile(
                     != {"company": "none"}
                     else {}
                 ),
-                # An ixora/v3 agent's sources and Toolbox tools.
-                **({} if v3 is None else v3.definition),
+                # The sources, the Toolbox tools and, with an ibmi source,
+                # its requires and its IBM i tools.
+                **checked.definition,
             }
         )
     )
     digest = hashlib.sha256(canonical_json(definition).encode()).hexdigest()
 
     model_dict, warnings = _model(manifest.model)
-    if v3 is not None:
-        warnings += v3.warnings
+    warnings += checked.warnings
     file_marker, file_warnings = _filesystem(manifest)
     warnings += file_warnings
     warnings += _roles(manifest)
@@ -716,15 +627,15 @@ def _compile(
         "ibmi_toolsets": toolsets,
         "ibmi_extra_tools": extra_tools,
         "ibmi_extra_inventory": extra_inventory,
-        "ibmi_profiles": [
-            {"name": slot, **definition["profiles"][slot]} for slot in profiles
-        ],
-        "ibmi_tool_profiles": {name: tool["profile"] for name, tool in tools.items()},
+        # Where each IBM i tool runs (runtime.resolve).
+        "ibmi_tool_sources": checked.ibmi_tool_sources,
+        "ibmi_default_source": checked.ibmi_default_source,
+        # Each source's connection and effective access: what the runtime
+        # reads (an inline source's connection id is filled in by apply).
+        "sources": checked.dependencies(),
     }
     if ibmi_yaml:
         dependencies["ibmi_tools"] = ibmi_yaml
-    if default_slot is not None:
-        dependencies["ibmi_default_profile"] = default_slot
     if skills:
         dependencies["skills"] = skills
     if toolkits:
@@ -733,15 +644,11 @@ def _compile(
         dependencies["company"] = False
     if file_marker is not None:
         dependencies["filesystem"] = file_marker
-    if v3 is not None:
-        # Each source's connection and effective access: what the runtime
-        # reads (an inline source's connection id is filled in by apply).
-        dependencies["sources"] = v3.dependencies()
-    if v3 is not None and v3.toolbox is not None:
-        dependencies["toolbox"] = v3.toolbox
+    if checked.toolbox is not None:
+        dependencies["toolbox"] = checked.toolbox
 
     stamp = {
-        "manifest": API_VERSION if v3 is None else API_VERSION_V3,
+        "manifest": API_VERSION_V3,
         "managed_by": MANAGED_BY,
         "digest": digest,
         "source": bundle.source.model_dump(),
@@ -767,15 +674,13 @@ def _compile(
         config_overrides=overrides,
     )
     config = _resolve_db_in_config(config, get_postgres_db(), None)
-    if v3 is not None:
-        # An ixora/v3 agent carries only the built-in IBM i tools its
-        # prebuilt entry and its YAML tools attach (none without an ibmi
-        # source, so no slot to bind).
-        config["tools"] = [
-            t
-            for t in config.get("tools") or []
-            if t.get("toolkit") != "ibmi" or t.get("name") in v3.ibmi_tools
-        ]
+    # The agent carries only the built-in IBM i tools its prebuilt entry and
+    # its YAML tools attach (none without an ibmi source).
+    config["tools"] = [
+        t
+        for t in config.get("tools") or []
+        if t.get("toolkit") != "ibmi" or t.get("name") in checked.ibmi_tools
+    ]
     config["id"] = manifest.id
     if knowledge:
         config["knowledge"] = {"name": knowledge}
@@ -785,7 +690,7 @@ def _compile(
         config=config,
         definition=definition,
         digest=digest,
-        slots=list(profiles),
+        v3=checked,
         warnings=warnings,
         toolkits=toolkit_uses,
         skills=skill_uses,
@@ -795,5 +700,4 @@ def _compile(
             and store.scope == "shared"
             else None
         ),
-        v3=v3,
     )

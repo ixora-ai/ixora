@@ -136,14 +136,9 @@ How to write a mission: [writing-agent-instructions.md](writing-agent-instructio
 - Schema: `list_schemas`, `list_tables`, `list_columns`, `list_related`, `describe`
 - Catalog: `list_toolsets`, `list_tools`, `describe_tool`, `run_tool`, `run_write_tool`
 
-`validate_and_run_sql`, `run_cl`, and `run_write_tool` pause the run for the user's confirmation, unless the agent's approval mode is `bypass` ([Approval mode](#approval-mode)). `run_tool` refuses a YAML tool marked `security.readOnly: false`; that tool runs only through `run_write_tool`. `run_tool` runs only one SELECT, WITH or VALUES statement, whatever the connection's access: a tool that calls a procedure or changes data must be declared `security.readOnly: false`. The package [README](../agents/tools/ibmi/README.md) documents each function and the security invariants.
+`validate_and_run_sql`, `run_cl`, and `run_write_tool` pause the run for the user's confirmation, unless the agent's approval mode is `bypass` ([Approval mode](#approval-mode)). `run_tool` refuses a YAML tool marked `confirm: true`; that tool runs only through `run_write_tool`. `run_tool` runs only one SELECT, WITH or VALUES statement, whatever the connection's access: a tool that calls a procedure or changes data must be declared `confirm: true`. The package [README](../agents/tools/ibmi/README.md) documents each function and the security invariants.
 
-Tool calls run in-process over Mapepire, as the connection that fills the agent's `default` profile slot:
-
-1. The connection bound to the slot: `ixora agents bind <agent_id> <connection>`. A binding applies to every user and to schedules. Only an admin binds a code-defined agent, and only with a connection the admin owns. A binding made with `--allow-override` runs a person who has a default connection on that default instead.
-2. Otherwise, the caller's default connection (`ixora connections default <name>`). This applies to code-defined agents for every caller.
-
-Scheduled runs use bindings only. A connection opens jobs with `access=read call` by default, so write SQL and write tools fail on it. Its owner allows writes with `ixora connections update <name> --option access=all`. Design and threat model: [agent-runtime/DECISIONS.md](agent-runtime/DECISIONS.md).
+Tool calls run in-process over Mapepire, as the stored connection that the agent's `ibmi` source names in its manifest (`sources:`), for every caller and for schedules. A connection opens jobs with `access=read call` by default, so write SQL and write tools fail on it. Its owner allows writes with `ixora connections update <name> --option access=all`. Design and threat model: [agent-runtime/DECISIONS.md](agent-runtime/DECISIONS.md).
 
 `query_web` is a web-research sub-agent over Parallel.ai. It works without a key; `PARALLEL_API_KEY` is used when set.
 
@@ -198,7 +193,7 @@ Investigates jobs, job logs, errors, performance, PTF currency, and CVEs. It sen
 Answers IBM i questions from the User Documents knowledge base and web search. It retrieves before it answers.
 
 - **Tools:** `search_knowledge_base` (User Documents; see [knowledge.md](knowledge.md)) and `query_web`.
-- It carries no IBM i tools, so it has no profile slot to bind.
+- It carries no IBM i tools, so it has no `ibmi` source.
 
 ## Approval mode
 
@@ -259,7 +254,7 @@ With `IXORA_COMPANY` on (the default), `app.main` also serves agno's built-in ag
 
 They run on the platform default model and follow a change of it. `ixora agents set-model` and the approval mode do not apply to them.
 
-An IBM i agent can be a Task or Routine executor only with every profile slot bound (`ixora agents bind`): Company runs are scheduled runs and never use a default connection. A Routine or Task run uses the agent's bindings, whoever owns the bound connection, the same bindings a member reaches by running the agent directly ([auth/README.md](../auth/README.md#company-os-and-ixora-assistant)).
+A Routine or Task run of an IBM i agent runs on the connections its sources name, whoever owns them, the same connections a member reaches by running the agent directly ([auth/README.md](../auth/README.md#company-os-and-ixora-assistant)).
 
 ## Company tools
 
@@ -279,7 +274,7 @@ With `IXORA_COMPANY` on, every manifest agent gets `IxoraCompanyTools` (`app/com
 - **Routine runs.** agno refuses `propose_company_task` in a Routine run (it accepts only a proposal backed by a Source). A Routine run proposes a Project, which agno does not create twice under one name.
 - **Task input.** A Task's executor receives the Task's brief, its evidence and the context attached to the Task. Since agno 3.3 it receives no wiki page and no Goal page unless the Task's owner or an admin attached it as context (`POST /company/tasks/{id}/context`, or through Ixora Assistant).
 - **Task result.** The agent's final reply in a Task run is saved as the Task's result. There is no tool for it.
-- **Bindings.** The tools make no IBM i call and are not part of the surface a binding covers.
+- **Connections.** The tools make no IBM i call.
 
 ## Agents in the tree that are not deployed
 

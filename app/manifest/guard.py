@@ -16,13 +16,12 @@ its target version is a v3 manifest): ixora's own rollback, ``POST
 a version whose sources differ and restarts the agent's Toolbox process, and
 agno's moves the version around both. A v2 agent's rollback through agno, and
 delete, stay allowed. After a successful
-``DELETE /components/{id}`` the agent's bindings are forgotten, as
-``DELETE /agents/{id}`` does (``app.agents_builder_router``), so the
+``DELETE /components/{id}`` the agent's wiring and sources are forgotten,
+as ``DELETE /agents/{id}`` does (``app.agents_builder_router``), so the
 connections they held can be removed.
 
-``metadata.ixora`` — the stamp that says a manifest defines a component and
-who applied each version, which decides whose default connection may run it
-(:func:`runtime.agents.covered`) — is written only by ``POST
+``metadata.ixora`` — the stamp that says a manifest defines a component, at
+which manifest version, and who applied each version — is written only by ``POST
 /manifests:apply``. Those routes and ``POST /components`` are refused with 400
 ``metadata_reserved`` when the body carries it, in the component's
 ``metadata`` or its config's.
@@ -72,7 +71,6 @@ from runtime.agents import (
     is_manifest_managed,
     learning_refused,
 )
-from runtime.bindings import get_bindings_service
 from runtime.models import (
     ModelNotInCatalog,
     require_stored_catalog_model,
@@ -149,20 +147,19 @@ def _install_source_redaction() -> None:
 _install_source_redaction()
 
 
-def forget_bindings(agent_id: str) -> None:
-    """Drop a deleted agent's bindings, and with them its ixora/v3 sources
-    (:meth:`runtime.bindings.BindingsService.forget_agent`). The delete has
-    already committed, so a failure here is logged rather than raised.
+def forget_agent(agent_id: str) -> None:
+    """Drop a deleted agent's wiring and sources
+    (:func:`sources.service.forget_sources`), which logs rather than raises:
+    the delete has already committed.
 
     A code-defined agent keeps its wiring: the component deleted was a stored
-    one that shared its id, not the agent the bindings serve.
+    one that shared its id, not the agent the wiring serves.
     """
     if code_components(agent_id):
         return
-    try:
-        get_bindings_service().forget_agent(agent_id)
-    except Exception:
-        logger.exception("Could not forget the bindings of deleted agent %r", agent_id)
+    from sources.service import forget_sources
+
+    forget_sources(agent_id)
 
 
 def _refusal(body: bytes) -> ApiError | None:
@@ -332,4 +329,4 @@ class DefinitionGuardMiddleware:
 
         await self.app(scope, receive, send_status)
         if 200 <= status < 300:
-            await asyncio.to_thread(forget_bindings, component_id)
+            await asyncio.to_thread(forget_agent, component_id)

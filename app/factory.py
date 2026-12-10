@@ -45,7 +45,7 @@ MCP_INSTRUCTIONS = (
     "run_agent and run_team wait for the reply. If your client times out a call sooner than a run takes, "
     "start it with run_agent_async or run_team_async, poll get_run_status, then call get_run_result. "
     "A run that returns PAUSED waits for a decision on a tool call: resolve its requirements and call continue_run. "
-    "IBM i tools run on the connection bound to the agent, else on the default connection of the person who owns your token."
+    "IBM i tools run on the connection each source of the agent names."
 )
 
 
@@ -449,7 +449,7 @@ def create_agent_os(
     )
 
     # Runtime wiring for the code-defined agents: which carry the IBM i toolkit
-    # (each then has one profile slot to bind), their persisted model
+    # (they run on ibmi-agent's source), their persisted model
     # overrides, and the default model an admin stored.
     register_code_components(deployment.agents, deployment.teams, deployment.workflows)
     get_model_wiring().apply_overrides()

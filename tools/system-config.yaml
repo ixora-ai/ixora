@@ -25,8 +25,6 @@ tools:
         WHERE (:status_filter = '' OR STATUS = UPPER(:status_filter))
         ORDER BY RESOURCE_CATEGORY, RESOURCE_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -65,8 +63,6 @@ tools:
           DETAILED_INFO => UPPER(:detailed_info)))
         ORDER BY RESOURCE_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -100,8 +96,6 @@ tools:
         WHERE (:object_type_filter = '' OR OBJECT_TYPE = UPPER(:object_type_filter))
         ORDER BY OBJECT_TYPE, OBJECT_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -131,8 +125,6 @@ tools:
         FROM QSYS2.SERVICE_TOOLS_SERVER_INFO
         ORDER BY RESOURCE_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -168,8 +160,6 @@ tools:
         WHERE (:installed_only = '' OR INSTALLED = :installed_only)
         ORDER BY PRODUCT_ID, FEATURE_ID
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -210,8 +200,6 @@ tools:
           AND (:error_only = '' OR LOAD_ERROR = :error_only)
         ORDER BY PRODUCT_ID, PRODUCT_OPTION
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -238,8 +226,6 @@ tools:
         FROM TABLE(SYSTOOLS.CHECK_PRODUCT_OPTIONS())
         ORDER BY 1
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -269,8 +255,6 @@ tools:
         FROM QSYS2.JVM_INFO
         ORDER BY TOTAL_GC_TIME DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -307,8 +291,6 @@ tools:
         FROM TABLE(QSYS2.JVM_INFO(WAIT_TIME => :wait_time))
         ORDER BY TOTAL_GC_TIME DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true

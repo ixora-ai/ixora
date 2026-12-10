@@ -215,8 +215,8 @@ class TestDomainToolQuality:
     ) -> None:
         data = load_yaml(TOOLS_DIR / yaml_file)
         for name, tool in get_all_tools_from_yaml(data).items():
-            assert tool.get("security", {}).get("readOnly") is True, (
-                f"Tool '{name}' must have security.readOnly: true"
+            assert "confirm" not in tool and "security" not in tool, (
+                f"Tool '{name}' must be a read: no confirm, no security"
             )
 
     def test_all_tools_readonly_hint(

@@ -267,7 +267,7 @@ def test_a_members_json_over_the_default_is_cut_off(
 
 
 # --------------------------------------------------------------------------
-# F20's three routes: 4 MiB, from this limit alone (F20 has no check of its own)
+# F20's routes: 4 MiB, from this limit alone (F20 has no check of its own)
 # --------------------------------------------------------------------------
 
 F20_ROUTES = pytest.mark.parametrize(
@@ -275,9 +275,8 @@ F20_ROUTES = pytest.mark.parametrize(
     [
         ("POST", "/manifests:apply", "x"),
         ("POST", "/manifests:diff", "x"),
-        ("PUT", f"/agents/{AGENT}/bindings", "bindings"),
     ],
-    ids=["apply", "diff", "bind"],
+    ids=["apply", "diff"],
 )
 
 
@@ -440,10 +439,11 @@ def _tool_file(n: int, size: int) -> str:
         {
             "tools": {
                 f"rows_{n}": {
+                    "type": "ibmi-sql",
+                    "source": "system",
                     "description": "Rows of one table",
                     "statement": "SELECT * FROM APPLIB.T FETCH FIRST :limit ROWS ONLY",
                     "parameters": [{"name": "limit", "type": "integer", "default": 10}],
-                    "security": {"readOnly": True},
                 }
             }
         },
@@ -467,11 +467,13 @@ def test_a_manifest_bundle_at_its_caps_is_diffed(
     }
     bundle = {
         "manifest": {
+            "apiVersion": "ixora/v3",
             "kind": "Agent",
             "id": "big-agent",
             "name": "Big Agent",
             "instructions": {"file": "instructions.md"},
-            "tools": {"ibmi_files": [f"tools/t{n}.yaml" for n in range(3)]},
+            "sources": {"system": {"type": "ibmi", "connection": "acmedev"}},
+            "tool_files": [f"tools/t{n}.yaml" for n in range(3)],
         },
         "files": files,
     }
@@ -501,7 +503,7 @@ def runs(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         return RunOutput(run_id="r1", status=RunStatus.completed, content="ok")
 
     # ixora's slot-binding check reads Postgres; a code agent has no slots.
-    monkeypatch.setattr(runtime.guard, "_run_refusal", lambda *a, **k: None)
+    monkeypatch.setattr(runtime.guard, "_builtin_refusal", lambda *a, **k: None)
     monkeypatch.setattr(Agent, "arun", arun)
     return started
 
@@ -598,7 +600,6 @@ def test_a_knowledge_upload_is_limited_at_its_allowance(
         ("GET", "/auth/login", DEFAULT_ALLOWANCE),
         ("POST", "/manifests:apply", 4 * MIB),
         ("POST", "/manifests:diff", 4 * MIB),
-        ("PUT", "/agents/orders/bindings", 4 * MIB),
         ("POST", "/connections/alice/dev/explore", 4 * MIB),
         ("POST", "/skills", 4 * MIB),
         ("POST", "/agents/orders/runs", 32 * MIB),
@@ -606,7 +607,7 @@ def test_a_knowledge_upload_is_limited_at_its_allowance(
         ("POST", "/knowledge/content", 32 * MIB),
         ("POST", "/agents/orders/runs/r1/continue", DEFAULT_ALLOWANCE),
         ("POST", "/workflows/flow/runs", DEFAULT_ALLOWANCE),
-        ("POST", "/agents/orders/bindings", DEFAULT_ALLOWANCE),
+        ("PUT", "/agents/orders/bindings", DEFAULT_ALLOWANCE),
         ("PATCH", "/auth/users/alice", DEFAULT_ALLOWANCE),
     ],
 )

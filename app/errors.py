@@ -69,21 +69,26 @@ class ApiError(HTTPException):
 
 # The most validation errors one 422 lists, and the most of each part of an
 # error's location (a key the body chose) it repeats.
-_MAX_ERRORS = 20
+MAX_ERRORS = 20
 _MAX_LOCATION_PART = 64
 
 
 def _invalid_request(exc: RequestValidationError) -> ApiError:
     """One readable line per validation error: ``body.port: Input should be…``,
-    for the first _MAX_ERRORS of them."""
+    for the first MAX_ERRORS of them."""
     errors = exc.errors()
+    # A refusal a validator raised as its own error type (an ixora/v2
+    # manifest: app.manifest.schema.refuse_v2) keeps its status and id.
+    for error in errors:
+        if error.get("type") == "manifest_invalid":
+            return ApiError(400, "manifest_invalid", str(error["msg"]))
     problems = [
         ".".join(str(part)[:_MAX_LOCATION_PART] for part in error["loc"])
         + f": {error['msg']}"
-        for error in errors[:_MAX_ERRORS]
+        for error in errors[:MAX_ERRORS]
     ]
-    if len(errors) > _MAX_ERRORS:
-        problems.append(f"and {len(errors) - _MAX_ERRORS:,} more errors")
+    if len(errors) > MAX_ERRORS:
+        problems.append(f"and {len(errors) - MAX_ERRORS:,} more errors")
     return ApiError(422, "invalid_request", "; ".join(problems) or "Invalid request")
 
 

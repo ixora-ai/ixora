@@ -419,11 +419,7 @@ def test_an_account_reads_and_runs_its_owners_published_components(
     for path in ("/agents/order-status", "/teams/order-team", "/workflows/order-flow"):
         assert client.get(path, headers=portal).status_code == 200, path
     view = client.get("/agents/order-status/runtime", headers=portal).json()
-    assert (view["source"], view["runnable"], view["can_bind"]) == (
-        "stored",
-        True,
-        False,
-    )
+    assert (view["source"], view["runnable"]) == ("stored", True)
 
     sessions = {}
     for kind, component_id in (
@@ -584,7 +580,6 @@ def _hidden(client: TestClient, headers: dict[str, str], agent_id: str) -> None:
         f"/agents/{agent_id}",
         f"/components/{agent_id}",
         f"/agents/{agent_id}/runtime",
-        f"/agents/{agent_id}/bindings",
         f"/agents/{agent_id}/versions",
     ):
         assert client.get(path, headers=headers).status_code == 404, path
@@ -635,7 +630,6 @@ def test_a_draft_stays_visible_to_its_owner_and_an_admin(
             f"/agents/{draft}",
             f"/components/{draft}",
             f"/agents/{draft}/runtime",
-            f"/agents/{draft}/bindings",
             f"/agents/{draft}/versions",
         ):
             assert client.get(path, headers=headers).status_code == 200, path

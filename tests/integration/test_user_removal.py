@@ -28,7 +28,6 @@ from app.errors import ApiError
 from auth.principals import Principal, PrincipalService
 from auth.roles import role_slug, role_store
 from db.tables import (
-    agent_bindings,
     agent_sources,
     agent_wiring,
     connections,
@@ -118,7 +117,7 @@ def _active(service: PrincipalService, name: str, role: str) -> Principal:
     return found
 
 
-def _connection(engine: Engine, owner: Principal, name: str, default: bool) -> UUID:
+def _connection(engine: Engine, owner: Principal, name: str) -> UUID:
     secret_id, connection_id = uuid4(), uuid4()
     with engine.begin() as tx:
         tx.execute(
@@ -142,7 +141,6 @@ def _connection(engine: Engine, owner: Principal, name: str, default: bool) -> U
                 options={"access": "read call"},
                 tls_fingerprint="sha256:" + "a" * 64,
                 password_secret_id=secret_id,
-                is_default=default,
             )
         )
     return connection_id
@@ -332,9 +330,9 @@ def world(
     bob = _active(service, "bob", "member")
     service.reset("bob", hours=1, created_by=alice.id)
 
-    alice_dev = _connection(bound_engine, alice, "dev", True)
-    alice_prod = _connection(bound_engine, alice, "prod", False)
-    bob_dev = _connection(bound_engine, bob, "dev", True)
+    alice_dev = _connection(bound_engine, alice, "dev")
+    alice_prod = _connection(bound_engine, alice, "prod")
+    bob_dev = _connection(bound_engine, bob, "dev")
 
     tk = ToolkitsService(engine=bound_engine, vault=vault)
     header = {"Authorization": SecretStr("Bearer t0ken")}
@@ -388,32 +386,6 @@ def world(
         ],
     )
     with bound_engine.begin() as tx:
-        tx.execute(
-            insert(agent_bindings),
-            [
-                # Bob's agent on alice's connection.
-                {
-                    "agent_id": "bob-agent",
-                    "slot": "default",
-                    "connection_id": alice_prod,
-                    "bound_by": alice.id,
-                },
-                # Alice's agent on bob's connection.
-                {
-                    "agent_id": "alice-agent",
-                    "slot": "default",
-                    "connection_id": bob_dev,
-                    "bound_by": bob.id,
-                },
-                # Bob's agent on bob's connection, bound by alice (an admin).
-                {
-                    "agent_id": "bob-agent2",
-                    "slot": "default",
-                    "connection_id": bob_dev,
-                    "bound_by": alice.id,
-                },
-            ],
-        )
         tx.execute(
             insert(agent_wiring),
             [
@@ -515,10 +487,6 @@ def test_a_dry_run_counts_and_changes_nothing(
     assert preview.toolkits == ["gh"]
     assert preview.reassigned_toolkits == ["shared"]
     assert preview.agents == ["alice-agent", "alice-bot-agent"]
-    assert [(b.agent_id, b.connection) for b in preview.bindings] == [
-        ("alice-agent", "bob/dev"),
-        ("bob-agent", "prod"),
-    ]
     assert preview.disabled_schedules == 1
     assert preview.rows["ixora.connections"] == 2
     assert preview.rows["ixora.principals"] == 1
@@ -593,9 +561,6 @@ def test_removal_deletes_everything_of_the_user_and_nothing_else(
         assert conn.execute(
             select(connections.c.name).where(connections.c.owner_id == bob.id)
         ).scalars().all() == ["dev"]
-        assert conn.execute(
-            select(agent_bindings.c.agent_id, agent_bindings.c.bound_by)
-        ).all() == [("bob-agent2", None)]
         assert conn.execute(
             select(agent_wiring.c.agent_id, agent_wiring.c.model_set_by)
         ).all() == [("bob-agent", None)]
@@ -758,7 +723,7 @@ def _agent_owned(
     """An agent-owned connection of ``agent_id``'s ``source`` (an ibmi one
     with its password), holding ``secret_ids``."""
     if type_ == "ibmi":
-        connection_id = _connection(engine, owner, f"{agent_id}.{source}", False)
+        connection_id = _connection(engine, owner, f"{agent_id}.{source}")
         values: dict[str, Any] = {}
     else:
         connection_id = uuid4()
@@ -832,12 +797,6 @@ def test_removal_takes_the_ixora_v3_sources_of_the_removed_agents(
         bound_engine, bob, "bob-agent", "main", "postgres", {"BOB_PASSWORD": kept}
     )
     fin_password = _password(bound_engine, fin)
-    with bound_engine.begin() as tx:
-        tx.execute(
-            insert(agent_bindings).values(
-                agent_id="alice-agent", slot="fin", connection_id=fin, bound_by=bob.id
-            )
-        )
     _source(bound_engine, "alice-agent", "shop", "postgres", shop, alice)
     _source(bound_engine, "alice-agent", "fin", "ibmi", fin, bob)
     _source(bound_engine, "bob-agent", "main", "postgres", main, alice)

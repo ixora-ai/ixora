@@ -45,7 +45,6 @@ from auth.principals import (
 )
 from auth.roles import grouping, role_slug, role_store
 from db.tables import (
-    agent_bindings,
     agent_sources,
     auth_audit,
     connections,
@@ -544,14 +543,8 @@ def test_disable_cascades(
     token_hash = _mint(agno_db, "ci-nightly", "bob", ["agents:run"])
     bob = service.get("bob")
     assert bob is not None
-    connection_id = _connection(bound_engine, bob.id, "prod-ro")
+    _connection(bound_engine, bob.id, "prod-ro")
     _connection(bound_engine, bob.id, "dev")
-    with bound_engine.begin() as conn:
-        conn.execute(
-            insert(agent_bindings).values(
-                agent_id="ibmi-sysadmin", slot="default", connection_id=connection_id
-            )
-        )
     for owner in ("bob", "sa:ci-nightly", "carol"):
         agno_db.create_schedule(
             Schedule(
@@ -568,9 +561,7 @@ def test_disable_cascades(
     assert done.user.status == "disabled"
     assert done.revoked_sign_in_keys == 2
     assert done.revoked == [("ci-nightly", token_hash)]
-    assert [(b.agent_id, b.slot, b.connection) for b in done.bindings] == [
-        ("ibmi-sysadmin", "default", "prod-ro")
-    ]
+    assert not hasattr(done, "bindings")
     assert done.connections == ["dev", "prod-ro"]
     assert done.schedule_owners == ["bob", "sa:ci-nightly"]
     assert service.exchange(bob_key) is None

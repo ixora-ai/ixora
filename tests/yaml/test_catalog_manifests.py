@@ -48,7 +48,7 @@ def _platform(monkeypatch: pytest.MonkeyPatch) -> None:
             special_authorities=[], group_profile=None, options={},
             tls_fingerprint=None, credential_version=1, created_at=now,
             updated_at=now, last_checked_at=None, last_used_at=None,
-            is_default=False, type="ibmi", scope="instance",
+            type="ibmi", scope="instance",
         )  # fmt: skip
 
     monkeypatch.setattr(
@@ -105,13 +105,14 @@ def test_a_catalog_manifest_compiles(agent_id: str) -> None:
     assert compiled.config["instructions"].strip()
     names = [t["name"] for t in compiled.config["tools"]]
     if agent_id == "ibmi-knowledge-agent":
-        assert compiled.slots == []
+        assert compiled.ibmi_sources == []
         assert not any(t.get("toolkit") == "ibmi" for t in compiled.config["tools"])
         return
     # One ibmi source, system, taking sql, discovery and cl, and the
     # carriers of its YAML toolsets.
-    assert compiled.slots == ["system"]
-    assert compiled.definition["ibmi_prebuilt"]["source"] == "system"
+    assert compiled.ibmi_sources == ["system"]
+    assert compiled.definition["ibmi"]["prebuilt"]["source"] == "system"
+    assert compiled.config["dependencies"]["ibmi_default_source"] == "system"
     for tools in RESERVED_TOOLSETS.values():
         assert set(tools) <= set(names)
     assert {"list_tools", "describe_tool", "run_tool"} <= set(names)

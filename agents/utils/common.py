@@ -214,7 +214,7 @@ present, call it first to browse categories, then scope with \
 
 `describe_tool` is mandatory before `run_tool` for each tool name — the \
 runtime rejects undescribed calls. `run_tool` runs read-only tools only; a \
-tool declared `readOnly: false` runs through `run_write_tool(name, \
+tool declared `confirm: true` runs through `run_write_tool(name, \
 parameters)`, which asks the user to confirm. Prefer a catalog tool over \
 ad-hoc SQL when one fits — they are purpose-built, parameterized, and \
 validated against the target system.\

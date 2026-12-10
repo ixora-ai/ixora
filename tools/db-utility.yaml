@@ -26,8 +26,6 @@ tools:
         WHERE :library_filter = '*ALL' OR TABLE_SCHEMA = UPPER(:library_filter)
         ORDER BY TABLE_SCHEMA, TABLE_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -65,8 +63,6 @@ tools:
           AND (:table_filter = '' OR TABLE_NAME = UPPER(:table_filter))
         ORDER BY TABLE_SCHEMA, TABLE_NAME, TABLE_PARTITION
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -104,8 +100,6 @@ tools:
           LIBRARY_NAME => UPPER(:library_name)))
         ORDER BY 1
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -152,8 +146,6 @@ tools:
           FILE2 => UPPER(:file2)))
         ORDER BY ATTRIBUTE_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -190,8 +182,6 @@ tools:
           FILE_NAME => UPPER(:file_name)))
         ORDER BY 1
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -228,8 +218,6 @@ tools:
           UPPER(:library_name), UPPER(:file_name)))
         ORDER BY 1
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true

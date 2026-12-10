@@ -5,8 +5,8 @@ Agents Builder Router
 The two builder routes agno's native ``/components`` surface does not cover:
 
 - ``DELETE /agents/{id}`` — archive a DB-backed agent (agno disables every
-  schedule aimed at it in the same transaction) and forget its bindings, so
-  the connections they held can be removed. Only its owner or an admin may
+  schedule aimed at it in the same transaction) and forget its wiring and
+  sources, so the connections they held can be removed. Only its owner or an admin may
   (:func:`runtime.agents.require_owner`, 403 ``not_agent_owner``). The agent
   is read as agno's routes read it (its catalog rule: own, unowned, or
   published), so another caller's draft is 404 ``agent_not_found``, and so
@@ -35,7 +35,7 @@ from agno.os.routers.components.components import _conflict_detail
 from fastapi import APIRouter, HTTPException, Path, Request
 
 from app.errors import ApiError
-from app.manifest.guard import forget_bindings
+from app.manifest.guard import forget_agent
 from db import get_postgres_db
 from runtime.agents import NotAgentOwner, require_owner
 
@@ -83,7 +83,7 @@ def _delete_agent_sync(component_id: str, scoped_user_id: str | None) -> None:
     if not archived:
         raise _agent_not_found(component_id)
     logger.info("Archived agent '%s'", component_id)
-    forget_bindings(component_id)
+    forget_agent(component_id)
 
 
 @agents_builder_router.delete("/agents/{component_id}", status_code=204)
@@ -91,8 +91,9 @@ async def delete_agent(
     request: Request,
     component_id: str = Path(description="Agent / component id"),
 ) -> None:
-    """Archive a DB-backed agent and forget its bindings (restore via
-    ``POST /components/{id}/restore``, then bind again). Owner or admin only."""
+    """Archive a DB-backed agent and forget its wiring and sources (restore
+    via ``POST /components/{id}/restore``, then apply its manifest again).
+    Owner or admin only."""
     await asyncio.to_thread(
         _delete_agent_sync, component_id, get_scoped_user_id(request)
     )

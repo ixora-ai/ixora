@@ -22,7 +22,6 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
-from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -53,22 +52,6 @@ STATEMENT = "SELECT * FROM ACMEDEV.ORDERS"
 def _call() -> list[list[tuple[str, dict[str, Any]]]]:
     """One turn calling run_sql (a new list: a scripted model consumes it)."""
     return [[("run_sql", {"statement": STATEMENT})]]
-
-
-@pytest.fixture(autouse=True)
-def no_slots(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The run guard finds no profile slots to bind: these agents carry no
-    IBM i toolkit."""
-    import runtime.guard
-
-    monkeypatch.setattr(
-        runtime.guard,
-        "get_bindings_service",
-        lambda: SimpleNamespace(
-            bindings=lambda agent_id, user_id=None: {},
-            for_caller=lambda agent_id, principal, user_id=None: None,
-        ),
-    )
 
 
 @pytest.fixture

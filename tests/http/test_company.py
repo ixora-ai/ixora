@@ -609,18 +609,12 @@ def _reached(app: FastAPI, path: str) -> list[Any]:
 
 @pytest.fixture
 def bindings(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
-    """The run guard's bindings, by agent id: none unbound unless set."""
+    """The run guard lets every component through: none needs a connection
+    it lacks."""
     import runtime.guard
 
-    slots: dict[str, dict[str, Any]] = {}
-    monkeypatch.setattr(
-        runtime.guard,
-        "get_bindings_service",
-        lambda: SimpleNamespace(
-            bindings=lambda agent_id, user_id=None: slots.get(agent_id, {})
-        ),
-    )
-    return slots
+    monkeypatch.setattr(runtime.guard, "_builtin_refusal", lambda *_: None)
+    return {}
 
 
 def test_a_routine_fires_as_its_owner(
@@ -736,7 +730,7 @@ def test_a_background_run_in_the_queue_refuses_a_per_run_model(
     ``model`` on a queued background run would be dropped: it is refused."""
     import runtime.guard
 
-    monkeypatch.setattr(runtime.guard, "_run_refusal", lambda *args: None)
+    monkeypatch.setattr(runtime.guard, "_builtin_refusal", lambda *args: None)
     monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: ["anthropic:x"])
     seen = _reached(company, "/agents/{agent_id}/runs")
     client = TestClient(company)
@@ -768,7 +762,7 @@ def test_a_background_run_with_an_upload_keeps_its_model(
     queue, so its model is checked against the catalog, not refused."""
     import runtime.guard
 
-    monkeypatch.setattr(runtime.guard, "_run_refusal", lambda *args: None)
+    monkeypatch.setattr(runtime.guard, "_builtin_refusal", lambda *args: None)
     monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: ["anthropic:x"])
     _reached(company, "/agents/{agent_id}/runs")
     company.state.queue_worker = object()

@@ -182,7 +182,7 @@ def _build(
         return []
     toolkit = stored.toolkit
     if stored.suspended:
-        # As a binding on a disabled owner's connection refuses: the owner's
+        # As a source on a disabled owner's connection refuses: the owner's
         # credential is not lent while they are disabled.
         logger.warning(
             "Agent %r: toolkit %r belongs to %s, who is disabled; skipped",

@@ -1,5 +1,7 @@
 tools:
   recent_entries:
+    type: ibmi-sql
+    source: system
     description: >
       The newest entries in the operations log, newest first: time, who logged it,
       severity, and message. Use for "what happened recently".
@@ -15,4 +17,3 @@ tools:
         default: 10
         min: 1
         max: 100
-    security: { readOnly: true }

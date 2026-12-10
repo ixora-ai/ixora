@@ -1,7 +1,7 @@
 """Agent-owned connections (an ixora/v3 agent's inline sources) in
-:class:`connections.service.ConnectionsService`, and their bindings in
-:class:`runtime.bindings.BindingsService`, over a fake engine, vault and
-sign-on (no database, no IBM i)."""
+:class:`connections.service.ConnectionsService`, and what a deleted agent
+leaves (:func:`sources.service.forget_sources`), over a fake engine, vault
+and sign-on (no database, no IBM i)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pydantic import SecretStr
 
 from auth.principals import Principal
 from connections.service import ConnectionManaged, ConnectionsService
-from db.tables import agent_bindings, agent_sources, connections
+from db.tables import agent_sources, connections
 
 ADAM = Principal(uuid4(), "adam", "member", False)
 ROOT = Principal(uuid4(), "root", "admin", True)
@@ -50,7 +50,7 @@ def _row(**fields: Any) -> SimpleNamespace:
         "updated_at": None,
         "last_checked_at": None,
         "last_used_at": None,
-        "is_default": False,
+        "owner_disabled_at": None,
     }
     return SimpleNamespace(**{**base, **fields})
 
@@ -159,7 +159,6 @@ def test_a_new_source_inserts_an_agent_owned_connection(env) -> None:
     assert status == "created"
     [insert] = _statements(env.tx)
     params = insert.compile().params
-    assert params["is_default"] is False
     assert (params["agent_id"], params["agent_source"]) == ("sales", "prod")
     assert (params["type"], params["scope"], params["access"]) == (
         "ibmi",
@@ -171,14 +170,14 @@ def test_a_new_source_inserts_an_agent_owned_connection(env) -> None:
     assert env.vault.puts[0]["owner_id"] == ADAM.id
 
 
-def test_remove_agent_owned_drops_the_source_row_and_bindings_first(env) -> None:
+def test_remove_agent_owned_drops_the_source_row_first(env) -> None:
     row = _row()
     env.engine.connect.return_value.__enter__.return_value.execute.return_value.all.return_value = [  # noqa: E501
         row
     ]
     assert env.service.remove_agent_owned("sales", actor=ADAM) == ["sales.prod"]
     tables = [stmt.table.name for stmt in _statements(env.tx)]
-    assert tables == [agent_sources.name, agent_bindings.name, connections.name]
+    assert tables == [agent_sources.name, connections.name]
     assert env.vault.deleted == [row.password_secret_id]
     assert env.retired == [(row.id, 3)]
 
@@ -188,7 +187,6 @@ def test_remove_agent_owned_drops_the_source_row_and_bindings_first(env) -> None
     [
         lambda s: s.update(ADAM, "sales.prod", secrets={"PASSWORD": SecretStr("x")}),
         lambda s: s.remove(ADAM, "sales.prod"),
-        lambda s: s.set_default(ADAM, "sales.prod"),
     ],
 )
 def test_the_connection_routes_refuse_a_managed_connection(
@@ -224,45 +222,39 @@ def test_the_latest_applier_takes_the_connection_and_its_password(
     assert update.compile().params["owner_id"] == ROOT.id
 
 
-def test_bind_managed_upserts_the_slot(monkeypatch) -> None:
-    from runtime.bindings import BindingsService
-
-    engine = MagicMock()
-    service = BindingsService(engine)
-    connection_id = uuid4()
-    service.bind_managed(ADAM, "sales", "prod", connection_id, "surface-1")
-    tx = engine.begin.return_value.__enter__.return_value
-    [statement] = [call.args[0] for call in tx.execute.call_args_list]
-    from sqlalchemy.dialects import postgresql
-
-    sql = str(statement.compile(dialect=postgresql.dialect()))
-    assert "ON CONFLICT (agent_id, slot) DO UPDATE" in sql
-    params = statement.compile(dialect=postgresql.dialect()).params
-    assert params["connection_id"] == connection_id
-    assert params["surface"] == "surface-1"
-    assert params["allow_override"] is False
-
-
-def test_forget_agent_forgets_the_sources_after_the_bindings(monkeypatch) -> None:
+def test_forget_sources_drops_the_wiring_then_the_sources(monkeypatch) -> None:
     import sources.service as sources_mod
-    from runtime.bindings import BindingsService
 
     order: list[str] = []
     engine = MagicMock()
-    engine.begin.return_value.__exit__.side_effect = lambda *_: order.append("bindings")
-    monkeypatch.setattr(sources_mod, "forget_sources", lambda a: order.append(a))
-    BindingsService(engine).forget_agent("sales")
-    assert order == ["bindings", "sales"]
+    engine.begin.return_value.__exit__.side_effect = lambda *_: order.append("wiring")
+    monkeypatch.setattr(sources_mod, "get_engine", lambda: engine)
+    monkeypatch.setattr(
+        sources_mod,
+        "get_sources_service",
+        lambda: SimpleNamespace(forget=order.append),
+    )
+    sources_mod.forget_sources("sales")
+    assert order == ["wiring", "sales"]
+    [statement] = [
+        call.args[0]
+        for call in engine.begin.return_value.__enter__.return_value.execute.call_args_list
+    ]
+    assert statement.table.name == "agent_wiring"
 
 
-def test_forget_agent_keeps_the_sources_when_the_bindings_stay(monkeypatch) -> None:
+def test_forget_sources_keeps_the_sources_when_the_wiring_stays(monkeypatch) -> None:
+    """The delete it follows has committed: a failure is logged, not raised."""
     import sources.service as sources_mod
-    from runtime.bindings import BindingsService
 
     forgotten: list[str] = []
     engine = MagicMock()
     engine.begin.side_effect = RuntimeError("database down")
-    monkeypatch.setattr(sources_mod, "forget_sources", forgotten.append)
-    with pytest.raises(RuntimeError):
-        BindingsService(engine).forget_agent("sales")
+    monkeypatch.setattr(sources_mod, "get_engine", lambda: engine)
+    monkeypatch.setattr(
+        sources_mod,
+        "get_sources_service",
+        lambda: SimpleNamespace(forget=forgotten.append),
+    )
+    sources_mod.forget_sources("sales")
     assert forgotten == []

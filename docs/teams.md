@@ -48,14 +48,7 @@ The leader has IBM i tools of its own but uses them only for trivial single-step
 
 ### IBM i connections in a team run
 
-Every IBM i tool call runs on a connection chosen for whoever makes the call. The leader and each member have their own `default` profile slot:
-
-- **Leader:** the slot of the team id (`ibmi-team`).
-- **Member:** the slot of the id agno derives from the member's name, for example `ibm-i-sys-admin-agent`. `ixora teams get <team_id>` lists them in its Members row. Binding `ibmi-sysadmin-agent` does not bind the team's copy.
-
-Each slot runs on its binding (`ixora agents bind <id> <connection>`, admin only for code-defined teams and agents), else on the caller's default connection. A scheduled team run uses bindings only: the schedule is refused with `409 bindings_required` until every slot is bound, and the error carries the `ixora agents bind` commands to run.
-
-To work with several IBM i systems from one instance, store a connection for each system (`ixora connections add`) and bind each agent or member to the one it should use.
+Every IBM i tool call in a team run, the leader's and each member's, runs on source `system` of the applied `ibmi-agent` catalog manifest, whoever makes the call. Until `ibmi-agent` is applied, a run of the team is refused with `409 connection_required`.
 
 ## Team members are deep copies
 

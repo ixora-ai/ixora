@@ -1,5 +1,7 @@
 tools:
   add_entry:
+    type: ibmi-sql
+    source: system
     description: >
       Add one entry to the operations log through procedure IXORAEX.ADD_LOG_ENTRY.
       Use only when the user asks to log something.
@@ -16,4 +18,4 @@ tools:
         required: true
         minLength: 1
         maxLength: 500
-    security: { readOnly: false }
+    confirm: true

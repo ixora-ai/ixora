@@ -12,6 +12,8 @@ instance default in ``ixora.runtime_settings``, read with no cache.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from uuid import uuid4
 
 import pytest
@@ -23,7 +25,6 @@ from auth.principals import Principal
 from config import settings
 from db.tables import agent_wiring, runtime_settings
 from runtime.approvals import APPROVAL_MODE_KEY, ApprovalWiring
-from runtime.bindings import BindingsService
 from runtime.models import ModelWiring
 from tests.integration.conftest import add_principal
 
@@ -149,12 +150,23 @@ def test_the_model_override_and_the_mode_are_cleared_apart(
 
 
 def test_a_deleted_agents_mode_does_not_pass_to_a_new_agent_with_its_id(
-    wiring: ApprovalWiring, admin: Principal, bound_engine: Engine
+    wiring: ApprovalWiring,
+    admin: Principal,
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Deleting a stored agent (agno's DELETE /components, or archiving it)
-    forgets its wiring (``app.manifest.guard.forget_bindings``)."""
-    wiring.set(admin, "order-holds", "bypass")
+    forgets its wiring (``sources.service.forget_sources``)."""
+    import sources.service as sources_mod
 
-    BindingsService(bound_engine).forget_agent("order-holds")
+    wiring.set(admin, "order-holds", "bypass")
+    monkeypatch.setattr(sources_mod, "get_engine", lambda: bound_engine)
+    monkeypatch.setattr(
+        sources_mod,
+        "get_sources_service",
+        lambda: SimpleNamespace(forget=lambda _: None),
+    )
+
+    sources_mod.forget_sources("order-holds")
 
     assert wiring.effective_mode("order-holds") == ("confirm", "default")
