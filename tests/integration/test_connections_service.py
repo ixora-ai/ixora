@@ -1366,7 +1366,8 @@ class FakeToolbox:
         prebuilt: list[Any],
         env: dict[str, str],
     ) -> None:
-        self.loads.append((sources["source"], dict(env)))
+        [source] = sources.values()  # under the connection's name
+        self.loads.append((source, dict(env)))
         self.started.set()
         if self.gate is not None:
             self.gate.wait(10)
@@ -1420,7 +1421,7 @@ def test_a_postgres_connection_loads_once_and_seals_its_secret(
 
     [(source, env)] = toolbox.loads
     assert source["type"] == "postgres" and source["access"] == "read_only"
-    assert env == {"CRM_PASSWORD": CRM}
+    assert env == {"IXS0_CRM_PASSWORD": CRM}  # the child name a run uses
     assert (conn.type, conn.scope, conn.access) == ("postgres", "personal", "read_only")
     assert conn.document()["password"] == "${CRM_PASSWORD}"
     assert _stored_anywhere(bound_engine, CRM) == []

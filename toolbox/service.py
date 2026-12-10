@@ -181,9 +181,19 @@ def validate(
     error = done.stderr[starts[-1] :].strip() if starts else done.stderr.strip()
     if error != _VALID:
         raise ToolboxRejected(
-            mask(concise(error), env) or f"toolbox exited with {done.returncode}"
+            _scratch(mask(concise(error), env))
+            or f"toolbox exited with {done.returncode}"
         )
     return tool_list(docs)
+
+
+# The scratch file validate writes, as Toolbox quotes it in a parse error.
+_SCRATCH_PATH = re.compile(r'"?[^\s"]*ixora-toolbox-[^\s"/]*/tools\.yaml"?')
+
+
+def _scratch(text: str) -> str:
+    """``text`` with validate's scratch path as ``the source document``."""
+    return _SCRATCH_PATH.sub("the source document", text)
 
 
 _supervisor: Supervisor | None = None

@@ -1144,6 +1144,7 @@ class ConnectionsService:
     def _toolbox_sign_on(
         self,
         actor: Principal,
+        name: str,
         type_: str,
         config: Mapping[str, Any],
         access: str,
@@ -1165,19 +1166,24 @@ class ConnectionsService:
             )
         if type_ == SQLITE:
             _refuse_missing_sqlite(config, values)
-        env = {n: v.get_secret_value() for n, v in values.items()}
+        from sources.service import child_env_names, original_names
+
+        # As apply and a run render it: under the connection's name, with
+        # each reference as its child name (IXS0_NAME), so a reference named
+        # after a driver's own variable (PGSSLMODE) reaches no driver here
+        # either.
+        rendered, env = child_env_names(
+            {name: {"type": type_, **config, "access": access}}, {name: dict(values)}
+        )
         with self.toolbox_sign_on(actor):
             try:
-                toolbox.validate(
-                    {"source": {"type": type_, **config, "access": access}},
-                    {},
-                    [],
-                    env,
-                )
+                toolbox.validate(rendered, {}, [], env)
             except toolbox.ToolboxNotInstalled as exc:
                 raise ApiError(501, "toolbox_not_installed", exc.detail) from None
             except toolbox.ToolboxRejected as exc:
-                raise ApiError(422, "toolbox_rejected", exc.detail) from None
+                raise ApiError(
+                    422, "toolbox_rejected", original_names(exc.detail)
+                ) from None
             except toolbox.SourceInvalid as exc:
                 raise InvalidConnection(f"document: {exc}") from None
 
@@ -1373,7 +1379,7 @@ class ConnectionsService:
         access = str(doc["access"])
         config = {k: v for k, v in doc.items() if k not in ("type", "access")}
         vault = self._secrets()  # unavailable: refuse before signing on
-        self._toolbox_sign_on(owner, type_, config, access, values)
+        self._toolbox_sign_on(owner, name, type_, config, access, values)
         connection_id = uuid4()
         bound = _secret_bound(connection_id, type_, config)
         try:
@@ -1545,7 +1551,9 @@ class ConnectionsService:
     def _check(self, actor: Principal, row: Row[Any]) -> Connection:
         if row.type != IBMI:
             values = self._reveal_values(row, purpose="connection.check", actor=actor)
-            self._toolbox_sign_on(actor, row.type, row.config, row.access, values)
+            self._toolbox_sign_on(
+                actor, row.name, row.type, row.config, row.access, values
+            )
             with self._db().begin() as tx:
                 tx.execute(
                     update(connections)
@@ -1729,7 +1737,7 @@ class ConnectionsService:
         )
         values = self._values(row.type, refs, sent, stored)
         self._check_document(principal, row.scope, doc, values)
-        self._toolbox_sign_on(principal, row.type, config, access, values)
+        self._toolbox_sign_on(principal, row.name, row.type, config, access, values)
         old = {n: UUID(str(i)) for n, i in (row.secret_ids or {}).items()}
         bound = _secret_bound(row.id, row.type, config)
         vault = self._secrets()
