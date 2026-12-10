@@ -52,5 +52,4 @@ export interface AuthMe {
     prefix: string
     expires_at: string | null
   } | null
-  default_connection: string | null
 }

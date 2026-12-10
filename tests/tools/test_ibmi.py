@@ -579,8 +579,8 @@ async def test_list_schemas_maps_to_list_schemas(toolkit: IBMiToolkit) -> None:
 async def test_every_builtin_tool_passes_the_run_context(
     toolkit: IBMiToolkit, tool: str, args: tuple[Any, ...]
 ) -> None:
-    """The run's ``user_id`` (on the run context agno injects) picks the
-    caller whose default connection runs an unbound slot."""
+    """Every built-in tool hands the backend the run context agno injects,
+    from which the backend resolves the run's connection and caller."""
     from types import SimpleNamespace
 
     backend = FakeBackend()

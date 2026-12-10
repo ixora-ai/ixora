@@ -1,5 +1,4 @@
-"""Who may change a Company record (``app.company_access``), and the
-bindings a member's Company run uses (``runtime.guard``), on the app
+"""Who may change a Company record (``app.company_access``), on the app
 ``app.factory.create_agent_os`` builds in token mode with Company on.
 
 - A member creates Goals, Projects, Tasks and Routines and changes their
@@ -10,9 +9,6 @@ bindings a member's Company run uses (``runtime.guard``), on the app
   or an admin.
 - A new Routine keeps auto-accept off unless the request that creates it
   sets it.
-- A member's Company run uses the agent's bindings, whoever owns the bound
-  connection; an unbound slot is ``409 bindings_required``. An admin's
-  Company run, and a plain schedule, use the same bindings.
 """
 
 from __future__ import annotations

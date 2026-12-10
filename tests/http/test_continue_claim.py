@@ -120,7 +120,7 @@ def _app(
     build: Callable[..., FastAPI], child: Agent, monkeypatch: pytest.MonkeyPatch
 ) -> FastAPI:
     monkeypatch.setattr(models_mod, "_followers", [])
-    # The child has no profile slots; the run guard's bindings are not under test.
+    # The child carries no IBM i tools; the run guard's built-in check is not under test.
     monkeypatch.setattr(runtime.guard, "_builtin_refusal", lambda *_: None)
     built = build(agents=[child], **COMPANY)
     built.state.internal_service_token = INTERNAL_TOKEN
