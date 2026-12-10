@@ -475,9 +475,23 @@ def test_an_agent_manifest_cannot_take_a_team_id(client, store, callers) -> None
     assert refused.value.error_id == "agent_id_taken"
 
 
-def test_a_reserved_id_is_refused_to_a_member(client) -> None:
-    resp = client.post("/teams:apply", json=_bundle(id="ibmi-agent"))
-    assert (resp.status_code, resp.json()["error_id"]) == (403, "agent_id_reserved")
+@pytest.mark.parametrize("principal", [ALICE, ADMIN])
+@pytest.mark.parametrize("team_id", sorted(agents_mod.BUILTIN_IDS))
+def test_a_reserved_id_is_refused_to_everyone(
+    client, store, callers: Callers, principal: Principal, team_id: str
+) -> None:
+    """The ids of the agents the built-in IBM i team needs never name a
+    team, whoever applies it; an admin still applies an agent with one."""
+    _call_as(client, callers, principal)
+    for path in ("/teams:apply", "/teams:diff"):
+        resp = client.post(path, json=_bundle(id=team_id))
+        assert resp.status_code == 409
+        assert resp.json() == {
+            "detail": f"{team_id} is reserved for an agent the built-in IBM i "
+            "team needs, so no team may take it. Choose another id.",
+            "error_id": "team_id_reserved",
+        }
+    assert store.writes == []
 
 
 @pytest.mark.parametrize(

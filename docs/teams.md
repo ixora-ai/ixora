@@ -75,9 +75,9 @@ Every version an apply writes pins each member at the member's current version, 
 |---|---|
 | 422 `invalid_request` | The manifest or the bundle has a key the schema does not know, no members, a member listed twice, or another mode. |
 | 400 `manifest_invalid` | A member is not an applied `ixora/v3` agent the applier may see, the instructions file is missing, or the text holds a credential. |
-| 403 `agent_id_reserved` | A caller who is not an admin applies a team whose id is one of the four ids the built-in IBM i team depends on. |
 | 403 `not_agent_owner` | Someone other than the owner or an admin applies to the team. |
 | 403 `member_run_denied` | The applier does not hold `agents:<id>:run` for a member. The sentence names the member. |
+| 409 `team_id_reserved` | The id is one of the four agent ids the built-in IBM i team depends on (`ibmi-agent`, `ibmi-knowledge-agent`, `ibmi-security-agent`, `ibmi-sysadmin-agent`). No caller, an admin included, may give a team one of them. |
 | 409 `team_id_taken` | The id belongs to an agent, a code-defined agent or team, or a stored team no team manifest defines. |
 | 409 `team_archived` | The id belongs to an archived team. |
 | 409 `version_conflict` | `expected_version` is not the current version. |
