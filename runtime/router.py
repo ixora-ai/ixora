@@ -854,7 +854,10 @@ async def call_tool(
             _toolbox_call, agent_id, agent.version, agent.config, tool, body.params
         )
     except toolbox.ToolError as exc:
-        raise ApiError(422, "tool_error", exc.detail) from None
+        # Toolbox's call-time text does not name the source.
+        raise ApiError(
+            422, "tool_error", f"{source}: {exc.detail}", source=source
+        ) from None
     except toolbox.ToolboxAtCapacity as exc:
         raise ApiError(
             503, "toolbox_at_capacity", exc.detail, headers={"Retry-After": "5"}

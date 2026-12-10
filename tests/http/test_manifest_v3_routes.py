@@ -385,3 +385,17 @@ def test_only_the_owner_or_an_admin_calls_a_tool(
     resp = client.post("/agents/sales/tools/top_customers:call", json={})
     assert resp.status_code == 403
     assert toolbox.calls == []
+
+
+def test_a_direct_calls_tool_error_names_the_source(
+    client: TestClient,  # noqa: F811
+    sales,
+    toolbox,
+) -> None:
+    """Toolbox's call-time text does not name the source; the route does."""
+    toolbox.outcome["raise"] = toolbox_service.ToolError('relation "x" does not exist')
+    resp = client.post("/agents/sales/tools/top_customers:call", json={})
+    body = resp.json()
+    assert (resp.status_code, body["error_id"]) == (422, "tool_error")
+    assert body["source"] == "shop"
+    assert body["detail"] == 'shop: relation "x" does not exist'
