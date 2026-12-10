@@ -207,7 +207,12 @@ def test_prebuilt_entries(agent: str) -> None:
 def test_postgres_sales_write_path() -> None:
     manifest, tools = _load("postgres-sales")
     assert manifest["sources"]["shop"].get("access", "read_only") == "read_only"
-    assert manifest["sources"]["shop_rw"]["access"] == "read_write"
+    # The write access comes from the connection shop_rw (read_write); the
+    # source sets none, so it can be remapped to a read-only connection.
+    assert manifest["sources"]["shop_rw"] == {
+        "type": "postgres",
+        "connection": "shop_rw",
+    }
     writes = [n for n, t in tools.items() if t["source"] == "shop_rw"]
     assert writes == ["flag_order"]
     assert tools["flag_order"]["confirm"] is True

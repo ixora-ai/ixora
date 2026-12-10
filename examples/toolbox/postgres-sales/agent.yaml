@@ -12,13 +12,14 @@ sources:
   shop:
     type: postgres
     connection: shop_ro
-  # The applier's personal connection shop_rw (login shop, the owner), used
-  # only by flag_order, which pauses for approval. Applying the agent lends it
-  # to everyone who may run the agent, so apply asks first.
+  # The applier's personal connection shop_rw (login shop, the owner, added
+  # with access read_write), used only by flag_order, which pauses for
+  # approval. The source takes the connection's access, so another applier
+  # can map it to a read-only connection of theirs with --connection. Applying
+  # the agent lends it to everyone who may run the agent, so apply asks first.
   shop_rw:
     type: postgres
     connection: shop_rw
-    access: read_write
 
 tools:
   top_customers:
