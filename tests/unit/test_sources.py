@@ -1569,18 +1569,17 @@ def test_the_credential_rule_looks_at_the_value() -> None:
 
     assert credential_literals({"type": "looker", "use_client_oauth": "false"}) == []
     assert credential_literals({"type": "looker", "useClientOAuth": True}) == []
-    assert credential_literals({"type": "elasticsearch", "apikey": 12345}) == [
-        "apikey"
-    ]
+    assert credential_literals({"type": "elasticsearch", "apikey": 12345}) == ["apikey"]
     assert credential_literals({"type": "http", "headers": {"X-Key": 99}}) == [
         "headers.X-Key"
     ]
 
     looker = masked_config({"type": "looker", "use_client_oauth": "false"})
     assert looker["use_client_oauth"] == "false"
-    assert masked_config({"type": "looker", "useClientOAuth": True})[
-        "useClientOAuth"
-    ] is True
+    assert (
+        masked_config({"type": "looker", "useClientOAuth": True})["useClientOAuth"]
+        is True
+    )
     assert masked_config({"type": "elasticsearch", "apikey": 12345})["apikey"] == "***"
     http = masked_config(
         {"type": "http", "queryParams": {"key": 12345, "page": "2", "all": "true"}}

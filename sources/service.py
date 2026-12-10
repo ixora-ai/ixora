@@ -1680,7 +1680,10 @@ class SourcesService:
 
         sources, env = child_env_names(documents, values)
         return service.Rendered(
-            service.render(sources, dict(own_tools), prebuilt), env, audit
+            service.render(sources, dict(own_tools), prebuilt),
+            env,
+            audit,
+            service.literals(documents),
         )
 
     def agent_key(

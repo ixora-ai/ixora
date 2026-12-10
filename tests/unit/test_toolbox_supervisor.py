@@ -557,3 +557,52 @@ def test_input_schema_lists_the_parameters_a_tool_declares(
         assert service.input_schema(supervisor, lease, "nope") is None
     finally:
         lease.release()
+
+
+@needs_toolbox
+def test_validate_masks_a_literal_credential_toolbox_echoes() -> None:
+    """Toolbox's parse error quotes the document's lines, a literal apikey
+    with them."""
+    source = {
+        "type": "elasticsearch",
+        "addresses": ["https://es.example.com:9200"],
+        "apikey": "LITERALKEY123",
+        "bogus": 1,
+    }
+    with pytest.raises(service.ToolboxRejected) as caught:
+        service.validate({"es": source}, {}, [], {})
+    assert "LITERALKEY123" not in caught.value.detail
+    assert "apikey: ***" in caught.value.detail
+
+
+def test_a_failed_start_masks_the_documents_literals(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A child that exits with a literal header value in its error: the
+    process's error (SourceView.error, SourceCheck.detail) has it masked,
+    and the literal never enters the child's environment."""
+    fake = tmp_path / "fake-toolbox"
+    fake.write_text(
+        "#!/usr/bin/env python3\nimport os, sys\n"
+        "assert 'LITERALHDR99' not in ''.join(os.environ.values())\n"
+        "sys.stderr.write('Error: bad header X-Api: LITERALHDR99 and ${A}\\n')\n"
+        "sys.exit(1)\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("IXORA_TOOLBOX_BIN", str(fake))
+    doc = {"type": "http", "baseUrl": "https://x", "headers": {"X-Api": "LITERALHDR99"}}
+    sup = Supervisor(
+        tmp_path / "data",
+        idle_seconds=900,
+        max_processes=2,
+        loader=lambda *_: Rendered(
+            "sources: {}\n", {"A": "vaultvalue"}, {}, service.literals({"s": doc})
+        ),
+    )
+    try:
+        with pytest.raises(service.ToolboxUnavailable) as caught:
+            sup.lease(_key())
+        assert "LITERALHDR99" not in caught.value.detail
+        assert "X-Api: ***" in caught.value.detail
+    finally:
+        sup.stop_all()

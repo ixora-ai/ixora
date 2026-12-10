@@ -252,14 +252,12 @@ def credential_text(value: Any) -> str | None:
     return value
 
 
-def credential_literals(
+def _literals(
     doc: Any, where: str = "", parent: str | None = None
-) -> list[str]:
-    """The paths in a source document where a credential is written as
-    literal text: a credential field (:func:`credential_key`) whose value
-    (:func:`credential_text`) holds no ``${NAME}`` reference, or a URL whose
-    password is not one."""
-    found: list[str] = []
+) -> list[tuple[str, str]]:
+    """``(path, literal text)`` of each credential :func:`credential_literals`
+    finds; for a URL, the text is its password."""
+    found: list[tuple[str, str]] = []
     if isinstance(doc, Mapping):
         for key, value in doc.items():
             path = f"{where}.{key}" if where else str(key)
@@ -270,19 +268,31 @@ def credential_literals(
                 and text
                 and not REF.search(text)
             ):
-                found.append(path)
+                found.append((path, text))
             else:
-                found += credential_literals(
-                    value, path, key if isinstance(key, str) else None
-                )
+                found += _literals(value, path, key if isinstance(key, str) else None)
     elif isinstance(doc, list):
         for index, value in enumerate(doc):
-            found += credential_literals(value, f"{where}[{index}]")
+            found += _literals(value, f"{where}[{index}]")
     elif isinstance(doc, str):
         password = url_password(doc)
         if password is not None and not REF.fullmatch(password):
-            found.append(where)
+            found.append((where, password))
     return found
+
+
+def credential_literals(doc: Any) -> list[str]:
+    """The paths in a source document where a credential is written as
+    literal text: a credential field (:func:`credential_key`) whose value
+    (:func:`credential_text`) holds no ``${NAME}`` reference, or a URL whose
+    password is not one."""
+    return [path for path, _ in _literals(doc)]
+
+
+def credential_values(doc: Any) -> list[str]:
+    """The literal credentials of :func:`credential_literals` themselves,
+    which Toolbox can echo in an error, as a vault value can be."""
+    return [text for _, text in _literals(doc)]
 
 
 def _reserved(where: str, doc: Mapping[str, Any]) -> None:

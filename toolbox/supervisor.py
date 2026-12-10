@@ -47,8 +47,10 @@ of its own for the call.
 
 Each process writes its configuration to
 ``<DATA_DIR>/toolbox/<key digest>/<serial>/tools.yaml`` (mode 0600, no secret
-value: the values reach the child only through its environment, which is
-exactly ``PATH``, ``HOME`` and the loader's names), and the directory is
+vault value: the values reach the child only through its environment, which
+is exactly ``PATH``, ``HOME`` and the loader's names; a credential a document
+writes as literal text is in the file, and Toolbox's text has it masked), and
+the directory is
 removed when the process stops. The child listens on 127.0.0.1 only. The API
 runs one process (``docs/architecture.md``), so this in-memory table is the
 whole registry.
@@ -120,11 +122,14 @@ class SourceAudit:
 @dataclass
 class Rendered:
     """A process's configuration: the Toolbox YAML, the secret values it
-    references by child name, and each source's audit fields."""
+    references by child name, each source's audit fields, and the literal
+    credentials its documents hold (masked in Toolbox's text, never put in
+    the child's environment)."""
 
     config: str
     env: dict[str, str]
     audit: dict[str, SourceAudit] = field(default_factory=dict)
+    literals: dict[str, str] = field(default_factory=dict)
 
 
 # fn(key, actor, run_id) -> the process's configuration. ``actor`` (a
@@ -248,6 +253,8 @@ class Process:
     process: subprocess.Popen[bytes] | None = None
     port: int = 0
     env: dict[str, str] = field(default_factory=dict)
+    # Every value masked in the child's text: ``env`` and the literals.
+    masks: dict[str, str] = field(default_factory=dict)
     audit: dict[str, SourceAudit] = field(default_factory=dict)
     leases: int = 0
     in_flight: int = 0
@@ -813,6 +820,7 @@ class Supervisor:
         os.chmod(path, 0o600)
         port = free_port()
         proc.env, proc.audit = dict(rendered.env), dict(rendered.audit)
+        proc.masks = {**rendered.literals, **rendered.env}
         process = subprocess.Popen(
             [
                 binary(),
@@ -843,7 +851,7 @@ class Supervisor:
             exited = process.poll() is not None
             reader.join(1)
             raise ToolboxUnavailable(
-                _error_text(proc.tail, rendered.env)
+                _error_text(proc.tail, proc.masks)
                 if exited
                 else f"Toolbox did not answer within {READY_SECONDS:.0f} seconds"
             )

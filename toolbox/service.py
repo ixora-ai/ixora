@@ -180,11 +180,27 @@ def validate(
     starts = [m.end() for m in re.finditer(r"(?m)^Error: ", done.stderr)]
     error = done.stderr[starts[-1] :].strip() if starts else done.stderr.strip()
     if error != _VALID:
+        masks = {**literals(sources), **env}
         raise ToolboxRejected(
-            _scratch(mask(concise(error), env))
+            _scratch(mask(concise(error), masks))
             or f"toolbox exited with {done.returncode}"
         )
     return tool_list(docs)
+
+
+def literals(sources: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """The credentials the Toolbox sources write as literal text
+    (:func:`app.manifest.v3.credential_values`), keyed for :func:`mask`:
+    Toolbox can echo them in an error as it echoes a vault value."""
+    from app.manifest.v3 import credential_values
+
+    found = [
+        value
+        for doc in sources.values()
+        if isinstance(doc, dict) and doc.get("type") != "ibmi"
+        for value in credential_values(doc)
+    ]
+    return {f"literal{i}": v for i, v in enumerate(dict.fromkeys(found))}
 
 
 # The scratch file validate writes, as Toolbox quotes it in a parse error.
@@ -288,7 +304,7 @@ def call_on(
     for :data:`CALL_SLOT_SECONDS` at most: it holds a worker thread while it
     waits, and :class:`ToolboxBusy` tells the caller to try again."""
     proc = supervisor.begin_call(lease, wait=CALL_SLOT_SECONDS)
-    secrets = proc.env
+    secrets = proc.masks
     body = {
         "jsonrpc": "2.0",
         "id": 1,

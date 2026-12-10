@@ -667,7 +667,11 @@ def test_a_source_with_only_free_form_tools_gets_no_copy() -> None:
 @pytest.mark.parametrize(
     "source",
     [
-        {"type": "http", "baseUrl": "https://api.example.com", "queryParams": {"page": 1}},
+        {
+            "type": "http",
+            "baseUrl": "https://api.example.com",
+            "queryParams": {"page": 1},
+        },
         {"type": "elasticsearch", "addresses": ["https://e"], "queryParams": {"n": 2}},
         {"type": "clickhouse", "host": "h", "queryParams": {"flag": True}},
     ],
