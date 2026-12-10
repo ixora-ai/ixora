@@ -253,6 +253,8 @@ prebuilt:
 
 The manifest and the database login decide what such an agent can do. The manifest picks the sources, tools and prebuilt toolsets, leaves tools off with `exclude`, and makes a tool pause for approval with `confirm`. For `access: read_only` (the default) the renderer also sets the connection's read-only session default (Postgres `default_transaction_read_only`, MySQL `transaction_read_only`, SQLite `mode=ro`), but SQL can change that setting, so only a read-only login keeps a source read-only. The IBM i path is unchanged.
 
+A `type: sqlite` source is for admins only, because a SQLite file has no login: the API process's own files are its boundary, and `ATTACH` (through `execute_sql` or a tool statement) can create and write any file that process can write, whatever `access` says. A member's database source may not name the stack's own services (such as `agentos-db`) or a loopback address. The instance keeps each `${NAME}` value in its vault and reuses a kept value only for a source whose document, values and pin are unchanged, so an apply that moves a source must send its values again. An apply restarts the agent's Toolbox child only when the configuration or the values it loads changed.
+
 | Route | CLI | Answers |
 |---|---|---|
 | `GET /agents/{id}/sources` | `ixora agents sources <id>` | Each source with its type, engine, managed connection, document (references as text), the `${NAME}`s it uses, its state and its tools |
@@ -262,15 +264,17 @@ The manifest and the database login decide what such an agent can do. The manife
 
 | Status | `error_id` | When |
 |---|---|---|
-| 400 | `secret_missing` / `secret_invalid` | A `${NAME}` has no value (sent or stored), or one Toolbox cannot take (empty, a tab or a line break) |
+| 400 | `secret_missing` / `secret_invalid` | A `${NAME}` has no value (sent, or stored for an unchanged source), or one Toolbox cannot take (empty, or a control character such as a tab or a line break) |
+| 403 | `sqlite_admin_only` | A member declared a `type: sqlite` source |
+| 400 | `source_host_refused` | A member's source host is one of the stack's own services or a loopback address |
 | 400 | `source_pin_required` | A new ibmi source came without a certificate pin |
-| 409 | `connection_managed` | A connections command on a connection a manifest manages |
-| 409 | `sources_changed` | A rollback to a version whose sources differ |
+| 409 | `connection_managed` | A connections command on a connection a manifest manages, or a bind of it into another agent |
+| 409 | `sources_changed` | A rollback to a version whose sources differ, or a run pinned to a version whose Toolbox sources or tools differ from the current ones |
 | 404 | `tool_not_found` / `type_not_found` | A call of a tool the agent's Toolbox sources do not run; a type with no prebuilt tools |
 | 422 | `toolbox_rejected` | Toolbox refused the configuration at apply: a bad field, an unreachable database or a refused login (secret values masked) |
 | 422 | `tool_error` | A direct tool call failed, for example a write the database refused |
 | 501 | `toolbox_not_installed` | The image has no Toolbox binary (ppc64le) |
-| 502 | `toolbox_unavailable` | The agent's Toolbox child cannot start; a run is refused before it streams |
+| 502 | `toolbox_unavailable` | The agent's Toolbox child cannot start; a run, a continued run, or a team run with such a member is refused before it streams |
 
 Delete archives the agent and removes its sources, secrets, managed connections and child. After `ixora components restore <id>`, apply the manifest again to recreate them.
 

@@ -505,3 +505,34 @@ def test_a_v2_apply_over_a_v3_agent_forgets_its_sources(
     assert resp.status_code == 200, resp.text
     assert resp.json()["action"] == "updated"
     assert forgotten == [("sales", "adam")]
+
+
+@pytest.mark.parametrize("route", ["/manifests:apply", "/manifests:diff"])
+@pytest.mark.parametrize(
+    ("source", "error_id", "status"),
+    [
+        ({"type": "sqlite", "database": "/data/inv.db"}, "sqlite_admin_only", 403),
+        ({**PG, "host": "agentos-db"}, "source_host_refused", 400),
+    ],
+)
+def test_a_member_is_refused_before_anything_runs(
+    client,  # noqa: F811
+    db,  # noqa: F811
+    monkeypatch,
+    route: str,
+    source: dict[str, Any],
+    error_id: str,
+    status: int,
+) -> None:
+    """The routes check the applier before diff or apply: a member (adam)
+    cannot declare a SQLite source or point one at the stack itself."""
+    monkeypatch.setattr(toolbox_service, "available", lambda: True)
+    monkeypatch.setattr(
+        sources_mod,
+        "get_sources_service",
+        lambda: pytest.fail("the sources service must not run"),
+    )
+    resp = client.post(route, json={"manifest": _manifest(sources={"shop": source})})
+    assert resp.status_code == status, resp.text
+    assert resp.json()["error_id"] == error_id
+    db.create_component_with_config.assert_not_called()
