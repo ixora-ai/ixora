@@ -31,6 +31,7 @@ from typing import Any
 from agno.db.postgres.utils import apply_sorting
 from agno.os.middleware.user_scope import get_scoped_user_id
 from agno.os.routers.learnings.schema import LearningResponse
+from agno.os.schema import PaginatedResponse, PaginationInfo
 from fastapi import HTTPException, Request
 from sqlalchemy import func, or_, select
 from starlette.concurrency import run_in_threadpool
@@ -119,22 +120,34 @@ def _hidden(db: Any, table: Any, scopes: list[str]) -> list[str]:
         return [ns for ns in present if not listable(scopes, ns)]
 
 
+def _paging(query: dict[str, str]) -> tuple[int, int, str] | None:
+    """``(limit, page, sort order)`` as agno reads them; ``None`` when agno
+    would refuse them (it answers 422)."""
+    try:
+        limit, page = int(query.get("limit", 100)), int(query.get("page", 1))
+    except ValueError:
+        return None
+    order = query.get("sort_order", "desc")
+    if not 1 <= limit <= 1000 or page < 1 or order not in ("asc", "desc"):
+        return None
+    return limit, page, order
+
+
 def visible_learnings(
-    scopes: list[str], user_id: str | None, query: dict[str, str]
+    scopes: list[str], user_id: str, query: dict[str, str], paging: tuple[int, int, str]
 ) -> dict[str, Any]:
     """agno's ``GET /learnings`` page for a scoped caller, without the rows of
     the agent namespaces they may not list."""
     db = _db()
     table = db._get_table(table_type="learnings")
-    limit = min(max(int(query.get("limit") or 100), 1), 1000)
-    page = max(int(query.get("page") or 1), 1)
+    limit, page, order = paging
     if table is None:
         rows: list[dict[str, Any]] = []
         total = 0
     else:
-        stmt = select(table)
-        if user_id is not None:
-            stmt = stmt.where((table.c.user_id == user_id) | table.c.user_id.is_(None))
+        stmt = select(table).where(
+            (table.c.user_id == user_id) | table.c.user_id.is_(None)
+        )
         for name in _FILTERS:
             if query.get(name) is not None:
                 stmt = stmt.where(table.c[name] == query[name])
@@ -151,19 +164,19 @@ def visible_learnings(
                 stmt,
                 table,
                 query.get("sort_by") or "updated_at",
-                query.get("sort_order") or "desc",
+                order,
             )
             stmt = stmt.limit(limit).offset((page - 1) * limit)
             rows = [dict(row._mapping) for row in sess.execute(stmt).fetchall()]
-    return {
-        "data": [LearningResponse.model_validate(r).model_dump() for r in rows],
-        "meta": {
-            "page": page,
-            "limit": limit,
-            "total_pages": (total + limit - 1) // limit if total else 0,
-            "total_count": total,
-        },
-    }
+    return PaginatedResponse(
+        data=[LearningResponse.model_validate(r) for r in rows],
+        meta=PaginationInfo(
+            page=page,
+            limit=limit,
+            total_pages=(total + limit - 1) // limit if total else 0,
+            total_count=total,
+        ),
+    ).model_dump(mode="json")
 
 
 class LearningsGuardMiddleware:
@@ -191,14 +204,20 @@ class LearningsGuardMiddleware:
                     if not await run_in_threadpool(listable, scopes, namespace):
                         refusal = _not_found(f"in namespace {namespace!r}")
                 else:
+                    # Anything agno refuses, or does not scope to the caller,
+                    # is agno's to answer.
                     try:
                         user_id = get_scoped_user_id(request)
                     except HTTPException:
                         user_id = None
-                    asked = query.get("user_id")
-                    if asked is None or asked == user_id:
+                    paging = _paging(query)
+                    if (
+                        user_id is not None
+                        and paging is not None
+                        and query.get("user_id", user_id) == user_id
+                    ):
                         page = await run_in_threadpool(
-                            visible_learnings, scopes, user_id, query
+                            visible_learnings, scopes, user_id, query, paging
                         )
                         await JSONResponse(page)(scope, receive, send)
                         return

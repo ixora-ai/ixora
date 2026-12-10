@@ -25,16 +25,17 @@ SCOPES = ["agents:reader:run", "agents:audit-bot:run"]
 
 
 class _As:
-    def __init__(self, app: ASGIApp, principal: Principal) -> None:
+    def __init__(self, app: ASGIApp, principal: Principal, isolated: bool) -> None:
         self.app = app
         self.principal = principal
+        self.isolated = isolated
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
             scope.setdefault("state", {}).update(
                 principal=self.principal,
                 user_id=self.principal.name,
-                user_isolation_enabled=not self.principal.is_admin,
+                user_isolation_enabled=self.isolated,
                 scopes=SCOPES,
             )
         await self.app(scope, receive, send)
@@ -74,7 +75,7 @@ def rows(bound_engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
 
-def _client(principal: Principal) -> TestClient:
+def _client(principal: Principal, isolated: bool | None = None) -> TestClient:
     app = FastAPI()
 
     @app.api_route("/learnings", methods=["GET", "POST"])
@@ -83,7 +84,11 @@ def _client(principal: Principal) -> TestClient:
         return {"agno": request.url.path}
 
     app.add_middleware(LearningsGuardMiddleware)
-    app.add_middleware(_As, principal=principal)
+    app.add_middleware(
+        _As,
+        principal=principal,
+        isolated=not principal.is_admin if isolated is None else isolated,
+    )
     return TestClient(app)
 
 
@@ -158,3 +163,13 @@ def test_an_admin_reaches_agno(rows: None) -> None:
     assert client.delete("/learnings/e_audit").json() == {"agno": "/learnings/e_audit"}
     body = {"learning_type": "entity_memory", "namespace": "shared", "content": {}}
     assert client.post("/learnings", json=body).status_code == 200
+
+
+def test_a_list_agno_would_refuse_or_not_scope_is_agnos(rows: None) -> None:
+    """A query agno refuses (422), and a caller agno does not scope to their
+    own rows, reach agno: the guard never answers with every user's rows."""
+    member = _client(MEMBER)
+    for params in ({"limit": "x"}, {"limit": 0}, {"sort_order": "up"}):
+        assert member.get("/learnings", params=params).json() == {"agno": "/learnings"}
+    unscoped = _client(MEMBER, isolated=False)
+    assert unscoped.get("/learnings").json() == {"agno": "/learnings"}
