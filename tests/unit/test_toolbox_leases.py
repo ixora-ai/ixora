@@ -106,7 +106,7 @@ async def _connect(agent: Agent) -> Any:
     the run's toolkit."""
     tools = toolbox_tools(agent)
     assert tools is not None
-    await runtime.start_hook(agent)
+    await runtime.start_hook.async_check(None, agent)
     assert await tools.connect() is True
     return tools
 
@@ -335,6 +335,21 @@ async def test_connect_starts_no_deferred_process(
     assert tools is not None and tools.pending is not None
     assert await tools.connect() is False
     assert tools.lease is None and tools.pending is None
+    assert sup.processes(lambda k: True) == []
+
+
+def test_a_sync_run_of_a_loaded_agent_runs(
+    sup: Supervisor, stored: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """agno's sync ``run()`` refuses a coroutine pre-hook; the start hook
+    does nothing there, and the run takes no lease."""
+    from agno.run.base import RunStatus
+
+    agent = _loaded(monkeypatch)
+    output = agent.run("hi")
+    assert output.status == RunStatus.completed
+    tools = toolbox_tools(agent)
+    assert tools is not None and tools.lease is None and tools.pending is None
     assert sup.processes(lambda k: True) == []
 
 

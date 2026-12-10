@@ -15,7 +15,8 @@ run guard takes the lease for a REST run (:func:`run_refusal`) and publishes
 it in :data:`guard_leases`; the agent's pre-hook (:func:`lease_for_run`)
 adopts it, or takes its own (a background run, Slack, a run started inside
 the process), and stores it on the toolkit; when no process serves yet it
-leaves the start to :func:`start_hook`, a second pre-hook that agno awaits,
+leaves the start to :data:`start_hook`, a second pre-hook that agno awaits
+on the async paths (a sync run defers no start),
 which starts it off the event loop. ``connect`` only lists the tools on the
 stored lease: agno swallows an exception from ``connect`` and runs on
 without the toolkit, so every refusal comes from a pre-hook as an
@@ -73,6 +74,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from agno.guardrails.base import BaseGuardrail
 from agno.tools.mcp import MCPTools
 
 from toolbox.render import IBMI, resolve_prebuilt
@@ -541,15 +543,25 @@ def _refusal(agent_id: str, exc: Exception) -> Exception:
     )
 
 
-async def start_hook(agent: Any = None) -> None:
-    """The pre-hook after the run check of an agent with Toolbox tools: it
-    awaits the process start :func:`lease_for_run` deferred, off the event
-    loop, and ends the run with the refusal when the start fails. A
-    coroutine, so agno awaits it on the async paths (a sync ``run()``
-    skips it, and takes no lease)."""
-    tools = toolbox_tools(agent)
-    if tools is not None:
-        await tools.start_deferred()
+class _StartHook(BaseGuardrail):
+    """The pre-hook after the run check of an agent with Toolbox tools. On
+    the async paths agno calls :meth:`async_check`, which awaits the process
+    start :func:`lease_for_run` deferred, off the event loop, and ends the
+    run with the refusal when the start fails. A guardrail, because agno's
+    sync ``run()`` raises ``ValueError`` for a coroutine pre-hook; it calls
+    :meth:`check` instead, which does nothing: a sync run defers no start
+    and takes no lease."""
+
+    def check(self, run_input: Any, agent: Any = None) -> None:
+        return None
+
+    async def async_check(self, run_input: Any, agent: Any = None) -> None:
+        tools = toolbox_tools(agent)
+        if tools is not None:
+            await tools.start_deferred()
+
+
+start_hook = _StartHook()
 
 
 # ---------------------------------------------------------------------------
