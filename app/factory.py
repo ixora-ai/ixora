@@ -97,6 +97,7 @@ async def _context_provider_lifespan(app: FastAPI) -> AsyncIterator[None]:
     from toolbox.service import get_supervisor, set_loader
 
     set_loader(load_sources)
+    await asyncio.to_thread(get_supervisor().remove_files)
     try:
         async with loopback_listener(app):
             yield

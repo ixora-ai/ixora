@@ -461,3 +461,34 @@ def test_ixora_sets_kind_and_name_whatever_the_document_says() -> None:
         ("source", "shop"),
         ("tool", "guarded"),
     ]
+
+
+def test_a_tool_with_template_parameters_runs_on_the_free_copy() -> None:
+    """Toolbox writes a template parameter's value into the statement as
+    text, so the caller's SQL runs: such a tool must not share a pooled
+    session with the fixed tools (evidence row 4, finding R10)."""
+    tools = {
+        "top": {
+            "type": "postgres-sql",
+            "source": "shop",
+            "statement": "SELECT 1",
+            "description": "d",
+        },
+        "count_of": {
+            "type": "postgres-sql",
+            "source": "shop",
+            "statement": "SELECT count(*) AS n FROM {{.table}}",
+            "templateParameters": [
+                {"name": "table", "type": "string", "description": "t"}
+            ],
+            "description": "d",
+        },
+    }
+    docs = _by_name(documents({"shop": PG}, tools, []))
+
+    assert docs["tool:count_of"]["source"] == "shop__free"
+    assert docs["tool:top"]["source"] == "shop"
+    assert (
+        docs["source:shop__free"]["queryParams"]["default_transaction_read_only"]
+        == "on"
+    )

@@ -389,6 +389,15 @@ class Supervisor:
     def config_path(self, proc: Process) -> Path:
         return self.directory(proc) / "tools.yaml"
 
+    def remove_files(self) -> None:
+        """Remove the configuration files a former API process left behind
+        (it stopped without stopping its children). Called once at startup,
+        before the first lease; it removes nothing once a process runs."""
+        with self._lock:
+            if self._procs:
+                return
+            shutil.rmtree(self._root(), ignore_errors=True)
+
     # -- leases --------------------------------------------------------------
 
     def lease(
@@ -433,6 +442,35 @@ class Supervisor:
                 proc.error or "The Toolbox process stopped while it started"
             )
         return lease
+
+    def lease_serving(
+        self, key: ProcessKey, *, actor: Any = None, run_id: str | None = None
+    ) -> Lease | None:
+        """A lease on ``key``'s process when one already serves, else None,
+        without waiting: what code on the event loop may take (a start, or a
+        wait for one, blocks for up to the start timeout). Raises
+        :class:`ToolboxAtCapacity` when none serves and the ceiling leaves
+        no room for one, so the caller can refuse at once."""
+        dead: list[Process] = []
+        try:
+            with self._lock:
+                proc = self._usable(key, dead)
+                if proc is None or not proc.serves():
+                    if proc is None and len(self._live()) >= self.max_processes:
+                        if not any(
+                            p.state != "starting" and p.leases == 0 and p.in_flight == 0
+                            for p in self._live()
+                        ):
+                            raise ToolboxAtCapacity(
+                                f"Every one of the {self.max_processes} Toolbox "
+                                "processes is busy. Try again in a few seconds."
+                            )
+                    return None
+                proc.leases += 1
+                return Lease(self, proc, actor, run_id)
+        finally:
+            for gone in dead:
+                self._terminate_soon(gone)
 
     def _usable(self, key: ProcessKey, dead: list[Process]) -> Process | None:
         """Under the lock: the newest process of ``key`` that takes a lease.
@@ -763,7 +801,12 @@ class Supervisor:
 
     def _spawn(self, proc: Process, rendered: Rendered) -> None:
         path = self.config_path(proc)
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self._root().parent.mkdir(parents=True, exist_ok=True)
+        # Each directory of the path is the owner's alone (mkdir's mode
+        # applies only to the leaf, and only under the umask).
+        for directory in (self._root(), path.parent.parent, path.parent):
+            directory.mkdir(exist_ok=True, mode=0o700)
+            os.chmod(directory, 0o700)
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(descriptor, "w") as handle:
             handle.write(rendered.config)

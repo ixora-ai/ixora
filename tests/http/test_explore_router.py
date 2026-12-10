@@ -1149,3 +1149,24 @@ def test_a_toolbox_tool_runs_on_a_process_of_its_own(
 def test_a_tool_op_sends_tools_or_a_definition(client: TestClient) -> None:
     response = client.post(URL, json={"op": "tool", "tool": "top"})
     assert response.status_code == 422
+
+
+def test_explore_runs_its_blocking_steps_on_its_own_threads(
+    post: Post, toolbox_conn: _ToolboxExplore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Slow explore calls must not hold asyncio's default executor, which
+    agents' Toolbox calls use for their lease and call steps."""
+    import threading
+
+    import toolbox.service as toolbox_service
+
+    threads: list[str] = []
+
+    def call_on(sup: Any, lease: Any, tool: str, args: dict[str, Any]) -> Any:
+        threads.append(threading.current_thread().name)
+        return []
+
+    monkeypatch.setattr(toolbox_service, "call_on", call_on)
+    env = post(op="sql", statement="SELECT 1")
+    assert env["ok"] is True
+    assert threads and all(name.startswith("explore") for name in threads)

@@ -640,9 +640,16 @@ def documents(
     return _split_free(sources, docs)
 
 
-def free_form(source_type: Any, tool_type: Any) -> bool:
-    """True for a free-form SQL tool that runs on its source's copy."""
-    return source_type in FREE_TYPES and tool_type == f"{source_type}-execute-sql"
+def free_form(source_type: Any, tool: dict[str, Any]) -> bool:
+    """True for a tool that runs its caller's SQL, which runs on its source's
+    copy: a ``<type>-execute-sql`` tool, and a SQL tool with
+    ``templateParameters``, whose values Toolbox writes into the statement
+    as text."""
+    if source_type not in FREE_TYPES:
+        return False
+    return tool.get("type") == f"{source_type}-execute-sql" or bool(
+        tool.get("templateParameters")
+    )
 
 
 def _split_free(
@@ -661,7 +668,7 @@ def _split_free(
         if doc["kind"] != "source":
             continue
         tools = by_source.get(doc["name"], [])
-        free = [t for t in tools if free_form(doc.get("type"), t.get("type"))]
+        free = [t for t in tools if free_form(doc.get("type"), t)]
         if not free or len(free) == len(tools):
             continue
         name = doc["name"] + FREE_SUFFIX

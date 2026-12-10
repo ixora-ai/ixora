@@ -474,11 +474,22 @@ def _override_continue(
     """A continued agent run's override (:func:`runtime.override.
     continue_refusal`), with the marker read from the paused run when the
     caller may read it."""
-    from auth.context import current_principal
 
     known, user_id = _scoped_user(scope)
     if not known:
         return None, None
+    return continue_route(agent_id, run_id, session_id, user_id)
+
+
+def continue_route(
+    agent_id: str, run_id: str, session_id: str | None, user_id: str | None
+) -> tuple[ApiError | None, RunRoute | None]:
+    """A continue of agent run ``run_id`` as ``user_id`` may read it: its
+    refusal (:func:`runtime.override.continue_refusal`), else the route it
+    paused on. The REST continue's guard and the claim around agno's
+    ``continue_paused_run`` (MCP ``continue_run``, A2A) both use it."""
+    from auth.context import current_principal
+
     metadata = _paused_run_metadata(run_id, session_id, user_id)
     return continue_refusal(agent_id, run_id, metadata, current_principal.get())
 

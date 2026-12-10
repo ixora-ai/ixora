@@ -498,3 +498,45 @@ def test_a_connect_error_keeps_its_last_attempt() -> None:
         '10.0.0.3:5432 (db): failed SASL auth: password authentication failed for user "shop_ro"'
     )
     assert concise("one line") == "one line"
+
+
+def test_each_directory_of_a_config_is_its_owners_alone(fake: Supervisor) -> None:
+    previous = os.umask(0o022)
+    try:
+        lease = fake.lease(_key())
+    finally:
+        os.umask(previous)
+    path = fake.config_path(lease.process)
+    for directory in (path.parent, path.parent.parent, path.parent.parent.parent):
+        assert stat.S_IMODE(os.stat(directory).st_mode) == 0o700, directory
+    lease.release()
+
+
+def test_startup_removes_the_files_a_former_process_left(tmp_path: Path) -> None:
+    stale = tmp_path / "data" / "toolbox" / "postgres-sales"
+    stale.mkdir(parents=True)
+    (stale / "tools.yaml").write_text("password: x\n")
+    sup = Supervisor(tmp_path / "data", idle_seconds=9, max_processes=2, max_calls=2)
+    sup.remove_files()
+    assert not (tmp_path / "data" / "toolbox").exists()
+    assert (tmp_path / "data").exists()
+
+
+def test_call_on_waits_briefly_for_a_call_slot(tmp_path: Path, monkeypatch) -> None:
+    """``call_on`` holds a worker thread while it waits: it gives up after
+    a short wait, not the 60 s call timeout."""
+    from toolbox.supervisor import ToolboxBusy
+
+    sup = _fake(tmp_path, monkeypatch)
+    sup.max_calls = 1
+    try:
+        lease = sup.lease(_key())
+        busy = sup.begin_call(lease)
+        started = time.monotonic()
+        with pytest.raises(ToolboxBusy):
+            service.call_on(sup, lease, "find", {})
+        assert time.monotonic() - started < service.CALL_SLOT_SECONDS + 1
+        sup.end_call(busy)
+        lease.release()
+    finally:
+        sup.stop_all()

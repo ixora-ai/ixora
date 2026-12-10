@@ -23,11 +23,14 @@ password once (vault audit purpose ``explore``). Every request writes one
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import functools
 import logging
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypeVar
 from uuid import UUID
 
 from pydantic import (
@@ -67,6 +70,8 @@ from connections.service import Connection, ConnectionTarget, get_connections_se
 
 logger = logging.getLogger(__name__)
 
+_T = TypeVar("_T")
+
 # Explore requests one person (a principal id, which their service accounts
 # share) may have open at once. A response can be about 32 MiB, and uvicorn has
 # no write timeout, so a response nobody reads would stay in the server until
@@ -74,6 +79,11 @@ logger = logging.getLogger(__name__)
 # assistant explore two connections side by side, two jobs each (EXPLORE_POOL).
 EXPLORE_REQUESTS_PER_PERSON = 4
 _open: Counter[UUID] = Counter()  # open requests, by principal id; event loop only
+# The threads explore's blocking steps run on: its own, so slow explore calls
+# never take asyncio's default executor, which agents' Toolbox calls use for
+# their lease and call steps. A request past them waits for one.
+EXPLORE_THREADS = 8
+_threads = ThreadPoolExecutor(EXPLORE_THREADS, thread_name_prefix="explore")
 # Where ExploreResponseHold collects the places to give back (scope["state"]).
 _RELEASES = "ixora_explore_releases"
 
@@ -269,6 +279,15 @@ async def _run(toolkit: IBMiToolkit, op: ExploreOp, canonical: str) -> Envelope:
             return await toolkit.run_tool(op.tool, op.parameters, agent=agent)
 
 
+async def _in_thread(func: Callable[..., _T], *args: Any) -> _T:
+    """``func(*args)`` on an explore thread, in this context (as
+    ``asyncio.to_thread`` runs it on the default executor)."""
+    context = contextvars.copy_context()
+    return await asyncio.get_running_loop().run_in_executor(
+        _threads, functools.partial(context.run, func, *args)
+    )
+
+
 def _hold(principal: Principal) -> Callable[[], None]:
     """Take one of ``principal``'s places, or refuse (429); returns its release."""
     if _open[principal.id] >= EXPLORE_REQUESTS_PER_PERSON:
@@ -371,20 +390,18 @@ async def explore(
         if isinstance(op, DescribeOp):
             env = _unqualified_describe(op)
         elif isinstance(op, ToolOp) and op.tools is not None:
-            canonical, spec = await asyncio.to_thread(_tool, op)
+            canonical, spec = await _in_thread(_tool, op)
             env = _refused_tool(op, spec)
         if env is not None:
             return env
 
-        connection = await asyncio.to_thread(
+        connection = await _in_thread(
             get_connections_service().explore_connection, principal, ref
         )
         if connection.type != "ibmi":
             from connections import explore_toolbox
 
-            env = await asyncio.to_thread(
-                explore_toolbox.run, principal, connection, op
-            )
+            env = await _in_thread(explore_toolbox.run, principal, connection, op)
             return env
         if isinstance(op, TablesOp) and op.schema_name is None:
             env = PreflightError(
@@ -399,7 +416,7 @@ async def explore(
                 f"connection {connection.name} is ibmi",
             )
 
-        target = await asyncio.to_thread(
+        target = await _in_thread(
             get_connections_service().explore_target, principal, ref
         )
         backend = ExploreBackend(

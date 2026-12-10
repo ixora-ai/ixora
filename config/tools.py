@@ -41,8 +41,9 @@ class ToolSettings(BaseSettings):
 
     # Toolbox processes (toolbox/supervisor.py): how long one with no run and
     # no call in flight lives, how many the API runs at once, and how many
-    # calls each runs at once. 12 processes keep one Postgres login under 96
-    # sessions when its source runs execute_sql (two pools of 4 per process).
+    # calls each runs at once. 12 processes keep one Postgres source under 96
+    # sessions when it runs free-form SQL (two pools of 4 per process); a
+    # login that several sources or agents use holds that many for each.
     toolbox_idle_seconds: float = Field(default=900, alias="IXORA_TOOLBOX_IDLE_SECONDS")
     toolbox_max_processes: int = Field(
         default=12, ge=1, alias="IXORA_TOOLBOX_MAX_PROCESSES"

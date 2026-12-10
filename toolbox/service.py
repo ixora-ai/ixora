@@ -97,6 +97,8 @@ __all__ = [
 VALIDATE_TOOL = "__ixora_validate__"
 _VALID = f'tool "{VALIDATE_TOOL}" not found'
 VALIDATE_SECONDS = 60
+# How long call_on waits for a free call slot of its process.
+CALL_SLOT_SECONDS = 2
 
 
 class ToolboxRejected(ToolboxError):
@@ -243,8 +245,10 @@ def call(
 def call_on(
     supervisor: Supervisor, lease: Lease, tool: str, params: dict[str, Any]
 ) -> list[dict[str, Any]]:
-    """:func:`call` on a lease the caller holds."""
-    proc = supervisor.begin_call(lease)
+    """:func:`call` on a lease the caller holds. It waits for a call slot
+    for :data:`CALL_SLOT_SECONDS` at most: it holds a worker thread while it
+    waits, and :class:`ToolboxBusy` tells the caller to try again."""
+    proc = supervisor.begin_call(lease, wait=CALL_SLOT_SECONDS)
     secrets = proc.env
     body = {
         "jsonrpc": "2.0",

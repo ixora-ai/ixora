@@ -88,6 +88,24 @@ def _hook(agent: Agent, run_id: str = "r1") -> None:
     )
 
 
+@pytest.fixture
+def mcp(monkeypatch: pytest.MonkeyPatch) -> None:
+    """agno's MCP connect, which lists the tools, as a success."""
+
+    async def connected(self: Any, force: bool = False) -> bool:
+        return True
+
+    monkeypatch.setattr(runtime.MCPTools, "connect", connected)
+
+
+async def _connect(agent: Agent) -> Any:
+    """agno's connect of the run's toolkit, which takes a deferred lease."""
+    tools = toolbox_tools(agent)
+    assert tools is not None
+    assert await tools.connect() is True
+    return tools
+
+
 async def test_the_hook_adopts_the_guards_lease(sup: Supervisor, stored: None) -> None:
     # The guard named the version by a link's pin; the hook by the current
     # one: the same connections, so the same process.
@@ -109,17 +127,53 @@ async def test_the_hook_adopts_the_guards_lease(sup: Supervisor, stored: None) -
 
 
 async def test_the_hook_takes_its_own_lease_and_refuses_a_second_run(
-    sup: Supervisor, stored: None
+    sup: Supervisor, stored: None, mcp: None
 ) -> None:
     agent = _agent()
     _hook(agent)
     tools = toolbox_tools(agent)
-    assert tools is not None and tools.lease is not None
+    assert tools is not None and tools.lease is None and tools.pending is not None
+    with pytest.raises(InputCheckError, match="already serve run r1"):
+        _hook(agent, "r2")
+    await _connect(agent)
+    assert tools.lease is not None and tools.pending is None
     _hook(agent)  # the same run: nothing new
     assert tools.lease.process.leases == 1
     with pytest.raises(InputCheckError, match="already serve run r1"):
         _hook(agent, "r2")
     await tools.close()
+    # A second run finds the process serving: the hook leases it at once.
+    again = _agent()
+    _hook(again, "r3")
+    assert toolbox_tools(again).lease is not None  # type: ignore[union-attr]
+    await toolbox_tools(again).close()  # type: ignore[union-attr]
+
+
+async def test_the_hook_starts_no_process_on_the_event_loop(
+    sup: Supervisor, stored: None, mcp: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start waits for the child's health for up to 15 s; on the loop it
+    would hold the API's one worker. The hook leaves it to connect(), which
+    runs it in a thread."""
+    import threading
+
+    loop_thread = threading.get_ident()
+    started_on: list[int] = []
+    start = Supervisor._start
+
+    def recorded(self: Any, *args: Any, **kwargs: Any) -> None:
+        started_on.append(threading.get_ident())
+        start(self, *args, **kwargs)
+
+    monkeypatch.setattr(Supervisor, "_start", recorded)
+    agent = _agent()
+    _hook(agent)
+    assert started_on == []
+    tools = await _connect(agent)
+    assert started_on and loop_thread not in started_on
+    assert tools.lease.process.state == "running"
+    await tools.close()
+    assert tools.lease is None
 
 
 async def test_the_hook_refuses_at_capacity(sup: Supervisor, stored: None) -> None:
@@ -592,13 +646,16 @@ def _routed(agent: Agent, run_id: str, connection: str | None) -> None:
 
 
 async def test_each_route_gets_its_own_process_and_a_route_is_shared(
-    sup: Supervisor, stored: None, by_route: None
+    sup: Supervisor, stored: None, by_route: None, mcp: None
 ) -> None:
     agents = [_agent() for _ in range(4)]
     _routed(agents[0], "r1", None)  # the agent's own connections
     _routed(agents[1], "r2", MINE)
+    await _connect(agents[1])
     _routed(agents[2], "r3", MINE)  # the same override: the same process
     _routed(agents[3], "r4", THEIRS)
+    for agent in (agents[0], agents[2], agents[3]):
+        await _connect(agent)
     held = [toolbox_tools(a).lease for a in agents]  # type: ignore[union-attr]
     kinds = [lease.key.kind for lease in held]  # type: ignore[union-attr]
     assert kinds == ["agent", "override", "override", "override"]
@@ -612,7 +669,7 @@ async def test_each_route_gets_its_own_process_and_a_route_is_shared(
 
 
 async def test_a_continue_after_its_process_stopped_starts_the_same_key(
-    sup: Supervisor, stored: None, by_route: None
+    sup: Supervisor, stored: None, by_route: None, mcp: None
 ) -> None:
     """No pre-hook runs on a continue: ``connect`` leases the process of
     the route the guard published, started again when it stopped."""
@@ -621,8 +678,8 @@ async def test_a_continue_after_its_process_stopped_starts_the_same_key(
 
     agent = _agent()
     _routed(agent, "r1", MINE)
-    tools = toolbox_tools(agent)
-    assert tools is not None and tools.lease is not None
+    tools = await _connect(agent)
+    assert tools.lease is not None
     paused = tools.lease.key
     first = tools.lease.process
     await tools.close()

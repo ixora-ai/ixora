@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import ipaddress
 import logging
 import threading
@@ -127,10 +128,22 @@ class ToolboxMCPTools(MCPTools):
         )
         self.lease: Lease | None = None
         self.run_id: str | None = None
+        # The key whose process connect() leases (and starts, off the event
+        # loop) when the pre-hook found none serving, and for whom.
+        self.pending: tuple[ProcessKey, Any] | None = None
 
     def hold(self, lease: Lease, run_id: str) -> None:
         """Keep the run's lease until :meth:`close`."""
         self.lease, self.run_id = lease, run_id
+
+    def defer(self, key: ProcessKey, actor: Any, run_id: str) -> None:
+        """Lease ``key``'s process in :meth:`connect`: none serves yet, and
+        a start may not run on the event loop the pre-hook runs on."""
+        self.pending, self.run_id = (key, actor), run_id
+
+    def serving(self) -> bool:
+        """True while the toolkit serves a run (a lease, or one to take)."""
+        return self.lease is not None or self.pending is not None
 
     async def connect(self, force: bool = False) -> bool:  # type: ignore[override]
         from toolkits.runtime import describing
@@ -138,16 +151,23 @@ class ToolboxMCPTools(MCPTools):
         if describing.get():
             return False
         if self.lease is None:
+            take = (
+                self._lease_for_continue
+                if self.pending is None
+                else functools.partial(self._lease_pending, *self.pending)
+            )
             try:
                 self.lease = await _shielded(
-                    asyncio.to_thread(self._lease_for_continue),
-                    lambda lease: lease.release(),
+                    asyncio.to_thread(take), lambda lease: lease.release()
                 )
             except Exception as exc:  # noqa: BLE001 — agno would swallow it
                 logger.warning(
-                    "toolbox: no process for a continue of %s: %s", self.agent_id, exc
+                    "toolbox: no process for a run of %s: %s", self.agent_id, exc
                 )
+                self._release()
                 return False
+            finally:
+                self.pending = None
         url = self.lease.process.url
         if url != self.url:
             self.url = url
@@ -160,6 +180,10 @@ class ToolboxMCPTools(MCPTools):
                 # agno calls close() only for a toolkit that connected.
                 self._release()
         return ok
+
+    def _lease_pending(self, key: ProcessKey, actor: Any) -> Lease:
+        """The lease the pre-hook deferred (:meth:`defer`), started here."""
+        return get_supervisor().lease(key, actor=actor, run_id=self.run_id or None)
 
     def _lease_for_continue(self) -> Lease:
         """A continue's lease (no pre-hook ran): the guard's, else a new one
@@ -195,6 +219,7 @@ class ToolboxMCPTools(MCPTools):
 
     def _release(self) -> None:
         lease, self.lease, self.run_id = self.lease, None, None
+        self.pending = None
         if lease is not None:
             lease.release()
 
@@ -406,10 +431,11 @@ def _adopt(agent_id: str, key: ProcessKey | None) -> Lease | None:
 def lease_for_run(
     agent: Any, agent_id: str, config: Mapping[str, Any], run_context: Any
 ) -> None:
-    """The pre-hook's Toolbox duty: give the run's toolkit its lease (the
-    guard's, else a new one) on the process of the version that runs. Raises
-    ``InputCheckError`` with the refusal, so the run ends before its first
-    tool call."""
+    """The pre-hook's Toolbox duty: give the run's toolkit its lease on the
+    process of the version that runs: the guard's, else one on a process
+    that serves, else the key for :meth:`ToolboxMCPTools.connect` to start
+    off the event loop. Raises ``InputCheckError`` with the refusal (at
+    capacity among them), so the run ends before its first tool call."""
     from agno.exceptions import InputCheckError
     from agno.os.utils import stamped_component_version
 
@@ -427,7 +453,7 @@ def lease_for_run(
         # would not release the lease either.
         return
     run_id = str(getattr(run_context, "run_id", "") or "")
-    if tools.lease is not None:
+    if tools.serving():
         if tools.run_id == run_id:
             return
         raise InputCheckError(
@@ -459,9 +485,14 @@ def lease_for_run(
         key = _key(agent_id, version, stored, overrides)
         if key is None:
             return
-        lease = _adopt(agent_id, key) or get_supervisor().lease(
+        # The hook runs on the event loop: it adopts the guard's lease or
+        # takes one on a process that already serves, and leaves a start
+        # (up to the start timeout) to connect(), which runs it in a thread.
+        lease = _adopt(agent_id, key) or get_supervisor().lease_serving(
             key, actor=_actor(), run_id=run_id or None
         )
+        if lease is None:
+            tools.defer(key, _actor(), run_id)
     except (ToolboxError, SourceConnectionGone) as exc:
         raise InputCheckError(getattr(exc, "detail", None) or str(exc)) from exc
     except Exception as exc:  # noqa: BLE001 — agno swallows anything else
@@ -469,7 +500,8 @@ def lease_for_run(
         raise InputCheckError(
             f"Agent {agent_id} could not reach its Toolbox process: {exc}"
         ) from exc
-    tools.hold(lease, run_id)
+    if lease is not None:
+        tools.hold(lease, run_id)
     # agno closes the tools it connected in the run's ``finally``; listing
     # them now also releases the lease when the run ends before ``connect``
     # (a later hook refuses it, or it is cancelled). ``close`` is idempotent.
