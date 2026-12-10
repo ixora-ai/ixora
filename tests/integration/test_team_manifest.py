@@ -38,7 +38,9 @@ ALICE = Principal(id=uuid4(), name="alice", role="member", is_admin=False)
 BOB = Principal(id=uuid4(), name="bob", role="member", is_admin=False)
 TEAM = "p3t-shop-team"
 MEMBERS = ("p3t-sales", "p3t-support")
-IDS = (TEAM, *MEMBERS)
+OTHER_TEAM = "p3t-other-team"
+BAD_TEAM = "p3t-bad-team"
+IDS = (TEAM, OTHER_TEAM, BAD_TEAM, *MEMBERS)
 
 
 def _agent(agent_id: str, instructions: str = "Answer from your tools.") -> dict:
@@ -165,11 +167,22 @@ def test_apply_pins_members_and_the_team_loads_at_its_pins(
     ]
     assert _post(client, "/teams:apply", _team())["action"] == "unchanged"
 
-    # A member's new version: the team still pins version 1 (stale), and
-    # the same file again re-pins it.
+    built: list[str] = []
+
+    def _build(model_id: str) -> Any:
+        built.append(model_id)
+        return OpenAIChat(id=model_id.split(":", 1)[1], api_key="sk-not-required")
+
+    monkeypatch.setattr(models_mod, "build_model", _build)
+
+    # A member's new version: the team still pins version 1 (stale) and
+    # runs it, and the same file again re-pins it.
     _post(client, "/manifests:apply", _agent("p3t-sales", "Answer briefly."))
     listed = client.get(f"/teams/{TEAM}/members").json()
     assert _members(listed)[0] == ("p3t-sales", 1, 2, "stale")
+    stale = get_team_by_id(agno_db, TEAM, strict=True)
+    assert isinstance(stale, Team)
+    assert stale.members[0].instructions == "Answer from your tools."
     repinned = _post(client, "/teams:apply", _team())
     assert (repinned["action"], repinned["version"]) == ("repinned", 2)
     assert [
@@ -179,13 +192,7 @@ def test_apply_pins_members_and_the_team_loads_at_its_pins(
 
     # agno's loader: members at the pinned versions, the leader on the
     # model ixora resolved (no model is stored), no tools of its own.
-    built: list[str] = []
-
-    def _build(model_id: str) -> Any:
-        built.append(model_id)
-        return OpenAIChat(id=model_id.split(":", 1)[1], api_key="sk-not-required")
-
-    monkeypatch.setattr(models_mod, "build_model", _build)
+    built.clear()
     team = get_team_by_id(agno_db, TEAM, strict=True)
     assert isinstance(team, Team)
     assert [m.id for m in team.members] == list(MEMBERS)
@@ -260,3 +267,89 @@ def test_an_agent_manifest_cannot_take_a_team_id(client, agno_db) -> None:
     assert (
         agno_db.get_component(MEMBERS[0])["component_type"] == ComponentType.AGENT.value
     )
+
+
+def _two_model_catalog(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """A catalog of two models, the first the instance default; each built
+    model is recorded, and ``openai:p3t-broken`` (also in the catalog) does
+    not build."""
+    built: list[str] = []
+
+    def _build(model_id: str) -> Any:
+        if model_id == "openai:p3t-broken":
+            raise RuntimeError("no provider key")
+        built.append(model_id)
+        return OpenAIChat(id=model_id.split(":", 1)[1], api_key="sk-not-required")
+
+    catalog = ["anthropic:p3t-default", "openai:p3t-other", "openai:p3t-broken"]
+    monkeypatch.setattr(models_mod, "build_model", _build)
+    monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: catalog)
+    monkeypatch.setattr(models_mod, "default_model_id", lambda: catalog[0])
+    return built
+
+
+def test_the_leader_runs_its_preference_only_while_the_catalog_holds_it(
+    client, agno_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With two models in the catalog: a team that prefers a model outside
+    it loads on the instance default, and one that prefers the other model
+    loads on its preference."""
+    built = _two_model_catalog(monkeypatch)
+    for member in MEMBERS:
+        _post(client, "/manifests:apply", _agent(member))
+    _post(client, "/teams:apply", _team(model="google:p3t-elsewhere"))
+    _post(client, "/teams:apply", _team(id=OTHER_TEAM, model="openai:p3t-other"))
+
+    off = get_team_by_id(agno_db, TEAM, strict=True)
+    assert isinstance(off, Team) and off.model is not None
+    assert off.model.id == "p3t-default"
+    preferred = get_team_by_id(agno_db, OTHER_TEAM, strict=True)
+    assert isinstance(preferred, Team) and preferred.model is not None
+    assert preferred.model.id == "p3t-other"
+    # The members run the default; only the second team built the other.
+    assert built.count("openai:p3t-other") == 1
+
+
+def test_a_team_whose_leader_model_cannot_be_built_fails_alone(
+    client, agno_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stored team whose model does not build does not load, and nothing
+    else breaks: agno's listing leaves it out and shows the others, another
+    team loads, and an AgentOS over the same database builds and lists."""
+    from agno.exceptions import ComponentRehydrationError
+    from agno.os import AgentOS
+    from agno.team.team import get_teams
+
+    from registry import create_registry
+
+    _two_model_catalog(monkeypatch)
+    for member in MEMBERS:
+        _post(client, "/manifests:apply", _agent(member))
+    _post(client, "/teams:apply", _team())
+    agno_db.create_component_with_config(
+        component_id=BAD_TEAM,
+        component_type=ComponentType.TEAM,
+        name="Bad Team",
+        config={
+            "id": BAD_TEAM,
+            "name": "Bad Team",
+            "model": "openai:p3t-broken",
+            "members": [{"type": "agent", "agent_id": MEMBERS[0]}],
+        },
+        stage="published",
+    )
+
+    with pytest.raises(ComponentRehydrationError, match="cannot be built"):
+        get_team_by_id(agno_db, BAD_TEAM, strict=True)
+    assert isinstance(get_team_by_id(agno_db, TEAM, strict=True), Team)
+    listed = {t.id for t in get_teams(db=agno_db, registry=create_registry())}
+    assert TEAM in listed and BAD_TEAM not in listed
+
+    agent_os = AgentOS(id="p3t-os", db=agno_db, telemetry=False)
+    with TestClient(agent_os.get_app()) as os_client:
+        teams = os_client.get("/teams")
+        assert teams.status_code == 200, teams.text
+        ids = {t["id"] for t in teams.json()}
+        assert TEAM in ids and BAD_TEAM not in ids
+        assert os_client.get(f"/teams/{TEAM}").status_code == 200
+        assert os_client.get(f"/teams/{BAD_TEAM}").status_code >= 400
