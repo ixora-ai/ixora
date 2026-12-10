@@ -573,6 +573,10 @@ def create_agent_os(
     from toolbox.runtime import check_per_call_session
 
     check_per_call_session()
+    # A team manifest pins its members through agno's link rows.
+    from app.manifest.team import check_member_links
+
+    check_member_links()
     # GET /traces/{id} shows the ixora.* fields of each tool call, and a
     # continued run has a root span as a run does.
     install_trace_fields()

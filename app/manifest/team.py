@@ -68,12 +68,12 @@ from runtime.models import catalog_model_ids
 TEAM_KIND = "Team"
 
 
-def _check_member_links() -> Any:
+def check_member_links() -> Any:
     """agno's ``_resolve_member_links``, after checking it still builds the
     link rows agno's team loader reads (``link_kind``, ``child_component_id``,
-    ``child_version``). Stops the import when it moved: a team written with
-    rows of another shape would load its members at their current versions,
-    not the pinned ones."""
+    ``child_version``). Stops the import, and the boot (``app.factory``),
+    when it moved: a team written with rows of another shape would load its
+    members at their current versions, not the pinned ones."""
     import agno.os.routers.components.components as components
 
     resolve = getattr(components, "_resolve_member_links", None)
@@ -95,7 +95,7 @@ def _check_member_links() -> Any:
     return resolve
 
 
-_resolve_member_links = _check_member_links()
+_resolve_member_links = check_member_links()
 
 
 @dataclass(frozen=True)
