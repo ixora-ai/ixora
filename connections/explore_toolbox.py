@@ -191,11 +191,11 @@ def tool_document(op: Any, connection: Connection) -> dict[str, Any]:
     from app.manifest.schema import ManifestError
     from app.manifest.v3 import _check_tools
 
-    if op.definition is None or op.source_type != connection.type:
+    if op.source_type != connection.type:
         raise ApiError(
             400,
             "source_type_mismatch",
-            f"Tool '{op.tool}' runs on a {op.source_type or 'ibmi'} source; "
+            f"Tool '{op.tool}' runs on a {op.source_type} source; "
             f"connection {connection.name} is {connection.type}",
         )
     definition = dict(op.definition)

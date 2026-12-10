@@ -17,13 +17,12 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from agents.tools.ibmi_studio_shared import _validate_tools_yaml
-from app.manifest.bundle import resolve_tools
+from app.manifest.bundle import resolve_v3_tools
 from app.manifest.compile import compile_bundle
 from app.manifest.schema import (
     AgentManifestV3,
     Bundle,
     ManifestError,
-    ManifestTools,
     Requires,
 )
 from connections.explore import ExploreRequest
@@ -219,7 +218,13 @@ def test_a_container_past_its_limit_is_refused(
 
 
 def _tool_op(**fields: Any) -> dict[str, Any]:
-    return {"op": "tool", "tool": "t", "tools": {}, **fields}
+    return {
+        "op": "tool",
+        "tool": "t",
+        "definition": {},
+        "source_type": "ibmi",
+        **fields,
+    }
 
 
 @pytest.mark.parametrize(
@@ -227,18 +232,13 @@ def _tool_op(**fields: Any) -> dict[str, Any]:
     [
         (
             ExploreRequest,
-            _tool_op(files={f"f{i}": "" for i in range(257)}),
-            "files: at most 256 entries; this has 257",
-        ),
-        (
-            ExploreRequest,
             _tool_op(parameters=_json_of(64 * 1024 + 1)),
             "parameters: at most 64 KiB as JSON",
         ),
         (
             ExploreRequest,
-            _tool_op(tools={"ibmi": {f"t{i}": {} for i in range(1001)}}),
-            "ibmi: at most 1,000 entries",
+            _tool_op(definition=_json_of(64 * 1024 + 1)),
+            "definition: at most 64 KiB as JSON",
         ),
         (
             Requires,
@@ -246,7 +246,7 @@ def _tool_op(**fields: Any) -> dict[str, Any]:
             "objects: at most 2,000 entries; this has 2,001",
         ),
     ],
-    ids=["explore files", "explore parameters", "explore tools", "requires"],
+    ids=["explore parameters", "explore definition", "requires"],
 )
 def test_other_bodies_are_bounded_too(
     model: type[BaseModel], body: dict[str, Any], message: str
@@ -337,38 +337,23 @@ def _values_tool(values: int) -> dict[str, Any]:
     return {"x": [0] * (values - 2)}
 
 
-def test_the_tools_hold_at_most_32768_json_values() -> None:
-    """Compile writes each value of each tool into the canonical YAML, about
-    0.24 KB apiece: 64 tools of 10,000-value enums, each under 64 KiB, took
-    151 MiB. All 176 curated tools hold 2,927."""
-    at = {"a": _values_tool(16_384), "b": _values_tool(16_384)}
-    ManifestTools.model_validate({"ibmi": at})
-    over = {"a": _values_tool(16_384), "b": _values_tool(16_385)}
-    with pytest.raises(ValidationError) as caught:
-        ManifestTools.model_validate({"ibmi": over})
-    assert caught.value.errors()[0]["msg"] == (
-        "Value error, the SQL tools hold at most 32,768 JSON values together "
-        "(tools.ibmi and tools.ibmi_files)"
-    )
-
-
 def test_tools_from_files_count_toward_the_json_values() -> None:
     inline = {"a": _values_tool(32_000)}
     enum = ", ".join("0" for _ in range(1_000))
     files = {
         "more.yaml": (
-            "tools:\n  b:\n    description: x\n"
+            "tools:\n  b:\n    type: ibmi-sql\n    source: system\n"
+            "    description: x\n"
             "    statement: SELECT 1 FROM SYSIBM.SYSDUMMY1 WHERE 1 = :p\n"
             "    parameters:\n"
             f"      - {{name: p, type: integer, description: x, enum: [{enum}]}}\n"
         )
     }
-    tools = ManifestTools.model_validate({"ibmi": inline, "ibmi_files": ["more.yaml"]})
     with pytest.raises(ManifestError) as caught:
-        resolve_tools(tools, files)
+        resolve_v3_tools(inline, ["more.yaml"], files)
     assert caught.value.detail == (
-        "tools.ibmi_files[more.yaml]: the SQL tools hold at most 32,768 JSON "
-        "values together (tools.ibmi and tools.ibmi_files)."
+        "tool_files[more.yaml]: the tools hold at most 32,768 JSON "
+        "values together (tools and tool_files)."
     )
 
 

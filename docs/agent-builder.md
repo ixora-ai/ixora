@@ -65,22 +65,22 @@ Rules:
 
 ### Limits
 
-Every list, map and free-form field of the manifest has a maximum, far above real use, and so does every string a response repeats. Each entry costs memory to compile, and many cost the checks; the diff, apply and bind responses repeat a tool's name for each object its statement names, and a requirement's strings in each finding. A body past a limit is refused before the server builds its entries or compiles it, with 422 `invalid_request` that names the field and the limit (tools from `tools.ibmi_files`: 400 `manifest_invalid`). A body with more keys than its model declares is one error that counts them, and a 422 lists at most 20 errors. The largest real value is the largest found in this repository's manifests and curated tools, the sandboxes, and the CLI's reference manifest (an `ixora/v1` manifest; in its v2 form it passes every limit).
+Every list, map and free-form field of the manifest has a maximum, far above real use, and so does every string a response repeats. Each entry costs memory to compile, and many cost the checks; the diff, apply and bind responses repeat a tool's name for each object its statement names, and a requirement's strings in each finding. A body past a limit is refused before the server builds its entries or compiles it, with 422 `invalid_request` that names the field and the limit (tools from `tool_files`: 400 `manifest_invalid`). A body with more keys than its model declares is one error that counts them, and a 422 lists at most 20 errors. The largest real value is the largest found in this repository's manifests and curated tools, the sandboxes, and the CLI's reference manifest (an `ixora/v1` manifest; in its v2 form it passes every limit).
 
 | Field | Limit | Largest real value | Why the limit holds |
 |---|---|---|---|
 | `requires`, all four kinds over all sources together | 2,000 (and 2,000 per list) | 9 (4 in one list) | over 200 times the largest |
-| SQL tools: `tools.ibmi` and the tools of `tools.ibmi_files` together | 1,000 | 6 | over 160 times the largest; all 176 curated tools would fit |
+| Tools: `tools` and the tools of `tool_files` together | 1,000 | 6 | over 160 times the largest; all 176 curated tools would fit |
 | one tool in `tools`, and one source document without its `requires` | 64 KiB as JSON | 1.7 KB | 37 times the largest |
 | JSON values of all tools together, `tools` and `tool_files` (each mapping, list and scalar, at any depth) | 32,768 | 109 | 300 times the largest; 11 times all 176 curated tools (2,927) |
-| `tools.ibmi_files` | 256 | 3 | 85 times the largest |
+| `tool_files` | 256 | 3 | 85 times the largest |
 | `tools.toolsets` | 256 | 2 (the CLI's reference manifest) | each named once and a known toolset: the catalogue (40) bounds it; 256 is a backstop |
 | `tools.toolkits` | 256 | none used (2 built in) | each named once and in the toolkit store: the store bounds it; 256 is a backstop |
 | `skills` | 256 | 3 (the CLI's reference manifest) | each in the skill store and listed once: the store bounds it (6 built in); 256 is a backstop |
 | a toolkit's `include_tools`, `exclude_tools` and `confirm` | 1,024 each | none used | they name the toolkit's own tools: 13 times the 74 tools the IBM i MCP server ships (Slack offers 6) |
 | `metadata` and `options` | 64 KiB each, as JSON | 20 and 52 bytes (the CLI's reference manifest) | over 1,000 times the largest; `options` holds agno settings such as `num_history_runs` and `session_state` |
 | bundle files | 256 files, 256 KiB each, 1 MiB in all | 4 files | 64 times the largest |
-| `ixora explore` tool request: `tools` and `files`, and `parameters` | as a manifest and its bundle; `parameters` 64 KiB as JSON | | |
+| `ixora explore` tool request: `definition` (the one tool as the manifest writes it) and `parameters` | 64 KiB as JSON each | | |
 | a tool's name (`tools.ibmi`, a tool file's `tools:`, a toolkit's tool lists) | 1,024 characters | 52 (a curated tool) | 19 times the largest |
 | toolset, toolkit and skill names, and a skill's `owner` | 1,024 characters | 33 (a toolset) | 31 times the largest |
 | a requirement's `object`, `type`, `authority`, `privilege`, `on` and `function_usage` | 1,024 characters each | 29 (`PROCEDURE ORDLIB.RELEASE_HOLD`) | 35 times the largest |

@@ -56,14 +56,7 @@ from agents.tools.ibmi.envelope import (
 from agents.tools.ibmi.preflight import MAX_SQL_LENGTH, split_object_name
 from agents.tools.ibmi_studio_shared import _canonicalize_tools_dict
 from app.errors import ApiError
-from app.manifest.bundle import resolve_tools
-from app.manifest.schema import (
-    MAX_BUNDLE_FILES,
-    ManifestError,
-    ManifestTools,
-    within_json_bytes,
-    within_limits,
-)
+from app.manifest.schema import ManifestError, within_json_bytes, within_limits
 from auth.principals import Principal
 from config import settings
 from connections.service import Connection, ConnectionTarget, get_connections_service
@@ -154,29 +147,16 @@ class ToolOp(_Op):
     op: Literal["tool"]
     tool: Name
     parameters: dict[str, Any] = {}
-    # An IBM i tool: the manifest's ``tools`` block and its ``tools.ibmi_files``
-    # texts, keyed as the manifest names them: what ``ixora agents apply``
-    # would send.
-    tools: ManifestTools | None = None
-    files: dict[str, str] = Field(default={}, max_length=MAX_BUNDLE_FILES)
-    # A Toolbox tool (ixora/v3): its document as the manifest writes it, and
-    # the type of the source it names.
-    definition: dict[str, Any] | None = None
-    source_type: Name | None = None
+    # The tool's ixora/v3 document as the manifest writes it (an ibmi-sql
+    # tool or a Toolbox tool), and the type of the source it names.
+    definition: dict[str, Any]
+    source_type: Name
     limit: Limit = 100
 
     @field_validator("parameters", "definition", mode="before")
     @classmethod
     def _small_parameters(cls, value: Any, info: ValidationInfo) -> Any:
         return within_json_bytes(value, str(info.field_name))
-
-    @model_validator(mode="after")
-    def _one_kind(self) -> ToolOp:
-        if (self.tools is None) == (self.definition is None):
-            raise ValueError("send either tools (an IBM i tool) or definition")
-        if (self.definition is None) != (self.source_type is None):
-            raise ValueError("definition and source_type go together")
-        return self
 
 
 ExploreOp = (
@@ -197,23 +177,24 @@ class ExploreRequest(RootModel[Annotated[ExploreOp, Field(discriminator="op")]])
 
 
 def _tool(op: ToolOp) -> tuple[str, dict[str, Any]]:
-    """``(canonical YAML of the one tool, its spec)``, resolved as apply resolves
-    the manifest's tools; refused with apply's words."""
-    assert op.tools is not None
+    """``(canonical YAML of the one ibmi-sql tool, its spec)``, checked as
+    apply checks a manifest's tool; refused with apply's words."""
+    from app.manifest.v3 import _check_tools
+    from sources.service import EXPLORE_SOURCE
+
     try:
-        tools = resolve_tools(op.tools, op.files)
+        _check_tools(
+            {op.tool: {**op.definition, "source": EXPLORE_SOURCE}},
+            {EXPLORE_SOURCE: {"type": "ibmi"}},
+        )
     except ManifestError as exc:
         raise ApiError(400, "manifest_invalid", exc.detail) from exc
-    spec = tools.get(op.tool)
-    if spec is None:
-        defined = f": {', '.join(tools)}" if tools else " no tools"
-        raise ApiError(
-            422,
-            "unknown_tool",
-            f"Tool '{op.tool}' is not in this manifest; it defines{defined}",
-        )
+    # The SQL tools YAML form, as apply compiles it (app.manifest.v3).
+    spec = {k: v for k, v in op.definition.items() if k not in ("type", "source")}
     if not spec.get("statement"):
-        raise ApiError(400, "manifest_invalid", f"tools: {op.tool!r} has no statement.")
+        raise ApiError(
+            400, "manifest_invalid", f"tools.{op.tool}: needs a `statement`."
+        )
     canonical, errors = _canonicalize_tools_dict({"tools": {op.tool: spec}})
     if canonical is None:
         raise ApiError(400, "manifest_invalid", "; ".join(errors))
@@ -389,7 +370,7 @@ async def explore(
         canonical = ""
         if isinstance(op, DescribeOp):
             env = _unqualified_describe(op)
-        elif isinstance(op, ToolOp) and op.tools is not None:
+        elif isinstance(op, ToolOp) and op.source_type == "ibmi":
             canonical, spec = await _in_thread(_tool, op)
             env = _refused_tool(op, spec)
         if env is not None:
@@ -408,7 +389,7 @@ async def explore(
                 PREFLIGHT_INVALID_INPUT, "tables needs a schema on an ibmi connection"
             ).to_envelope("list_tables")
             return env
-        if isinstance(op, ToolOp) and op.tools is None:
+        if isinstance(op, ToolOp) and op.source_type != "ibmi":
             raise ApiError(
                 400,
                 "source_type_mismatch",

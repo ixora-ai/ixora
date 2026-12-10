@@ -22,7 +22,6 @@ from uuid import UUID
 import httpx
 import pytest
 import uvicorn
-import yaml
 from agno.os.middleware.trailing_slash import TrailingSlashMiddleware
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -364,9 +363,17 @@ def test_connection_refusals_carry_their_status_and_error_id(
         {"op": "schemas", "include_system": False},
         {"op": "sql", "statement": "S" * 10_001},
         {"op": "sql", "statement": "SELECT 1 FROM SYSIBM.SYSDUMMY1", "limit": 0},
-        {"op": "tool", "tool": "t", "tools": {"ibmi": "not a mapping"}},
+        {"op": "tool", "tool": "t", "definition": "no", "source_type": "ibmi"},
+        {"op": "tool", "tool": "t", "tools": {"ibmi": {"t": {}}}, "files": {}},
     ],
-    ids=["unknown-op", "extra-key", "long-statement", "limit-0", "bad-tools"],
+    ids=[
+        "unknown-op",
+        "extra-key",
+        "long-statement",
+        "limit-0",
+        "bad-definition",
+        "v2-tools-block",
+    ],
 )
 def test_a_body_that_does_not_validate_is_invalid_request(
     client: TestClient, service: FakeService, body: dict[str, Any]
@@ -391,22 +398,21 @@ def test_a_describe_that_is_not_schema_object_is_refused_before_the_reveal(
 
 
 # ---------------------------------------------------------------------------
-# tool: a manifest's SQL tool, resolved as apply resolves it
+# tool: a manifest's ibmi-sql tool, checked as apply checks it
 # ---------------------------------------------------------------------------
 
 
-def _tool_body(
-    name: str,
-    ibmi: dict[str, Any] | None = None,
-    *,
-    ibmi_files: tuple[str, ...] = (),
-    files: dict[str, str] | None = None,
-    **extra: Any,
-) -> dict[str, Any]:
-    """The body ``ixora explore tool`` sends: the manifest's ``tools`` block and
-    the ``ibmi_files`` texts."""
-    tools = {"ibmi": ibmi or {}, "ibmi_files": list(ibmi_files)}
-    return {"op": "tool", "tool": name, "tools": tools, "files": files or {}, **extra}
+def _tool_body(name: str, spec: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    """The body ``ixora explore tool`` sends: the tool's ixora/v3 document as
+    the manifest writes it, and its source's type."""
+    definition = {"type": "ibmi-sql", "source": "system", **spec}
+    return {
+        "op": "tool",
+        "tool": name,
+        "definition": definition,
+        "source_type": "ibmi",
+        **extra,
+    }
 
 
 HOLDS = {
@@ -424,9 +430,7 @@ def test_a_tool_runs_with_its_parameters_bound(
 ) -> None:
     response = client.post(
         URL,
-        json=_tool_body(
-            "holds", {"holds": HOLDS}, parameters={"customer": "ACME", "limit": "5"}
-        ),
+        json=_tool_body("holds", HOLDS, parameters={"customer": "ACME", "limit": "5"}),
     )
 
     env = response.json()
@@ -442,23 +446,6 @@ def test_a_tool_runs_with_its_parameters_bound(
     ]
 
 
-def test_a_tool_from_an_ibmi_file_runs(client: TestClient, pool: FakePool) -> None:
-    text = yaml.safe_dump({"tools": {"holds": HOLDS}})
-
-    response = client.post(
-        URL,
-        json=_tool_body(
-            "holds",
-            ibmi_files=("tools/holds.yaml",),
-            files={"tools/holds.yaml": text},
-            parameters={"customer": "A"},
-        ),
-    )
-
-    assert response.json()["ok"] is True
-    assert pool.calls[0][1] == ["A", 10]
-
-
 def test_limit_is_capped_at_ibmi_max_rows(
     client: TestClient, pool: FakePool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -466,28 +453,25 @@ def test_limit_is_capped_at_ibmi_max_rows(
 
     client.post(
         URL,
-        json=_tool_body(
-            "holds", {"holds": HOLDS}, parameters={"customer": "A"}, limit=5000
-        ),
+        json=_tool_body("holds", HOLDS, parameters={"customer": "A"}, limit=5000),
     )
 
     assert pool.calls[0][2] == 1000 + 1
 
 
 @pytest.mark.parametrize(
-    ("files", "detail"),
+    ("spec", "detail"),
     [
-        ({"tools/t.yaml": "tools: [unclosed\n"}, "invalid YAML"),
-        ({}, "not in the bundle"),
+        ({**HOLDS, "type": "postgres-sql"}, "cannot run on"),
+        ({**HOLDS, "profile": "main"}, "leave out `profile`"),
+        ({"statement": "SELECT 1"}, "needs a `description`"),
     ],
-    ids=["bad-yaml", "missing-file"],
+    ids=["toolbox-type", "profile", "no-description"],
 )
-def test_a_manifest_that_does_not_resolve_is_manifest_invalid(
-    client: TestClient, service: FakeService, files: dict[str, str], detail: str
+def test_a_tool_apply_refuses_is_manifest_invalid(
+    client: TestClient, service: FakeService, spec: dict[str, Any], detail: str
 ) -> None:
-    body = _tool_body("holds", ibmi_files=("tools/t.yaml",), files=files)
-
-    response = client.post(URL, json=body)
+    response = client.post(URL, json=_tool_body("holds", spec))
 
     assert response.status_code == 400
     assert response.json()["error_id"] == "manifest_invalid"
@@ -495,39 +479,12 @@ def test_a_manifest_that_does_not_resolve_is_manifest_invalid(
     assert service.calls == []
 
 
-@pytest.mark.parametrize(
-    "name", ["nope", "list_commands"], ids=["unknown", "repo-tool"]
-)
-def test_a_tool_the_manifest_does_not_define_is_unknown_tool(
-    client: TestClient, service: FakeService, name: str
-) -> None:
-    response = client.post(URL, json=_tool_body(name, {"holds": HOLDS, "b": HOLDS}))
-
-    assert response.status_code == 422
-    assert response.json() == {
-        "detail": f"Tool '{name}' is not in this manifest; it defines: holds, b",
-        "error_id": "unknown_tool",
-    }
-    assert service.calls == []
-
-
-def test_a_manifest_without_tools_says_so(
-    client: TestClient, service: FakeService
-) -> None:
-    response = client.post(URL, json=_tool_body("holds"))
-
-    assert response.status_code == 422
-    assert response.json()["detail"] == (
-        "Tool 'holds' is not in this manifest; it defines no tools"
-    )
-
-
 def test_an_inline_tool_the_schema_refuses_is_manifest_invalid(
     client: TestClient, service: FakeService
 ) -> None:
     bad = {**HOLDS, "parameters": [{"name": "customer", "type": "weird"}]}
 
-    response = client.post(URL, json=_tool_body("holds", {"holds": bad}))
+    response = client.post(URL, json=_tool_body("holds", bad))
 
     assert response.status_code == 400
     assert response.json()["error_id"] == "manifest_invalid"
@@ -538,11 +495,11 @@ def test_an_inline_tool_the_schema_refuses_is_manifest_invalid(
 def test_a_tool_without_a_statement_is_manifest_invalid(
     client: TestClient, service: FakeService
 ) -> None:
-    response = client.post(URL, json=_tool_body("x", {"x": {"description": "d"}}))
+    response = client.post(URL, json=_tool_body("x", {"description": "d"}))
 
     assert response.status_code == 400
     assert response.json() == {
-        "detail": "tools: 'x' has no statement.",
+        "detail": "tools.x: needs a `statement`.",
         "error_id": "manifest_invalid",
     }
     assert service.calls == []
@@ -553,7 +510,7 @@ def test_a_write_tool_is_refused_before_the_reveal(
 ) -> None:
     write = {**HOLDS, "confirm": True}
 
-    env = post(**_tool_body("holds", {"holds": write}, parameters={"customer": "A"}))
+    env = post(**_tool_body("holds", write, parameters={"customer": "A"}))
 
     assert env["error"]["code"] == "PREFLIGHT_READ_ONLY_VIOLATION"
     assert "--bypass-confirmations" in env["error"]["message"]
@@ -565,7 +522,7 @@ def test_a_write_tool_is_refused_before_the_reveal(
 def test_a_disabled_tool_is_refused_without_falling_back_to_the_repo(
     post: Post, service: FakeService, pool: FakePool, name: str
 ) -> None:
-    env = post(**_tool_body(name, {name: {**HOLDS, "enabled": False}}))
+    env = post(**_tool_body(name, {**HOLDS, "enabled": False}))
 
     assert env["error"]["code"] == "PREFLIGHT_INVALID_INPUT"
     assert "disabled" in env["error"]["message"]
@@ -583,7 +540,7 @@ def test_a_backtracking_pattern_answers_within_its_time_limit(
     }
     start = time.monotonic()
 
-    env = post(**_tool_body("t", {"t": spec}, parameters={"v": "a" * 40 + "!"}))
+    env = post(**_tool_body("t", spec, parameters={"v": "a" * 40 + "!"}))
 
     assert time.monotonic() - start < 2
     assert env["error"]["code"] == "PREFLIGHT_INVALID_INPUT"
@@ -605,9 +562,7 @@ def test_many_parameters_share_one_pattern_time_limit(
     }
     start = time.monotonic()
 
-    env = post(
-        **_tool_body("t", {"t": spec}, parameters=dict.fromkeys(names, "a" * 20 + "!"))
-    )
+    env = post(**_tool_body("t", spec, parameters=dict.fromkeys(names, "a" * 20 + "!")))
 
     assert time.monotonic() - start < 2
     assert env["error"]["code"] == "PREFLIGHT_INVALID_INPUT"
@@ -617,7 +572,7 @@ def test_many_parameters_share_one_pattern_time_limit(
 def test_a_read_only_tool_that_calls_is_refused(post: Post, pool: FakePool) -> None:
     spec = {"description": "d", "statement": "CALL ORDLIB.RELEASE_HOLD(1)"}
 
-    env = post(**_tool_body("t", {"t": spec}))
+    env = post(**_tool_body("t", spec))
 
     assert env["error"]["code"] == "PREFLIGHT_READ_ONLY_VIOLATION"
     assert pool.calls == []
@@ -664,14 +619,7 @@ def _explore_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord
             False,
         ),
         (
-            _tool_body("nope", {"holds": HOLDS}, parameters={"c": "SENTINEL_PARAM"}),
-            None,
-            "unknown_tool",
-            False,
-            False,
-        ),
-        (
-            _tool_body("x", {"x": {"description": "d"}}),
+            _tool_body("x", {"description": "d"}, parameters={"c": "SENTINEL_PARAM"}),
             None,
             "manifest_invalid",
             False,
@@ -685,9 +633,7 @@ def _explore_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord
             False,
         ),
         (
-            _tool_body(
-                "holds", {"holds": HOLDS}, parameters={"customer": "SENTINEL_PARAM"}
-            ),
+            _tool_body("holds", HOLDS, parameters={"customer": "SENTINEL_PARAM"}),
             None,
             None,
             True,
@@ -699,7 +645,6 @@ def _explore_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord
         "envelope-refusal",
         "not-owned",
         "not-found",
-        "unknown-tool",
         "manifest-invalid",
         "unqualified-describe",
         "tool",
@@ -1146,7 +1091,7 @@ def test_a_toolbox_tool_runs_on_a_process_of_its_own(
     assert len(toolbox_conn.leases) == 1
 
 
-def test_a_tool_op_sends_tools_or_a_definition(client: TestClient) -> None:
+def test_a_tool_op_sends_a_definition_and_its_source_type(client: TestClient) -> None:
     response = client.post(URL, json={"op": "tool", "tool": "top"})
     assert response.status_code == 422
 

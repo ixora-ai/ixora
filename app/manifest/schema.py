@@ -24,7 +24,6 @@ Conventions:
 from __future__ import annotations
 
 import json
-from collections import Counter
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -56,16 +55,11 @@ from runtime.authority import MAX_CHECKED, Finding
 # MAX_MANIFEST_TOOLS (bundle.resolve_v3_tools).
 MAX_BUNDLE_FILES = 256
 MAX_MANIFEST_TOOLS = 1000
-# The JSON values (each mapping, list and scalar, at any depth) of all SQL tools
-# of a manifest together, tools.ibmi and its ibmi_files: compile writes each
-# into the canonical YAML, about 0.24 KB apiece. All 176 curated tools hold
-# 2,927; the largest real manifest 109.
+# The JSON values (each mapping, list and scalar, at any depth) of all tools of
+# a manifest together, tools and its tool_files: compile writes each into the
+# canonical YAML, about 0.24 KB apiece. All 176 curated tools hold 2,927; the
+# largest real manifest 109.
 MAX_TOOL_VALUES = 32768
-TOO_MANY_TOOL_VALUES = (
-    f"the SQL tools hold at most {MAX_TOOL_VALUES:,} JSON values together "
-    "(tools.ibmi and tools.ibmi_files)"
-)
-# The same cap on an ixora/v3 manifest's tools and tool files.
 TOO_MANY_V3_TOOL_VALUES = (
     f"the tools hold at most {MAX_TOOL_VALUES:,} JSON values together "
     "(tools and tool_files)"
@@ -353,62 +347,6 @@ class Requires(_Strict):
         max_length=MAX_CHECKED,
         description="Function usage ids, e.g. QIBM_DB_SQLADM.",
     )
-
-
-class ManifestTools(_Strict):
-    toolsets: list[Name] = Field(
-        default_factory=list,
-        max_length=MAX_NAMED,
-        description="Curated IBM i toolset names (see GET /toolsets).",
-    )
-    ibmi: dict[Name, dict[str, Any]] = Field(
-        default_factory=dict,
-        max_length=MAX_MANIFEST_TOOLS,
-        description=(
-            "SQL tools keyed by tool name — the `tools:` block of a "
-            "sql-tools-config file."
-        ),
-    )
-    ibmi_files: list[str] = Field(
-        default_factory=list,
-        max_length=MAX_BUNDLE_FILES,
-        description=(
-            "sql-tools-config files whose `tools:` blocks join `ibmi`. Paths "
-            "are relative to the manifest."
-        ),
-    )
-    toolkits: list[Name | ToolkitRef] = Field(
-        default_factory=list,
-        max_length=MAX_NAMED,
-        description=(
-            "External MCP servers stored on the instance (ixora toolkits add); "
-            "tools.toolsets are curated IBM i SQL bundles. Every call sends "
-            "data to the toolkit's host, outside the instance."
-        ),
-    )
-
-    @field_validator("ibmi", mode="before")
-    @classmethod
-    def _small_tools(cls, value: Any) -> Any:
-        if not isinstance(value, dict):
-            return value
-        refuse_long_tool_names(list(value))
-        for name, spec in value.items():
-            within_json_bytes(spec, f"tool {name!r}")
-        if tool_values(value) > MAX_TOOL_VALUES:
-            raise ValueError(TOO_MANY_TOOL_VALUES)
-        return value
-
-    @field_validator("toolsets", mode="before")
-    @classmethod
-    def _unique_toolsets(cls, value: Any) -> Any:
-        if not isinstance(value, list):
-            return value
-        names = Counter(name for name in value if isinstance(name, str))
-        repeated = sorted(name for name, n in names.items() if n > 1)
-        if repeated:
-            raise ValueError(f"listed more than once: {brief(repeated)}")
-        return value
 
 
 StoreName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,62}$")]

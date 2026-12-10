@@ -23,10 +23,10 @@ from websockets.asyncio.server import ServerConnection
 
 from agents.tools.ibmi_studio_shared import _validate_tools_yaml
 from app.errors import _invalid_request
-from app.manifest.bundle import resolve_tools
+from app.manifest.bundle import resolve_v3_tools
 from app.manifest.checks import static_checks
 from app.manifest.diff import classify
-from app.manifest.schema import Bundle, ManifestError, ManifestTools, Requires
+from app.manifest.schema import Bundle, ManifestError, Requires
 from connections.explore import ExploreRequest
 from mapepire import close_all_pools
 from tests.unit.test_manifest_check_limits import _definition, _target
@@ -39,7 +39,6 @@ from tests.unit.test_mapepire_hostile_daemon import _reply, _rows, _serve
 
 
 def test_a_tool_name_is_at_most_1024_characters() -> None:
-    ManifestTools.model_validate({"ibmi": {"t" * 1024: {"statement": "SELECT 1"}}})
     over = _bundle()
     _manifest(over)["tools"] = {"t" * 100_000: {"statement": "SELECT 1"}}
     with pytest.raises(ValidationError) as caught:
@@ -55,24 +54,28 @@ def test_a_tool_name_is_at_most_1024_characters() -> None:
 def test_a_tool_name_from_a_file_is_at_most_1024_characters() -> None:
     """Tool files carry names too: 36 names of 28,400 characters in four
     256 KiB files gave a 106 MB response."""
-    tools = ManifestTools.model_validate({"ibmi_files": ["more.yaml"]})
     text = yaml.safe_dump(
         {"tools": {"t" * 1025: {"description": "x", "statement": "SELECT 1"}}},
         width=10**9,
     )
     with pytest.raises(ManifestError) as caught:
-        resolve_tools(tools, {"more.yaml": text})
+        resolve_v3_tools({}, ["more.yaml"], {"more.yaml": text})
     assert caught.value.detail.startswith(
-        "tools.ibmi_files[more.yaml]: a tool's name is at most 1,024 characters"
+        "tool_files[more.yaml]: a tool's name is at most 1,024 characters"
     )
 
 
-def test_explores_tool_request_takes_the_same_tool_name_limit() -> None:
+def test_explores_tool_request_takes_a_tool_name() -> None:
     with pytest.raises(ValidationError) as caught:
         ExploreRequest.model_validate(
-            {"op": "tool", "tool": "t", "tools": {"ibmi": {"t" * 1025: {}}}}
+            {
+                "op": "tool",
+                "tool": "t" * 1025,
+                "definition": {"type": "ibmi-sql"},
+                "source_type": "ibmi",
+            }
         )
-    assert "a tool's name is at most 1,024 characters" in str(caught.value)
+    assert caught.value.errors()[0]["loc"][-1] == "tool"
 
 
 NAMES: list[tuple[str, Callable[[int], Callable[[dict[str, Any]], None]]]] = [
