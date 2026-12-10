@@ -221,7 +221,7 @@ A `type: sqlite` source is for admins only, because a SQLite file has no login: 
 | 501 | `toolbox_not_installed` | The image has no Toolbox binary (ppc64le) |
 | 502 | `toolbox_unavailable` | The agent's Toolbox child cannot start; a run or continued run of the agent, or of a stored team or workflow with such a member or step, is refused before it streams |
 
-Delete archives the agent and removes its sources, secrets, managed connections and child. After `ixora components restore <id>`, apply the manifest again to recreate them. Removing a user also removes the sources of another user's agent when that agent uses a secret or a managed connection the removed user owns (an admin who applied a member's agent owns them); the removal lists those agents in `sources_forgotten`, and each needs an apply with its secrets again.
+Delete archives the agent and removes its sources, secrets, managed connections and child. After `ixora components restore <id>`, apply the manifest again to recreate them. Removing a user also removes the sources of another user's agent that use a secret or a managed connection the removed user owns (an admin who applied a member's agent owns them), and keeps that agent's other sources; the removal lists those agents in `sources_forgotten`, and each needs an apply with its secrets again.
 
 ## SQL tool YAML
 

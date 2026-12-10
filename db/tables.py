@@ -624,8 +624,11 @@ SYNC_STEPS = 4
 # authorization and service-accounts tables.
 SYNC_LOCK_KEY = 0x69786F72612E6462
 
-# One step of a sync: the line it logs, and its statements.
+# One step of a sync: the line it logs, and its statements. A summary's
+# further lines are warnings (:data:`_DROPPED`) that a sync logs once its
+# transaction commits, and ``--check`` prints as what it would drop.
 _Change = tuple[str, list[Any]]
+_DROPPED = "binding dropped: "
 
 
 def schema_fingerprint() -> str:
@@ -661,11 +664,14 @@ def ensure_ixora_tables(engine: Engine) -> None:
         stored = None  # no schema_version table: never synced
     if stored == declared:
         return
+    warnings: list[str] = []
     with engine.begin() as conn:
         _lock(conn)
         stored = _stored_fingerprint(conn)
         if stored != declared:
-            _sync(conn, stored)
+            warnings = _sync(conn, stored)
+    for line in warnings:  # committed
+        logger.warning(line)
 
 
 def sync_ixora_tables(engine: Engine) -> None:
@@ -673,7 +679,9 @@ def sync_ixora_tables(engine: Engine) -> None:
     (``python -m db.migrate``)."""
     with engine.begin() as conn:
         _lock(conn)
-        _sync(conn, _stored_fingerprint(conn))
+        warnings = _sync(conn, _stored_fingerprint(conn))
+    for line in warnings:  # committed
+        logger.warning(line)
 
 
 def ixora_schema_drift(engine: Engine) -> list[str]:
@@ -685,10 +693,16 @@ def ixora_schema_drift(engine: Engine) -> list[str]:
     """
     with engine.connect() as conn:
         full = _stored_fingerprint(conn) != schema_fingerprint()
-        return [
-            "\n".join([f"-- {summary}", *(f"{_sql(s, conn)};" for s in statements)])
-            for summary, statements in _plan(conn, full=full)
-        ]
+        steps = []
+        for summary, statements in _plan(conn, full=full):
+            first, *dropped = summary.split("\n")
+            would = [
+                "-- would drop binding: " + line.removeprefix(_DROPPED)
+                for line in dropped
+            ]
+            sql = [f"{_sql(s, conn)};" for s in statements]
+            steps.append("\n".join([f"-- {first}", *would, *sql]))
+        return steps
 
 
 def _lock(conn: Connection) -> None:
@@ -705,16 +719,22 @@ def _stored_fingerprint(conn: Connection) -> str | None:
     return conn.scalar(select(schema_version.c.fingerprint))
 
 
-def _sync(conn: Connection, stored: str | None) -> None:
+def _sync(conn: Connection, stored: str | None) -> list[str]:
+    """Run the plan on ``conn``; returns the warnings to log once the
+    transaction commits."""
     logger.info(
         "ixora schema: syncing, fingerprint %s -> %s",
         stored or "none",
         schema_fingerprint(),
     )
+    warnings: list[str] = []
     for summary, statements in _plan(conn, full=True):
         for statement in statements:
             conn.execute(statement)
-        logger.info("ixora schema: %s", summary)
+        first, *dropped = summary.split("\n")
+        logger.info("ixora schema: %s", first)
+        warnings += dropped
+    return warnings
 
 
 def _plan(conn: Connection, *, full: bool) -> list[_Change]:
@@ -919,9 +939,10 @@ def _drop_bindings(
     conn: Connection, existing: set[str], connection_columns: set[str]
 ) -> list[_Change]:
     """Explicit step (SYNC_STEPS 4). Profile-slot bindings and default
-    connections are gone: each ``agent_bindings`` row is logged (``binding
-    dropped: agent <id> slot <slot> was bound to <owner>/<connection>``, the
-    line an operator converts a v2 agent from), then the table is dropped;
+    connections are gone: each ``agent_bindings`` row is carried on the step
+    (``binding dropped: agent <id> slot <slot> was bound to
+    <owner>/<connection>``, the line an operator converts a v2 agent from,
+    logged once the sync commits), then the table is dropped;
     then the index ``connections_owner_default_key`` and the column
     ``connections.is_default`` are."""
     changes: list[_Change] = []
@@ -935,17 +956,18 @@ def _drop_bindings(
                 "ORDER BY b.agent_id, b.slot"
             )
         ).all()
-        for agent_id, slot, owner, connection in rows:
-            logger.warning(
-                "binding dropped: agent %s slot %s was bound to %s/%s",
-                agent_id,
-                slot,
-                owner,
-                connection,
-            )
+        lines = [
+            f"{_DROPPED}agent {agent_id} slot {slot} was bound to {owner}/{connection}"
+            for agent_id, slot, owner, connection in rows
+        ]
         changes.append(
             (
-                f"dropped table {SCHEMA}.agent_bindings ({len(rows)} bindings)",
+                "\n".join(
+                    [
+                        f"dropped table {SCHEMA}.agent_bindings ({len(rows)} bindings)",
+                        *lines,
+                    ]
+                ),
                 [text(f"DROP TABLE {SCHEMA}.agent_bindings")],
             )
         )

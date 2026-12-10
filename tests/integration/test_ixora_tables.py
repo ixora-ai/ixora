@@ -406,6 +406,39 @@ def test_main_connections_become_typed_ibmi_connections(
     )
 
 
+def test_dropped_bindings_are_logged_only_once_the_sync_commits(
+    main_schema: Engine,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """--check names the bindings it would drop and logs nothing; a sync that
+    rolls back logs no binding as dropped and keeps the table."""
+    import db.tables as tables_mod
+    from db.tables import ixora_schema_drift
+
+    with caplog.at_level(logging.WARNING, logger="db.tables"):
+        drift = "\n".join(ixora_schema_drift(main_schema))
+        assert (
+            "-- would drop binding: agent order-holds slot inspect was bound to "
+            "devuser/devuser@acmedev"
+        ) in drift
+        plan = tables_mod._plan
+        # Undone here: main_schema's teardown syncs with the real plan.
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                tables_mod,
+                "_plan",
+                lambda conn, full: [
+                    *plan(conn, full=full),
+                    ("boom", [text("SELECT 1/0")]),
+                ],
+            )
+            with pytest.raises(Exception, match="division by zero"):
+                ensure_ixora_tables(main_schema)
+    assert not [r for r in caplog.records if "binding" in r.getMessage()]
+    assert inspect(main_schema).has_table("agent_bindings", schema="ixora")
+
+
 @pytest.fixture
 def phase1_schema(test_engine: Engine, db_conn: Connection) -> Iterator[Engine]:
     """phase 1's ``ixora`` schema: untyped connections with managed columns,

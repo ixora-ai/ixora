@@ -15,7 +15,8 @@ One transaction on the one database the platform uses, in this order:
    whoever owns them, with their passwords and source secrets), the sources of
    other users' ixora/v3 agents that hold a connection the user owns (an
    admin who applied a member's agent last owns its connections; that agent
-   needs an apply with its secrets again), their personal connections,
+   needs an apply with its secrets again; its other sources stay), their
+   personal connections,
    personal toolkits, vault secrets (a ``vault_audit`` row
    each; the audit trail stays), sign-in keys, one-time codes, and the role
    rows of the service accounts they ever owned. Every other reference to the
@@ -58,7 +59,7 @@ from uuid import UUID
 from agno.db.schemas.scheduler import build_run_endpoint
 from agno.db.schemas.service_accounts import SERVICE_ACCOUNT_PRINCIPAL_PREFIX
 from pydantic import SecretStr
-from sqlalchemy import delete, insert, or_, select, text, update
+from sqlalchemy import and_, delete, insert, or_, select, text, update
 from sqlalchemy.engine import Connection, Engine
 
 from app.errors import ApiError
@@ -283,7 +284,7 @@ def _remove(
     )
     # Before the user's connections go: other agents that use them.
     dependent = _dependent_agents(tx, user_id, agent_ids)
-    sources = _remove_sources(tx, [*agent_ids, *dependent], count)
+    sources = _remove_sources(tx, user_id, agent_ids, dependent, count)
     count(
         connections.fullname,
         tx.execute(
@@ -398,15 +399,31 @@ def _dependent_agents(tx: Connection, user_id: UUID, agent_ids: list[str]) -> li
 
 
 def _remove_sources(
-    tx: Connection, agent_ids: list[str], count: Callable[[str, int], None]
+    tx: Connection,
+    user_id: UUID,
+    agent_ids: list[str],
+    dependent: list[str],
+    count: Callable[[str, int], None],
 ) -> _Sources:
-    """The removed agents' ixora/v3 sources: their ``agent_sources`` rows
-    (first: the foreign key restricts), then their agent-owned connections
-    whoever owns them. Returns the secrets the
-    caller deletes with the user's own."""
+    """The ixora/v3 sources that go with the user: every ``agent_sources``
+    row of the user's own agents, and of a ``dependent`` agent only the rows
+    whose connection the user owns (first: the foreign key restricts); then
+    the agent-owned connections of those rows. A dependent agent's other
+    sources stay, and the run guard refuses the one that is gone
+    (``source_connection_gone``). Returns the secrets the caller deletes with
+    the user's own."""
+    theirs = select(connections.c.id).where(connections.c.owner_id == user_id)
     rows = tx.execute(
         delete(agent_sources)
-        .where(agent_sources.c.agent_id.in_(agent_ids))
+        .where(
+            or_(
+                agent_sources.c.agent_id.in_(agent_ids),
+                and_(
+                    agent_sources.c.agent_id.in_(dependent),
+                    agent_sources.c.connection_id.in_(theirs),
+                ),
+            )
+        )
         .returning(agent_sources.c.agent_id, agent_sources.c.type)
     ).all()
     count(agent_sources.fullname, len(rows))
@@ -417,7 +434,15 @@ def _remove_sources(
             connections.c.password_secret_id,
             connections.c.secret_ids,
             connections.c.type,
-        ).where(connections.c.agent_id.in_(agent_ids))
+        ).where(
+            or_(
+                connections.c.agent_id.in_(agent_ids),
+                and_(
+                    connections.c.agent_id.in_(dependent),
+                    connections.c.owner_id == user_id,
+                ),
+            )
+        )
     ).all()
     ids = [m.id for m in owned]
     count(

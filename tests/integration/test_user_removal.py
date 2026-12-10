@@ -830,11 +830,13 @@ def test_removal_forgets_other_agents_sources_that_use_the_users_values(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """bob (say an admin) applied alice's v3 agent last: he owns two of its
-    connections. Removing bob forgets that agent's sources (rows, then
+    connections. Removing bob forgets those two sources (rows, then
     connections and secrets) instead of leaving rows that hold deleted
-    connections and a child on his values; alice applies it again."""
+    connections and a child on his values. The agent's source on alice's own
+    connection, and its source on an instance connection root added, stay;
+    the run guard refuses the sources that are gone."""
     monkeypatch.setattr(removal_mod, "get_vault", lambda: world["toolkits"]._vault)
-    alice, bob = world["alice"], world["bob"]
+    alice, bob, root = world["alice"], world["bob"], world["root"]
     hers = _secret(bound_engine, alice, "alice-agent/SHOP_PASSWORD")
     his = _secret(bound_engine, bob, "alice-agent/SALES_PASSWORD")
     shop = _agent_owned(
@@ -845,30 +847,38 @@ def test_removal_forgets_other_agents_sources_that_use_the_users_values(
     )
     fin = _agent_owned(bound_engine, bob, "alice-agent", "fin", "ibmi", {})
     fin_password = _password(bound_engine, fin)
+    shared = _connection(bound_engine, root, "acmedev")
+    with bound_engine.begin() as tx:
+        tx.execute(
+            connections.update()
+            .where(connections.c.id == shared)
+            .values(scope="instance")
+        )
     _source(bound_engine, "alice-agent", "shop", "postgres", shop, alice)
     _source(bound_engine, "alice-agent", "sales", "mysql", sales, bob)
     _source(bound_engine, "alice-agent", "fin", "ibmi", fin, bob)
+    _source(bound_engine, "alice-agent", "main", "ibmi", shared, bob)
 
     preview = service.remove("bob", world["root"], dry_run=True)
     assert preview.sources_forgotten == ["alice-agent"]
     assert preview.toolbox_agents == ["alice-agent"]
-    assert preview.rows["ixora.agent_sources"] == 3
+    assert preview.rows["ixora.agent_sources"] == 2
 
     done = service.remove("bob", world["root"], dry_run=False)
     assert done.sources_forgotten == ["alice-agent"]
     with bound_engine.connect() as conn:
-        assert (
-            conn.execute(select(func.count()).select_from(agent_sources)).scalar_one()
-            == 0
-        )
-        assert (
+        left = conn.execute(
+            select(agent_sources.c.source, agent_sources.c.connection_id)
+        ).all()
+        assert sorted(left) == [("main", shared), ("shop", shop)]
+        assert set(
             conn.execute(
-                select(func.count()).where(connections.c.agent_id.isnot(None))
-            ).scalar_one()
-            == 0
-        )
+                select(connections.c.id).where(connections.c.agent_id.isnot(None))
+            ).scalars()
+        ) == {shop}
         secrets = set(conn.execute(select(vault_secrets.c.id)).scalars())
-        assert {hers, his, fin_password}.isdisjoint(secrets)
+        assert {his, fin_password}.isdisjoint(secrets)
+        assert hers in secrets
 
 
 def test_removal_reassigns_the_instance_connections_the_user_added(
