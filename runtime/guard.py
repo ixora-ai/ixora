@@ -435,10 +435,15 @@ def member_refusal(
     do not hold ``agents:<id>:run`` for it. None for a code-defined team
     (the built-in IBM i team), for agno's manager team, which has no stored
     row, and for a team the caller may not see (agno answers 404)."""
+    from agno.team import Team
+
     from auth.scopes import holds
     from toolbox.runtime import runs_agents
 
-    if code_components(team_id):
+    # Only a code-defined *team* runs in place of a stored row: a stored team
+    # whose id matches a code-defined agent (a built-in team's member copy,
+    # ``ibm-i-agent``) is loaded from the store and is checked like any other.
+    if any(isinstance(c.obj, Team) for c in code_components(team_id)):
         return None
     db = get_postgres_db()
     team = db.get_component(team_id, user_id=user_id)

@@ -185,15 +185,47 @@ def test_code_defined_and_manager_teams_are_not_checked(
         _team("ibmi-team", [SUPPORT]),
         links=_links([SUPPORT]),
     )
+    from types import SimpleNamespace
+
+    from agno.team import Team
+
+    code_team = SimpleNamespace(obj=Team(id="ibmi-team", members=[]))
     monkeypatch.setattr(
         guard_mod,
         "code_components",
-        lambda i: [object()] if i == "ibmi-team" else [],
+        lambda i: [code_team] if i == "ibmi-team" else [],
     )
     runner = _runner(roles, [*ONE_MEMBER, "teams:ibmi-team:run"])
     for team_id in ("ibmi-team", "superagent"):
         resp = _post(client, callers, runner, f"/teams/{team_id}/runs")
         assert resp.status_code == 200, (team_id, resp.text)
+
+
+def test_a_stored_team_under_a_code_agents_id_is_checked(
+    client, callers, roles, store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A code-defined agent's id (a built-in team's member copy) does not
+    exempt a stored team that took it: agno loads that team from the store."""
+    from types import SimpleNamespace
+
+    from agno.agent import Agent
+
+    store.put(
+        "ibm-i-agent",
+        "team",
+        _team("ibm-i-agent", [SUPPORT]),
+        links=_links([SUPPORT]),
+    )
+    code_agent = SimpleNamespace(obj=Agent(id="ibm-i-agent"))
+    monkeypatch.setattr(
+        guard_mod,
+        "code_components",
+        lambda i: [code_agent] if i == "ibm-i-agent" else [],
+    )
+    runner = _runner(roles, [*ONE_MEMBER, "teams:ibm-i-agent:run"])
+    resp = _post(client, callers, runner, "/teams/ibm-i-agent/runs")
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["error_id"] == "member_run_denied"
 
 
 def test_a_team_the_caller_may_not_see_is_left_to_agno(
