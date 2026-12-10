@@ -13,6 +13,7 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
+# shellcheck source-path=SCRIPTDIR source=cli.sh
 . "$here/cli.sh"
 
 compose() {
@@ -73,13 +74,14 @@ for member in alice bob; do
 done
 
 # ci-runner: a service account the admin mints. `sa create -o json` carries
-# the token, shown once, in its "token" field.
+# the token, shown once, in its "token" field. The member role holds write
+# scopes, which a service account takes only with --allow-privileged.
 if signs_in ci; then
   echo "ci-runner: signs in already, skipped"
 else
   token="$TB_SCRATCH/creds/ci-runner.token"
   if [ ! -s "$token" ]; then
-    tb_cli -i tb-admin sa create ci-runner --role member -o json |
+    tb_cli -i tb-admin sa create ci-runner --role member --allow-privileged -o json |
       sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' >"$token"
   fi
   chmod 600 "$token"
