@@ -540,3 +540,20 @@ def test_call_on_waits_briefly_for_a_call_slot(tmp_path: Path, monkeypatch) -> N
         lease.release()
     finally:
         sup.stop_all()
+
+
+@needs_toolbox
+def test_input_schema_lists_the_parameters_a_tool_declares(
+    supervisor: Supervisor,
+) -> None:
+    """Explore sends ``output_format`` only where the tool declares it."""
+    lease = supervisor.lease(AGENT)
+    try:
+        listed = service.input_schema(supervisor, lease, "list_tables")
+        assert "output_format" in listed["properties"]
+        assert set(service.input_schema(supervisor, lease, "find")["properties"]) == {
+            "city"
+        }
+        assert service.input_schema(supervisor, lease, "nope") is None
+    finally:
+        lease.release()

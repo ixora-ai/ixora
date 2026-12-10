@@ -242,6 +242,35 @@ def call(
         lease.release()
 
 
+def input_schema(supervisor: Supervisor, lease: Lease, tool: str) -> Any:
+    """The input schema the process lists for ``tool`` (MCP ``tools/list``),
+    or None when it cannot say. It takes a call slot as :func:`call_on`
+    does."""
+    proc = supervisor.begin_call(lease, wait=CALL_SLOT_SECONDS)
+    try:
+        response = httpx.post(
+            proc.url,
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            headers={"Accept": "application/json, text/event-stream"},
+            timeout=10,
+            trust_env=False,  # loopback: never through a proxy
+        )
+        response.raise_for_status()
+        listed = (response.json().get("result") or {}).get("tools") or []
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return None
+    finally:
+        supervisor.end_call(proc)
+    return next(
+        (
+            t.get("inputSchema")
+            for t in listed
+            if isinstance(t, dict) and t.get("name") == tool
+        ),
+        None,
+    )
+
+
 def call_on(
     supervisor: Supervisor, lease: Lease, tool: str, params: dict[str, Any]
 ) -> list[dict[str, Any]]:

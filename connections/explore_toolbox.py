@@ -14,6 +14,14 @@ Op          postgres                     mysql                   sqlite
 ``columns`` ``information_schema``       ``information_schema``  ``pragma_table_info``
 =========== ============================ ======================= =========================
 
+Any other type gets the tools its prebuilt file has
+(:func:`sources.service.explore_tools`): ``sql`` on its read-only
+``-execute-sql`` tool when it has one (Spanner's ``execute_sql_readonly``),
+``tables`` on ``list_tables``, and ``schemas`` on ``list_schemas``, shaped as
+on postgres when its kind is ``postgres-list-schemas`` and returned as it is
+otherwise. An argument the tool does not declare in ``tools/list`` is not
+sent, and a ``list_tables`` row of another shape comes back unchanged.
+
 A schema or table name that goes into a fixed query must match
 :data:`IDENTIFIER` (422 ``invalid_identifier``). ``sql`` runs whatever the
 login may run: on a Toolbox type the login's grants are the boundary, and the
@@ -102,40 +110,43 @@ def plan(op: Any, connection: Connection) -> tuple[str, dict[str, Any], Any]:
         SqlOp,
         TablesOp,
     )
-    from sources.service import EXPLORE_TOOLS, explore_prebuilt
+    from sources.service import explore_tools
 
     type_ = connection.type
-    entry = explore_prebuilt("explore", {"type": type_})
-    has = set() if entry is None else set(EXPLORE_TOOLS) - set(entry["exclude"])
+    roles = explore_tools(type_)
 
-    def need(tool: str) -> str:
-        if tool not in has:
+    def need(role: str) -> str:
+        if role not in roles:
             raise _unsupported(op.op, type_)
-        return tool
+        return roles[role]
 
     match op:
         case SqlOp():
-            return need("execute_sql"), {"sql": op.statement}, None
+            return need("sql"), {"sql": op.statement}, None
         case TablesOp():
             schema = op.schema_name
 
             def tables(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-                out = [_table(r) for r in rows]
+                out = [_table(r, type_) for r in rows]
                 if schema:
                     out = [r for r in out if r.get("schema_name", schema) == schema]
                 return out
 
+            # run() drops output_format where the tool does not declare it.
             return need("list_tables"), {"output_format": "simple"}, tables
         case SchemasOp():
-            if type_ == "postgres":
-                return (
-                    need("list_schemas"),
-                    {"limit": SCHEMA_LIMIT},
-                    lambda rows: _like(rows, "schema_name", op.filter),
-                )
+            if "list_schemas" in roles:
+                if _kind(type_, roles["list_schemas"]) == "postgres-list-schemas":
+                    return (
+                        roles["list_schemas"],
+                        {"limit": SCHEMA_LIMIT},
+                        lambda rows: _like(rows, "schema_name", op.filter),
+                    )
+                # Another kind (bigtable-list-schemas): its own rows.
+                return roles["list_schemas"], {}, None
             if type_ == "mysql":
                 return (
-                    need("execute_sql"),
+                    need("sql"),
                     {"sql": "SHOW DATABASES"},
                     lambda rows: _like(
                         [{"schema_name": r.get("Database")} for r in rows],
@@ -151,7 +162,7 @@ def plan(op: Any, connection: Connection) -> tuple[str, dict[str, Any], Any]:
                     'SELECT name, type, "notnull", dflt_value, pk '
                     f"FROM pragma_table_info('{table}')"
                 )
-                return need("execute_sql"), {"sql": sql}, None
+                return need("sql"), {"sql": sql}, None
             if type_ in ("postgres", "mysql"):
                 schema = _identifier(op.schema_name or "", "Schema")
                 sql = (
@@ -162,7 +173,7 @@ def plan(op: Any, connection: Connection) -> tuple[str, dict[str, Any], Any]:
                     f"WHERE table_schema = '{schema}' AND table_name = '{table}' "
                     "ORDER BY ordinal_position"
                 )
-                return need("execute_sql"), {"sql": sql}, None
+                return need("sql"), {"sql": sql}, None
             raise _unsupported(op.op, type_)
     raise ApiError(
         400,
@@ -171,16 +182,39 @@ def plan(op: Any, connection: Connection) -> tuple[str, dict[str, Any], Any]:
     )
 
 
-def _table(row: dict[str, Any]) -> dict[str, Any]:
-    """A ``list_tables`` row as ``schema_name`` and ``object_name``. SQLite's
-    simple form is one ``object_details`` JSON text, ``{"name": ...}``."""
+def _kind(type_: str, tool: str) -> str:
+    """The Toolbox kind (``type``) of the prebuilt ``tool`` of ``type_``."""
+    from toolbox.render import load_prebuilt
+
+    found = load_prebuilt(type_)
+    return "" if found is None else str(found.tools[tool].get("type", ""))
+
+
+def _table(row: dict[str, Any], type_: str) -> dict[str, Any]:
+    """A ``list_tables`` row as ``schema_name`` and ``object_name``: the
+    simple form of Postgres, MySQL and others, and SQLite's, one
+    ``object_details`` JSON text ``{"name": ...}`` in schema ``main``. A
+    row of another shape (Oracle's ``TABLE_NAME`` and ``OWNER``) comes back
+    as it is."""
     if "object_name" in row:
         return {k: v for k, v in row.items() if k != "object_details"}
+    if "object_details" not in row:
+        return row
     details = row.get("object_details")
     if isinstance(details, str):
         details = json.loads(details)
     name = details.get("name") if isinstance(details, dict) else None
-    return {"schema_name": "main", "object_name": name}
+    schema = "main" if type_ == "sqlite" else row.get("schema_name")
+    return {"schema_name": schema, "object_name": name}
+
+
+def declared(arguments: dict[str, Any], schema: Any) -> dict[str, Any]:
+    """``arguments`` without those the tool's input ``schema`` (as Toolbox
+    lists it) does not declare; all of them when the schema is unknown."""
+    if not isinstance(schema, dict):
+        return arguments
+    properties = schema.get("properties") or {}
+    return {k: v for k, v in arguments.items() if k in properties}
 
 
 def tool_document(op: Any, connection: Connection) -> dict[str, Any]:
@@ -310,6 +344,9 @@ def run(principal: Principal, connection: Connection, op: Any) -> Envelope:
             "explore",
             principal.name,
         )
+        if not isinstance(op, ToolOp):
+            schema = toolbox.input_schema(supervisor, lease, tool)
+            arguments = declared(arguments, schema)
         rows = toolbox.call_on(supervisor, lease, tool, arguments)
     except toolbox.ToolError as exc:
         return _envelope(

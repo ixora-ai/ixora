@@ -889,3 +889,72 @@ async def test_a_call_on_a_process_its_pin_does_not_name_runs_nothing(
             pass
     assert held.process.in_flight == 0
     held.release()
+
+
+def test_explore_plans_only_the_tools_a_type_really_has() -> None:
+    from connections.explore import SchemasOp, SqlOp, TablesOp
+    from connections.explore_toolbox import plan
+    from sources.service import explore_prebuilt
+
+    def conn(type_: str) -> Any:
+        return SimpleNamespace(type=type_, name="c")
+
+    def refused(op: Any, type_: str) -> None:
+        with pytest.raises(ApiError) as caught:
+            plan(op, conn(type_))
+        assert caught.value.error_id == "explore_op_unsupported"
+
+    # BigQuery's prebuilt file has no list_tables, MSSQL's no list_schemas.
+    refused(TablesOp(op="tables"), "bigquery")
+    refused(SchemasOp(op="schemas"), "mssql")
+    refused(SchemasOp(op="schemas"), "clickhouse")
+    # A managed Postgres ships postgres-list-schemas: today's arguments.
+    for type_ in ("cloud-sql-postgres", "alloydb-postgres"):
+        tool, args, _ = plan(SchemasOp(op="schemas"), conn(type_))
+        assert (tool, args) == ("list_schemas", {"limit": 1000})
+    # Another kind is called without arguments; its rows come back as they are.
+    tool, args, shape = plan(SchemasOp(op="schemas"), conn("bigtable"))
+    assert (tool, args, shape) == ("list_schemas", {}, None)
+    # Spanner's sql runs the read-only tool, which the process attaches.
+    assert plan(SqlOp(op="sql", statement="SELECT 1"), conn("spanner"))[0] == (
+        "execute_sql_readonly"
+    )
+    entry = explore_prebuilt("explore", {"type": "spanner"})
+    assert entry is not None
+    assert "execute_sql_readonly" not in entry["exclude"]
+    assert "execute_sql" in entry["exclude"]
+    assert plan(SqlOp(op="sql", statement="SELECT 1"), conn("oracle"))[0] == (
+        "execute_sql"
+    )
+
+
+def test_explore_shapes_list_tables_rows_by_their_keys() -> None:
+    from connections.explore import TablesOp
+    from connections.explore_toolbox import plan
+
+    def shape(type_: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        conn = SimpleNamespace(type=type_, name="c")
+        return plan(TablesOp(op="tables"), conn)[2](rows)
+
+    oracle = {"TABLE_NAME": "EMP", "OWNER": "HR"}
+    assert shape("oracle", [oracle]) == [oracle]
+    assert shape("snowflake", [{"TABLE_NAME": "T"}]) == [{"TABLE_NAME": "T"}]
+    assert shape("sqlite", [{"object_details": '{"name":"items"}'}]) == [
+        {"schema_name": "main", "object_name": "items"}
+    ]
+    # Only SQLite's tables live in main.
+    assert shape("oceanbase", [{"object_details": '{"name":"t"}'}]) == [
+        {"schema_name": None, "object_name": "t"}
+    ]
+
+
+def test_explore_sends_only_the_arguments_a_tool_declares() -> None:
+    from connections.explore_toolbox import declared
+
+    sqlite = {"properties": {"output_format": {}, "table_names": {}}}
+    clickhouse = {"properties": {"database": {}}, "required": ["database"]}
+    args = {"output_format": "simple"}
+    assert declared(args, sqlite) == args
+    assert declared(args, clickhouse) == {}
+    assert declared(args, {"type": "object"}) == {}  # no parameters at all
+    assert declared(args, None) == args  # unknown: as planned

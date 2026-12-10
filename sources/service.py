@@ -1739,17 +1739,44 @@ EXPLORE_SOURCE = "explore"
 EXPLORE_TOOLS = ("execute_sql", "list_tables", "list_schemas")
 
 
+def explore_tools(type_: str) -> dict[str, str]:
+    """The built-in tools explore uses on ``type_``, by role (``sql``,
+    ``list_tables``, ``list_schemas``) to the tool's name, among those the
+    type's prebuilt file has. ``sql`` is a tool of an ``-execute-sql`` kind
+    marked ``readOnly: true`` when the type has one (Spanner's
+    ``execute_sql_readonly``), else ``execute_sql``: exploration is
+    read-only."""
+    found = _toolbox_render().load_prebuilt(type_)
+    if found is None:
+        return {}
+    roles = {t: t for t in EXPLORE_TOOLS[1:] if t in found.tools}
+    read_only = [
+        name
+        for name, tool in found.tools.items()
+        if str(tool.get("type", "")).endswith("-execute-sql")
+        and tool.get("readOnly") is True
+    ]
+    if read_only:
+        roles["sql"] = read_only[0]
+    elif "execute_sql" in found.tools:
+        roles["sql"] = "execute_sql"
+    return roles
+
+
 def explore_prebuilt(source: str, document: Mapping[str, Any]) -> dict[str, Any] | None:
     """The prebuilt entry that gives an explore process the type's
-    :data:`EXPLORE_TOOLS`, or None when the type has none of them."""
-    render = _toolbox_render()
-    found = render.load_prebuilt(str(document.get("type")))
-    if found is None or not set(EXPLORE_TOOLS) & set(found.tools):
+    :func:`explore_tools`, or None when the type has none of them."""
+    type_ = str(document.get("type"))
+    roles = explore_tools(type_)
+    if not roles:
         return None
+    found = _toolbox_render().load_prebuilt(type_)
+    assert found is not None
+    keep = set(roles.values())
     return {
         "source": source,
         "toolsets": ["all"],
-        "exclude": [t for t in found.tools if t not in EXPLORE_TOOLS],
+        "exclude": [t for t in found.tools if t not in keep],
     }
 
 
