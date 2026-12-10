@@ -1,0 +1,250 @@
+"""The interface between the server and MCP Toolbox for Databases.
+
+- :func:`render` writes the Toolbox YAML for a v3 manifest's Toolbox sources
+  and tools (:mod:`toolbox.render`).
+- :func:`validate` loads that YAML with the secrets in a one-off
+  ``toolbox invoke``, which connects every source, and lists the tools.
+- :class:`Supervisor` (:func:`get_supervisor`) runs one child per agent;
+  :func:`call` runs one tool on it without a model.
+- :func:`prebuilt_catalog`, :func:`prebuilt_tool_names`,
+  :func:`resolve_prebuilt` and :func:`source_type_known` answer questions about
+  the prebuilt tools and the source types, for the manifest validator and the
+  discovery routes.
+- :func:`secret_value_ok` says whether a secret value can reach Toolbox
+  unchanged.
+
+Every error text that can carry Toolbox's output has the secret values masked.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import tempfile
+import threading
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from toolbox.render import (
+    PrebuiltInvalid,
+    SourceInvalid,
+    documents,
+    dump,
+    prebuilt_catalog,
+    prebuilt_tool_names,
+    refs,
+    render,
+    resolve_prebuilt,
+    session_read_only,
+    source_type_known,
+    sqlite_uri_refs,
+    tool_list,
+)
+from toolbox.supervisor import (
+    Supervisor,
+    ToolboxError,
+    ToolboxNotInstalled,
+    ToolboxUnavailable,
+    available,
+    binary,
+    child_env,
+    concise,
+    mask,
+    set_loader,
+)
+
+__all__ = [
+    "PrebuiltInvalid",
+    "SourceInvalid",
+    "Supervisor",
+    "ToolError",
+    "ToolboxError",
+    "ToolboxNotInstalled",
+    "ToolboxRejected",
+    "ToolboxUnavailable",
+    "available",
+    "call",
+    "get_supervisor",
+    "prebuilt_catalog",
+    "prebuilt_tool_names",
+    "refs",
+    "render",
+    "resolve_prebuilt",
+    "secret_value_ok",
+    "session_read_only",
+    "set_loader",
+    "source_type_known",
+    "validate",
+]
+
+VALIDATE_TOOL = "__ixora_validate__"
+_VALID = f'tool "{VALIDATE_TOOL}" not found'
+VALIDATE_SECONDS = 60
+
+
+class ToolboxRejected(ToolboxError):
+    """Toolbox refused the configuration: a bad field, an unreachable
+    database or a refused login. ``detail`` is Toolbox's text, masked."""
+
+
+class ToolError(ToolboxError):
+    """A tool call returned an error; ``detail`` is Toolbox's text."""
+
+
+def secret_value_ok(value: str) -> str | None:
+    """None when ``value`` reaches Toolbox unchanged, else why it cannot.
+
+    The renderer writes each reference single-quoted and the value goes in
+    with each ``'`` doubled. Tested against Toolbox 1.19: quotes, ``#``,
+    ``: ``, braces, backslashes, ``$`` and ``${...}``, non-ASCII text and
+    leading or trailing spaces survive; a tab and a line break do not, and
+    Toolbox treats an empty value as missing.
+    """
+    if value == "":
+        return "is empty"
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        return "contains a control character (a tab or a line break)"
+    return None
+
+
+def validate(
+    sources: dict[str, dict[str, Any]],
+    tools: dict[str, dict[str, Any]],
+    prebuilt: list[Any],
+    env: dict[str, str],
+) -> list[dict[str, str]]:
+    """Load the Toolbox configuration as the child would, with the secrets.
+
+    ``toolbox invoke`` initialises every source before it looks the tool up,
+    so "tool not found" means every source connected and every tool loaded.
+    Returns ``[{name, description}]`` of the Toolbox tools. Raises
+    :class:`ToolboxRejected` with Toolbox's message (secrets masked),
+    :class:`PrebuiltInvalid` for a bad ``prebuilt`` entry, and
+    :class:`ToolboxNotInstalled` without the binary.
+    """
+    docs = documents(sources, tools, prebuilt)
+    for name in sqlite_uri_refs(sources):
+        if any(c in env.get(name, "") for c in "%?#"):
+            raise ToolboxRejected(
+                f"{name} holds %, ? or #, which a read-only SQLite path cannot "
+                "hold: SQLite would cut the path there and open it writable"
+            )
+    if not available():
+        raise ToolboxNotInstalled("This image has no Toolbox binary")
+    with tempfile.TemporaryDirectory(prefix="ixora-toolbox-") as scratch:
+        path = Path(scratch) / "tools.yaml"
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w") as handle:
+            handle.write(dump(docs))
+        try:
+            done = subprocess.run(
+                [
+                    binary(),
+                    "invoke",
+                    VALIDATE_TOOL,
+                    "--config",
+                    str(path),
+                    "--log-level",
+                    "ERROR",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=VALIDATE_SECONDS,
+                env=child_env(env),
+            )
+        except subprocess.TimeoutExpired:
+            raise ToolboxRejected(
+                f"Toolbox did not load the configuration within {VALIDATE_SECONDS} "
+                "seconds"
+            ) from None
+    # The `Error:` line is the last one; a list of missing names continues it.
+    starts = [m.end() for m in re.finditer(r"(?m)^Error: ", done.stderr)]
+    error = done.stderr[starts[-1] :].strip() if starts else done.stderr.strip()
+    if error != _VALID:
+        raise ToolboxRejected(
+            mask(concise(error), env) or f"toolbox exited with {done.returncode}"
+        )
+    return tool_list(docs)
+
+
+_supervisor: Supervisor | None = None
+_supervisor_lock = threading.Lock()
+
+
+def get_supervisor() -> Supervisor:
+    """The process's supervisor, under ``<DATA_DIR>/toolbox``."""
+    global _supervisor
+    with _supervisor_lock:
+        if _supervisor is None:
+            _supervisor = Supervisor()
+        return _supervisor
+
+
+def _rows(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each text item is a JSON row; a text that is not JSON is ``{"text"}``."""
+    rows: list[dict[str, Any]] = []
+    for item in content or []:
+        if item.get("type") != "text":
+            continue
+        try:
+            row = json.loads(item["text"])
+        except ValueError:
+            rows.append({"text": item["text"]})
+            continue
+        if isinstance(row, list):
+            rows += [r if isinstance(r, dict) else {"value": r} for r in row]
+        else:
+            rows.append(row if isinstance(row, dict) else {"value": row})
+    return rows
+
+
+def call(
+    agent_id: str,
+    tool: str,
+    params: dict[str, Any],
+    *,
+    supervisor: Supervisor | None = None,
+) -> list[dict[str, Any]]:
+    """Run one Toolbox tool of ``agent_id`` without a model; returns its rows.
+
+    Starts the child when needed (:class:`ToolboxUnavailable` when it cannot
+    start). Raises :class:`ToolError` with Toolbox's text when the tool, or
+    Toolbox, refuses the call.
+    """
+    supervisor = supervisor or get_supervisor()
+    port = supervisor.ensure(agent_id)
+    secrets = supervisor.touch(agent_id)
+    body = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": tool, "arguments": params},
+    }
+    try:
+        response = httpx.post(
+            f"http://127.0.0.1:{port}/mcp",
+            json=body,
+            headers={"Accept": "application/json, text/event-stream"},
+            timeout=60,
+            trust_env=False,  # loopback: never through a proxy
+        )
+        response.raise_for_status()
+        answer = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise ToolboxUnavailable(
+            mask(f"Toolbox for agent {agent_id!r} did not answer: {exc}", secrets)
+        ) from exc
+    if "error" in answer:
+        error = answer["error"]
+        message = error.get("message", error) if isinstance(error, dict) else error
+        raise ToolError(mask(str(message), secrets))
+    result = answer.get("result") or {}
+    content = result.get("content") or []
+    if result.get("isError"):
+        text = "\n".join(str(i.get("text", "")) for i in content)
+        raise ToolError(mask(text, secrets))
+    return _rows(content)

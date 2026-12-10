@@ -1,0 +1,333 @@
+"""toolbox.render: the Toolbox YAML for a v3 manifest, and the prebuilt tools."""
+
+from __future__ import annotations
+
+import pytest
+import yaml
+
+from toolbox import service
+from toolbox.render import (
+    LITERAL,
+    PrebuiltInvalid,
+    SourceInvalid,
+    documents,
+    load_prebuilt,
+    prebuilt_catalog,
+    prebuilt_tool_names,
+    prebuilt_types,
+    refs,
+    render,
+    resolve_prebuilt,
+    session_read_only,
+    source_type_known,
+    sqlite_uri_refs,
+)
+
+PG = {
+    "type": "postgres",
+    "host": "db",
+    "port": 5432,
+    "database": "shop",
+    "user": "shop",
+    "password": "${SHOP_PASSWORD}",
+}
+
+
+def _docs(text: str) -> list[dict]:
+    return [d for d in yaml.safe_load_all(text) if d]
+
+
+def test_a_reference_is_single_quoted_and_ixora_keys_are_stripped() -> None:
+    tools = {
+        "top": {
+            "type": "postgres-sql",
+            "source": "shop",
+            "description": "Top customers.",
+            "statement": "SELECT 1",
+            "confirm": True,
+        }
+    }
+    text = render({"shop": {**PG, "access": "read_only"}}, tools, [])
+
+    assert "password: '${SHOP_PASSWORD}'" in text
+    source, tool = _docs(text)
+    assert source["kind"] == "source" and source["name"] == "shop"
+    assert "access" not in source
+    assert tool == {
+        "kind": "tool",
+        "name": "top",
+        "type": "postgres-sql",
+        "source": "shop",
+        "description": "Top customers.",
+        "statement": "SELECT 1",
+    }
+
+
+def test_every_other_dollar_brace_is_literal() -> None:
+    tools = {
+        "t": {
+            "type": "postgres-sql",
+            "source": "shop",
+            "description": "Costs ${amount}",
+            "statement": "SELECT '${HOME}'",
+        }
+    }
+    sources = {"shop": {**PG, "user": "u${lower}", "password": "a${B}c${lower}"}}
+    text = render(sources, tools, [])
+    source, tool = _docs(text)
+
+    assert source["user"] == f"u{LITERAL}lower}}"
+    assert source["password"] == f"a${{B}}c{LITERAL}lower}}"
+    assert "password: 'a${B}c" in text
+    assert tool["description"] == f"Costs {LITERAL}amount}}"
+    assert tool["statement"] == f"SELECT '{LITERAL}HOME}}'"
+    assert refs(sources) == ["B"]
+
+
+def test_read_only_session_settings_and_timeouts() -> None:
+    sources = {
+        "pg": dict(PG),
+        "my": {"type": "mysql", "host": "m", "port": 3306},
+        "lite": {"type": "sqlite", "database": "${LITE}"},
+        "lite2": {"type": "sqlite", "database": "file:/x.db?cache=shared"},
+    }
+    pg, my, lite, lite2 = _docs(render(sources, {}, []))
+
+    assert pg["queryParams"] == {"default_transaction_read_only": "on"}
+    assert pg["connectTimeout"] == 5
+    assert my["queryParams"] == {"timeout": "5s", "transaction_read_only": "1"}
+    assert lite["database"] == "file:${LITE}?mode=ro"
+    assert lite2["database"] == "file:/x.db?cache=shared&mode=ro"
+
+
+def test_read_write_and_values_the_manifest_sets_are_kept() -> None:
+    sources = {
+        "pg": {
+            **PG,
+            "access": "read_write",
+            "connectTimeout": 9,
+            "queryParams": {"sslmode": "disable"},
+        },
+        "pg2": {**PG, "queryParams": {"default_transaction_read_only": "off"}},
+        "my": {
+            "type": "mysql",
+            "host": "m",
+            "port": 1,
+            "queryParams": {"timeout": "2s"},
+            "access": "read_write",
+        },
+        "lite": {"type": "sqlite", "database": "/x.db", "access": "read_write"},
+    }
+    pg, pg2, my, lite = _docs(render(sources, {}, []))
+
+    assert pg["queryParams"] == {"sslmode": "disable"}
+    assert pg["connectTimeout"] == 9
+    assert pg2["queryParams"] == {"default_transaction_read_only": "off"}
+    assert my["queryParams"] == {"timeout": "2s"}
+    assert lite["database"] == "/x.db"
+
+
+def test_ibmi_sources_and_their_tools_are_left_out() -> None:
+    sources = {
+        "prod": {"type": "ibmi", "host": "h", "user": "U", "password": "${P}"},
+        "shop": PG,
+    }
+    tools = {
+        "holds": {"type": "ibmi-sql", "source": "prod", "description": "d"},
+        "top": {"type": "postgres-sql", "source": "shop", "description": "d"},
+    }
+    docs = documents(sources, tools, ["prod", {"source": "prod", "toolsets": ["x"]}])
+
+    assert [d["name"] for d in docs] == ["shop", "top"]
+    assert refs(sources) == ["SHOP_PASSWORD"]
+
+
+def test_every_vendored_type_loads_with_tools() -> None:
+    types = prebuilt_types()
+    assert {"postgres", "mysql", "sqlite"} <= set(types)
+    assert len(types) == 30
+    for type_ in types:
+        found = load_prebuilt(type_)
+        assert found is not None and found.tools, type_
+        assert source_type_known(type_)
+        for names in found.toolsets.values():
+            assert set(names) <= set(found.tools)
+
+
+def test_prebuilt_default_is_data_else_all() -> None:
+    assert prebuilt_tool_names("postgres", ["default"]) == [
+        "execute_sql",
+        "list_tables",
+        "list_views",
+        "list_schemas",
+        "list_triggers",
+        "list_indexes",
+        "list_sequences",
+        "list_stored_procedure",
+    ]
+    sqlite = load_prebuilt("sqlite")
+    assert sqlite is not None and sqlite.default == "all"
+    assert prebuilt_tool_names("sqlite", ["default"]) == ["execute_sql", "list_tables"]
+    assert len(prebuilt_tool_names("postgres", ["all"])) == 29
+
+
+def test_a_multi_source_file_keeps_only_its_own_tools() -> None:
+    found = load_prebuilt("cloud-sql-postgres")
+    assert found is not None
+    # The file also declares the cloud-sql-admin and cloud-monitoring sources.
+    assert "list_instances" not in found.tools
+    assert "execute_sql" in found.tools
+
+
+def test_toolsets_add_up_without_duplicates() -> None:
+    names = prebuilt_tool_names("postgres", ["health", "view-config"])
+    assert len(names) == len(set(names))
+    assert names.count("list_pg_settings") == 1
+
+
+def test_unknown_names_list_the_valid_ones() -> None:
+    with pytest.raises(PrebuiltInvalid, match=r"'nope'.*valid: data, monitor"):
+        prebuilt_tool_names("postgres", ["nope"])
+    with pytest.raises(PrebuiltInvalid, match="types with prebuilt tools"):
+        prebuilt_tool_names("trino", ["default"])
+    with pytest.raises(PrebuiltInvalid, match=r"tool 'drop_all'.*execute_sql"):
+        resolve_prebuilt({"shop": PG}, [{"source": "shop", "exclude": ["drop_all"]}])
+    with pytest.raises(PrebuiltInvalid, match="not a source"):
+        resolve_prebuilt({"shop": PG}, ["other"])
+    with pytest.raises(PrebuiltInvalid, match="Unknown key"):
+        resolve_prebuilt({"shop": PG}, [{"source": "shop", "tools": ["x"]}])
+
+
+def test_entries_add_up_and_exclude_and_confirm_apply() -> None:
+    attached = resolve_prebuilt(
+        {"shop": PG},
+        [
+            "shop",
+            {"source": "shop", "toolsets": ["monitor"], "exclude": ["list_locks"]},
+            {"source": "shop", "confirm": ["execute_sql"]},
+        ],
+    )["shop"]
+
+    assert attached.tools[0] == "execute_sql"
+    assert "list_active_queries" in attached.tools
+    assert "list_locks" not in attached.tools
+    assert attached.confirm == ["execute_sql"]
+
+
+def test_confirm_must_name_an_attached_tool() -> None:
+    with pytest.raises(PrebuiltInvalid, match="not attached"):
+        resolve_prebuilt(
+            {"shop": PG},
+            [
+                {
+                    "source": "shop",
+                    "exclude": ["execute_sql"],
+                    "confirm": ["execute_sql"],
+                }
+            ],
+        )
+
+
+def test_a_tool_name_is_served_once() -> None:
+    sources = {"a": PG, "b": PG}
+    with pytest.raises(PrebuiltInvalid, match="both 'a' and 'b'"):
+        resolve_prebuilt(sources, ["a", "b"])
+    resolve_prebuilt(sources, ["a", {"source": "b", "toolsets": ["monitor"]}])
+
+    user = {"list_tables": {"type": "postgres-sql", "source": "a", "description": "d"}}
+    with pytest.raises(PrebuiltInvalid, match="name of a prebuilt tool"):
+        documents({"a": PG}, user, ["a"])
+    documents({"a": PG}, user, [{"source": "a", "exclude": ["list_tables"]}])
+
+
+def test_prebuilt_tools_are_repointed_and_not_renamed() -> None:
+    docs = documents({"shop": PG}, {}, ["shop"])
+    tools = [d for d in docs if d["kind"] == "tool"]
+
+    assert [t["name"] for t in tools] == prebuilt_tool_names("postgres", ["data"])
+    assert {t["source"] for t in tools} == {"shop"}
+
+
+def test_prebuilt_placeholders_take_the_source_value_or_default() -> None:
+    snow = {"type": "snowflake", "account": "a", "database": "SALES"}
+    docs = documents({"s": snow}, {}, [{"source": "s", "toolsets": ["all"]}])
+    statements = " ".join(str(d.get("statement", "")) for d in docs)
+    assert "SALES.INFORMATION_SCHEMA" in statements
+    assert "SNOWFLAKE_DATABASE" not in statements
+
+    spanner = {"type": "spanner", "project": "p", "instance": "i", "database": "d"}
+    docs = documents({"s": spanner}, {}, [{"source": "s", "toolsets": ["all"]}])
+    descriptions = " ".join(str(d.get("description", "")) for d in docs)
+    assert "googlesql interface" in descriptions
+
+    with pytest.raises(PrebuiltInvalid, match="plain value"):
+        documents(
+            {"s": {**snow, "database": "${DB}"}},
+            {},
+            [{"source": "s", "toolsets": ["all"]}],
+        )
+
+
+def test_catalog_lists_every_type() -> None:
+    catalog = prebuilt_catalog()
+    postgres = next(e for e in catalog if e["type"] == "postgres")
+
+    assert postgres["default"] == "data"
+    assert [t["name"] for t in postgres["toolsets"]] == [
+        "data",
+        "monitor",
+        "health",
+        "view-config",
+        "replication",
+        "all",
+    ]
+    assert "tools" not in postgres
+    detailed = prebuilt_catalog(descriptions=True)
+    sqlite = next(e for e in detailed if e["type"] == "sqlite")
+    assert sqlite["default"] == "all"
+    assert {t["name"] for t in sqlite["tools"]} == {"execute_sql", "list_tables"}
+    assert all(t["description"] for t in sqlite["tools"])
+
+
+def test_source_types() -> None:
+    assert source_type_known("ibmi")
+    assert source_type_known("trino")
+    assert not source_type_known("db2")
+    assert session_read_only("postgres") and not session_read_only("trino")
+
+
+@pytest.mark.parametrize(
+    ("value", "ok"),
+    [
+        ("it's", True),
+        (" spaced ", True),
+        ("h#sh: {x} \\ $ ${HOME} ü", True),
+        ("", False),
+        ("a\nb", False),
+        ("a\tb", False),
+    ],
+)
+def test_secret_value_ok(value: str, ok: bool) -> None:
+    assert (service.secret_value_ok(value) is None) is ok
+
+
+def test_a_reference_beside_a_control_character_is_refused() -> None:
+    for value in ("${P}\t", "a ${P}\nb"):
+        with pytest.raises(SourceInvalid, match="tab or a line break"):
+            render({"s": {"type": "sqlite", "database": value}}, {}, [])
+
+
+def test_a_sqlite_path_is_encoded_for_its_uri() -> None:
+    sources = {"s": {"type": "sqlite", "database": "/d/a#b?c%d-${P}.db"}}
+    [source] = _docs(render(sources, {}, []))
+    assert source["database"] == "file:/d/a%23b%3Fc%25d-${P}.db?mode=ro"
+    assert sqlite_uri_refs(sources) == ["P"]
+    rw = {"s": {"type": "sqlite", "database": "${P}", "access": "read_write"}}
+    assert sqlite_uri_refs(rw) == []
+
+
+def test_no_vendored_collection_is_named_all_or_default() -> None:
+    for type_ in prebuilt_types():
+        found = load_prebuilt(type_)
+        assert found is not None
+        assert not {"all", "default"} & set(found.toolsets), type_
