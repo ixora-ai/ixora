@@ -19,6 +19,7 @@ from toolbox.render import (
     render,
     resolve_prebuilt,
     session_read_only,
+    source_refusal,
     source_type_known,
     sqlite_uri_refs,
 )
@@ -449,6 +450,26 @@ def test_a_read_only_sqlite_path_with_mode_in_it_opens_read_only(
     still opened with ``mode=ro``."""
     [source] = _docs(render({"s": {"type": "sqlite", "database": database}}, {}, []))
     assert source["database"] == rendered
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"tx_read_only": "0"}, {"TX_READ_ONLY": "off"}, {"init": "1,tx_read_only=0"}],
+)
+def test_mysql_read_only_refuses_the_tx_read_only_alias(params: dict[str, str]) -> None:
+    """MySQL 5.7 and MariaDB read ``tx_read_only`` as the same setting."""
+    doc = {"type": "mysql", "host": "m", "queryParams": params}
+    assert source_refusal("mysql", doc, True) is not None
+    assert source_refusal("mysql", doc, False) is None
+
+
+@pytest.mark.parametrize("value", ["0", "1"])
+def test_mysql_read_only_renders_one_name_of_the_setting(value: str) -> None:
+    """A read-only source renders only ``transaction_read_only=1``, so the
+    order the driver sends its settings in cannot undo it."""
+    doc = {"type": "mysql", "host": "m", "queryParams": {"Tx_Read_Only": value}}
+    [source] = _docs(render({"my": doc}, {}, []))
+    assert source["queryParams"] == {"timeout": "5s", "transaction_read_only": "1"}
 
 
 def test_no_vendored_collection_is_named_all_or_default() -> None:

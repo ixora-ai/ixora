@@ -61,6 +61,11 @@ READ_ONLY_PARAMS = {
     "mysql": ("transaction_read_only", "1"),
 }
 _READ_ONLY_VALUES = frozenset({"on", "true", "1", "yes"})
+# Every name of that setting: MySQL 5.7 and MariaDB also read tx_read_only.
+_READ_ONLY_NAMES = {
+    "postgres": ("default_transaction_read_only",),
+    "mysql": ("transaction_read_only", "tx_read_only"),
+}
 # The largest pool of a Postgres source, and the size Ixora writes when the
 # document sets none (Toolbox's default is max(4, CPU count), which differs
 # by host). A document may lower it, never raise it.
@@ -164,14 +169,15 @@ def source_refusal(type_: str, doc: Mapping[str, Any], read_only: bool) -> str |
         setting = READ_ONLY_PARAMS.get(type_)
         for key, value in params.items() if read_only and setting else ():
             assert setting is not None
-            if key.lower() == setting[0]:
+            names = _READ_ONLY_NAMES[type_]
+            if key.lower() in names:
                 if value.strip().lower() not in _READ_ONLY_VALUES:
                     return (
                         f"queryParams.{key}: access: read_only sets "
                         f"{setting[0]} to {setting[1]}; leave it out, or use "
                         "access: read_write"
                     )
-            elif "transaction_read_only" in value.lower():
+            elif any(n in value.lower() for n in ("transaction_read_only", *names)):
                 return (
                     f"queryParams.{key}: access: read_only sets {setting[0]}; "
                     "another parameter may not change it"
@@ -565,7 +571,8 @@ def _toolbox_source(name: str, doc: dict[str, Any]) -> dict[str, Any]:
         # The read-only setting is assigned below, whatever the document says.
         setting = READ_ONLY_PARAMS.get(type_)
         if read_only and setting and isinstance(params, dict):
-            params = {k: v for k, v in params.items() if k.lower() != setting[0]}
+            names = _READ_ONLY_NAMES[type_]
+            params = {k: v for k, v in params.items() if k.lower() not in names}
         refusal = source_refusal(type_, {"queryParams": params}, False)
         if refusal is not None:
             raise SourceInvalid(f"Source {name!r}: {refusal}")
