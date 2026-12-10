@@ -15,8 +15,13 @@ AgentManifestV3` cannot express, then splits the manifest in two:
   AgentManifest`: each ``type: ibmi`` source is a profile slot of the same
   name, each ``type: ibmi-sql`` tool an inline SQL tool on that slot, and the
   one ibmi ``prebuilt`` entry the default slot (``tools.profile``) with its
-  curated toolsets. The v2 compiler then compiles it unchanged, so the
-  read-only floor, ``run_write_tool``, the checks and the diff all hold;
+  YAML toolsets. The v2 compiler then compiles it unchanged, so the
+  read-only floor, the checks and the diff all hold. An ibmi source has no
+  built-in IBM i tool unless its ``prebuilt`` entry names one of the
+  reserved toolsets ``sql``, ``discovery`` and ``cl``; the carriers
+  (``list_tools``, ``describe_tool``, ``run_tool``) attach with an
+  ``ibmi-sql`` tool or a YAML toolset, and ``run_write_tool`` with a tool
+  declared ``security.readOnly: false`` (:attr:`Lowered.ibmi_tools`);
 - the Toolbox part (every other source type, its tools and its ``prebuilt``
   entries) is kept as written, for :mod:`toolbox` to render. It goes into the
   definition and, when there is a Toolbox source, ``dependencies.toolbox``.
@@ -122,6 +127,9 @@ class Lowered:
     # ``dependencies.toolbox``; None when no source runs on Toolbox.
     toolbox: dict[str, Any] | None
     warnings: list[str]
+    # The built-in IBM i tools the agent carries
+    # (:func:`agents.tools.ibmi_studio_shared.attached_ibmi_tools`).
+    ibmi_tools: list[str]
 
     @property
     def ibmi(self) -> bool:
@@ -555,9 +563,15 @@ def _check_tools(
 
 def _prebuilt(
     entries: list[str | PrebuiltRef], sources: Mapping[str, dict[str, Any]]
-) -> tuple[str | None, list[str], list[dict[str, Any]]]:
-    """``(ibmi default slot, its toolsets, the Toolbox entries)``."""
+) -> tuple[str | None, list[str], list[str], list[dict[str, Any]]]:
+    """``(ibmi prebuilt source, its reserved toolsets, its YAML toolsets, the
+    Toolbox entries)``. At most one ibmi source has a prebuilt entry; its
+    reserved toolsets (``sql``, ``discovery``, ``cl``) are the only way the
+    agent gets the built-in IBM i tools."""
+    from agents.tools.ibmi_studio_shared import RESERVED_TOOLSETS
+
     ibmi_slot: str | None = None
+    reserved: list[str] = []
     toolsets: list[str] = []
     toolbox: list[dict[str, Any]] = []
     for raw in entries:
@@ -584,8 +598,11 @@ def _prebuilt(
                 "sources; the built-in IBM i tools and toolsets run on one."
             )
         ibmi_slot = entry.source
-        toolsets += [t for t in entry.toolsets or [] if t not in toolsets]
-    return ibmi_slot, toolsets, toolbox
+        for name in entry.toolsets or []:
+            into = reserved if name in RESERVED_TOOLSETS else toolsets
+            if name not in into:
+                into.append(name)
+    return ibmi_slot, reserved, toolsets, toolbox
 
 
 def lower(
@@ -602,13 +619,15 @@ def lower(
     family, an unknown prebuilt collection or tool, or two tools of the
     agent with one name.
     """
-    from agents.tools.ibmi_studio_shared import _IBMI_TOOLS
+    from agents.tools.ibmi_studio_shared import RESERVED_TOOLSETS, attached_ibmi_tools
 
     service = _toolbox()
     sources, access, warnings = _sources(manifest, named or {})
     tools = resolve_v3_tools(manifest.tools, manifest.tool_files, files)
     _check_tools(tools, sources)
-    ibmi_slot, toolsets, toolbox_prebuilt = _prebuilt(manifest.prebuilt, sources)
+    ibmi_slot, reserved, toolsets, toolbox_prebuilt = _prebuilt(
+        manifest.prebuilt, sources
+    )
     try:
         attached = service.resolve_prebuilt(sources, toolbox_prebuilt)
     except service.PrebuiltInvalid as exc:
@@ -636,9 +655,13 @@ def lower(
                 f"tools.{name}: {prebuilt_names[name]!r} attaches a prebuilt "
                 "tool of that name; rename the tool or exclude the prebuilt one."
             )
-    builtins = {t["name"] for t in _IBMI_TOOLS} if ibmi_sources else set()
+    if toolsets:
+        from app.manifest.compile import _validate_toolsets
+
+        _validate_toolsets(toolsets)
+    builtins = attached_ibmi_tools(reserved, toolsets, ibmi_tools)
     clash = sorted(
-        (builtins | set(ibmi_tools)) & (set(toolbox_tools) | set(prebuilt_names))
+        (set(builtins) | set(ibmi_tools)) & (set(toolbox_tools) | set(prebuilt_names))
     )
     if clash:
         raise ManifestError(
@@ -646,15 +669,14 @@ def lower(
             "of that name; rename the tool or exclude the prebuilt one."
         )
 
-    # The built-in IBM i tools run on the prebuilt ibmi source, else on the
-    # only ibmi source (the v2 compiler's only-slot rule).
-    default = ibmi_slot or (ibmi_sources[0] if len(ibmi_sources) == 1 else None)
+    # The reserved toolsets' built-in tools run on the prebuilt ibmi source.
+    on_prebuilt = [t for r in reserved for t in RESERVED_TOOLSETS[r]]
     specs: dict[str, SourceSpec] = {}
     for name, doc in sources.items():
         if doc["type"] == IBMI:
             on = [t for t, spec in ibmi_tools.items() if spec["source"] == name]
-            if name == default:
-                on = [t["name"] for t in _IBMI_TOOLS] + on
+            if name == ibmi_slot:
+                on = on_prebuilt + on
         else:
             on = [t for t, spec in toolbox_tools.items() if spec["source"] == name]
             on += attached[name].tools if name in attached else []
@@ -707,6 +729,14 @@ def lower(
         definition={
             "sources": sources,
             "toolbox": {"tools": toolbox_tools, "prebuilt": toolbox_prebuilt},
+            # The ibmi prebuilt entry's source and reserved toolsets (its YAML
+            # toolsets are the definition's tools.toolsets). Only with an
+            # ibmi source, so an agent without one keeps its digest.
+            **(
+                {"ibmi_prebuilt": {"source": ibmi_slot, "toolsets": reserved}}
+                if ibmi_sources
+                else {}
+            ),
         },
         toolbox=(
             {
@@ -718,4 +748,5 @@ def lower(
             else None
         ),
         warnings=warnings,
+        ibmi_tools=builtins if ibmi_sources else [],
     )

@@ -25,7 +25,8 @@ class TestPackResolution:
         plan = resolve_selection(ids)
         assert "ibmi-core" in plan.selected_packs
         assert "ibmi-team" in plan.selected_keys["teams"]
-        assert "ibmi-security-agent" in plan.selected_keys["agents"]
+        # The IBM i agents are catalog manifests, not pack agents.
+        assert "ibmi-security-agent" not in plan.selected_keys["agents"]
         assert "ibmi-knowledge" in plan.selected_keys["knowledge"]
         assert source_path is None
 
@@ -34,12 +35,12 @@ class TestPackResolution:
         plan = resolve_selection(ids)
         # `packs: all` reproduces the full deployment set (the multi-system
         # security team is gated out of ibmi-core).
-        assert plan.selected_keys["agents"][:4] == [
+        assert not {
             "ibmi-agent",
             "ibmi-security-agent",
             "ibmi-sysadmin-agent",
             "ibmi-knowledge-agent",
-        ]
+        } & set(plan.selected_keys["agents"])
         assert plan.selected_keys["teams"] == ["ibmi-team"]
 
 
@@ -51,6 +52,6 @@ class TestComponentLoading:
         config.write_text("packs:\n  - ibmi-core\n")
         dep = load_deployment(config)
         assert isinstance(dep, Deployment)
-        assert len(dep.agents) == 4
+        assert len(dep.agents) == 0
         assert len(dep.teams) == 1
         assert len(dep.knowledge) == 3

@@ -258,6 +258,12 @@ def _runs_agents(
             yield from _runs_agents(child, None, seen)
 
 
+def runs_agents(component_id: str) -> list[tuple[str, int | None]]:
+    """The agents the current version of a stored team or workflow runs,
+    once each (:func:`_runs_agents`)."""
+    return list(dict.fromkeys(_runs_agents(component_id, None, set())))
+
+
 def _changed(kind: str, component_id: str, agent_id: str, pinned: int) -> Any:
     from app.errors import ApiError
 

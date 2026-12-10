@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ixora-ai/ixora/main/docs/schemas/agent-manifest.v3.schema.json
+#
+# Answers IBM i questions from uploaded documents and the web. It has no IBM i
+# connection. Only an admin applies it:
+#   ixora agents apply --catalog ibmi-knowledge-agent
+apiVersion: ixora/v3
+kind: Agent
+id: ibmi-knowledge-agent
+name: IBM i Knowledge Agent
+description: Answers questions about IBM i from user-uploaded documents and web search, retrieving first and answering only from what it finds.
+instructions: { file: instructions.md }
+toolkits: [web]
+knowledge: user-knowledge
+learning: true
+options:
+  num_history_runs: 5

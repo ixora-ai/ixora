@@ -19,12 +19,13 @@ from __future__ import annotations
 import importlib
 from dataclasses import dataclass, field
 
-# Agent registry: eval key -> (module, attribute).
+# Agent registry: eval key -> (module, attribute). The built-in IBM i team's
+# members: the catalog manifests (catalog/) define the standalone agents.
 AGENTS: dict[str, tuple[str, str]] = {
-    "ibmi-agent": ("agents.ibmi_agent", "ibmi_assistant"),
-    "sysadmin": ("agents.ibmi_sysadmin_agent", "sysadmin_agent"),
-    "security": ("agents.ibmi_security_agent", "security_assistant"),
-    "knowledge": ("agents.ibmi_knowledge_agent", "knowledge_agent"),
+    "ibmi-agent": ("agents.ibmi_agent", "ibmi_assistant_team_member"),
+    "sysadmin": ("agents.ibmi_sysadmin_agent", "sysadmin_team_member"),
+    "security": ("agents.ibmi_security_agent", "security_assistant_team_member"),
+    "knowledge": ("agents.ibmi_knowledge_agent", "knowledge_agent_team_member"),
 }
 
 

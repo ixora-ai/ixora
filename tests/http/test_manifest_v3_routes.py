@@ -84,6 +84,7 @@ def sales(monkeypatch, agents, bindings) -> StoredAgent:  # noqa: F811
                         },
                     },
                     "tools": {"top_customers": TOP},
+                    "prebuilt": [{"source": "prod", "toolsets": ["sql"]}],
                 }
             }
         )

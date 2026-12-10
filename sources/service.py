@@ -171,18 +171,22 @@ def definition_sources(config: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
 
 def source_tools(definition: Mapping[str, Any]) -> dict[str, list[str]]:
     """The tools each source of an ixora/v3 definition runs, by source: on
-    the default ibmi source the IBM i built-ins, then each source's own tools,
-    then its prebuilt ones (as :func:`app.manifest.v3.lower` lists them)."""
-    from agents.tools.ibmi_studio_shared import _IBMI_TOOLS
+    the ibmi prebuilt source the built-in tools of its reserved toolsets,
+    then each source's own tools, then its prebuilt ones (as
+    :func:`app.manifest.v3.lower` lists them)."""
+    from agents.tools.ibmi_studio_shared import RESERVED_TOOLSETS
 
     sources: dict[str, Any] = definition.get("sources") or {}
     tools: dict[str, Any] = definition.get("tools") or {}
     toolbox: dict[str, Any] = definition.get("toolbox") or {}
     out: dict[str, list[str]] = {name: [] for name in sources}
-    ibmi = [n for n, s in sources.items() if s.get("type") == IBMI]
-    default = tools.get("profile") or (ibmi[0] if len(ibmi) == 1 else None)
-    if default in out:
-        out[default] += [t["name"] for t in _IBMI_TOOLS]
+    prebuilt = definition.get("ibmi_prebuilt") or {}
+    if prebuilt.get("source") in out:
+        out[prebuilt["source"]] += [
+            tool
+            for name in prebuilt.get("toolsets") or []
+            for tool in RESERVED_TOOLSETS.get(name, ())
+        ]
     for name, tool in (tools.get("ibmi") or {}).items():
         if tool.get("profile") in out:
             out[tool["profile"]].append(name)
@@ -1629,13 +1633,42 @@ def refuse_unconfirmed(
 
 
 def _lend(agent_id: str, source: str, connection: Connection) -> Lend:
+    from runtime.agents import BUILTIN_AGENT, BUILTIN_SOURCE, BUILTIN_TEAM
+
+    runners = f"every member with agents:{agent_id}:run"
+    if (agent_id, source) == (BUILTIN_AGENT, BUILTIN_SOURCE):
+        # The built-in team runs on this source too (builtin_connection).
+        runners += f" and every member with teams:{BUILTIN_TEAM}:run"
     return Lend(
         source=source,
         connection=connection.name,
         connection_id=str(connection.id),
         type=connection.type,
-        runners=f"every member with agents:{agent_id}:run",
+        runners=runners,
     )
+
+
+def builtin_connection() -> SourceRow:
+    """The ``agent_sources`` row the built-in IBM i team and the other code
+    components of the ibmi-core pack run on: source ``system`` of the
+    manifest agent ``ibmi-agent``. Its ``access`` is their cap.
+
+    Raises :class:`ConnectionRequired` when ``ibmi-agent`` is not stored, is
+    not manifest-managed, or has no ibmi source named ``system``."""
+    from runtime.agents import (
+        BUILTIN_AGENT,
+        BUILTIN_SOURCE,
+        ConnectionRequired,
+        stored_agent,
+    )
+
+    stored = stored_agent(BUILTIN_AGENT)
+    if stored is None or not stored.from_manifest:
+        raise ConnectionRequired()
+    row = get_sources_service().rows(BUILTIN_AGENT).get(BUILTIN_SOURCE)
+    if row is None or row.type != IBMI:
+        raise ConnectionRequired()
+    return row
 
 
 @dataclass(frozen=True)

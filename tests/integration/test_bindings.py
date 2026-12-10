@@ -39,6 +39,7 @@ from db.tables import (
 )
 from runtime.agents import (
     AUTHOR_KEY,
+    MANIFEST_KEY,
     SURFACE_KEY,
     definition_surface,
     register_code_components,
@@ -57,6 +58,7 @@ from runtime.bindings import (
 )
 from runtime.models import ModelWiring
 from runtime.resolve import (
+    AgentNeedsConversion,
     ConnectionOwnerDisabled,
     ShadowedAgent,
     UnboundProfile,
@@ -452,11 +454,13 @@ def test_resolving_a_call_touches_last_used_but_not_updated(
 
 def _loaded(config: dict[str, Any], agent_id: str) -> Agent:
     """A stand-in for the agent agno loads from ``config``: its dependencies
-    carry the surface the load hook stamps (``app._agent_load``)."""
+    carry the surface and the manifest stamp the load hook sets
+    (``app._agent_load``)."""
     dependencies = {
         "ibmi_default_profile": "inspect",
         **(config.get("dependencies") or {}),
         SURFACE_KEY: definition_surface(config),
+        MANIFEST_KEY: True,
     }
     return Agent(id=agent_id, dependencies=dependencies)
 
@@ -576,8 +580,8 @@ def test_another_version_does_not_run_on_the_binding(
 
     with pytest.raises(UnboundProfile, match="bound to another definition"):
         resolve_target(_loaded(evil, "order-holds"), None)
-    # An object agno did not load from the store shows no surface at all.
-    with pytest.raises(UnboundProfile, match="bound to another definition"):
+    # An object agno did not load from the store has no manifest stamp.
+    with pytest.raises(AgentNeedsConversion):
         resolve_target(
             SimpleNamespace(
                 id="order-holds", dependencies={"ibmi_default_profile": "inspect"}
@@ -619,7 +623,6 @@ def test_a_stored_component_cannot_run_on_a_code_components_binding(
     register_code_components([], [SimpleNamespace(members=[member])], [])
     world.service.bind(world.adam, "sysadmin-member", {None: "ohinspect@acmedev"})
     code_call = SimpleNamespace(id="sysadmin-member", dependencies=None)
-    assert resolve_target(code_call, None).target is resolving
 
     shadow = {"model": MODEL, "tools": IBMI_TOOLS}
     components("sysadmin-member", shadow)

@@ -14,6 +14,8 @@ The two builder routes agno's native ``/components`` surface does not cover:
 - ``GET /toolsets`` / ``GET /toolsets/{name}`` — the curated IBM i toolset
   catalog manifests validate against; one toolset carries each tool's SQL
   ``statement``, so choosing a toolset over a custom tool rests on the SQL.
+  The reserved ``sql``, ``discovery`` and ``cl`` come first: their tools are
+  the built-in IBM i tools (``source: builtin``, no statement).
 
 Creating and updating agents is ``POST /manifests:apply`` (``app/manifest``).
 
@@ -96,16 +98,52 @@ async def delete_agent(
     )
 
 
+def _reserved_toolset(name: str) -> dict[str, Any]:
+    """A reserved toolset (``sql``, ``discovery``, ``cl``) in the shape of
+    a YAML toolset's raw entry: its tools are built-in toolkit methods."""
+    from agents.tools.ibmi_studio_shared import (
+        _IBMI_TOOLS,
+        RESERVED_TOOLSET_DESCRIPTIONS,
+        RESERVED_TOOLSETS,
+    )
+
+    title, description = RESERVED_TOOLSET_DESCRIPTIONS[name]
+    tools = RESERVED_TOOLSETS[name]
+    described = {t["name"]: t.get("description") or "" for t in _IBMI_TOOLS}
+    return {
+        "tools": list(tools),
+        "source": "builtin",
+        "title": title,
+        "description": description,
+        "tool_metadata": {tool: {"description": described[tool]} for tool in tools},
+    }
+
+
 def _list_toolsets_sync() -> list[dict[str, Any]]:
+    from agents.tools.ibmi_studio_shared import RESERVED_TOOLSETS
     from agents.utils.tools import get_toolsets_metadata, list_toolsets
 
-    return get_toolsets_metadata(*list_toolsets())
+    reserved = []
+    for name in RESERVED_TOOLSETS:
+        entry = _reserved_toolset(name)
+        reserved.append(
+            {
+                "name": name,
+                "title": entry["title"],
+                "description": entry["description"],
+                "tool_count": len(entry["tools"]),
+            }
+        )
+    return reserved + get_toolsets_metadata(*list_toolsets())
 
 
 def _get_toolset_sync(name: str) -> dict[str, Any]:
     from agents.tools.ibmi.backends.mapepire import find_yaml_tool
+    from agents.tools.ibmi_studio_shared import RESERVED_TOOLSETS
     from agents.utils.tools import get_toolset_raw
 
+    if name in RESERVED_TOOLSETS:
+        return _reserved_toolset(name)
     try:
         raw = get_toolset_raw(name)
     except KeyError:

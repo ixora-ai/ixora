@@ -1,7 +1,9 @@
 """Which slot a tool call runs under, and the connection that resolves to:
 the slot's binding (the caller's default when it allows override), else the
 caller's default connection when the agent is covered for them, else a
-refusal naming the fixes."""
+refusal naming the fixes. A code component runs on source ``system`` of the
+applied ``ibmi-agent``, and a stored component no manifest defines is
+refused."""
 
 from __future__ import annotations
 
@@ -25,9 +27,10 @@ from auth.principals import (
     PrincipalService,
 )
 from connections.service import OwnerDisabled
-from runtime.agents import AUTHOR_KEY, SURFACE_KEY
+from runtime.agents import AUTHOR_KEY, MANIFEST_KEY, SURFACE_KEY, ConnectionRequired
 from runtime.bindings import Binding, Slot
 from runtime.resolve import (
+    AgentNeedsConversion,
     ConnectionOwnerDisabled,
     NoProfile,
     ShadowedAgent,
@@ -55,15 +58,17 @@ AGENT = Agent(
         # Stamped by agno's load (app._agent_load).
         SURFACE_KEY: "s1",
         AUTHOR_KEY: "adam",
+        MANIFEST_KEY: True,
     },
 )
 
 
-TWO_SLOTS = SimpleNamespace(
+TWO_SLOTS = Agent(
     id="order-holds",
     dependencies={
         "ibmi_profiles": [{"name": "inspect"}, {"name": "release"}],
         "ibmi_tool_profiles": {"release_hold": "release"},
+        MANIFEST_KEY: True,
     },
 )
 
@@ -194,17 +199,80 @@ def test_an_unbound_slot_runs_on_the_authors_default(
     assert connections.calls == [(mine, "order-holds", "run-1")]
 
 
-def test_a_code_agent_runs_on_any_callers_default(
-    wired: tuple[UUID, _Connections, _Engine], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("applied", "access", "suffix"),
+    [("read_only", "read call", ":ro"), ("read_write", "all", "")],
+)
+def test_a_code_component_runs_on_ibmi_agents_system_source(
+    wired: tuple[UUID, _Connections, _Engine],
+    monkeypatch: pytest.MonkeyPatch,
+    applied: str,
+    access: str,
+    suffix: str,
 ) -> None:
+    """The built-in team's leader and members run on the connection of
+    source system of the applied ibmi-agent, whoever calls, capped by the
+    access that source was applied with."""
+    import sources.service as sources_mod
+
     _, connections, _ = wired
     monkeypatch.setattr(resolve_mod, "code_components", lambda agent_id: [object()])
     monkeypatch.setattr(resolve_mod, "stored_component_exists", lambda agent_id: False)
-    eves = connections.defaults["eve"] = uuid4()
-    code_agent = SimpleNamespace(id="ibmi-agent", dependencies=None)
-    with _as(EVE):
-        resolved = resolve_target(code_agent, None, user_id="eve")
-    assert (resolved.target.connection_id, resolved.via) == (eves, "default")
+    system = uuid4()
+    monkeypatch.setattr(
+        sources_mod,
+        "builtin_connection",
+        lambda: SimpleNamespace(connection_id=system, access=applied),
+    )
+    monkeypatch.setattr(connections, "target", _all_target)
+    connections.defaults["eve"] = uuid4()
+    for component in ("ibmi-team", "ibm-i-agent"):
+        with _as(EVE):
+            resolved = resolve_target(
+                SimpleNamespace(id=component, dependencies=None), None, user_id="eve"
+            )
+        assert (resolved.target.connection_id, resolved.via) == (system, "agent")
+        assert resolved.target.access == access
+        assert resolved.target.pool_key == f"conn:{system}:v1{suffix}"
+    assert connections.asked == []  # nobody's default connection
+
+
+def test_a_code_component_without_an_applied_ibmi_agent_is_refused(
+    wired: tuple[UUID, _Connections, _Engine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sources.service as sources_mod
+
+    _, connections, _ = wired
+    monkeypatch.setattr(resolve_mod, "code_components", lambda agent_id: [object()])
+    monkeypatch.setattr(resolve_mod, "stored_component_exists", lambda agent_id: False)
+
+    def missing() -> Any:
+        raise ConnectionRequired()
+
+    monkeypatch.setattr(sources_mod, "builtin_connection", missing)
+    with pytest.raises(ConnectionRequired, match="--catalog ibmi-agent"):
+        resolve_target(SimpleNamespace(id="ibmi-team"), None, user_id="adam")
+    assert connections.calls == []
+
+
+def _all_target(connection_id: UUID, **_: Any) -> Any:
+    """A connection whose JDBC access is ``all``."""
+    from pydantic import SecretStr
+
+    from connections.service import ConnectionTarget
+    from mapepire.connection import DaemonServer
+
+    return ConnectionTarget(
+        connection_id=connection_id,
+        name="prod",
+        user="AGENTSVC",
+        system_name=None,
+        server=DaemonServer(host="h", user="AGENTSVC", password=SecretStr("x")),
+        jdbc_options={"access": "all", "naming": "system"},
+        access="all",
+        pool_key=f"conn:{connection_id}:v1",
+        owner="admin",
+    )
 
 
 def test_a_stale_binding_falls_back_to_the_authors_default(
@@ -245,6 +313,7 @@ def test_dropping_the_profiles_never_moves_tools_onto_the_default_binding(
         dependencies={
             **dropped,
             SURFACE_KEY: definition_surface({"tools": tools, "dependencies": dropped}),
+            MANIFEST_KEY: True,
         },
     )
 
@@ -269,23 +338,31 @@ def test_someone_elses_agent_never_runs_on_your_default(
     assert connections.calls == []
 
 
-def test_an_unstamped_agent_is_nobodys(
-    wired: tuple[UUID, _Connections, _Engine],
+@pytest.mark.parametrize(
+    "studio",
+    [
+        SimpleNamespace(id="studio", dependencies={SURFACE_KEY: "s1"}),
+        Agent(id="studio", dependencies={SURFACE_KEY: "s1", AUTHOR_KEY: "adam"}),
+    ],
+)
+def test_a_component_no_manifest_defines_has_no_connection(
+    wired: tuple[UUID, _Connections, _Engine], studio: Any
 ) -> None:
-    """A Studio agent (or an object agno did not load) names no author."""
+    """A Studio agent (or an object agno did not load) is refused, whatever
+    its dependencies claim: only the load stamps a manifest agent."""
     _, connections, _ = wired
     connections.defaults["adam"] = uuid4()
-    studio = SimpleNamespace(id="studio", dependencies={SURFACE_KEY: "s1"})
-    with pytest.raises(UnboundProfile, match="runs only the agents you applied"):
+    with pytest.raises(AgentNeedsConversion, match="without a sources: block"):
         resolve_target(studio, None, user_id="adam")
+    assert connections.asked == [] and connections.calls == []
 
 
-def test_a_stored_team_cannot_claim_an_author(
+def test_a_stored_team_cannot_claim_a_manifest(
     wired: tuple[UUID, _Connections, _Engine],
 ) -> None:
     """A team leader's tools run with the team as the caller. Its config
-    dependencies are whatever its writer set: claiming adam as author (and a
-    bound surface) runs on neither adam's default nor the binding."""
+    dependencies are whatever its writer set: claiming adam as author, a
+    bound surface and the manifest stamp runs on no connection."""
     _, connections, _ = wired
     connections.defaults["adam"] = uuid4()
     team = Team.from_dict(
@@ -293,7 +370,7 @@ def test_a_stored_team_cannot_claim_an_author(
     )
     team.id = "order-holds"
     for tool in ("list_holds", "release_hold"):
-        with pytest.raises(UnboundProfile):
+        with pytest.raises(AgentNeedsConversion):
             resolve_target(team, tool, user_id="adam")
     assert connections.calls == []
 
@@ -405,17 +482,19 @@ def test_a_run_naming_another_user_never_runs_on_their_default(
 ) -> None:
     """An admin's workflow WebSocket may name any ``user_id``; the caller
     middleware sets no principal there. Neither that nor an admin request
-    naming eve lends eve's default to a code agent, though eve exists."""
+    naming eve lends eve's default to an agent eve applied, though eve
+    exists."""
     _, connections, _ = wired
     monkeypatch.setattr(PrincipalService, "get", lambda self, name: EVE)
-    monkeypatch.setattr(resolve_mod, "code_components", lambda agent_id: [object()])
-    monkeypatch.setattr(resolve_mod, "stored_component_exists", lambda agent_id: False)
     connections.defaults["eve"] = uuid4()
-    code_agent = SimpleNamespace(id="ibmi-agent", dependencies=None)
+    eves = Agent(
+        id="eve-agent",
+        dependencies={SURFACE_KEY: "s9", AUTHOR_KEY: "eve", MANIFEST_KEY: True},
+    )
     token = current_principal.set(caller)
     try:
         with pytest.raises(UnboundProfile):
-            resolve_target(code_agent, None, user_id="eve")
+            resolve_target(eves, None, user_id="eve")
     finally:
         current_principal.reset(token)
     assert connections.asked == [] and connections.calls == []
@@ -624,12 +703,14 @@ def test_a_background_run_ixora_assistant_started_has_no_caller(
 def test_a_binding_covers_only_the_surface_it_was_bound_to(
     wired: tuple[UUID, _Connections, _Engine],
 ) -> None:
-    """Another version, or an object agno did not load, runs on no binding."""
+    """Another version, or an agent without a surface stamp, runs on no
+    binding."""
     other = Agent(
         id="order-holds", dependencies={**AGENT.dependencies, SURFACE_KEY: "s2"}
     )
-    unstamped = SimpleNamespace(
-        id="order-holds", dependencies={"ibmi_default_profile": "release"}
+    unstamped = Agent(
+        id="order-holds",
+        dependencies={"ibmi_default_profile": "release", MANIFEST_KEY: True},
     )
     for agent in (other, unstamped):
         with pytest.raises(UnboundProfile, match="bound to another definition"):

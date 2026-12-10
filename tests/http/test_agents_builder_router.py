@@ -250,10 +250,21 @@ def test_list_toolsets_returns_catalog(client):
     resp = client.get("/toolsets")
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert len(body) == len(list_toolsets())
+    # The reserved toolsets come first, then every YAML toolset.
+    assert [item["name"] for item in body] == ["sql", "discovery", "cl"] + list(
+        list_toolsets()
+    )
     # Curated metadata projection — no raw entry internals leak.
     for item in body:
         assert set(item) == {"name", "title", "description", "tool_count"}
+
+
+def test_a_reserved_toolset_lists_its_built_in_tools(client):
+    body = client.get("/toolsets/discovery").json()
+    assert body["tools"] == ["list_schemas", "list_tables", "list_columns", "describe"]
+    assert body["source"] == "builtin" and body["title"]
+    assert all(body["tool_metadata"][t]["description"] for t in body["tools"])
+    assert client.get("/toolsets/cl").json()["tools"] == ["run_cl"]
 
 
 def test_get_toolset_returns_raw_entry(client):
@@ -302,7 +313,7 @@ def test_get_toolset_shows_each_tools_sql(client):
     # The shared catalog is never changed.
     assert client.get("/toolsets/performance").json() == body
     assert client.get("/toolsets").json() == before
-    assert len(before) == len(list_toolsets())
+    assert len(before) == len(list_toolsets()) + 3  # and the reserved three
     assert all(
         "statement" not in meta
         for meta in CATALOG.raw("performance")["tool_metadata"].values()

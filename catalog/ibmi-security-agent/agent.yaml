@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ixora-ai/ixora/main/docs/schemas/agent-manifest.v3.schema.json
+#
+# Investigates IBM i security posture. Only an admin applies it:
+#   ixora agents apply --catalog ibmi-security-agent --connection system=<connection>
+apiVersion: ixora/v3
+kind: Agent
+id: ibmi-security-agent
+name: IBM i Security Agent
+description: Investigates IBM i security posture across attack domains, from library list and adopted authority to *PUBLIC exposure and system security values.
+instructions: { file: instructions.md }
+sources:
+  system:
+    type: ibmi
+    connection: system
+prebuilt:
+  - source: system
+    toolsets: [sql, discovery, cl, library_list_all, security_all]
+toolkits: [web]
+skills: [attack-vectors, audit-journal-analysis, authority-exposure, system-audit]
+knowledge: security-knowledge
+learning: true

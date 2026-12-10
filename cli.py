@@ -19,16 +19,24 @@ class AgentSpec:
     label: str
 
 
+# The built-in IBM i team's members. They run on the connection of the
+# catalog agent ibmi-agent, which an admin applies first.
 AGENTS: dict[str, AgentSpec] = {
-    "assistant": AgentSpec("agents.ibmi_agent", "ibmi_assistant", "IBM i Agent"),
+    "assistant": AgentSpec(
+        "agents.ibmi_agent", "ibmi_assistant_team_member", "IBM i Agent"
+    ),
     "security": AgentSpec(
-        "agents.ibmi_security_agent", "security_assistant", "IBM i Security Agent"
+        "agents.ibmi_security_agent",
+        "security_assistant_team_member",
+        "IBM i Security Agent",
     ),
     "knowledge": AgentSpec(
-        "agents.ibmi_knowledge_agent", "knowledge_agent", "IBM i Knowledge Agent"
+        "agents.ibmi_knowledge_agent",
+        "knowledge_agent_team_member",
+        "IBM i Knowledge Agent",
     ),
     "sysadmin": AgentSpec(
-        "agents.ibmi_sysadmin_agent", "sysadmin_agent", "IBM i Sysadmin Agent"
+        "agents.ibmi_sysadmin_agent", "sysadmin_team_member", "IBM i Sysadmin Agent"
     ),
 }
 

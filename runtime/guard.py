@@ -1,14 +1,23 @@
 """Refuse runs that cannot run, and schedules that could not.
 
+IBM i without a connection (:func:`_builtin_refusal`), first on a run, a
+continue and a schedule create or retarget, for agents, teams and workflows:
+a code-defined component with IBM i tools (the built-in team, its members)
+runs on source ``system`` of the manifest agent ``ibmi-agent``, so while no
+admin has applied it the run is refused with 409 ``connection_required``; a
+stored agent with IBM i tools that no manifest defines, or a stored team or
+workflow that carries the IBM i toolkit or runs such an agent, has no
+connection and is refused with 409 ``agent_needs_conversion``. A run that
+pins a version does not pass these two.
+
 Runs, before agno loads the component (``POST /{agents|teams|workflows}/{id}/runs``):
 
 - from the scheduler loopback (a principal whose ``via`` is ``__scheduler__``):
-  scheduled runs never use a default connection, so every profile slot needs
-  a binding in force — of the agent, or of every IBM i agent a code-defined
-  team or workflow runs — else 409 ``bindings_required``;
-- from anyone else, for an agent: every slot no binding fills must be filled
-  by the caller's default connection (the agent is code-defined, or they
-  applied its current version), else 409 ``profile_unbound``. A run that pins
+  scheduled runs never use a default connection, so every profile slot of a
+  stored agent needs a binding in force, else 409 ``bindings_required``;
+- from anyone else, for a stored agent: every slot no binding fills must be
+  filled by the caller's default connection (they applied its current
+  version), else 409 ``profile_unbound``. A run that pins
   a version (agno's ``version`` form field) passes: that version's own author
   and surface decide, at each tool call. The agent is read as agno's run
   route reads it (its catalog rule: own, unowned, or published), so an agent
@@ -96,7 +105,12 @@ from app.asgi import (
 from app.errors import ApiError
 from auth.principals import Principal
 from db.session import get_postgres_db
-from runtime.agents import code_ibmi_runners
+from runtime.agents import (
+    ConnectionRequired,
+    code_components,
+    code_ibmi_runners,
+    stored_agent,
+)
 from runtime.bindings import (
     bind_command,
     bind_fix,
@@ -155,12 +169,18 @@ class RunGuardMiddleware:
                 kind, component_id = runs.groups()
                 principal = _principal(scope)
                 refusal = await run_in_threadpool(
-                    _run_refusal, kind, component_id, principal, Request(scope)
+                    _builtin_refusal, kind, component_id, scope
                 )
+                unbound: ApiError | None = None
+                if refusal is None:
+                    refusal = unbound = await run_in_threadpool(
+                        _run_refusal, kind, component_id, principal, Request(scope)
+                    )
                 if kind == "agents":
                     body, receive = await buffered(receive)
                     if (
                         refusal is not None
+                        and refusal is unbound
                         and not _scheduled(principal)
                         and await form_field(scope, body, "version")
                     ):
@@ -203,6 +223,8 @@ class RunGuardMiddleware:
                 body, receive = await buffered(receive)
                 session_id = await form_field(scope, body, "session_id")
                 refusal = await run_in_threadpool(
+                    _builtin_refusal, kind, component_id, scope
+                ) or await run_in_threadpool(
                     _continue_refusal, kind, component_id, run_id, session_id, scope
                 )
             elif method == "POST" and _EVAL_RUNS.search(path):
@@ -233,6 +255,85 @@ def _scoped_user(scope: Scope) -> tuple[bool, str | None]:
         return True, get_scoped_user_id(Request(scope))
     except HTTPException:
         return False, None
+
+
+def _builtin_refusal(kind: str, component_id: str, scope: Scope) -> ApiError | None:
+    """The IBM i refusal of a run or continue (module docs)."""
+    known, user_id = _scoped_user(scope)
+    if not known:
+        return None
+    return builtin_refusal(kind, component_id, user_id)
+
+
+def builtin_refusal(
+    kind: str, component_id: str, user_id: str | None
+) -> ApiError | None:
+    """409 ``connection_required`` when ``/{kind}/{component_id}`` is a
+    code-defined component with IBM i tools and ``ibmi-agent`` is not
+    applied; 409 ``agent_needs_conversion`` when it is, or runs, a stored
+    component with IBM i tools that no manifest defines; else None.
+    ``user_id`` is agno's scoped user id: a component that caller may not
+    see passes, and agno answers 404."""
+    from sources.service import builtin_connection
+
+    runners: list[str] | None
+    if kind == "agents":
+        code = code_components(component_id)
+        runners = [component_id for c in code if c.carries_ibmi] if code else None
+    else:
+        runners = code_ibmi_runners(kind, component_id)
+    if runners is not None:
+        if not runners:
+            return None
+        try:
+            builtin_connection()
+        except ConnectionRequired as exc:
+            return ApiError(409, "connection_required", str(exc))
+        return None
+    unconverted = _unconverted(kind, component_id, user_id)
+    if unconverted is None:
+        return None
+    return ApiError(
+        409,
+        "agent_needs_conversion",
+        f"Agent {unconverted} uses IBM i tools without a sources: block. "
+        "Write it as an ixora/v3 manifest and apply it.",
+        agent=unconverted,
+    )
+
+
+def _carries_ibmi(config: Any) -> bool:
+    from agents.tools.ibmi_studio_shared import IBMI_TOOLKIT_NAME
+
+    tools = config.get("tools") if isinstance(config, dict) else None
+    return any(
+        isinstance(tool, dict) and tool.get("toolkit") == IBMI_TOOLKIT_NAME
+        for tool in tools or []
+    )
+
+
+def _unconverted(kind: str, component_id: str, user_id: str | None) -> str | None:
+    """The stored component with IBM i tools and no manifest that a run of
+    ``/{kind}/{component_id}`` reaches (the component itself, or an agent of
+    its current version), else None."""
+    from toolbox.runtime import runs_agents
+
+    if kind == "agents":
+        current = stored_agent(component_id, user_id)
+        if current is not None and current.carries_ibmi and not current.from_manifest:
+            return component_id
+        return None
+    db = get_postgres_db()
+    if db.get_component(component_id, user_id=user_id) is None:
+        return None
+    row = db.get_config(component_id)
+    if _carries_ibmi((row or {}).get("config")):
+        return component_id
+    for agent_id, _ in runs_agents(component_id):
+        current = stored_agent(agent_id)
+        if current is not None and current.carries_ibmi and not current.from_manifest:
+            return agent_id
+    return None
 
 
 def _toolbox_refusal(
@@ -299,7 +400,8 @@ def _run_refusal(
         # Assistant starts and the finished-work reports AgentOS starts all
         # arrive here.
         return _bindings_required(kind, component_id, "Run refused")
-    if kind != "agents":
+    if kind != "agents" or code_components(component_id):
+        # A code component runs on ibmi-agent's connection (_builtin_refusal).
         return None
     try:
         user_id = get_scoped_user_id(request)
@@ -399,7 +501,9 @@ def _schedule_refusal(
         return None
     from toolbox.runtime import schedule_refusal
 
-    refusal: ApiError | None = schedule_refusal(kind, component_id, user_id)
+    refusal: ApiError | None = builtin_refusal(
+        kind, component_id, user_id
+    ) or schedule_refusal(kind, component_id, user_id)
     if refusal is not None:
         return refusal
     return _bindings_required(kind, component_id, "Cannot schedule", user_id)
@@ -408,28 +512,21 @@ def _schedule_refusal(
 def _bindings_required(
     kind: str, component_id: str, lead: str, user_id: str | None = None
 ) -> ApiError | None:
-    """409 ``bindings_required`` when running ``/{kind}/{component_id}/runs``
-    on a schedule would reach a slot no binding fills; ``None`` otherwise, and
-    for a stored team or workflow (its members are known only when it runs).
-    With ``user_id`` (agno's scoped user id), an agent that caller may not see
-    (another caller's draft) is ``None``; a code team's or workflow's agents
-    are code-defined, so every caller sees them."""
-    runners = (
-        [component_id] if kind == "agents" else code_ibmi_runners(kind, component_id)
-    )
-    scoped = user_id if kind == "agents" else None
+    """409 ``bindings_required`` when running the stored agent
+    ``/agents/{component_id}/runs`` on a schedule would reach a slot no
+    binding fills; ``None`` otherwise, for a code component, and for a team
+    or workflow. With ``user_id`` (agno's scoped user id), an agent that
+    caller may not see (another caller's draft) is ``None``."""
+    if kind != "agents" or code_components(component_id):
+        # Code components run on ibmi-agent's connection (_builtin_refusal);
+        # a stored team's or workflow's agents are checked at each call.
+        return None
     service = get_bindings_service()
-    unbound: list[str] = []
-    commands: list[str] = []
-    for agent_id in runners or ():
-        bound = service.bindings(agent_id, scoped)
-        slots = unbound_slots(bound)
-        if slots:
-            unbound += slots if kind == "agents" else [f"{agent_id}/{s}" for s in slots]
-            commands.append(bind_command(agent_id, list(bound), slots))
+    bound = service.bindings(component_id, user_id)
+    unbound = unbound_slots(bound)
     if not unbound:
         return None
-    command = " && ".join(commands)
+    command = bind_command(component_id, list(bound), unbound)
     return ApiError(
         409,
         "bindings_required",

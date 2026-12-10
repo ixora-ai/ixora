@@ -941,10 +941,13 @@ def test_a_tasks_own_run_writes_its_folder_whoever_it_acts_for(
 @pytest.fixture
 def bindings(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
     """The run guard's bindings, by agent id: each slot's connection (an
-    object with its ``owner``), or ``None`` when unbound."""
+    object with its ``owner``), or ``None`` when unbound. The guard reads
+    ``ibmi-agent`` as a stored agent (a code agent needs no binding: it runs
+    on the built-in connection)."""
     import runtime.guard
 
     slots: dict[str, dict[str, Any]] = {}
+    monkeypatch.setattr(runtime.guard, "code_components", lambda agent_id: [])
     monkeypatch.setattr(
         runtime.guard,
         "get_bindings_service",

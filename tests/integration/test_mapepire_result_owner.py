@@ -143,7 +143,9 @@ def app_with_tools(
     monkeypatch.setattr(
         mp_mod, "resolve_target", lambda *a, **k: Resolved(target, "binding")
     )
-    # No profile binding to check: the target above stands in for it.
+    # No profile binding or built-in connection to check: the target above
+    # stands in for it.
+    monkeypatch.setattr(guard_mod, "builtin_refusal", lambda *a, **k: None)
     monkeypatch.setattr(guard_mod, "_run_refusal", lambda *a, **k: None)
     monkeypatch.setattr(guard_mod, "_bindings_required", lambda *a, **k: None)
     reader = Agent(

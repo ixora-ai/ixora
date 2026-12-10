@@ -105,12 +105,96 @@ def test_a_mixed_agent_lowers_its_ibmi_source_to_a_slot() -> None:
     assert compiled.definition["apiVersion"] == "ixora/v3"
     assert compiled.definition["sources"]["prod"]["port"] == 8076
     assert compiled.definition["tools"]["ibmi"]["open_holds"]["profile"] == "prod"
-    # The IBM i tools are there; Toolbox's are not agno tools of the config.
+    # The carriers of its ibmi-sql tool are there, and no built-in tool
+    # without a prebuilt entry; Toolbox's are not agno tools of the config.
     names = [t["name"] for t in compiled.config["tools"]]
-    assert "validate_and_run_sql" in names and "top_customers" not in names
+    assert names == ["run_tool", "describe_tool", "list_tools"]
     assert any("read-only login" in w for w in compiled.warnings)
     # Secrets never reach the definition.
     assert "${SHOP_PASSWORD}" in json.dumps(compiled.definition)
+
+
+def test_an_ibmi_source_without_prebuilt_has_no_built_in_tools() -> None:
+    compiled = _compile(sources={"prod": IBMI})
+    assert compiled.config["tools"] == []
+    assert compiled.config["dependencies"]["ibmi_toolsets"] == []
+    assert compiled.definition["ibmi_prebuilt"] == {"source": None, "toolsets": []}
+
+
+@pytest.mark.parametrize(
+    ("toolsets", "tools"),
+    [
+        (["sql"], ["validate_and_run_sql", "validate_sql"]),
+        (["discovery"], ["list_schemas", "list_tables", "list_columns", "describe"]),
+        (["cl"], ["run_cl"]),
+        (
+            ["cl", "sql"],
+            ["validate_and_run_sql", "run_cl", "validate_sql"],
+        ),
+    ],
+)
+def test_the_reserved_toolsets_attach_exactly_their_tools(
+    toolsets: list[str], tools: list[str]
+) -> None:
+    compiled = _compile(
+        sources={"prod": IBMI}, prebuilt=[{"source": "prod", "toolsets": toolsets}]
+    )
+    assert [t["name"] for t in compiled.config["tools"]] == tools
+    # Reserved names are not YAML toolsets: they never reach the scope.
+    assert compiled.config["dependencies"]["ibmi_toolsets"] == []
+    assert compiled.definition["ibmi_prebuilt"] == {
+        "source": "prod",
+        "toolsets": toolsets,
+    }
+
+
+def test_a_yaml_toolset_attaches_the_carriers_and_a_write_one_run_write_tool() -> None:
+    reads = _compile(
+        sources={"prod": IBMI},
+        prebuilt=[{"source": "prod", "toolsets": ["system_health"]}],
+    )
+    assert [t["name"] for t in reads.config["tools"]] == [
+        "run_tool",
+        "describe_tool",
+        "list_tools",
+    ]
+    assert reads.config["dependencies"]["ibmi_toolsets"] == ["system_health"]
+    # security_all holds tools declared security.readOnly: false.
+    writes = _compile(
+        sources={"prod": IBMI},
+        prebuilt=[{"source": "prod", "toolsets": ["security_all"]}],
+    )
+    assert "run_write_tool" in [t["name"] for t in writes.config["tools"]]
+
+
+def test_run_write_tool_attaches_for_an_ibmi_sql_tool_that_writes() -> None:
+    write = {**HOLDS, "statement": "UPDATE ORDLIB.HOLDS SET X = 1"}
+    write["security"] = {"readOnly": False}
+    compiled = _compile(sources={"prod": IBMI}, tools={"release": write})
+    assert [t["name"] for t in compiled.config["tools"]] == [
+        "run_tool",
+        "run_write_tool",
+        "describe_tool",
+        "list_tools",
+    ]
+
+
+def test_adding_a_reserved_toolset_changes_the_digest() -> None:
+    sql = _compile(
+        sources={"prod": IBMI}, prebuilt=[{"source": "prod", "toolsets": ["sql"]}]
+    )
+    both = _compile(
+        sources={"prod": IBMI},
+        prebuilt=[{"source": "prod", "toolsets": ["sql", "cl"]}],
+    )
+    assert sql.digest != both.digest
+
+
+def test_an_unknown_ibmi_toolset_is_refused() -> None:
+    with pytest.raises(ManifestError, match="unknown toolsets nope"):
+        _compile(
+            sources={"prod": IBMI}, prebuilt=[{"source": "prod", "toolsets": ["nope"]}]
+        )
 
 
 def test_a_toolbox_only_agent_has_no_ibmi_tools_or_slots() -> None:
@@ -212,7 +296,11 @@ def test_tool_files_merge_into_tools() -> None:
             "attaches a prebuilt tool of that name",
         ),
         (
-            {"sources": {"shop": PG, "prod": IBMI}, "tools": {"run_cl": TOP}},
+            {
+                "sources": {"shop": PG, "prod": IBMI},
+                "tools": {"run_cl": TOP},
+                "prebuilt": [{"source": "prod", "toolsets": ["cl"]}],
+            },
             "an IBM i tool and a Toolbox tool",
         ),
         # Ixora writes kind and name: a document cannot make a source a tool

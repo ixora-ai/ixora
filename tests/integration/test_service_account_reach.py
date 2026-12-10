@@ -686,8 +686,9 @@ def test_a_published_agents_draft_versions_stay_its_owners(
 
 def test_a_run_of_anothers_ibmi_draft_is_not_found(cast: SimpleNamespace) -> None:
     """The run guard reads the agent as the caller may see it: another
-    caller's IBM i draft is agno's 404, not a 409 that names its slots. Its
-    owner and an admin, who have no connection, get the refusal."""
+    caller's IBM i draft is agno's 404, not a 409 that names it. Its owner
+    and an admin get the refusal: a Studio agent with IBM i tools has no
+    connection until it is converted to an ixora/v3 manifest."""
     client = cast.client
     _component(
         client,
@@ -701,8 +702,10 @@ def test_a_run_of_anothers_ibmi_draft_is_not_found(cast: SimpleNamespace) -> Non
         assert ran.status_code == 404, ran.text
     for headers in (cast.devuser, cast.admin):
         ran = _run(client, "agents", "order-ibmi-draft", headers)
-        assert (ran.status_code, ran.json()["error_id"]) == (409, "profile_unbound")
-        assert ran.json()["unbound"] == ["default"]
+        assert (ran.status_code, ran.json()["error_id"]) == (
+            409,
+            "agent_needs_conversion",
+        )
 
 
 def test_a_schedule_of_anothers_ibmi_draft_is_left_to_agno(
@@ -712,7 +715,7 @@ def test_a_schedule_of_anothers_ibmi_draft_is_left_to_agno(
     caller may see them. Scheduling another caller's IBM i draft answers as
     scheduling an agent that does not exist; repointing another caller's
     schedule at it is agno's 404. Its owner and an admin, who see the draft,
-    get ``bindings_required``."""
+    get ``agent_needs_conversion``."""
     client = cast.client
     _component(
         client,
@@ -725,14 +728,13 @@ def test_a_schedule_of_anothers_ibmi_draft_is_left_to_agno(
         hidden = _schedule(client, headers, "hidden", "order-ibmi-draft")
         missing = _schedule(client, headers, "missing", "no-such-agent")
         assert hidden.status_code == missing.status_code, hidden.text
-        assert "bindings_required" not in hidden.text
+        assert "agent_needs_conversion" not in hidden.text
     for headers in (cast.devuser, cast.admin):
         refused = _schedule(client, headers, "refused", "order-ibmi-draft")
         assert (refused.status_code, refused.json()["error_id"]) == (
             409,
-            "bindings_required",
+            "agent_needs_conversion",
         )
-        assert refused.json()["unbound"] == ["default"]
 
     # devuser's schedule, aimed at the draft as only its owner could aim it.
     created = _schedule(client, cast.devuser, "daily", "order-status")
@@ -753,7 +755,7 @@ def test_a_schedule_of_anothers_ibmi_draft_is_left_to_agno(
     )
     assert (patched.status_code, patched.json()["error_id"]) == (
         409,
-        "bindings_required",
+        "agent_needs_conversion",
     )
 
 

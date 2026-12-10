@@ -1,5 +1,14 @@
 """Resolve the connection one IBM i tool call runs on.
 
+A code-defined component (the built-in IBM i team, its members, and every
+other code component of the ibmi-core pack) runs on source ``system`` of the
+manifest agent ``ibmi-agent``, which an admin applies from the catalog
+(:func:`sources.service.builtin_connection`), capped by that source's stored
+access; without it the call is refused (:class:`ConnectionRequired`). A
+stored agent, team or workflow that no manifest defines has no connection
+(:class:`AgentNeedsConversion`). The rest of this text is about a manifest
+agent.
+
 A call's profile slot comes from the calling agent object — its stored
 definition — never from ``run_context.dependencies``, which a caller can
 override through the run form (DECISIONS #13):
@@ -85,6 +94,7 @@ from runtime.agents import (
     code_components,
     covered,
     loaded_author,
+    loaded_from_manifest,
     loaded_surface,
     personal_toolkits,
     stored_component_exists,
@@ -158,6 +168,18 @@ class ConnectionOwnerDisabled(UnboundProfile):
             f"{agent_id}: profile '{slot}' is bound to {owner}'s connection "
             f"{connection}, and {owner} is disabled (connection_owner_disabled). "
             f"Rebind it: {command}",
+        )
+
+
+class AgentNeedsConversion(Exception):
+    """A stored agent, team or workflow with IBM i tools that no manifest
+    defines (one built in Studio): it has no connection to run on."""
+
+    def __init__(self, agent_id: str) -> None:
+        self.agent_id = agent_id
+        super().__init__(
+            f"Agent {agent_id} uses IBM i tools without a sources: block. "
+            "Write it as an ixora/v3 manifest and apply it."
         )
 
 
@@ -397,23 +419,27 @@ def resolve_target(
     id, :class:`UnboundProfile` when no binding covers ``agent`` and the
     caller's default connection does not fill the slot, and
     :class:`ConnectionOwnerDisabled` when the binding's connection belongs to
-    a disabled principal.
+    a disabled principal. A code component runs on the built-in connection
+    (:func:`_builtin`); a stored component no manifest defines raises
+    :class:`AgentNeedsConversion`.
     """
     agent_id = str(agent.id)
-    slot = tool_slot(agent, tool_name)
-    if slot is None:
-        raise NoProfile(agent_id, tool_name)
     code = bool(code_components(agent_id))
     if code and stored_component_exists(agent_id):
         raise ShadowedAgent(agent_id)
-    surface = None if code else loaded_surface(agent)
+    if code:
+        return _builtin(agent_id, run_id)
+    if not loaded_from_manifest(agent):
+        raise AgentNeedsConversion(agent_id)
+    slot = tool_slot(agent, tool_name)
+    if slot is None:
+        raise NoProfile(agent_id, tool_name)
+    surface = loaded_surface(agent)
     bindings = get_bindings_service()
     binding = bindings.binding(agent_id, slot)
     # A stored agent object without a surface was not loaded from the store,
     # so it cannot show which definition it runs: no binding covers it.
-    stale = binding is not None and (
-        binding.surface != surface or (not code and surface is None)
-    )
+    stale = binding is not None and (binding.surface != surface or surface is None)
     via: Via
     if binding is not None and not stale:
         connection_id, via = binding.connection_id, "binding"
@@ -432,9 +458,7 @@ def resolve_target(
         caller = run_caller(user_id, metadata)
         default = None if caller is None else get_connections_service().default(caller)
         is_covered = covered(
-            code,
-            None if code else loaded_author(agent),
-            None if caller is None else caller.name,
+            False, loaded_author(agent), None if caller is None else caller.name
         )
         if default is None or not is_covered:
             slots = bindings.slots(agent_id)
@@ -463,6 +487,25 @@ def resolve_target(
         target = read_only_target(target)
     _touch_last_used(connection_id)
     return Resolved(target, via)
+
+
+def _builtin(agent_id: str, run_id: str | None) -> Resolved:
+    """The built-in connection a code component's call runs on, capped by
+    the access ``ibmi-agent``'s ``system`` source was applied with.
+
+    Raises :class:`ConnectionRequired` when ``ibmi-agent`` is not applied,
+    and :class:`~connections.service.OwnerDisabled` when its connection's
+    owner is disabled."""
+    from sources.service import builtin_connection
+
+    row = builtin_connection()
+    target = get_connections_service().target(
+        row.connection_id, agent_id=agent_id, run_id=run_id, actor=acting_principal()
+    )
+    if row.access == "read_only":
+        target = read_only_target(target)
+    _touch_last_used(row.connection_id)
+    return Resolved(target, "agent")
 
 
 def _source_access(agent: Any, slot: str) -> str | None:

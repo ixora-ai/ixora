@@ -63,8 +63,10 @@ from mapepire import (
     QueryResult,
     get_pool,
 )
+from runtime.agents import ConnectionRequired
 from runtime.bindings import Via
 from runtime.resolve import (
+    AgentNeedsConversion,
     NoProfile,
     ShadowedAgent,
     SubmitterInactive,
@@ -648,7 +650,13 @@ class MapepireBackend(IBMiBackend):
             return _error_envelope(
                 label, RUNTIME_PROFILE_UNBOUND, str(exc), source=Source.RUNTIME
             )
-        except (ConnectionsError, VaultError, SubmitterInactive) as exc:
+        except (
+            ConnectionsError,
+            VaultError,
+            SubmitterInactive,
+            ConnectionRequired,
+            AgentNeedsConversion,
+        ) as exc:
             return _error_envelope(
                 label, RUNTIME_CONNECTION_UNAVAILABLE, str(exc), source=Source.RUNTIME
             )

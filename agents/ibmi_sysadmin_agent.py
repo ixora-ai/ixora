@@ -18,6 +18,11 @@ Tool composition:
     validate_and_run_sql (ad-hoc QSYS2 queries), run_cl (remediation)
   - query_web        (WebContextProvider — Parallel.ai)
 
+This module defines the built-in IBM i team's member (``teams/ibmi_team.py``),
+which runs on the connection of the applied catalog agent ``ibmi-agent``. The
+standalone agent is the catalog manifest ``catalog/ibmi-sysadmin-agent``, which an admin
+applies; the agent object here is not registered and exists to be copied.
+
 Test: uv run python -m agents.ibmi_sysadmin_agent
 """
 

@@ -50,9 +50,18 @@ MANAGED_BY = "manifest"
 # principal who applied the loaded version, under.
 SURFACE_KEY = "ixora_surface"
 AUTHOR_KEY = "ixora_applied_by"
+# The ``dependencies`` key ``app._agent_load`` sets on every agent agno loads
+# from the store: whether a manifest defines the loaded config.
+MANIFEST_KEY = "ixora_manifest"
 # The ``dependencies`` key ``app._agent_load`` sets on every team agno loads
 # from the store, replacing any value the config carries.
 STORED_TEAM_KEY = "ixora_stored_team"
+# The built-in IBM i team and the other code components of the ibmi-core
+# pack run on this source of this catalog agent (``catalog/ibmi-agent``),
+# once an admin has applied it (:func:`sources.service.builtin_connection`).
+BUILTIN_AGENT = "ibmi-agent"
+BUILTIN_SOURCE = "system"
+BUILTIN_TEAM = "ibmi-team"
 # agno Agent and Team config keys a stored component never carries. A stored
 # ``filesystem`` roots the agent's files at any host path or database schema
 # the config names, and ``save_response_to_file`` writes each response to any
@@ -239,6 +248,18 @@ def _walk(nodes: Iterable[Any], seen: set[int]) -> Iterator[Agent | Team]:
             child = getattr(node, attr, None)
             if isinstance(child, Agent | Team):
                 yield from _walk([child], seen)
+
+
+class ConnectionRequired(Exception):
+    """The built-in IBM i team has no connection: the catalog agent
+    ``ibmi-agent`` is not applied, or has no ibmi source ``system``."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The built-in IBM i team runs on the connection of agent ibmi-agent, "
+            "which is not applied. An admin applies it with: ixora agents apply "
+            "--catalog ibmi-agent --connection system=<connection>"
+        )
 
 
 class NotAgentOwner(PermissionError):
@@ -513,6 +534,15 @@ def _stamped(agent: Any, key: str) -> str | None:
 def loaded_surface(agent: Any) -> str | None:
     """The surface stamped on an agent agno loaded from the store, else ``None``."""
     return _stamped(agent, SURFACE_KEY)
+
+
+def loaded_from_manifest(agent: Any) -> bool:
+    """Whether agno loaded this agent from a stored config a manifest
+    defines (the load stamp, never the agent's metadata)."""
+    if not isinstance(agent, Agent):
+        return False
+    dependencies = getattr(agent, "dependencies", None)
+    return isinstance(dependencies, dict) and dependencies.get(MANIFEST_KEY) is True
 
 
 def loaded_author(agent: Any) -> str | None:

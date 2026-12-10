@@ -660,10 +660,25 @@ def test_a_routine_fires_as_its_owner(
     )
 
 
-def test_a_routine_on_an_unbound_ibmi_agent_is_refused_at_the_door(
-    company: FastAPI, callers: Callers, bindings: dict[str, dict[str, Any]]
+def test_a_routine_on_a_code_ibmi_agent_without_a_connection_is_refused(
+    company: FastAPI, callers: Callers, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bindings["ibmi-agent"] = {"default": None}
+    """A code agent with IBM i tools runs on ibmi-agent's source system: a
+    Routine that fires while no ibmi-agent is applied is refused at the door."""
+    import runtime.guard
+    import sources.service
+    from runtime.agents import ConnectionRequired
+
+    monkeypatch.setattr(
+        runtime.guard,
+        "code_components",
+        lambda agent_id: [SimpleNamespace(carries_ibmi=True)],
+    )
+
+    def missing() -> Any:
+        raise ConnectionRequired()
+
+    monkeypatch.setattr(sources.service, "builtin_connection", missing)
     seen = _reached(company, "/agents/{agent_id}/runs")
     owner = Principal(ADMIN.id, "admin", "admin", False, via="__scheduler__")
 
@@ -673,7 +688,10 @@ def test_a_routine_on_an_unbound_ibmi_agent_is_refused_at_the_door(
         headers=callers.headers(owner),
     )
 
-    assert (fired.status_code, fired.json()["error_id"]) == (409, "bindings_required")
+    assert (fired.status_code, fired.json()["error_id"]) == (
+        409,
+        "connection_required",
+    )
     assert seen == []
 
 

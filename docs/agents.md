@@ -6,7 +6,7 @@ This page covers the agents defined in code: the four IBM i agents the `ibmi-cor
 
 <!-- When adding an agent, add a row here and a section under "Agent details". -->
 
-The `ibmi-core` pack (`app/packs/catalog/ibmi_core.py`) registers these agents:
+These four agents are no longer registered by the `ibmi-core` pack. Each is an `ixora/v3` manifest under `catalog/<id>/` that an admin applies with `ixora agents apply --catalog <id> --connection system=<connection>`; the IBM i Team keeps copies of their code modules as members and runs on source `system` of the applied `ibmi-agent`. The table lists the modules the members copy:
 
 | Agent ID | Name | Object | IBM i tools | Skills | Knowledge base |
 |---|---|---|---|---|---|

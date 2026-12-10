@@ -268,6 +268,9 @@ class _Schedules:
     def _owned(self, user_id: str | None) -> list[dict[str, Any]]:
         return [r for r in self.rows if user_id is None or r.get("user_id") == user_id]
 
+    def get_component(self, component_id: str, user_id: str | None = None) -> None:
+        return None  # no stored team or workflow
+
     def get_schedules(
         self, *, limit: int, page: int, user_id: str | None = None
     ) -> tuple[list[dict], int]:
@@ -335,11 +338,14 @@ def agents(monkeypatch: pytest.MonkeyPatch, drafts: set[str]) -> dict[str, Any]:
         return None
 
     monkeypatch.setattr(router_mod, "stored_agents", stored_agents)
-    monkeypatch.setattr(
-        router_mod,
-        "code_components",
-        lambda agent_id: v if isinstance(v := registry.get(agent_id), list) else [],
-    )
+
+    def code_components(agent_id: str) -> list[Any]:
+        found = registry.get(agent_id)
+        return found if isinstance(found, list) else []
+
+    # The router and the run guard read the same registry.
+    monkeypatch.setattr(router_mod, "code_components", code_components)
+    monkeypatch.setattr(guard_mod, "code_components", code_components)
     monkeypatch.setattr(router_mod, "stored_agent", stored_agent)
     monkeypatch.setattr(router_mod, "get_postgres_db", lambda: _Schedules([]))
     return registry
@@ -1854,30 +1860,56 @@ def test_scheduled_runs_need_every_slot_bound(
     assert client.post("/agents/order-holds/runs").json() == {"ran": "order-holds"}
 
 
-def test_scheduled_team_runs_need_their_members_bound(
+@pytest.fixture
+def builtin(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Whether ibmi-agent is applied with an ibmi source ``system``:
+    ``row`` set to its source row, or None (``connection_required``)."""
+    import sources.service as sources_mod
+    from runtime.agents import ConnectionRequired
+
+    state: dict[str, Any] = {"row": None}
+
+    def builtin_connection() -> Any:
+        if state["row"] is None:
+            raise ConnectionRequired()
+        return state["row"]
+
+    monkeypatch.setattr(sources_mod, "builtin_connection", builtin_connection)
+    return state
+
+
+def test_a_code_team_runs_only_once_ibmi_agent_is_applied(
     client: TestClient,
-    bindings: _Bindings,
     callers: Callers,
     runners: dict[tuple[str, str], list[str]],
+    builtin: dict[str, Any],
 ) -> None:
-    bindings.slots_by_agent["ibmi-agent"] = [Slot("default", None, {})]
-    runners[("teams", "ops-team")] = ["ibmi-agent"]
-    assert client.post("/teams/ops-team/runs").json() == {"ran": "ops-team"}
-
-    _call_as(client, callers, SCHEDULER_PRINCIPAL)
-    resp = client.post("/teams/ops-team/runs")
-    assert resp.status_code == 409
-    assert resp.json()["unbound"] == ["ibmi-agent/default"]
-    assert resp.json()["bind_command"] == "ixora agents bind ibmi-agent <connection>"
+    """The built-in team runs on source system of the applied ibmi-agent:
+    with none, every run is 409 connection_required, scheduled or not; with
+    one, no binding is asked for."""
+    runners[("teams", "ibmi-team")] = ["ibmi-team", "ibm-i-agent"]
+    for principal in (ADAM, SCHEDULER_PRINCIPAL):
+        _call_as(client, callers, principal)
+        resp = client.post("/teams/ibmi-team/runs", data={"message": "hello"})
+        assert (resp.status_code, resp.json()["error_id"]) == (
+            409,
+            "connection_required",
+        )
+        assert "ixora agents apply --catalog ibmi-agent" in resp.json()["detail"]
+    builtin["row"] = SimpleNamespace(connection_id=uuid4(), access="read_only")
+    for principal in (ADAM, SCHEDULER_PRINCIPAL):
+        _call_as(client, callers, principal)
+        resp = client.post("/teams/ibmi-team/runs", data={"message": "hello"})
+        assert resp.json() == {"ran": "ibmi-team"}
 
 
 def test_a_single_slot_agent_is_told_to_bind_without_a_slot_name(
     client: TestClient, bindings: _Bindings
 ) -> None:
-    bindings.slots_by_agent["ibmi-agent"] = [Slot("default", None, {})]
-    resp = client.post("/full/agents/ibmi-agent/runs")  # under a mount prefix
+    bindings.slots_by_agent["holds-one"] = [Slot("default", None, {})]
+    resp = client.post("/full/agents/holds-one/runs")  # under a mount prefix
     assert resp.status_code == 409
-    assert resp.json()["bind_command"] == "ixora agents bind ibmi-agent <connection>"
+    assert resp.json()["bind_command"] == "ixora agents bind holds-one <connection>"
 
 
 def test_a_version_pinned_run_is_left_to_its_tool_calls(
@@ -2173,36 +2205,22 @@ def test_a_malformed_schedule_body_is_left_to_agno(client: TestClient) -> None:
     assert resp.json() == {"unparsed": "{not json"}
 
 
-def test_team_and_workflow_schedules_check_the_agents_they_run(
+def test_team_and_workflow_schedules_need_ibmi_agent_applied(
     client: TestClient,
-    bindings: _Bindings,
     runners: dict[tuple[str, str], list[str]],
+    builtin: dict[str, Any],
 ) -> None:
-    bindings.slots_by_agent["ibmi-agent"] = [Slot("default", None, {})]
-    runners[("teams", "ops-team")] = ["ibmi-agent", "order-holds"]
+    runners[("teams", "ibmi-team")] = ["ibmi-team"]
     runners[("workflows", "no-ibmi")] = []
-    bindings.bound["order-holds"] = {"inspect": INSPECT}
 
-    resp = client.post("/schedules", json=_schedule("/teams/ops-team/runs"))
-    assert resp.status_code == 409
-    assert resp.json() == {
-        "detail": (
-            "Cannot schedule: ops-team has 2 profiles unbound (ibmi-agent/default, "
-            "order-holds/release), and scheduled and Company runs use bindings "
-            "only, never a default connection. Run: ixora agents bind ibmi-agent "
-            "<connection> "
-            "&& ixora agents bind order-holds release=<connection>"
-        ),
-        "error_id": "bindings_required",
-        "unbound": ["ibmi-agent/default", "order-holds/release"],
-        "bind_command": (
-            "ixora agents bind ibmi-agent <connection> && "
-            "ixora agents bind order-holds release=<connection>"
-        ),
-    }
+    resp = client.post("/schedules", json=_schedule("/teams/ibmi-team/runs"))
+    assert (resp.status_code, resp.json()["error_id"]) == (409, "connection_required")
     # No IBM i agents, or a stored team (members known only when it runs).
     for endpoint in ("/workflows/no-ibmi/runs", "/teams/stored-team/runs"):
         assert client.post("/schedules", json=_schedule(endpoint)).status_code == 200
+    builtin["row"] = SimpleNamespace(connection_id=uuid4(), access="read_only")
+    resp = client.post("/schedules", json=_schedule("/teams/ibmi-team/runs"))
+    assert resp.status_code == 200
 
 
 def test_any_runner_picks_a_run_model(
@@ -2453,3 +2471,44 @@ def test_an_owners_bypass_applies_to_the_owners_runs_only(
         "mode": "bypass",
         "rule": "override",
     }
+
+
+# ---------------------------------------------------------------------------
+# A Studio agent with IBM i tools must be converted to an ixora/v3 manifest
+# ---------------------------------------------------------------------------
+
+
+def test_a_studio_ibmi_agent_is_refused_at_run_schedule_and_continue(
+    client: TestClient, agents: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stored agent with the IBM i toolkit that no manifest defines has no
+    connection: every way to run it is 409 agent_needs_conversion."""
+    studio = StoredAgent(
+        id="studio-ibmi",
+        name="Studio IBM i",
+        version=1,
+        config={"tools": [{"name": "validate_and_run_sql", "toolkit": "ibmi"}]},
+        ixora={},
+        owner="adam",
+    )
+    agents["studio-ibmi"] = studio
+    monkeypatch.setattr(
+        guard_mod,
+        "stored_agent",
+        lambda agent_id, user_id=None: (
+            agents.get(agent_id)
+            if isinstance(agents.get(agent_id), StoredAgent)
+            else None
+        ),
+    )
+    for resp in (
+        client.post("/agents/studio-ibmi/runs", data={"message": "hi"}),
+        client.post("/agents/studio-ibmi/runs/r1/continue"),
+        client.post("/schedules", json=_schedule("/agents/studio-ibmi/runs")),
+    ):
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["error_id"] == "agent_needs_conversion"
+        assert resp.json()["agent"] == "studio-ibmi"
+        assert "ixora/v3 manifest" in resp.json()["detail"]
+    # A manifest agent with IBM i tools is not refused for conversion.
+    assert client.post("/agents/order-holds/runs/r1/continue").status_code == 200

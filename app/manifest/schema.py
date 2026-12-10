@@ -617,7 +617,8 @@ class PrebuiltRef(_Strict):
         description=(
             "Collections to attach (`all` = every tool). Default: the type's "
             "`data` collection when it has one, else every tool. For ibmi: "
-            "curated toolsets (see GET /toolsets)."
+            "curated toolsets (see GET /toolsets), and the reserved `sql`, "
+            "`discovery` and `cl`, the only way to get the built-in IBM i tools."
         ),
     )
     exclude: list[ToolName] = Field(

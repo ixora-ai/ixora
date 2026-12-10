@@ -90,6 +90,11 @@ After the original builds the agent:
   version), or removed when it has none. Coverage (whose default connection
   may run the agent) reads it here, not from ``agent.metadata``: agno merges
   the session's metadata into that on every run.
+- **Manifest.** ``dependencies[runtime.agents.MANIFEST_KEY]`` is set to
+  ``True`` when a manifest defines the config (``metadata.ixora``, which the
+  definition guard refuses to forge), and removed otherwise. A tool call
+  refuses a stored agent with IBM i tools that no manifest defines
+  (:mod:`runtime.resolve`).
 - **Stored team.** A team gets ``dependencies[runtime.agents.STORED_TEAM_KEY]``
   set to ``True``, replacing any value the config carries: its leader's tools
   follow the instance default approval mode (``app._approval_mode``).
@@ -365,8 +370,10 @@ def _install() -> None:
     def _patched(cls: Any, data: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
         from runtime.agents import (
             AUTHOR_KEY,
+            MANIFEST_KEY,
             SURFACE_KEY,
             definition_surface,
+            is_manifest_managed,
             ixora_metadata,
         )
 
@@ -384,9 +391,11 @@ def _install() -> None:
             for key, value in (
                 agent.dependencies if isinstance(agent.dependencies, dict) else {}
             ).items()
-            if key != AUTHOR_KEY
+            if key not in (AUTHOR_KEY, MANIFEST_KEY)
         }
         dependencies[SURFACE_KEY] = surface
+        if is_manifest_managed((data or {}).get("metadata")):
+            dependencies[MANIFEST_KEY] = True
         if isinstance(author, str):
             dependencies[AUTHOR_KEY] = author
         agent.dependencies = dependencies

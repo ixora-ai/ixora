@@ -83,7 +83,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_SLOT = "default"
 
 # What a slot's connection came from: its binding, or the caller's default.
-Via = Literal["binding", "default"]
+Via = Literal["binding", "default", "agent"]
 
 
 class AgentNotFound(LookupError):

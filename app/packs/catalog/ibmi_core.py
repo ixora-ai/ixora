@@ -1,46 +1,22 @@
-"""IBM i Core pack — the default IBM i specialists, team, and KBs.
+"""IBM i Core pack — the coordinating IBM i team and the knowledge bases.
 
-This pack is the pack-model expression of Ixora's original registry: the four
-IBM i agents, the coordinating team, and the three knowledge bases. The
+The four standalone IBM i agents are catalog manifests (``catalog/``), which
+an admin applies; the team keeps its code-defined members and runs on source
+``system`` of the applied ``ibmi-agent`` (``runtime.resolve``). The
 security-assessment workflow is kept in-tree but not deployed; its entry is
 commented out below.
 """
 
 from __future__ import annotations
 
-from app.packs import Pack, agent, knowledge, team
+from app.packs import Pack, knowledge, team
 
 IBMI_CORE = Pack(
     id="ibmi-core",
     name="IBM i Core",
     description=(
-        "Core IBM i specialists, the coordinating team, and shared knowledge bases."
-    ),
-    agents=(
-        agent(
-            "ibmi-agent",
-            "agents.ibmi_agent:ibmi_assistant",
-            label="IBM i Agent",
-            description="Generalist IBM i agent: Db2 for i SQL, CL, docs, web.",
-        ),
-        agent(
-            "ibmi-security-agent",
-            "agents.ibmi_security_agent:security_assistant",
-            label="IBM i Security Agent",
-            description="Investigates IBM i security posture across attack domains.",
-        ),
-        agent(
-            "ibmi-sysadmin-agent",
-            "agents.ibmi_sysadmin_agent:sysadmin_agent",
-            label="IBM i Sys Admin Agent",
-            description="Jobs, job logs, performance, PTFs, CVEs, and configuration.",
-        ),
-        agent(
-            "ibmi-knowledge-agent",
-            "agents.ibmi_knowledge_agent:knowledge_agent",
-            label="IBM i Knowledge Agent",
-            description="Answers IBM i questions from user-uploaded documents and web search.",
-        ),
+        "The coordinating IBM i team and the shared knowledge bases; the IBM i "
+        "agents are catalog manifests an admin applies."
     ),
     teams=(
         team(

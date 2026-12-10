@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ixora-ai/ixora/main/docs/schemas/agent-manifest.v3.schema.json
+#
+# Investigates jobs, job logs, performance, PTFs, CVEs and configuration. Only
+# an admin applies it:
+#   ixora agents apply --catalog ibmi-sysadmin-agent --connection system=<connection>
+apiVersion: ixora/v3
+kind: Agent
+id: ibmi-sysadmin-agent
+name: IBM i Sys Admin Agent
+description: Investigates IBM i jobs, job logs, errors, performance, PTFs, CVEs and configuration.
+instructions: { file: instructions.md }
+sources:
+  system:
+    type: ibmi
+    connection: system
+prebuilt:
+  - source: system
+    toolsets: [sql, discovery, cl, performance, job_management, troubleshooting, ptf_management,
+               message_queue, storage_management, service_discovery, sysadmin_discovery,
+               sysadmin_browse, sysadmin_search]
+toolkits: [web]
+skills: [sysadmin]
+learning: true

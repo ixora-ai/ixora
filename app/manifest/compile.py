@@ -767,10 +767,14 @@ def _compile(
         config_overrides=overrides,
     )
     config = _resolve_db_in_config(config, get_postgres_db(), None)
-    if v3 is not None and not v3.ibmi:
-        # No ibmi source: no IBM i tools, so no slot to bind.
+    if v3 is not None:
+        # An ixora/v3 agent carries only the built-in IBM i tools its
+        # prebuilt entry and its YAML tools attach (none without an ibmi
+        # source, so no slot to bind).
         config["tools"] = [
-            t for t in config.get("tools") or [] if t.get("toolkit") != "ibmi"
+            t
+            for t in config.get("tools") or []
+            if t.get("toolkit") != "ibmi" or t.get("name") in v3.ibmi_tools
         ]
     config["id"] = manifest.id
     if knowledge:
