@@ -72,8 +72,9 @@ _COMPONENT_PATH = re.compile(
 
 
 def forget_bindings(agent_id: str) -> None:
-    """Drop a deleted agent's bindings. The delete has already committed, so a
-    failure here is logged rather than raised.
+    """Drop a deleted agent's bindings, and with them its ixora/v3 sources
+    (:meth:`runtime.bindings.BindingsService.forget_agent`). The delete has
+    already committed, so a failure here is logged rather than raised.
 
     A code-defined agent keeps its wiring: the component deleted was a stored
     one that shared its id, not the agent the bindings serve.

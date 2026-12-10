@@ -3,7 +3,8 @@
 - ``POST /manifests:apply`` — write a bundle as a new published version when
   its definition changed (:mod:`app.manifest.apply`).
 - ``POST /manifests:diff`` — the same body and answer, without the write.
-- ``GET /manifests/schema`` — the v2 manifest JSON Schema.
+- ``GET /manifests/schema`` — the manifest JSON Schema (``?version=v3`` for
+  ixora/v3).
 - ``GET /agents/{id}/versions`` — version history with git source
   (``ref``, ``commit``, ``dirty``).
 - ``POST /agents/{id}/versions/{version}/current`` — roll back (or forward).
@@ -24,30 +25,35 @@ Refusals: ``manifest_invalid`` (400), ``not_agent_owner`` (403),
 ``version_conflict`` (409, with ``current_version``; also ``agent_id_taken`` /
 ``agent_archived`` for an id no manifest may take), ``agent_not_found`` /
 ``version_not_found`` (404), ``invalid_version`` (400, a draft or a version
-pinning an archived member).
+pinning an archived member), ``sources_changed`` (409: the version declares
+other sources than the current one; apply its manifest instead, which stores
+their secrets and connections). An ixora/v3 apply also answers the sources'
+refusals (:mod:`sources.service`).
 """
 
 from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from agno.db.base import ComponentType, project_config_identity
 from agno.os.middleware.user_scope import get_scoped_user_id
 from agno.os.utils import may_read_draft_configs
-from fastapi import APIRouter, Depends, Path, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 
 from app.errors import ApiError, ApiRoute
 from app.manifest.apply import ApplyConflict, run, stamp_source
 from app.manifest.compile import DEFINITION_KEY
 from app.manifest.schema import (
+    API_VERSION_V3,
     ApplyResult,
     Bundle,
     ManifestError,
     RollbackResult,
     VersionInfo,
     manifest_json_schema,
+    manifest_json_schema_v3,
 )
 from auth.dependencies import current_principal
 from auth.principals import Principal
@@ -112,9 +118,11 @@ async def diff_manifest(
 
 
 @manifest_router.get("/manifests/schema")
-async def get_manifest_schema() -> dict[str, Any]:
-    """The JSON Schema for a v2 agent manifest (editor completion)."""
-    return manifest_json_schema()
+async def get_manifest_schema(
+    version: Literal["v2", "v3"] = Query("v2", description="Manifest version"),
+) -> dict[str, Any]:
+    """The JSON Schema for an agent manifest (editor completion)."""
+    return manifest_json_schema() if version == "v2" else manifest_json_schema_v3()
 
 
 def _agent_component(agent_id: str, scoped_user_id: str | None) -> dict[str, Any]:
@@ -173,6 +181,14 @@ async def list_versions(
     return await asyncio.to_thread(_versions, agent_id, get_scoped_user_id(request))
 
 
+def _sources(row: Any) -> dict[str, Any]:
+    """The ``sources`` a stored version declares ({} for none)."""
+    from sources.service import definition_sources
+
+    config = row.get("config") if isinstance(row, dict) else None
+    return definition_sources(config) if isinstance(config, dict) else {}
+
+
 def _set_current(
     agent_id: str, version: int, principal: Principal, scoped_user_id: str | None
 ) -> RollbackResult:
@@ -183,6 +199,18 @@ def _set_current(
     except NotAgentOwner as exc:
         raise ApiError(403, "not_agent_owner", str(exc)) from exc
     previous = component.get("current_version")
+    now = db.get_config(agent_id, version=previous) if previous is not None else None
+    target = db.get_config(agent_id, version=version)
+    # A missing target is answered below (version_not_found).
+    if target and _sources(target) != _sources(now):
+        # The sources' secrets and connections are stored once, for the
+        # sources that run: only an apply changes them.
+        raise ApiError(
+            409,
+            "sources_changed",
+            f"Version {version} of '{agent_id}' declares other sources than the "
+            "current version; apply that version's manifest instead",
+        )
     try:
         moved = db.set_current_version(agent_id, version)
     except ValueError as exc:  # a draft, or a version pinning an archived child
@@ -198,8 +226,14 @@ def _set_current(
     projection = project_config_identity(config)
     if projection:
         db.upsert_component(component_id=agent_id, **projection)
+    surface = definition_surface(config)
+    if ixora_metadata(config).get("manifest") == API_VERSION_V3:
+        # Its managed connections fill its slots: they cover the version.
+        from sources.service import get_sources_service
+
+        get_sources_service().rebind(principal, agent_id, surface)
     # The caller chose this version: their own bindings cover it.
-    get_bindings_service().reconfirm(principal, agent_id, definition_surface(config))
+    get_bindings_service().reconfirm(principal, agent_id, surface)
     return RollbackResult(
         agent_id=agent_id,
         version=version,

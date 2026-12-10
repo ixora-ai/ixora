@@ -92,6 +92,11 @@ async def _context_provider_lifespan(app: FastAPI) -> AsyncIterator[None]:
         if settings.auth.mode == "token"
         else None
     )
+    # Each Toolbox child reads its agent's config and secrets from the sources.
+    from sources.service import load as load_sources
+    from toolbox.service import get_supervisor, set_loader
+
+    set_loader(load_sources)
     try:
         async with loopback_listener(app):
             yield
@@ -103,6 +108,7 @@ async def _context_provider_lifespan(app: FastAPI) -> AsyncIterator[None]:
         closed = await close_all_pools()
         if closed:
             logger.info("mapepire: closed %d pool(s) on shutdown", closed)
+        await asyncio.to_thread(get_supervisor().stop_all)
         await context_registry.aclose_all()
 
 
@@ -302,6 +308,7 @@ def ixora_base_app() -> FastAPI:
     from providers.router import providers_router
     from runtime.router import runtime_router
     from skills import skills_router
+    from toolbox.router import toolbox_router
     from toolkits import toolkits_router
     from vault.router import vault_router
 
@@ -321,6 +328,7 @@ def ixora_base_app() -> FastAPI:
         manifest_router,
         skills_router,
         toolkits_router,
+        toolbox_router,
         file_stores_router,
         interfaces_router,
         knowledge_bases_router,

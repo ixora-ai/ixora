@@ -48,6 +48,16 @@ do.
 
 Nothing here blocks on authority: ``requires`` is optional guidance (warn only).
 
+An ixora/v3 manifest also declares its sources (:mod:`sources.service`). An
+apply resolves their secrets, checks them against Toolbox and signs on to its
+IBM i sources after step 4 and before anything is written, and stores them
+after step 6, also when the definition is unchanged (a rotated password).
+When the write fails, the managed connections this apply created are removed;
+a managed connection it changed keeps the change. A diff sends no secrets: it
+reports each source as new, changed, unchanged or removed from the
+definitions alone. Its slots are bound to their managed connections, so the
+applier's default connection never runs them and there is no bind command.
+
 The result names each toolkit of the definition that runs (a diff's would-be
 one) with the scope its name resolved to for the applier (and the person, for
 a personal one) and its host: every call through it sends data to that host,
@@ -59,7 +69,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from agno.db.base import ComponentType
@@ -67,7 +77,14 @@ from agno.db.base import ComponentType
 from app.manifest.checks import CheckResult, static_checks
 from app.manifest.compile import DEFINITION_KEY, Compiled, compile_bundle
 from app.manifest.diff import authority_slots, classify
-from app.manifest.schema import ApplyResult, Bundle, Change, SourceInfo, StaticCheck
+from app.manifest.schema import (
+    ApplyResult,
+    Bundle,
+    Change,
+    SourceInfo,
+    SourceResult,
+    StaticCheck,
+)
 from auth.principals import Principal
 from connections.service import (
     Connection,
@@ -154,6 +171,8 @@ class _Outcome:
     # and who applied that version.
     surface: str
     applied_by: str | None
+    # An ixora/v3 agent's sources (:mod:`sources.service`).
+    sources: list[SourceResult] = field(default_factory=list)
 
 
 def _load_current(db: Any, agent_id: str, scoped_user_id: str | None) -> _Current:
@@ -278,6 +297,39 @@ def _decide(
     agent_owner = current.owner if current.exists else creator
     if compiled.shared_store is not None:
         check_attach(compiled.shared_store, compiled.agent_id, agent_owner)
+    if compiled.v3 is None:
+        return _decide_write(db, compiled, bundle, principal, write, creator, current)
+    from sources.service import diff_results, get_sources_service
+
+    if not write:
+        outcome = _decide_write(
+            db, compiled, bundle, principal, False, creator, current
+        )
+        return replace(outcome, sources=diff_results(compiled, current.definition))
+    sources = get_sources_service()
+    prepared = sources.prepare(compiled, bundle, principal)
+    try:
+        outcome = _decide_write(db, compiled, bundle, principal, True, creator, current)
+    except BaseException:
+        prepared.discard()
+        raise
+    return replace(
+        outcome,
+        sources=sources.store(compiled, prepared, principal, outcome.surface),
+    )
+
+
+def _decide_write(
+    db: Any,
+    compiled: Compiled,
+    bundle: Bundle,
+    principal: Principal,
+    write: bool,
+    creator: str | None,
+    current: _Current,
+) -> _Outcome:
+    """Steps 5-7 (module docs): unchanged, or write the new version."""
+    agent_owner = current.owner if current.exists else creator
     if current.exists and current.digest == compiled.digest:
         return _Outcome(
             "unchanged",
@@ -353,7 +405,8 @@ def _wiring(
     service = get_bindings_service()
     rows = service.rows(compiled.agent_id)
     connections = get_connections_service()
-    default = connections.default(principal)
+    # An ixora/v3 agent's slots run only on its managed connections.
+    default = connections.default(principal) if compiled.v3 is None else None
     unbound: list[str] = []
     checkable: dict[str, Connection] = {}
     notes: list[StaticCheck] = []
@@ -530,7 +583,7 @@ async def run(
         covered=wiring.covered,
         bind_command=(
             bind_command(compiled.agent_id, compiled.slots, wiring.unbound)
-            if wiring.unbound
+            if wiring.unbound and compiled.v3 is None
             else None
         ),
         findings=findings,
@@ -539,4 +592,5 @@ async def run(
         references=result.references,
         toolkits=compiled.toolkits,
         skills=compiled.skills,
+        sources=outcome.sources,
     )

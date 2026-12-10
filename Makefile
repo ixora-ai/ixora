@@ -95,7 +95,7 @@ manifest-schema:
 
 # CI gate: regenerate the manifest schema then fail if it differs from git.
 manifest-schema-check: manifest-schema
-	git diff --exit-code docs/schemas/agent-manifest.v2.schema.json
+	git diff --exit-code docs/schemas/agent-manifest.v2.schema.json docs/schemas/agent-manifest.v3.schema.json
 
 # Regenerate example.env from the typed config/ schema. Edit fields in
 # config/*.py, then run this to refresh the committed template.

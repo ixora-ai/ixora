@@ -36,6 +36,11 @@ agent's current config uses a personal toolkit (a caller's IBM i data would
 reach a host only the toolkit's owner approved), which is why bind refuses
 override then. Override is part of the binding: when the binding lapses, so
 does the override.
+
+An ixora/v3 agent's slots are its ibmi sources, each filled by the managed
+connection its manifest declares: apply binds them (:meth:`BindingsService.
+bind_managed`) with the surface it wrote, and :meth:`~BindingsService.bind`
+refuses them.
 """
 
 from __future__ import annotations
@@ -189,6 +194,8 @@ class _Definition:
     code: bool
     applied_by: str | None
     personal_toolkits: list[str]
+    # An ixora/v3 agent: its manifest's ibmi sources fill its slots.
+    sources_managed: bool = False
 
 
 def bind_command(agent_id: str, slots: Sequence[str], unbound: Sequence[str]) -> str:
@@ -261,6 +268,7 @@ def _definition_of(definition: list[CodeComponent] | StoredAgent) -> _Definition
         code=False,
         applied_by=definition.applied_by,
         personal_toolkits=personal_toolkits(definition.config.get("dependencies")),
+        sources_managed=definition.ixora.get("manifest") == "ixora/v3",
     )
 
 
@@ -482,6 +490,11 @@ class BindingsService:
             raise InvalidBinding(
                 f"Name a connection: {bind_command(agent_id, names, names)}"
             )
+        if definition.sources_managed:
+            raise InvalidBinding(
+                f"{agent_id}'s profiles are its manifest's ibmi sources, bound "
+                "by `ixora agents apply`; change a source there"
+            )
         if allow_override and definition.personal_toolkits:
             noun = "toolkit" if len(definition.personal_toolkits) == 1 else "toolkits"
             raise OverrideRefused(
@@ -553,6 +566,40 @@ class BindingsService:
                     )
                 )
         return BindResult(slots=definition.slots, assigned=list(chosen))
+
+    def bind_managed(
+        self,
+        principal: Principal,
+        agent_id: str,
+        slot: str,
+        connection_id: UUID,
+        surface: str,
+    ) -> None:
+        """Bind an ixora/v3 agent's ``slot`` (an ibmi source) to the managed
+        connection its manifest declares, covering ``surface``: apply and
+        rollback call it on every write, so the binding always covers the
+        version that runs. No override; no owner check (the manifest decides)."""
+        upsert = insert(agent_bindings).values(
+            agent_id=agent_id,
+            slot=slot,
+            connection_id=connection_id,
+            surface=surface,
+            allow_override=False,
+            bound_by=principal.id,
+        )
+        with self._db().begin() as db:
+            db.execute(
+                upsert.on_conflict_do_update(
+                    index_elements=[agent_bindings.c.agent_id, agent_bindings.c.slot],
+                    set_={
+                        "connection_id": upsert.excluded.connection_id,
+                        "surface": upsert.excluded.surface,
+                        "allow_override": False,
+                        "bound_by": upsert.excluded.bound_by,
+                        "bound_at": func.now(),
+                    },
+                )
+            )
 
     def reconfirm(self, principal: Principal, agent_id: str, surface: str) -> None:
         """Extend the bindings of connections ``principal`` owns to ``surface``:
@@ -654,12 +701,17 @@ class BindingsService:
 
     def forget_agent(self, agent_id: str) -> None:
         """Drop a deleted agent's wiring: its bindings, its model override and
-        its approval mode."""
+        its approval mode; then, its bindings gone, an ixora/v3 agent's
+        sources (:func:`sources.service.forget_sources`: its managed
+        connections, secrets and Toolbox child)."""
         with self._db().begin() as db:
             db.execute(
                 delete(agent_bindings).where(agent_bindings.c.agent_id == agent_id)
             )
             db.execute(delete(agent_wiring).where(agent_wiring.c.agent_id == agent_id))
+        from sources.service import forget_sources
+
+        forget_sources(agent_id)
 
 
 @cache

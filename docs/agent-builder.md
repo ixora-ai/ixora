@@ -221,6 +221,59 @@ The first apply makes the caller the agent's **owner** (agno's `components.user_
 - A stored agent's or team's `model`, `reasoning_model` and `followup_model` (also `followups.model`) must be in the instance catalog (`GET /models`). `POST /components` and the routes above answer 400 `model_not_in_catalog` for a body or config that names another model. A row stored earlier with such a model does not load (422 on a run) until its model is changed or an admin adds it to the catalog.
 - Every stored agent, team and workflow runs on the instance database. A `db` in a body or config may only name it (`{"id": "agentos-db"}`, or its full serialized form): one with its own `db_url`, `db_file`, `type`, schema, id or table names answers 400 `config_refused`. agno would otherwise open that database and store the component's sessions and runs there, unmasked. A row stored earlier runs on the instance database whatever its `db` names, and the API logs a warning.
 
+## Database sources (`ixora/v3`, prototype)
+
+An `ixora/v3` manifest carries its own database connections under `sources`, in MCP Toolbox for Databases' YAML schema, and its tools under `tools`, keyed by name. A source of `type: ibmi` runs natively over Mapepire on a managed connection; every other type runs in a Toolbox child process that the API starts for the agent on first use and stops when it is idle. `ixora agents apply` creates, updates and removes the sources, so a v3 agent needs no `connections add` and no `agents bind`. The schema is [`agent-manifest.v3.schema.json`](schemas/agent-manifest.v3.schema.json), and [`examples/toolbox`](../examples/toolbox) holds four complete agents.
+
+```yaml
+apiVersion: ixora/v3
+kind: Agent
+id: postgres-sales
+name: Sales Analyst
+sources:
+  shop:
+    type: postgres
+    host: tb-demo-pg
+    port: 5432
+    database: shop
+    user: shop_ro
+    password: ${SHOP_RO_PASSWORD}   # the CLI reads the value from the shell; the vault stores it
+tools:
+  top_customers:
+    type: postgres-sql
+    source: shop
+    description: Customers ranked by revenue.
+    statement: SELECT ... LIMIT $1
+    parameters: [{ name: limit, type: integer, description: Rows to return }]
+prebuilt:
+  - source: shop
+    toolsets: [data, monitor]       # `ixora agents prebuilt postgres` lists them
+    exclude: [execute_sql]
+```
+
+The manifest and the database login decide what such an agent can do. The manifest picks the sources, tools and prebuilt toolsets, leaves tools off with `exclude`, and makes a tool pause for approval with `confirm`. For `access: read_only` (the default) the renderer also sets the connection's read-only session default (Postgres `default_transaction_read_only`, MySQL `transaction_read_only`, SQLite `mode=ro`), but SQL can change that setting, so only a read-only login keeps a source read-only. The IBM i path is unchanged.
+
+| Route | CLI | Answers |
+|---|---|---|
+| `GET /agents/{id}/sources` | `ixora agents sources <id>` | Each source with its type, engine, managed connection, document (references as text), the `${NAME}`s it uses, its state and its tools |
+| `POST /agents/{id}/sources:check` | `ixora agents sources check <id>` | The same rows with `ok` and `detail`, after connecting to each source now (owner or admin) |
+| `POST /agents/{id}/tools/{tool}:call` | `ixora agents call <id> <tool> -p key=value` | `{tool, source, rows}` from one Toolbox tool, run without a model and without a `confirm` pause (owner or admin) |
+| `GET /toolbox/prebuilt`, `GET /toolbox/prebuilt/{type}` | `ixora agents prebuilt [type]` | The prebuilt toolsets of each source type, and with a type each tool's description |
+
+| Status | `error_id` | When |
+|---|---|---|
+| 400 | `secret_missing` / `secret_invalid` | A `${NAME}` has no value (sent or stored), or one Toolbox cannot take (empty, a tab or a line break) |
+| 400 | `source_pin_required` | A new ibmi source came without a certificate pin |
+| 409 | `connection_managed` | A connections command on a connection a manifest manages |
+| 409 | `sources_changed` | A rollback to a version whose sources differ |
+| 404 | `tool_not_found` / `type_not_found` | A call of a tool the agent's Toolbox sources do not run; a type with no prebuilt tools |
+| 422 | `toolbox_rejected` | Toolbox refused the configuration at apply: a bad field, an unreachable database or a refused login (secret values masked) |
+| 422 | `tool_error` | A direct tool call failed, for example a write the database refused |
+| 501 | `toolbox_not_installed` | The image has no Toolbox binary (ppc64le) |
+| 502 | `toolbox_unavailable` | The agent's Toolbox child cannot start; a run is refused before it streams |
+
+Delete archives the agent and removes its sources, secrets, managed connections and child. After `ixora components restore <id>`, apply the manifest again to recreate them.
+
 ## SQL tool YAML
 
 Tools use the sql-tools-config format, validated against `tools/sql-tools-config.schema.json`. The API runs them in-process over Mapepire, on the connection that fills the tool's slot.

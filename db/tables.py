@@ -307,6 +307,10 @@ connections = Table(
     # The owner's default connection: it runs the owner's own agents (and
     # code agents) on slots no binding fills. One per owner.
     Column("is_default", Boolean, nullable=False, server_default=false()),
+    # A connection an ixora/v3 agent's manifest declares (an ibmi source):
+    # apply creates, changes and removes it; the connection routes refuse to.
+    Column("managed_agent_id", Text),
+    Column("managed_source", Text),
     UniqueConstraint("owner_id", "name", name="connections_owner_name_key"),
 )
 
@@ -422,6 +426,33 @@ agent_wiring = Table(
     # The run user id a bypass set by the agent's owner (not an admin)
     # applies to; NULL when an admin set the mode (it applies to every run).
     Column("approval_for", Text),
+)
+
+# An ixora/v3 agent's sources (app.manifest.v3, sources.service): the source
+# document as applied (``${NAME}`` references, never values), the vault
+# secrets (kind ``agent.source.secret``) holding each name's value, and, for an
+# ibmi source, its managed connection.
+agent_sources = Table(
+    "agent_sources",
+    ixora_metadata,
+    Column("agent_id", Text, nullable=False),
+    Column("source", Text, nullable=False),
+    Column("type", Text, nullable=False),
+    Column("config", JSONB, nullable=False),
+    # NAME -> vault secret id
+    Column("secret_ids", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column(
+        "connection_id",
+        ForeignKey(
+            connections.c.id,
+            ondelete="SET NULL",
+            name="agent_sources_connection_id_fkey",
+        ),
+    ),
+    Column("applied_by", ForeignKey(principals.c.id)),
+    _created_at(),
+    _updated_at(),
+    PrimaryKeyConstraint("agent_id", "source", name="agent_sources_pkey"),
 )
 
 model_providers = Table(

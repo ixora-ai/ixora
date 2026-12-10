@@ -452,7 +452,8 @@ def definition_surface(config: Mapping[str, Any]) -> str:
     ``default`` slot's binding. That case alone adds an ``unslotted`` key, so
     every other definition keeps the surface its bindings recorded. Its file
     systems (``filesystem``: the Company files and its store) are in it when
-    set: what the agent writes there, others on the instance read.
+    set: what the agent writes there, others on the instance read. So are an
+    ixora/v3 agent's Toolbox sources and tools (``toolbox``), when it has any.
     """
     tools = config.get("tools")
     dependencies = config.get("dependencies")
@@ -476,6 +477,10 @@ def definition_surface(config: Mapping[str, Any]) -> str:
     # keeps the surface its bindings recorded.
     if deps.get("filesystem"):
         surface["filesystem"] = deps["filesystem"]
+    # An ixora/v3 agent's Toolbox sources, tools and prebuilt collections
+    # (``${NAME}`` references, never values). Only when set, as above.
+    if deps.get("toolbox"):
+        surface["toolbox"] = deps["toolbox"]
     canonical = json.dumps(surface, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode()).hexdigest()
 

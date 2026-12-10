@@ -1,6 +1,7 @@
 """``/agents/{id}/bindings``, ``/agents/{id}/model``,
 ``/agents/{id}/approval-mode``, ``/approval-mode``, ``/agents/{id}/runtime``,
-``/agents:runtime``, ``/agents/{id}/inspect``.
+``/agents:runtime``, ``/agents/{id}/inspect``, ``/agents/{id}/sources``,
+``/agents/{id}/sources:check``, ``/agents/{id}/tools/{tool}:call``.
 
 Wiring routes: they change which connection fills an agent's profile slots and
 which model it runs, never its definition. Only a connection's owner may bind
@@ -34,6 +35,17 @@ or the instance default chose it), and ``schedules`` (the caller's own that run 
 who may read only some agents (``agents:<id>:read``) gets those. Every route
 reads a stored agent as agno's routes do (its catalog rule: own, unowned, or
 published), so another caller's draft is ``agent_not_found``.
+
+An ixora/v3 agent's sources (:mod:`sources.service`) show in its runtime view
+(``sources``) and on ``GET /agents/{id}/sources``: each source's type, its
+managed connection or Toolbox child state, and the tools it runs. Its owner or
+an admin may connect to each source now (``sources:check``) and run one of its
+Toolbox tools without a model (``tools/{tool}:call``, for testing a tool:
+the call does not pause for ``confirm``, because the caller is the agent's
+owner and runs it directly). A Toolbox call refusal is ``tool_error`` (422),
+no Toolbox binary ``toolbox_not_installed`` (501), and a child that cannot
+start ``toolbox_unavailable`` (502); a tool the agent's Toolbox sources do not
+run is ``tool_not_found`` (404).
 
 Refusals: ``agent_not_found`` / ``connection_not_found`` (404),
 ``agent_not_loadable`` (422, a stored agent agno cannot rebuild in full),
@@ -72,6 +84,7 @@ from filesystems.views import (
     filesystem_view,
     marker_of,
 )
+from sources.service import SourceCheck, SourceView, get_sources_service, source_tools
 from runtime.agents import (
     CodeComponent,
     NotAgentOwner,
@@ -310,6 +323,21 @@ class RuntimeView(BaseModel):
     filesystem: FileSystemView = Field(
         description="The Company file access and the store the agent attaches."
     )
+    sources: list[SourceView] = Field(
+        default_factory=list, description="An ixora/v3 agent's sources."
+    )
+
+
+class ToolCallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class ToolCallResult(BaseModel):
+    tool: str
+    source: str
+    rows: list[dict[str, Any]]
 
 
 def _agent_not_found(agent_id: str) -> ApiError:
@@ -663,6 +691,13 @@ def _runtime_views(
     )
     schedules = _schedules(definitions, scoped_user_id)
     stores, attached = _file_stores(definitions, scoped_user_id)
+    # Read only when one of the agents is an ixora/v3 one.
+    v3 = {
+        agent_id: d.config
+        for agent_id, d in definitions.items()
+        if isinstance(d, StoredAgent) and d.ixora.get("manifest") == "ixora/v3"
+    }
+    sources = get_sources_service().views_of(v3) if v3 else {}
     return [
         _runtime_view(
             agent_id,
@@ -679,6 +714,7 @@ def _runtime_views(
                 stores,
                 attached,
             ),
+            sources.get(agent_id, []),
         )
         for agent_id, definition in definitions.items()
     ]
@@ -710,6 +746,7 @@ def _runtime_view(
     scoped_user_id: str | None,
     shown: Shown,
     filesystem: FileSystemView,
+    sources: list[SourceView],
 ) -> RuntimeView:
     if isinstance(definition, StoredAgent):
         stored, name = definition, definition.name
@@ -749,6 +786,7 @@ def _runtime_view(
         approval=ApprovalInfo(mode=approval.mode, rule=approval.rule),
         schedules=schedules,
         filesystem=filesystem,
+        sources=sources,
     )
 
 
@@ -806,3 +844,77 @@ def inspect_agent(agent_id: str, request: Request) -> InspectView:
         raise _agent_not_found(agent_id)
     _, rule = _models({agent_id: definition})[agent_id]
     return inspect_view(agent_id, agent, definition, rule)
+
+
+def _v3_agent(agent_id: str, request: Request, *, owner: bool) -> StoredAgent:
+    """The stored ixora/v3 agent (404 for another), checked for its owner
+    or an admin when ``owner``."""
+    scoped_user_id = get_scoped_user_id(request)
+    definition = _definition(agent_id, scoped_user_id)
+    if owner:
+        _require_owner(agent_id, definition, scoped_user_id)
+    if not isinstance(definition, StoredAgent):
+        raise _agent_not_found(agent_id)
+    return definition
+
+
+@runtime_router.get("/agents/{agent_id}/sources", response_model=list[SourceView])
+def get_sources(agent_id: str, request: Request) -> list[SourceView]:
+    """The agent's sources ([] for an agent whose manifest declares none)."""
+    agent = _v3_agent(agent_id, request, owner=False)
+    return get_sources_service().views_of({agent_id: agent.config}).get(agent_id, [])
+
+
+@runtime_router.post(
+    "/agents/{agent_id}/sources:check", response_model=list[SourceCheck]
+)
+def check_sources(
+    agent_id: str, request: Request, principal: Principal = Depends(current_principal)
+) -> list[SourceCheck]:
+    """Connect to each of the agent's sources now (its owner or an admin)."""
+    agent = _v3_agent(agent_id, request, owner=True)
+    return get_sources_service().check(principal, agent_id, agent.config)
+
+
+@runtime_router.post(
+    "/agents/{agent_id}/tools/{tool}:call", response_model=ToolCallResult
+)
+def call_tool(
+    agent_id: str,
+    tool: str,
+    body: ToolCallRequest,
+    request: Request,
+    principal: Principal = Depends(current_principal),
+) -> ToolCallResult:
+    """Run one of the agent's Toolbox tools with ``params``, without a model
+    (its owner or an admin); returns its rows."""
+    import toolbox.service as toolbox
+
+    agent = _v3_agent(agent_id, request, owner=True)
+    from app.manifest.compile import DEFINITION_KEY
+
+    definition = agent.config.get(DEFINITION_KEY) or {}
+    types = {n: d.get("type") for n, d in (definition.get("sources") or {}).items()}
+    source = next(
+        (
+            name
+            for name, tools in source_tools(definition).items()
+            if tool in tools and types.get(name) != "ibmi"
+        ),
+        None,
+    )
+    if source is None:
+        raise ApiError(
+            404,
+            "tool_not_found",
+            f"{agent_id} runs no Toolbox tool named {tool!r}",
+        )
+    try:
+        rows = toolbox.call(agent_id, tool, body.params)
+    except toolbox.ToolError as exc:
+        raise ApiError(422, "tool_error", exc.detail) from None
+    except toolbox.ToolboxNotInstalled as exc:
+        raise ApiError(501, "toolbox_not_installed", exc.detail) from None
+    except toolbox.ToolboxError as exc:
+        raise ApiError(502, "toolbox_unavailable", exc.detail) from None
+    return ToolCallResult(tool=tool, source=source, rows=rows)

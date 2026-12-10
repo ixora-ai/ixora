@@ -13,6 +13,11 @@
 - ``authority`` — a profile added or removed, a ``requires`` entry added or
   removed. Needs a grant on each bound connection.
 
+An ixora/v3 definition adds its ``sources`` and Toolbox tools: a source or a
+Toolbox tool added, removed or changed, and a ``prebuilt`` entry, are surface;
+a Toolbox tool's description or statement is content. (An ibmi source is also
+a profile, so adding one is authority too.)
+
 Both arguments are definitions as :func:`app.manifest.compile.compile_bundle`
 builds them, so every tool carries its slot and every profile its full
 ``requires``.
@@ -246,6 +251,62 @@ def _tools(
     return out
 
 
+def _keys(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[str]:
+    return sorted(k for k in old.keys() | new.keys() if old.get(k) != new.get(k))
+
+
+def _prebuilt(entry: Mapping[str, Any]) -> str:
+    """``shop (data, monitor; exclude execute_sql; confirm list_locks)``."""
+    parts = [", ".join(entry.get("toolsets") or ["default"])]
+    for key in ("exclude", "confirm"):
+        if entry.get(key):
+            parts.append(f"{key} {', '.join(entry[key])}")
+    return f"{entry['source']} ({'; '.join(parts)})"
+
+
+def _sources(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
+    """An ixora/v3 definition's ``sources`` and Toolbox ``tools`` and
+    ``prebuilt`` (its IBM i tools are under ``tools.ibmi``): a source or a
+    Toolbox tool added, removed or repointed, and a prebuilt entry changed,
+    are surface; a tool's description or statement is content."""
+    out: list[Change] = []
+    before, after = old.get("sources") or {}, new.get("sources") or {}
+    out += [
+        _change("surface", f"+ source {n} ({after[n]['type']})")
+        for n in after
+        if n not in before
+    ]
+    out += [_change("surface", f"− source {n}") for n in before if n not in after]
+    out += [
+        _change("surface", f"source {n} {', '.join(_keys(before[n], after[n]))}")
+        for n in after
+        if n in before and before[n] != after[n]
+    ]
+    was, now = old.get("toolbox") or {}, new.get("toolbox") or {}
+    old_tools, new_tools = was.get("tools") or {}, now.get("tools") or {}
+    for name in sorted(new_tools.keys() - old_tools.keys()):
+        out.append(_change("surface", f"+ {name} ({new_tools[name].get('source')})"))
+    for name in sorted(old_tools.keys() - new_tools.keys()):
+        out.append(_change("surface", f"− {name} ({old_tools[name].get('source')})"))
+    for name in sorted(old_tools.keys() & new_tools.keys()):
+        changed = _keys(old_tools[name], new_tools[name])
+        content = [k for k in changed if k in ("description", "statement")]
+        surface = [k for k in changed if k not in content]
+        if surface:
+            out.append(_change("surface", f"{name} {', '.join(surface)}"))
+        if content:
+            out.append(_change("content", f"{name} {', '.join(content)}"))
+    old_sets = [_prebuilt(e) for e in was.get("prebuilt") or []]
+    new_sets = [_prebuilt(e) for e in now.get("prebuilt") or []]
+    out += [
+        _change("surface", f"+ prebuilt {s}") for s in new_sets if s not in old_sets
+    ]
+    out += [
+        _change("surface", f"− prebuilt {s}") for s in old_sets if s not in new_sets
+    ]
+    return out
+
+
 def _authority(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
     out: list[Change] = []
     before, after = old.get("profiles") or {}, new.get("profiles") or {}
@@ -278,6 +339,8 @@ def classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
     changes = (
         _content(old, new, budget) + _tools(old, new, budget) + _authority(old, new)
     )
+    if "sources" in old or "sources" in new:
+        changes += _sources(old, new)
     order: dict[ChangeClass, int] = {"content": 0, "surface": 1, "authority": 2}
     return sorted(changes, key=lambda c: order[c.class_])
 

@@ -33,7 +33,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agno.os.routers.components.components import _resolve_db_in_config
 
@@ -52,7 +52,9 @@ from agents.tools.ibmi_studio_shared import (
 from app.manifest.bundle import resolve_instructions, resolve_tools
 from app.manifest.schema import (
     API_VERSION,
+    API_VERSION_V3,
     AgentManifest,
+    AgentManifestV3,
     Bundle,
     ManifestError,
     Profile,
@@ -67,6 +69,9 @@ from skills import secret_scan
 from runtime.agents import MANAGED_BY, REFUSED_CONFIG_KEYS
 from runtime.bindings import DEFAULT_SLOT
 from runtime.models import MODEL_ROLES, catalog_model_ids
+
+if TYPE_CHECKING:
+    from app.manifest.v3 import Lowered
 
 DEFINITION_KEY = "ixora_definition"
 
@@ -124,6 +129,8 @@ class Compiled:
     skills: list[SkillUse] = field(default_factory=list)
     # The shared file store the agent attaches (``filesystem.store.name``).
     shared_store: str | None = None
+    # An ixora/v3 manifest's sources and secrets (:mod:`app.manifest.v3`).
+    v3: Lowered | None = None
 
 
 def canonical_json(value: Any) -> str:
@@ -492,8 +499,12 @@ def _not_queries(tools: dict[str, dict[str, Any]]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def _profiles(manifest: AgentManifest) -> dict[str, Profile]:
-    return dict(manifest.profiles) or {DEFAULT_SLOT: Profile()}
+def _profiles(manifest: AgentManifest, implicit: bool = True) -> dict[str, Profile]:
+    """The declared slots; with none, the implicit ``default`` (unless an
+    ixora/v3 agent has no ibmi source: then it has no slot at all)."""
+    if manifest.profiles or not implicit:
+        return dict(manifest.profiles)
+    return {DEFAULT_SLOT: Profile()}
 
 
 def _slot_tools(
@@ -562,11 +573,35 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
     """Compile a bundle as ``principal`` (the applier); raises
     :class:`ManifestError` for anything the schema cannot catch (a missing
     file, an undeclared slot, an unknown toolset, skill, toolkit or knowledge
-    base, a toolkit the applier may not use, conflicting options)."""
-    manifest = bundle.manifest
+    base, a toolkit the applier may not use, conflicting options).
+
+    An ixora/v3 manifest is lowered onto the same compiler
+    (:func:`app.manifest.v3.lower`); its definition adds ``sources`` and
+    ``toolbox``, and its config ``dependencies.toolbox`` when a source runs on
+    Toolbox."""
+    if isinstance(bundle.manifest, AgentManifestV3):
+        from app.manifest.v3 import lower
+
+        lowered = lower(bundle.manifest, bundle.files)
+        return _compile(lowered.manifest, bundle, principal, lowered)
+    if bundle.secrets or bundle.pins:
+        raise ManifestError(
+            "secrets and pins belong to an ixora/v3 manifest's sources; an "
+            "ixora/v2 agent runs on connections bound with `ixora agents bind`."
+        )
+    return _compile(bundle.manifest, bundle, principal, None)
+
+
+def _compile(
+    manifest: AgentManifest,
+    bundle: Bundle,
+    principal: Principal | None,
+    v3: Lowered | None,
+) -> Compiled:
+    """Compile a v2 manifest (or the v2 part of a lowered v3 one)."""
     instructions = resolve_instructions(manifest.instructions, bundle.files)
     _refuse_secrets(instructions, manifest.description)
-    profiles = _profiles(manifest)
+    profiles = _profiles(manifest, implicit=v3 is None or v3.ibmi)
     default_slot, tools = _slot_tools(
         manifest, resolve_tools(manifest.tools, bundle.files), list(profiles)
     )
@@ -599,7 +634,7 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
     definition: dict[str, Any] = json.loads(
         canonical_json(
             {
-                "apiVersion": API_VERSION,
+                "apiVersion": API_VERSION if v3 is None else API_VERSION_V3,
                 "kind": "Agent",
                 "id": manifest.id,
                 "name": manifest.name,
@@ -656,12 +691,16 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
                     != {"company": "none"}
                     else {}
                 ),
+                # An ixora/v3 agent's sources and Toolbox tools.
+                **({} if v3 is None else v3.definition),
             }
         )
     )
     digest = hashlib.sha256(canonical_json(definition).encode()).hexdigest()
 
     model_dict, warnings = _model(manifest.model)
+    if v3 is not None:
+        warnings += v3.warnings
     file_marker, file_warnings = _filesystem(manifest)
     warnings += file_warnings
     warnings += _roles(manifest)
@@ -688,9 +727,11 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
         dependencies["company"] = False
     if file_marker is not None:
         dependencies["filesystem"] = file_marker
+    if v3 is not None and v3.toolbox is not None:
+        dependencies["toolbox"] = v3.toolbox
 
     stamp = {
-        "manifest": API_VERSION,
+        "manifest": API_VERSION if v3 is None else API_VERSION_V3,
         "managed_by": MANAGED_BY,
         "digest": digest,
         "source": bundle.source.model_dump(),
@@ -716,6 +757,11 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
         config_overrides=overrides,
     )
     config = _resolve_db_in_config(config, get_postgres_db(), None)
+    if v3 is not None and not v3.ibmi:
+        # No ibmi source: no IBM i tools, so no slot to bind.
+        config["tools"] = [
+            t for t in config.get("tools") or [] if t.get("toolkit") != "ibmi"
+        ]
     config["id"] = manifest.id
     if knowledge:
         config["knowledge"] = {"name": knowledge}
@@ -735,4 +781,5 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
             and store.scope == "shared"
             else None
         ),
+        v3=v3,
     )

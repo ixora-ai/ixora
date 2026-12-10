@@ -18,6 +18,13 @@ agents, and the code-defined ones, on profile slots no binding fills
 (:mod:`runtime.resolve`); it is never shared. The first connection an owner
 adds while they have none becomes it.
 
+A *managed* connection belongs to an ixora/v3 agent's manifest: one per
+``type: ibmi`` source, named ``<agent>.<source>``, owned by whoever applied it
+first, and never a default. Manifest apply creates, changes and removes it
+(:meth:`ConnectionsService.put_managed`, :meth:`~ConnectionsService.
+remove_managed`); update, remove and set-default refuse it
+(:class:`ConnectionManaged`).
+
 Synchronous methods that sign on or close pools run the Mapepire coroutines on
 the application's event loop (where the pools live) when called from a request
 worker thread, and on a fresh loop otherwise. Do not call them from a coroutine.
@@ -28,6 +35,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import builtins
+import hashlib
 import logging
 import re
 import threading
@@ -54,7 +62,7 @@ from auth.principals import Principal
 from auth.rate_limit import RateLimiter
 from connections.signon import SignOn, sign_on
 from db.engine import get_engine, violates_constraint
-from db.tables import connections, principals
+from db.tables import agent_bindings, connections, principals
 from mapepire import pool as mapepire_pool
 from mapepire import (
     DaemonServer,
@@ -70,7 +78,7 @@ from mapepire import (
     get_pool,
     resolve,
 )
-from vault import Vault, get_vault, redact
+from vault import Vault, VaultError, get_vault, redact
 
 Access = Literal["read only", "read call", "all"]
 ACCESS_LEVELS: tuple[str, ...] = get_args(Access)
@@ -151,6 +159,18 @@ class SignOnThrottled(ConnectionsError):
     toward the profile's limit, then disables it (HTTP 429 ``rate_limited``)."""
 
 
+class ConnectionManaged(ConnectionsError):
+    """An ixora/v3 agent's manifest declares the connection: change it there
+    (HTTP 409 ``connection_managed``)."""
+
+    def __init__(self, name: str, agent_id: str) -> None:
+        self.agent_id = agent_id
+        super().__init__(
+            f"Connection '{name}' belongs to agent {agent_id}'s manifest; change "
+            f"the source there and run `ixora agents apply`"
+        )
+
+
 class ConnectionNotOwned(ConnectionsError):
     """Only the owner may change a connection, use it as their default, or
     explore with it (HTTP 403)."""
@@ -212,6 +232,10 @@ class Connection:
     last_used_at: datetime | None
     # Whether this is its owner's default connection.
     is_default: bool
+    # The ixora/v3 agent, and its source, whose manifest declares this
+    # connection; None for a connection someone added.
+    managed_by: str | None = None
+    managed_source: str | None = None
 
     @property
     def access(self) -> str:
@@ -458,7 +482,24 @@ def _to_connection(row: Row[Any]) -> Connection:
         last_checked_at=row.last_checked_at,
         last_used_at=row.last_used_at,
         is_default=row.is_default,
+        managed_by=row.managed_agent_id,
+        managed_source=row.managed_source,
     )
+
+
+def managed_name(agent_id: str, source: str) -> str:
+    """``<agent>.<source>``; ``agent-<hash>.<source>`` when the agent id makes
+    no valid connection name (a character it refuses, or past 64)."""
+    name = f"{agent_id}.{source}"
+    if _NAME.fullmatch(name) and not _is_uuid(name):
+        return name
+    digest = hashlib.sha256(agent_id.encode()).hexdigest()[:12]
+    return f"agent-{digest}.{source}"
+
+
+def _refuse_managed(row: Row[Any]) -> None:
+    if row.managed_agent_id is not None:
+        raise ConnectionManaged(row.name, row.managed_agent_id)
 
 
 _ROWS = select(
@@ -885,6 +926,7 @@ class ConnectionsService:
         owner's connection is refused: a default is never shared.
         """
         row = self._find(owner, ref)
+        _refuse_managed(row)
         if row.owner_id != owner.id:
             raise ConnectionNotOwned(
                 f"Connection '{ref}' belongs to {row.owner}; your default "
@@ -919,10 +961,23 @@ class ConnectionsService:
 
     def check(self, owner: Principal, ref: str) -> Connection:
         """Sign on again with the stored password; refresh what the IBM i reports."""
-        row = self._find(owner, ref)
-        password = self._reveal(row, purpose="connection.check", actor=owner)
+        return self._check(owner, self._find(owner, ref))
+
+    def check_managed(self, actor: Principal, agent_id: str, source: str) -> Connection:
+        """:meth:`check` of the connection the agent's ibmi ``source`` declares
+        (the caller may change the agent: its owner or an admin)."""
+        row = self._row(
+            (connections.c.managed_agent_id == agent_id)
+            & (connections.c.managed_source == source)
+        )
+        if row is None:
+            raise ConnectionNotFound(f"Agent {agent_id} has no connection for {source}")
+        return self._check(actor, row)
+
+    def _check(self, actor: Principal, row: Row[Any]) -> Connection:
+        password = self._reveal(row, purpose="connection.check", actor=actor)
         info = self._sign_on(
-            owner, _server(row, password, row.tls_fingerprint), dict(row.options)
+            actor, _server(row, password, row.tls_fingerprint), dict(row.options)
         )
         with self._db().begin() as tx:
             tx.execute(
@@ -955,6 +1010,7 @@ class ConnectionsService:
         closes the pool of the old version.
         """
         row = self._find(owner, ref)
+        _refuse_managed(row)
         if row.owner_id != owner.id:
             raise ConnectionNotOwned(
                 f"Connection '{ref}' belongs to {row.owner}; only its owner changes it"
@@ -1017,6 +1073,7 @@ class ConnectionsService:
         from runtime.bindings import get_bindings_service
 
         row = self._find(owner, ref)
+        _refuse_managed(row)
         bindings = get_bindings_service()
         agents = bindings.agents_bound_to(row.id)
         if agents:
@@ -1035,6 +1092,179 @@ class ConnectionsService:
                 raise ConnectionInUse(bindings.agents_bound_to(row.id)) from None
             raise
         self.retire(row.id, row.credential_version)
+
+    # -- managed connections (ixora/v3 ibmi sources) -------------------------
+
+    def managed(self, agent_id: str) -> dict[str, Connection]:
+        """The agent's managed connections, by source."""
+        return self.managed_of([agent_id]).get(agent_id, {})
+
+    def managed_of(self, agent_ids: Iterable[str]) -> dict[str, dict[str, Connection]]:
+        """Each agent's managed connections by source, in one query."""
+        wanted = list(agent_ids)
+        if not wanted:
+            return {}
+        with self._db().connect() as db:
+            rows = db.execute(
+                _ROWS.where(connections.c.managed_agent_id.in_(wanted))
+            ).all()
+        found: dict[str, dict[str, Connection]] = {}
+        for row in rows:
+            found.setdefault(row.managed_agent_id, {})[row.managed_source] = (
+                _to_connection(row)
+            )
+        return found
+
+    def put_managed(
+        self,
+        actor: Principal,
+        agent_id: str,
+        source: str,
+        *,
+        host: str,
+        port: int,
+        user: str,
+        password: SecretStr,
+        fingerprint: str,
+        options: Mapping[str, str] | None = None,
+    ) -> tuple[Connection, Literal["created", "updated", "unchanged"]]:
+        """Create or change the connection the agent's ibmi ``source`` declares.
+
+        Signs on through the pin before anything is stored, and only when
+        something changed: the host, port, user, pin, options, or the password
+        (compared with the stored one). A new connection is ``actor``'s, never
+        a default; an existing one keeps its owner, and a new host, port or
+        user changes it in place (the password is sealed to the new ones, and
+        the old pools close), so its bindings stay.
+        """
+        host, port = normalize_host(host), normalize_port(port)
+        user = normalize_user(user)
+        pin = normalize_fingerprint(fingerprint)
+        jdbc_options = merged_options({}, options)
+        vault = self._secrets()  # unavailable: refuse before signing on
+        row = self._row(
+            (connections.c.managed_agent_id == agent_id)
+            & (connections.c.managed_source == source)
+        )
+        server = DaemonServer(
+            host=host, port=port, user=user, password=password, fingerprint=pin
+        )
+        if row is not None and (
+            row.host,
+            row.port,
+            row.user_profile,
+            row.tls_fingerprint,
+            row.options,
+        ) == (host, port, user, pin, jdbc_options):
+            try:
+                current = self._reveal(row, purpose="agent.apply", actor=actor)
+            except VaultError:
+                current = None  # stored again below
+            if (
+                current is not None
+                and current.get_secret_value() == password.get_secret_value()
+            ):
+                return _to_connection(row), "unchanged"
+        info = self._sign_on(actor, server, jdbc_options)
+        if row is None:
+            connection_id = uuid4()
+            name = managed_name(agent_id, source)
+            try:
+                with self._db().begin() as tx:
+                    secret = vault.put(
+                        owner_id=actor.id,
+                        kind=PASSWORD_KIND,
+                        name=str(connection_id),
+                        value=password,
+                        bound=_bound(host, port, user, pin),
+                        actor=actor.name,
+                        via=actor.via,
+                        conn=tx,
+                    )
+                    tx.execute(
+                        insert(connections).values(
+                            id=connection_id,
+                            owner_id=actor.id,
+                            name=name,
+                            host=host,
+                            port=port,
+                            user_profile=user,
+                            options=jdbc_options,
+                            tls_fingerprint=pin,
+                            password_secret_id=secret.id,
+                            is_default=False,
+                            managed_agent_id=agent_id,
+                            managed_source=source,
+                            **_profile(info),
+                        )
+                    )
+            except IntegrityError as exc:
+                if violates_constraint(exc, "connections_owner_name_key"):
+                    raise ConnectionNameTaken(
+                        f"You already have a connection named '{name}'; rename "
+                        "it, so the agent's source can take the name"
+                    ) from None
+                raise
+            return self.by_id(connection_id), "created"
+        with self._db().begin() as tx:
+            vault.put(
+                owner_id=row.owner_id,
+                kind=PASSWORD_KIND,
+                name=str(row.id),
+                value=password,
+                bound=_bound(host, port, user, pin),
+                secret_id=row.password_secret_id,
+                actor=actor.name,
+                via=actor.via,
+                conn=tx,
+            )
+            version = tx.execute(
+                update(connections)
+                .where(connections.c.id == row.id)
+                .values(
+                    host=host,
+                    port=port,
+                    user_profile=user,
+                    options=jdbc_options,
+                    tls_fingerprint=pin,
+                    credential_version=connections.c.credential_version + 1,
+                    **_profile(info),
+                )
+                .returning(connections.c.credential_version)
+            ).scalar_one()
+        self.retire(row.id, version - 1)
+        return self.by_id(row.id), "updated"
+
+    def remove_managed(
+        self,
+        agent_id: str,
+        source: str | None = None,
+        *,
+        actor: Principal | None = None,
+    ) -> builtins.list[str]:
+        """Delete the agent's managed connections (one ``source``'s, or all),
+        their bindings and their stored passwords; returns their names."""
+        where = connections.c.managed_agent_id == agent_id
+        if source is not None:
+            where = where & (connections.c.managed_source == source)
+        with self._db().connect() as db:
+            rows = db.execute(_ROWS.where(where)).all()
+        for row in rows:
+            with self._db().begin() as tx:
+                tx.execute(
+                    delete(agent_bindings).where(
+                        agent_bindings.c.connection_id == row.id
+                    )
+                )
+                tx.execute(delete(connections).where(connections.c.id == row.id))
+                self._secrets().delete(
+                    row.password_secret_id,
+                    actor=None if actor is None else actor.name,
+                    via=None if actor is None else actor.via,
+                    conn=tx,
+                )
+            self.retire(row.id, row.credential_version)
+        return [row.name for row in rows]
 
     def target(
         self,

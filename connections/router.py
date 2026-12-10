@@ -10,6 +10,10 @@ connection (``PATCH``), admins included: another owner's is
 and clears (``DELETE``) the caller's own default connection; the first
 connection a principal adds while they have none becomes it.
 
+A connection an ixora/v3 agent's manifest declares (``managed_by``) changes
+only through ``ixora agents apply``: update, remove and set-default answer
+``connection_managed`` (409, with ``agent``).
+
 Refusals answer ``{"detail", "error_id"}`` plus ``agents`` (in use) or
 ``expected``/``actual`` (certificate mismatch); listing everyone's
 connections without the admin role is ``admin_required`` (403). A stored
@@ -32,7 +36,7 @@ its response has been read) is ``rate_limited`` (429).
 from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -48,6 +52,7 @@ from connections.service import (
     CertificateMismatch,
     Connection,
     ConnectionInUse,
+    ConnectionManaged,
     ConnectionNameTaken,
     ConnectionNotFound,
     ConnectionNotOwned,
@@ -64,6 +69,7 @@ _REFUSALS: dict[type[Exception], tuple[int, str]] = {
     ConnectionNotFound: (404, "connection_not_found"),
     ConnectionNotOwned: (403, "connection_not_owned"),
     ConnectionNameTaken: (409, "connection_name_taken"),
+    ConnectionManaged: (409, "connection_managed"),
     ConnectionInUse: (409, "connection_in_use"),
     SignOnFailed: (400, "signon_failed"),
     SignOnThrottled: (429, "rate_limited"),
@@ -81,6 +87,8 @@ def _refusal(exc: Exception) -> ApiError:
     extra: dict[str, Any] = {}
     if isinstance(exc, ConnectionInUse):
         extra["agents"] = exc.agent_ids
+    elif isinstance(exc, ConnectionManaged):
+        extra["agent"] = exc.agent_id
     elif isinstance(exc, CertificateMismatch):
         extra |= {"expected": exc.expected, "actual": exc.actual}
     return ApiError(status, error_id, str(exc), **extra)
@@ -147,7 +155,7 @@ class UpdateBody(BaseModel):
 class BoundConnection(Connection):
     """A connection and the agents whose profile slots it fills."""
 
-    bound_agents: list[str]
+    bound_agents: list[str] = field(kw_only=True)
 
 
 def _with_agents(conn: Connection) -> BoundConnection:
