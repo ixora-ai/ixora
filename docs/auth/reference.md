@@ -84,7 +84,7 @@ agno checks more than a route's own scope on three routes. Give an account a rol
 - Continuing a workflow run that has a pending admin-required approval needs `approvals:write` as well as `workflows:run`.
 - `GET /config` lists only the code-defined agents, teams and workflows the account can read. Stored ones are on `GET /agents`, `GET /teams` and `GET /workflows` (`ixora agents list`) and in the `/mcp` tool `get_agentos_config`, filtered the same way.
 
-Ixora's run guard adds one check of its own. A run or a continue of a stored team over REST needs `agents:<id>:run` for every stored agent the team runs, nested teams' members included, as well as `teams:<id>:run`; otherwise `403 member_run_denied`, naming the team and the member. A scheduled run is checked against the schedule owner's scopes. The built-in IBM i team and Ixora Assistant are not checked this way. Applying a team manifest needs the same member scopes ([teams.md](../teams.md#runs)).
+Ixora's run guard adds one check of its own. A run or a continue of a stored team over REST needs `agents:<id>:run` for every stored agent the team runs, nested teams' members included, as well as `teams:<id>:run`; otherwise `403 member_run_denied`, naming the team and the member. A scheduled run is checked against the schedule owner's scopes. The built-in IBM i team and Ixora Assistant are not checked this way, and a team run over `/mcp` or A2A does not pass the guard. Applying a team manifest needs the same member scopes ([teams.md](../teams.md#runs)).
 
 ### Connections (`connections/router.py`)
 

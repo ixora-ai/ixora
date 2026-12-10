@@ -89,7 +89,8 @@ Members (:func:`member_refusal`): a run or a continue of a stored team, at
 the version it loads, is refused with 403 ``member_run_denied`` unless the
 caller also holds ``agents:<id>:run`` for every stored agent the team runs
 (nested teams' members included), so a role limited to named agents cannot
-run another agent through a team. The scopes are the ones the caller acts
+run another agent through a team over REST (a team run over ``/mcp``, A2A or
+Ixora Assistant does not pass this middleware). The scopes are the ones the caller acts
 with (:func:`auth.context.caller_scopes`): a scheduled run's are its owner's.
 A code-defined team (the built-in IBM i team) and agno's manager team
 (Ixora Assistant, ``superagent``) are not checked here.
