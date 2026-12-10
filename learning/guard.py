@@ -18,7 +18,8 @@ do. For a caller who is not an admin (outside ``IXORA_AUTH=none``):
   caller may not list. Without a namespace this module answers the list
   itself, with agno's filters and the caller's user scope, leaving out the
   agent namespaces the caller may not list in the query, so the counts stay
-  right.
+  right. Paging it cannot parse as agno does is answered with 422
+  ``invalid_request``, never passed to agno.
 
 A member keeps their own rows in any other namespace.
 """
@@ -26,13 +27,14 @@ A member keeps their own rows in any other namespace.
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Annotated, Any
 
 from agno.db.postgres.utils import apply_sorting
 from agno.os.middleware.user_scope import get_scoped_user_id
 from agno.os.routers.learnings.schema import LearningResponse
-from agno.os.schema import PaginatedResponse, PaginationInfo
+from agno.os.schema import PaginatedResponse, PaginationInfo, SortOrder
 from fastapi import HTTPException, Request
+from pydantic import Field, TypeAdapter, ValidationError
 from sqlalchemy import func, or_, select
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
@@ -120,17 +122,22 @@ def _hidden(db: Any, table: Any, scopes: list[str]) -> list[str]:
         return [ns for ns in present if not listable(scopes, ns)]
 
 
+# agno's list_learnings parameters: limit ge=1 le=1000, page ge=1, SortOrder.
+_LIMIT: TypeAdapter[int] = TypeAdapter(Annotated[int, Field(ge=1, le=1000)])
+_PAGE: TypeAdapter[int] = TypeAdapter(Annotated[int, Field(ge=1)])
+_ORDER = TypeAdapter(SortOrder)
+
+
 def _paging(query: dict[str, str]) -> tuple[int, int, str] | None:
-    """``(limit, page, sort order)`` as agno reads them; ``None`` when agno
-    would refuse them (it answers 422)."""
+    """``(limit, page, sort order)`` parsed as agno's query parameters parse
+    them; ``None`` when they do not parse (agno would answer 422)."""
     try:
-        limit, page = int(query.get("limit", 100)), int(query.get("page", 1))
-    except ValueError:
+        limit = _LIMIT.validate_python(query.get("limit", 100))
+        page = _PAGE.validate_python(query.get("page", 1))
+        order = _ORDER.validate_python(query.get("sort_order", SortOrder.DESC))
+    except ValidationError:
         return None
-    order = query.get("sort_order", "desc")
-    if not 1 <= limit <= 1000 or page < 1 or order not in ("asc", "desc"):
-        return None
-    return limit, page, order
+    return limit, page, order.value
 
 
 def visible_learnings(
@@ -204,23 +211,27 @@ class LearningsGuardMiddleware:
                     if not await run_in_threadpool(listable, scopes, namespace):
                         refusal = _not_found(f"in namespace {namespace!r}")
                 else:
-                    # Anything agno refuses, or does not scope to the caller,
-                    # is agno's to answer.
+                    # A caller agno does not scope, or scopes to another
+                    # user, is agno's to answer (it refuses both).
                     try:
                         user_id = get_scoped_user_id(request)
                     except HTTPException:
                         user_id = None
-                    paging = _paging(query)
-                    if (
-                        user_id is not None
-                        and paging is not None
-                        and query.get("user_id", user_id) == user_id
-                    ):
-                        page = await run_in_threadpool(
-                            visible_learnings, scopes, user_id, query, paging
-                        )
-                        await JSONResponse(page)(scope, receive, send)
-                        return
+                    if user_id is not None and query.get("user_id", user_id) == user_id:
+                        paging = _paging(query)
+                        if paging is None:
+                            refusal = ApiError(
+                                422,
+                                "invalid_request",
+                                "limit must be 1 to 1000, page at least 1, and "
+                                "sort_order asc or desc.",
+                            )
+                        else:
+                            page = await run_in_threadpool(
+                                visible_learnings, scopes, user_id, query, paging
+                            )
+                            await JSONResponse(page)(scope, receive, send)
+                            return
         elif method in ("GET", "PATCH", "DELETE") and (one := _ONE.search(path)):
             learning_id = one["id"]
             if learning_id not in _NOT_A_ROW:

@@ -165,11 +165,56 @@ def test_an_admin_reaches_agno(rows: None) -> None:
     assert client.post("/learnings", json=body).status_code == 200
 
 
-def test_a_list_agno_would_refuse_or_not_scope_is_agnos(rows: None) -> None:
-    """A query agno refuses (422), and a caller agno does not scope to their
-    own rows, reach agno: the guard never answers with every user's rows."""
-    member = _client(MEMBER)
-    for params in ({"limit": "x"}, {"limit": 0}, {"sort_order": "up"}):
-        assert member.get("/learnings", params=params).json() == {"agno": "/learnings"}
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"limit": "x"},
+        {"limit": 0},
+        {"limit": 1001},
+        {"limit": ""},
+        {"limit": "1e1"},
+        {"page": "0"},
+        {"page": "1.5"},
+        {"sort_order": "up"},
+        {"sort_order": "DESC"},
+    ],
+)
+def test_paging_that_does_not_parse_is_refused_not_passed_to_agno(
+    rows: None, params: dict[str, Any]
+) -> None:
+    response = _client(MEMBER).get("/learnings", params=params)
+    assert (response.status_code, response.json()["error_id"]) == (
+        422,
+        "invalid_request",
+    )
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"limit": "5.0"},
+        {"page": "1.0"},
+        {"limit": " 5"},
+        {"limit": "+5", "page": "01"},
+    ],
+)
+def test_paging_agno_parses_gets_the_filtered_page(
+    rows: None, params: dict[str, Any]
+) -> None:
+    """agno parses ``5.0`` as 5: the guard answers such a list itself, so
+    the hidden agent namespaces stay out."""
+    page = _client(MEMBER).get("/learnings", params=params).json()
+    assert "agno" not in page
+    assert {r["learning_id"] for r in page["data"]} == {
+        "e_shared",
+        "e_reader",
+        "e_bob_shared",
+        "e_bob_global",
+    }
+
+
+def test_a_list_agno_does_not_scope_is_agnos(rows: None) -> None:
+    """A caller agno does not scope to their own rows reaches agno: the
+    guard never answers with every user's rows."""
     unscoped = _client(MEMBER, isolated=False)
     assert unscoped.get("/learnings").json() == {"agno": "/learnings"}
