@@ -1150,8 +1150,10 @@ class ConnectionsService:
         access: str,
         values: Mapping[str, SecretStr],
     ) -> None:
-        """Load the one source in a one-off Toolbox process, which connects
-        it (``toolbox.service.validate``): 422 ``toolbox_rejected`` with
+        """Load the one source in a one-off Toolbox process
+        (``toolbox.service.validate``), which connects it on most types; a
+        type that connects only at its first call is checked as far as
+        Toolbox loads it. 422 ``toolbox_rejected`` with
         Toolbox's text, masked and shortened, when it does not. Counts as a
         sign-on of ``actor``: one at a time, and a rejection toward their
         limit (429 ``rate_limited``)."""

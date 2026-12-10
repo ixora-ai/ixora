@@ -37,7 +37,9 @@ call (``override`` ones first, then ``explore``, then ``agent``), or raises
 **Calls in flight.** A process runs at most ``IXORA_TOOLBOX_MAX_CALLS`` calls
 at once. :meth:`Supervisor.begin_call` waits for a free slot for up to
 ``wait`` seconds and then raises :class:`ToolboxBusy`, with nothing run. The
-cap bounds a MySQL source's sessions, which Toolbox does not.
+cap bounds the sessions or requests a process opens on any of its sources,
+which Toolbox itself does not bound on every type (MySQL's pool, an HTTP
+API).
 
 **Pooled client.** Each process has one long-lived MCP client, owned by one
 task on the event loop that first asked for it (:meth:`Supervisor.session`).

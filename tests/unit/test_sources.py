@@ -1631,3 +1631,20 @@ def test_the_host_check_never_prints_a_substituted_secret() -> None:
     assert caught.value.error_id == "source_host_refused"
     assert "'${HOST}'" in caught.value.detail
     assert "loopback" in caught.value.detail
+
+
+def test_the_access_warnings_fit_any_toolbox_type() -> None:
+    from app.manifest.v3 import source_document
+
+    _, warnings = source_document("document", {"type": "bigquery", "project": "p"})
+    text = " ".join(warnings)
+    assert "not enforced for type bigquery" in text
+    assert "identity" in text
+    assert not text.rstrip(".").endswith("use a read-only login")
+
+    _, warnings = source_document(
+        "document",
+        {"type": "cockroachdb", "host": "h", "access": "read_write"},
+    )
+    text = " ".join(warnings)
+    assert "write switch of their own" in text and "enableWriteMode" in text

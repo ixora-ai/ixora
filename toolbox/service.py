@@ -136,7 +136,9 @@ def validate(
     """Load the Toolbox configuration as the child would, with the secrets.
 
     ``toolbox invoke`` initialises every source before it looks the tool up,
-    so "tool not found" means every source connected and every tool loaded.
+    so "tool not found" means the configuration loaded: every source
+    initialised and every tool loaded. A type that connects only at its
+    first call (an http source, couchbase) has not reached its server yet.
     Returns ``[{name, description}]`` of the Toolbox tools. Raises
     :class:`ToolboxRejected` with Toolbox's message (secrets masked),
     :class:`PrebuiltInvalid` for a bad ``prebuilt`` entry, and

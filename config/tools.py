@@ -41,7 +41,8 @@ class ToolSettings(BaseSettings):
 
     # Toolbox processes (toolbox/supervisor.py): how long one with no run and
     # no call in flight lives, how many the API runs at once, and how many
-    # calls each runs at once. A source that serves free-form SQL beside
+    # calls each runs at once (the bound on the sessions or requests a
+    # process opens on any source). A source that serves free-form SQL beside
     # other tools opens two pools or clients per process (its own and its
     # ``__free`` copy), so 12 processes keep one Postgres source under 96
     # sessions (two pools of 4 each); a login that several sources or

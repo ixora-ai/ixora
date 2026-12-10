@@ -398,7 +398,9 @@ def _toolbox_source(
     elif access == "read_write":
         warning = (
             f"{where}: access: read_write; what its tools may change is "
-            "decided by the login's grants."
+            "decided by the login's grants, and some types also have a write "
+            "switch of their own that the document must set (cockroachdb "
+            "enableWriteMode, bigquery writeMode)."
         )
     elif _toolbox().session_read_only(type_):
         warning = (
@@ -408,7 +410,8 @@ def _toolbox_source(
     else:
         warning = (
             f"{where}: access: read_only is not enforced for type {type_}; "
-            "use a read-only login."
+            "use a login or identity whose grants are read-only, or the "
+            "type's own read-only field."
         )
     return {**doc, "access": access}, [*warnings, warning]
 
