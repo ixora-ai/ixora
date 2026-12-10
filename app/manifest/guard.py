@@ -164,9 +164,9 @@ def forget_agent(agent_id: str) -> None:
 
 def _reserved_refusal(body: bytes) -> ApiError | None:
     """403 ``agent_id_reserved`` when a non-admin's ``POST /components``
-    names a catalog id (:func:`app.catalog.refuse_reserved`): the component
-    would hold the id that ``agents apply --catalog`` needs."""
-    from app.catalog import refuse_reserved
+    names a reserved id (:func:`runtime.agents.refuse_reserved`): the
+    component would hold an id the built-in IBM i team depends on."""
+    from runtime.agents import refuse_reserved
     from auth.context import current_principal
 
     request = json_object(body)
@@ -330,7 +330,7 @@ class DefinitionGuardMiddleware:
         self, scope: Scope, receive: Receive, send: Send, *, create: bool = False
     ) -> None:
         """Pass a component or config write on, unless it is refused (a
-        create also when it takes a catalog id)."""
+        create also when it takes a reserved id)."""
         body, receive = await buffered(receive)
         error = (
             (_reserved_refusal(body) if create else None)

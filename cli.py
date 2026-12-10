@@ -20,7 +20,7 @@ class AgentSpec:
 
 
 # The built-in IBM i team's members. They run on the connection of the
-# catalog agent ibmi-agent, which an admin applies first.
+# manifest agent ibmi-agent, which an admin applies first.
 AGENTS: dict[str, AgentSpec] = {
     "assistant": AgentSpec(
         "agents.ibmi_agent", "ibmi_assistant_team_member", "IBM i Agent"

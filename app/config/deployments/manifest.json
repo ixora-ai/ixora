@@ -5,7 +5,7 @@
       "id": "ibmi-core",
       "name": "IBM i Core",
       "version": "9ac0aafb6efb",
-      "description": "The coordinating IBM i team and the shared knowledge bases; the IBM i agents are catalog manifests an admin applies.",
+      "description": "The coordinating IBM i team and the shared knowledge bases; the IBM i agents are example manifests in examples/ibmi-agents.",
       "depends_on": [],
       "gated_by": null,
       "components": [

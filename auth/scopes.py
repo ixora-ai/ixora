@@ -117,9 +117,6 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "POST /manifests:diff": ["components:read"],
     "GET /manifests/schema": ["components:read"],
     "GET /toolsets": ["agents:read"],
-    # The built-in agents' manifests (app.catalog).
-    "GET /catalog": ["agents:read"],
-    "GET /catalog/*": ["agents:read"],
     "GET /toolbox/prebuilt": ["agents:read"],
     "GET /toolbox/prebuilt/*": ["agents:read"],
     "GET /toolsets/*": ["agents:read"],

@@ -17,9 +17,8 @@ Combines tools from multiple sources:
   - Web research        (query_web — Parallel.ai via WebContextProvider)
 
 This module defines the built-in IBM i team's member (``teams/ibmi_team.py``),
-which runs on the connection of the applied catalog agent ``ibmi-agent``. The
-standalone agent is the catalog manifest ``catalog/ibmi-security-agent``, which an admin
-applies; the agent object here is not registered and exists to be copied.
+which runs on the connection of the applied manifest agent ``ibmi-agent``. The
+standalone agent is the example manifest ``examples/ibmi-agents/ibmi-security-agent``; the agent object here is not registered and exists to be copied.
 
 Test: uv run python -m agents.ibmi_security_agent
 """

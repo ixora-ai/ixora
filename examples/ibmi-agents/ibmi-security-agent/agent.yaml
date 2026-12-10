@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ixora-ai/ixora/main/docs/schemas/agent-manifest.v3.schema.json
 #
-# Investigates IBM i security posture. Only an admin applies it:
-#   ixora agents apply --catalog ibmi-security-agent --connection system=<connection>
+# Investigates IBM i security posture. Only an admin applies it under this id:
+#   ixora agents apply examples/ibmi-agents/ibmi-security-agent --connection system=<connection>
 apiVersion: ixora/v3
 kind: Agent
 id: ibmi-security-agent

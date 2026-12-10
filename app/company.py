@@ -138,9 +138,9 @@ class _BuilderStudioTools(StudioTools):
         actor: str | None = None,
     ) -> tuple[Any, Any]:
         """agno's id for a new agent, team or workflow, refused for a
-        non-admin when it is a catalog id (:func:`app.catalog.
+        non-admin when it is a reserved id (:func:`runtime.agents.
         refuse_reserved`), whether named or minted from the name."""
-        from app.catalog import refuse_reserved
+        from runtime.agents import refuse_reserved
         from auth.context import current_principal
 
         found, error = super()._mint_component_id(

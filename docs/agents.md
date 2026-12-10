@@ -6,7 +6,7 @@ This page covers the agents defined in code: the four IBM i agents the `ibmi-cor
 
 <!-- When adding an agent, add a row here and a section under "Agent details". -->
 
-These four agents are no longer registered by the `ibmi-core` pack. Each is an `ixora/v3` manifest under `catalog/<id>/` that an admin applies with `ixora agents apply --catalog <id> --connection system=<connection>`; the IBM i Team keeps copies of their code modules as members and runs on source `system` of the applied `ibmi-agent`. The table lists the modules the members copy:
+These four agents are no longer registered by the `ibmi-core` pack. Each is an example `ixora/v3` manifest under [`examples/ibmi-agents/<id>/`](../examples/ibmi-agents) that an admin applies with `ixora agents apply examples/ibmi-agents/<id> --connection system=<connection>`. The IBM i Team keeps copies of their code modules as members and runs on source `system` of the applied `ibmi-agent`, so only an admin applies an agent with one of these four ids (`403 agent_id_reserved`). The table lists the modules the members copy:
 
 | Agent ID | Name | Object | IBM i tools | Skills | Knowledge base |
 |---|---|---|---|---|---|

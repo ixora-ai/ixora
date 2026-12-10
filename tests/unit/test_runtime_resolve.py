@@ -256,7 +256,7 @@ def test_a_code_component_without_an_applied_ibmi_agent_is_refused(
         raise ConnectionRequired()
 
     monkeypatch.setattr(sources_mod, "builtin_connection", missing)
-    with pytest.raises(ConnectionRequired, match="--catalog ibmi-agent"):
+    with pytest.raises(ConnectionRequired, match="examples/ibmi-agents/ibmi-agent"):
         resolve_target(SimpleNamespace(id="ibmi-team"), None)
     assert connections.calls == []
 

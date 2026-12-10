@@ -289,7 +289,7 @@ class TestManifest:
         core = next(p for p in manifest["packs"] if p["id"] == "ibmi-core")
         ids = {c["id"] for c in core["components"]}
         assert "ibmi-team" in ids
-        # The standalone IBM i agents are catalog manifests, not pack agents.
+        # The standalone IBM i agents are example manifests, not pack agents.
         assert not ids & {
             "ibmi-agent",
             "ibmi-security-agent",

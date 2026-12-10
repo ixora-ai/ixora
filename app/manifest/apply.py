@@ -446,10 +446,10 @@ async def run(
     Raises :class:`~app.manifest.schema.ManifestError` for an invalid bundle,
     :class:`ApplyConflict` when the agent cannot take this apply, and
     :class:`~runtime.agents.NotAgentOwner` when the caller may not change it.
-    A non-admin's apply or diff of a catalog id is 403 ``agent_id_reserved``
-    before anything else (:mod:`app.catalog`).
+    A non-admin's apply or diff of a reserved id is 403 ``agent_id_reserved``
+    before anything else (:func:`runtime.agents.refuse_reserved`).
     """
-    from app.catalog import refuse_reserved
+    from runtime.agents import refuse_reserved
 
     refuse_reserved(bundle.manifest.id, principal.is_admin)
     compiled = await asyncio.to_thread(compile_bundle, bundle, principal=principal)

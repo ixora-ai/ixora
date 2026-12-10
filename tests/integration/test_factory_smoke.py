@@ -25,7 +25,7 @@ class TestPackResolution:
         plan = resolve_selection(ids)
         assert "ibmi-core" in plan.selected_packs
         assert "ibmi-team" in plan.selected_keys["teams"]
-        # The IBM i agents are catalog manifests, not pack agents.
+        # The IBM i agents are example manifests, not pack agents.
         assert "ibmi-security-agent" not in plan.selected_keys["agents"]
         assert "ibmi-knowledge" in plan.selected_keys["knowledge"]
         assert source_path is None

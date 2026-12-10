@@ -80,10 +80,6 @@ WORKDIR ${APP_DIR}
 
 COPY --chown=${USER}:${USER} . .
 
-# The catalog manifests of the built-in agents (GET /catalog) ship with the
-# image: stop the build if the copy left them out.
-RUN test -f catalog/ibmi-agent/agent.yaml && test -f catalog/ibmi-agent/instructions.md
-
 # Regenerate the pack-catalog listing so the image ships one in sync with the
 # registry it loads at boot.
 # `python -m app.packs` writes app/config/deployments/manifest.json.

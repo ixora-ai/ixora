@@ -10,9 +10,8 @@ Tool composition:
   - query_web         (WebContextProvider sub-agent — Parallel.ai)
 
 This module defines the built-in IBM i team's member (``teams/ibmi_team.py``),
-which runs on the connection of the applied catalog agent ``ibmi-agent``. The
-standalone agent is the catalog manifest ``catalog/ibmi-agent``, which an admin
-applies; ``build_ibmi_agent()`` builds an agent that is not registered and
+which runs on the connection of the applied manifest agent ``ibmi-agent``. The
+standalone agent is the example manifest ``examples/ibmi-agents/ibmi-agent``; ``build_ibmi_agent()`` builds an agent that is not registered and
 exists to be copied.
 
 Test: uv run python -m agents.ibmi_agent
@@ -143,7 +142,7 @@ def build_ibmi_agent_team_member() -> Agent:
 # =============================================================================
 #
 # ``teams/ibmi_team.py`` imports the team member. The standalone agent is the
-# catalog manifest ``catalog/ibmi-agent``, which an admin applies.
+# example manifest ``examples/ibmi-agents/ibmi-agent``.
 
 ibmi_assistant_team_member = build_ibmi_agent_team_member()
 

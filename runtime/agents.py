@@ -48,11 +48,24 @@ MANIFEST_KEY = "ixora_manifest"
 # from the store, replacing any value the config carries.
 STORED_TEAM_KEY = "ixora_stored_team"
 # The built-in IBM i team and the other code components of the ibmi-core
-# pack run on this source of this catalog agent (``catalog/ibmi-agent``),
-# once an admin has applied it (:func:`sources.service.builtin_connection`).
+# pack run on this source of the manifest agent ``ibmi-agent``
+# (``examples/ibmi-agents/ibmi-agent``), once an admin has applied it
+# (:func:`sources.service.builtin_connection`).
 BUILTIN_AGENT = "ibmi-agent"
 BUILTIN_SOURCE = "system"
 BUILTIN_TEAM = "ibmi-team"
+# The ids of the stored agents the built-in IBM i team depends on: it runs on
+# ``ibmi-agent``'s connection, and each member copy takes the approval mode of
+# the stored agent of its id (``app._approval_mode``). Only an admin creates
+# an agent with one of them (:func:`refuse_reserved`).
+BUILTIN_IDS = frozenset(
+    {
+        "ibmi-agent",
+        "ibmi-knowledge-agent",
+        "ibmi-security-agent",
+        "ibmi-sysadmin-agent",
+    }
+)
 # agno Agent and Team config keys a stored component never carries. A stored
 # ``filesystem`` roots the agent's files at any host path or database schema
 # the config names, and ``save_response_to_file`` writes each response to any
@@ -247,15 +260,30 @@ def _walk(nodes: Iterable[Any], seen: set[int]) -> Iterator[Agent | Team]:
                 yield from _walk([child], seen)
 
 
+def refuse_reserved(agent_id: str, is_admin: bool) -> None:
+    """403 ``agent_id_reserved`` when a non-admin creates an agent with one of
+    :data:`BUILTIN_IDS`."""
+    from app.errors import ApiError
+
+    if not is_admin and agent_id in BUILTIN_IDS:
+        raise ApiError(
+            403,
+            "agent_id_reserved",
+            f"{agent_id} is reserved for the built-in IBM i team, so only an "
+            "admin applies an agent with this id. Choose another id.",
+        )
+
+
 class ConnectionRequired(Exception):
-    """The built-in IBM i team has no connection: the catalog agent
+    """The built-in IBM i team has no connection: the manifest agent
     ``ibmi-agent`` is not applied, or has no ibmi source ``system``."""
 
     def __init__(self) -> None:
         super().__init__(
             "The built-in IBM i team runs on the connection of agent ibmi-agent, "
-            "which is not applied. An admin applies it with: ixora agents apply "
-            "--catalog ibmi-agent --connection system=<connection>"
+            "which is not applied. An admin applies it from the Ixora repository "
+            "with: ixora agents apply examples/ibmi-agents/ibmi-agent "
+            "--connection system=<connection>"
         )
 
 

@@ -20,7 +20,7 @@ import importlib
 from dataclasses import dataclass, field
 
 # Agent registry: eval key -> (module, attribute). The built-in IBM i team's
-# members: the catalog manifests (catalog/) define the standalone agents.
+# members: the example manifests (examples/ibmi-agents/) define the standalone agents.
 AGENTS: dict[str, tuple[str, str]] = {
     "ibmi-agent": ("agents.ibmi_agent", "ibmi_assistant_team_member"),
     "sysadmin": ("agents.ibmi_sysadmin_agent", "sysadmin_team_member"),

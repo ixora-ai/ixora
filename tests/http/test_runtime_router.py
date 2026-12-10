@@ -1316,7 +1316,10 @@ def test_a_code_team_runs_only_once_ibmi_agent_is_applied(
             409,
             "connection_required",
         )
-        assert "ixora agents apply --catalog ibmi-agent" in resp.json()["detail"]
+        assert (
+            "ixora agents apply examples/ibmi-agents/ibmi-agent"
+            in resp.json()["detail"]
+        )
     builtin["row"] = SimpleNamespace(connection_id=uuid4(), access="read_only")
     for principal in (ADAM, SCHEDULER_PRINCIPAL):
         _call_as(client, callers, principal)

@@ -530,9 +530,9 @@ def test_a_non_owner_reads_a_v3_agents_configs_with_credentials_masked() -> None
 
 
 @pytest.mark.parametrize("path", ["/components", "/full/components"])
-def test_only_an_admin_creates_a_component_with_a_catalog_id(client, path) -> None:
+def test_only_an_admin_creates_a_component_with_a_reserved_id(client, path) -> None:
     """Otherwise a member could hold ibmi-agent on a fresh instance and
-    block ``agents apply --catalog ibmi-agent``."""
+    choose the connection the built-in IBM i team runs on."""
     from auth.context import current_principal
     from auth.principals import Principal
     from uuid import uuid4

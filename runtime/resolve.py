@@ -2,7 +2,7 @@
 
 A code-defined component (the built-in IBM i team, its members, and every
 other code component of the ibmi-core pack) runs on source ``system`` of the
-manifest agent ``ibmi-agent``, which an admin applies from the catalog
+manifest agent ``ibmi-agent``, which an admin applies
 (:func:`sources.service.builtin_connection`), capped by that source's stored
 access; without it the call is refused (:class:`ConnectionRequired`). A
 stored agent, team or workflow that no manifest defines has no connection

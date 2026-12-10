@@ -1,4 +1,4 @@
-"""Platform Builder's Studio tools refuse a catalog id to a non-admin, named
+"""Platform Builder's Studio tools refuse a reserved id to a non-admin, named
 or minted from the name, as ``agents apply`` and ``POST /components`` do."""
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ def studio(monkeypatch: pytest.MonkeyPatch) -> _BuilderStudioTools:
     ("name", "component_id"), [("x", "ibmi-agent"), ("IBMi Agent", None)]
 )
 @pytest.mark.parametrize("kind", ["agent", "team", "workflow"])
-def test_a_member_cannot_take_a_catalog_id(
+def test_a_member_cannot_take_a_reserved_id(
     studio: _BuilderStudioTools, name: str, component_id: str | None, kind: str
 ) -> None:
     token = current_principal.set(Principal(uuid4(), "devuser", "member", False))

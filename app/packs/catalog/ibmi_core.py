@@ -1,7 +1,7 @@
 """IBM i Core pack — the coordinating IBM i team and the knowledge bases.
 
-The four standalone IBM i agents are catalog manifests (``catalog/``), which
-an admin applies; the team keeps its code-defined members and runs on source
+The four standalone IBM i agents are example manifests
+(``examples/ibmi-agents/``); the team keeps its code-defined members and runs on source
 ``system`` of the applied ``ibmi-agent`` (``runtime.resolve``). The
 security-assessment workflow is kept in-tree but not deployed; its entry is
 commented out below.
@@ -16,7 +16,7 @@ IBMI_CORE = Pack(
     name="IBM i Core",
     description=(
         "The coordinating IBM i team and the shared knowledge bases; the IBM i "
-        "agents are catalog manifests an admin applies."
+        "agents are example manifests in examples/ibmi-agents."
     ),
     teams=(
         team(

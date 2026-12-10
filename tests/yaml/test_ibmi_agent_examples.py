@@ -1,6 +1,6 @@
-"""Every catalog manifest (``catalog/<id>/agent.yaml``) validates and
-compiles, its IBM i source taking the built-in tools its prebuilt entry
-names."""
+"""Every IBM i example manifest (``examples/ibmi-agents/<id>/agent.yaml``)
+validates and compiles, its IBM i source taking the built-in tools its
+prebuilt entry names."""
 
 from __future__ import annotations
 
@@ -13,18 +13,20 @@ from uuid import uuid4
 import pytest
 
 from agents.tools.ibmi_studio_shared import RESERVED_TOOLSETS
-from app.catalog import CATALOG_DIR, catalog_ids
 from app.manifest import Bundle, compile_bundle
 from app.manifest.schema import API_VERSION_V3
 from auth.principals import Principal
 from connections.service import Connection
+from runtime.agents import BUILTIN_IDS
 from skills.store import SkillRecord
 from tests.fixtures.manifests import load_bundle, stub_platform
 
+ROOT = Path(__file__).resolve().parents[2]
+EXAMPLES_DIR = ROOT / "examples" / "ibmi-agents"
+SKILLS_DIR = ROOT / ".skills"
 ADMIN = Principal(uuid4(), "admin", "admin", True)
-SKILLS_DIR = CATALOG_DIR.parent / ".skills"
 
-CATALOG = (
+EXAMPLES = (
     "ibmi-agent",
     "ibmi-knowledge-agent",
     "ibmi-security-agent",
@@ -55,7 +57,7 @@ def _platform(monkeypatch: pytest.MonkeyPatch) -> None:
         sources_mod, "get_connections_service", lambda: SimpleNamespace(resolve=resolve)
     )
     monkeypatch.setattr("skills.router.get_skills_store", _BuiltinSkills)
-    # The built-in knowledge bases the catalog names, without pgvector.
+    # The built-in knowledge bases the examples name, without pgvector.
     monkeypatch.setattr(
         "registry.databases.create_knowledge_entries",
         lambda: [
@@ -86,17 +88,21 @@ class _BuiltinSkills:
 
 
 def _compile(agent_id: str) -> Any:
-    body = load_bundle(CATALOG_DIR / agent_id)
+    body = load_bundle(EXAMPLES_DIR / agent_id)
     return compile_bundle(Bundle.model_validate(body), principal=ADMIN)
 
 
-def test_the_catalog_holds_the_four_built_in_agents() -> None:
-    assert catalog_ids() == CATALOG
+def test_the_examples_are_the_reserved_ids() -> None:
+    """The folder of each example holds an ``agent.yaml``, and the ids the
+    built-in IBM i team reserves are exactly these."""
+    found = tuple(sorted(p.parent.name for p in EXAMPLES_DIR.glob("*/agent.yaml")))
+    assert found == EXAMPLES
+    assert set(EXAMPLES) == BUILTIN_IDS
 
 
-@pytest.mark.parametrize("agent_id", CATALOG)
-def test_a_catalog_manifest_compiles(agent_id: str) -> None:
-    folder: Path = CATALOG_DIR / agent_id
+@pytest.mark.parametrize("agent_id", EXAMPLES)
+def test_an_example_manifest_compiles(agent_id: str) -> None:
+    folder: Path = EXAMPLES_DIR / agent_id
     body = load_bundle(folder)
     assert body["manifest"]["apiVersion"] == API_VERSION_V3
     assert body["manifest"]["id"] == agent_id
@@ -126,7 +132,7 @@ def test_only_the_security_agent_has_write_tools() -> None:
     writes = {
         agent_id: "run_write_tool"
         in [t["name"] for t in _compile(agent_id).config["tools"]]
-        for agent_id in CATALOG
+        for agent_id in EXAMPLES
     }
     assert writes == {
         "ibmi-agent": False,

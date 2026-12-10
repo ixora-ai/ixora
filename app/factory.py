@@ -302,7 +302,6 @@ def ixora_base_app() -> FastAPI:
     it built itself, so they are installed here, with gzip for every response.
     """
     from app.agents_builder_router import agents_builder_router
-    from app.catalog import catalog_router
     from app.errors import install_error_handlers
     from app.manifest import manifest_router
     from auth.roles_router import roles_router
@@ -334,7 +333,6 @@ def ixora_base_app() -> FastAPI:
         providers_router,
         runtime_router,
         manifest_router,
-        catalog_router,
         skills_router,
         toolkits_router,
         toolbox_router,

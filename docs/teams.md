@@ -48,7 +48,7 @@ The leader has IBM i tools of its own but uses them only for trivial single-step
 
 ### IBM i connections in a team run
 
-Every IBM i tool call in a team run, the leader's and each member's, runs on source `system` of the applied `ibmi-agent` catalog manifest, whoever makes the call. Until `ibmi-agent` is applied, a run of the team is refused with `409 connection_required`.
+Every IBM i tool call in a team run, the leader's and each member's, runs on source `system` of the applied `ibmi-agent` manifest agent ([`examples/ibmi-agents/ibmi-agent`](../examples/ibmi-agents/ibmi-agent)), whoever makes the call. Until `ibmi-agent` is applied, a run of the team is refused with `409 connection_required`.
 
 ## Team members are deep copies
 
