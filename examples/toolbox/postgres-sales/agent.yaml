@@ -6,23 +6,18 @@ description: Answers questions about customers, products and orders in the demo 
 instructions: { file: instructions.md }
 
 sources:
-  # Read-only login: SELECT on the shop tables plus pg_monitor. Its grants are
-  # what stop a write, including one sent through the prebuilt execute_sql.
+  # The instance connection shop_ro (an admin adds it): login shop_ro, SELECT
+  # on the shop tables plus pg_monitor. Its grants are what stop a write,
+  # including one sent through the prebuilt execute_sql.
   shop:
     type: postgres
-    host: tb-demo-pg
-    port: 5432
-    database: shop
-    user: shop_ro
-    password: ${SHOP_RO_PASSWORD}
-  # Owner login, used only by flag_order, which pauses for approval.
+    connection: shop_ro
+  # The applier's personal connection shop_rw (login shop, the owner), used
+  # only by flag_order, which pauses for approval. Applying the agent lends it
+  # to everyone who may run the agent, so apply asks first.
   shop_rw:
     type: postgres
-    host: tb-demo-pg
-    port: 5432
-    database: shop
-    user: shop
-    password: ${SHOP_PASSWORD}
+    connection: shop_rw
     access: read_write
 
 tools:
@@ -105,6 +100,12 @@ tools:
       - name: order_id
         type: integer
         description: Order number.
+
+  whoami:
+    type: postgres-sql
+    source: shop
+    description: The database login this agent's shop source runs as.
+    statement: SELECT session_user AS login
 
   flag_order:
     type: postgres-sql

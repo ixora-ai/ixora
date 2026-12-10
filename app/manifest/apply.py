@@ -81,6 +81,7 @@ from app.manifest.schema import (
     ApplyResult,
     Bundle,
     Change,
+    Lend,
     SourceInfo,
     SourceResult,
     StaticCheck,
@@ -171,8 +172,10 @@ class _Outcome:
     # and who applied that version.
     surface: str
     applied_by: str | None
-    # An ixora/v3 agent's sources (:mod:`sources.service`).
+    # An ixora/v3 agent's sources (:mod:`sources.service`), and the personal
+    # connections the apply lends (a diff's would-be lends).
     sources: list[SourceResult] = field(default_factory=list)
+    lends: list[Lend] = field(default_factory=list)
 
 
 def _load_current(db: Any, agent_id: str, scoped_user_id: str | None) -> _Current:
@@ -316,17 +319,27 @@ def _decide(
         check_applier,
         diff_results,
         get_sources_service,
+        lends_of,
+        refuse_unconfirmed,
     )
 
     check_applier(compiled, principal)
+    sources = get_sources_service()
+    lends = lends_of(compiled, sources.rows(compiled.agent_id))
 
     if not write:
         outcome = _decide_write(
             db, compiled, bundle, principal, False, creator, current
         )
-        return replace(outcome, sources=diff_results(compiled, current.definition))
-    sources = get_sources_service()
+        return replace(
+            outcome,
+            sources=diff_results(compiled, current.definition),
+            lends=lends,
+        )
+    # Before prepare, which signs on and creates agent-owned connections.
+    refuse_unconfirmed(compiled.agent_id, lends, bundle.confirm_lend)
     prepared = sources.prepare(compiled, bundle, principal)
+    prepared.fill(compiled)
     try:
         outcome = _decide_write(db, compiled, bundle, principal, True, creator, current)
     except BaseException:
@@ -335,6 +348,7 @@ def _decide(
     return replace(
         outcome,
         sources=sources.store(compiled, prepared, principal, outcome.surface),
+        lends=lends,
     )
 
 
@@ -612,4 +626,5 @@ async def run(
         toolkits=compiled.toolkits,
         skills=compiled.skills,
         sources=outcome.sources,
+        lends=outcome.lends,
     )

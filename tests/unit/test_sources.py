@@ -4,6 +4,7 @@ Toolbox supervisor (no database, no network, no Toolbox binary)."""
 
 from __future__ import annotations
 
+import copy
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -86,6 +87,20 @@ class _Vault:
         self.deleted.append(secret_id)
 
 
+def _conn(**fields: Any) -> SimpleNamespace:
+    """A fake stored connection with what sources.service reads."""
+    base: dict[str, Any] = {
+        "id": uuid4(), "name": "c", "type": "postgres", "scope": "personal",
+        "owner": "adam", "owner_id": ADAM.id, "agent_id": None, "access": "read_only",
+        "config": {}, "secrets": {},
+    }  # fmt: skip
+    base.update(fields)
+    conn = SimpleNamespace(**base)
+    conn.document = lambda: {"type": conn.type, **conn.config, "access": conn.access}
+    conn.secret_names = lambda: sorted(conn.secrets)
+    return conn
+
+
 class _Connections:
     def __init__(self) -> None:
         self.current: dict[str, Any] = {}
@@ -94,6 +109,31 @@ class _Connections:
         self.removed: list[tuple[str, str | None]] = []
         self.status = "created"
         self.refuse: Exception | None = None
+        # Stored connections by id, and by name for resolve.
+        self.known: dict[UUID, Any] = {}
+        self.checked: list[UUID] = []
+
+    def add(self, **fields: Any) -> Any:
+        conn = _conn(**fields)
+        self.known[conn.id] = conn
+        return conn
+
+    def resolve(self, principal, name: str) -> Any:
+        for conn in self.known.values():
+            if conn.name == name and conn.agent_id is None:
+                return conn
+        raise ApiError(400, "source_connection_not_found", name)
+
+    def by_ids(self, ids: Any) -> dict[UUID, Any]:
+        return {i: self.known[i] for i in ids if i in self.known}
+
+    def source_values(self, connection_id, *, purpose, actor) -> Any:
+        conn = self.known[connection_id]
+        return conn, {n: SecretStr(v) for n, v in conn.secrets.items()}
+
+    def check_source(self, actor, connection_id) -> Any:
+        self.checked.append(connection_id)
+        return self.known[connection_id]
 
     def agent_owned(self, agent_id: str) -> dict[str, Any]:
         return self.current
@@ -103,18 +143,27 @@ class _Connections:
 
     def put_agent_owned(self, actor, agent_id, source, **kwargs: Any) -> Any:
         self.stored.append({"source": source, "owner": actor.name, **kwargs})
-        return SimpleNamespace(
-            id=uuid4(), name=managed_name(agent_id, source), access="read_only"
+        conn = _conn(
+            id=kwargs.get("connection_id") or uuid4(),
+            name=managed_name(agent_id, source),
+            type=kwargs["type_"],
+            agent_id=agent_id,
+            owner=actor.name,
+            owner_id=actor.id,
         )
+        self.known[conn.id] = conn
+        return conn
 
     def sign_on_agent_owned(self, actor, agent_id, source, **kwargs: Any) -> Any:
         if self.refuse is not None:
             raise self.refuse
         self.puts.append({"source": source, **kwargs})
-        connection = SimpleNamespace(
-            id=uuid4(), name=managed_name(agent_id, source), host=kwargs["host"],
+        connection = _conn(
+            name=managed_name(agent_id, source), host=kwargs["host"], type="ibmi",
             port=kwargs["port"], tls_fingerprint=kwargs["fingerprint"],
+            agent_id=agent_id, owner=actor.name,
         )  # fmt: skip
+        self.known[connection.id] = connection
         return connection, self.status
 
     def remove_agent_owned(self, agent_id, source=None, *, actor=None) -> list[str]:
@@ -167,6 +216,9 @@ def env(monkeypatch) -> SimpleNamespace:
     rows: dict[str, SourceRow] = {}
     upserts: list[str] = []
     monkeypatch.setattr(service, "rows", lambda agent_id: rows)
+    monkeypatch.setattr(service, "rows_of", lambda ids: {a: rows for a in ids})
+    dropped: list[str] = []
+    monkeypatch.setattr(service, "_drop_row", lambda a, source: dropped.append(source))
     monkeypatch.setattr(
         service,
         "_upsert",
@@ -176,11 +228,14 @@ def env(monkeypatch) -> SimpleNamespace:
     return SimpleNamespace(
         service=service, vault=vault, connections=connections, rows=rows,
         supervisor=supervisor, bound=bound, validated=validated, upserts=upserts,
+        dropped=dropped,
     )  # fmt: skip
 
 
-def _row(source: str, doc: dict[str, Any], ids: dict[str, UUID]) -> SourceRow:
-    return SourceRow("sales", source, doc["type"], doc, ids, uuid4())
+def _row(
+    source: str, doc: dict[str, Any], ids: dict[str, UUID], **extra: Any
+) -> SourceRow:
+    return SourceRow("sales", source, doc["type"], doc, ids, uuid4(), **extra)
 
 
 def test_prepare_refuses_a_missing_secret(env) -> None:
@@ -236,7 +291,8 @@ def test_prepare_validates_toolbox_and_signs_on_to_ibmi(env) -> None:
     # Toolbox gets only its own sources' secrets.
     [validated] = env.validated
     assert list(validated["sources"]) == ["shop"]
-    assert validated["env"] == {"SHOP_PASSWORD": "pw"}
+    assert validated["env"] == {"IXS0_SHOP_PASSWORD": "pw"}
+    assert validated["sources"]["shop"]["password"] == "${IXS0_SHOP_PASSWORD}"
     [put] = env.connections.puts
     assert put["source"] == "prod"
     assert put["password"].get_secret_value() == "ibm"
@@ -341,7 +397,8 @@ def test_store_writes_secrets_binds_and_removes_dropped_sources(env) -> None:
     assert ("sales", "legacy") in env.connections.removed
     assert env.upserts == ["shop", "prod"]
     prod = next(r for r in results if r.name == "prod")
-    assert prod.connection == "sales.prod"
+    assert prod.connection is not None and prod.connection.name == "sales.prod"
+    assert prod.connection.agent_owned and prod.enforced_by == "statement_gate"
     assert "validate_and_run_sql" in prod.tools
     assert next(r for r in results if r.name == "shop").tools == ["top_customers"]
 
@@ -371,7 +428,7 @@ def test_load_renders_the_running_version_with_its_secrets(env, monkeypatch) -> 
         lambda agent_id: SimpleNamespace(config=compiled.config),
     )
     config_yaml, secrets = env.service.load("sales")
-    assert secrets == {"SHOP_PASSWORD": "pw"}
+    assert secrets == {"IXS0_SHOP_PASSWORD": "pw"}
     assert "top_customers" in config_yaml
     assert "pw" not in config_yaml
 
@@ -401,23 +458,42 @@ def test_forget_removes_connections_secrets_and_the_child(env) -> None:
 def test_views_show_sources_without_secret_values(env) -> None:
     bundle = _bundle({"shop": PG, "prod": IBMI})
     compiled = compile_bundle(bundle)
-    env.connections.current = {"prod": SimpleNamespace(name="sales.prod")}
+    shop_conn = env.connections.add(
+        name="sales.shop", agent_id="sales",
+        config={k: v for k, v in PG.items() if k != "type"},
+        secrets={"SHOP_PASSWORD": "x"},
+    )  # fmt: skip
+    prod_conn = env.connections.add(name="sales.prod", type="ibmi", agent_id="sales")
+    env.rows["shop"] = SourceRow(
+        "sales", "shop", "postgres", {}, {}, shop_conn.id, access="read_only"
+    )
+    env.rows["prod"] = SourceRow(
+        "sales", "prod", "ibmi", {}, {}, prod_conn.id, access="read_only"
+    )
     views = {
-        v.name: v for v in env.service.views_of({"sales": compiled.config})["sales"]
+        v.name: v
+        for v in env.service.views_of({"sales": compiled.config}, ADAM)["sales"]
     }
     shop, prod = views["shop"], views["prod"]
-    assert (shop.engine, shop.access, shop.state, shop.connection) == (
+    assert (shop.engine, shop.access, shop.state, shop.processes) == (
         "toolbox",
         "read_only",
         "stopped",
-        None,
+        0,
     )
-    assert (prod.engine, prod.connection, prod.state) == ("ibmi", "sales.prod", "bound")
+    assert shop.connection is not None and shop.connection.agent_owned
+    assert prod.connection is not None and prod.connection.name == "sales.prod"
+    assert (prod.engine, prod.state) == ("ibmi", "ready")
     # The document with its references as text, and the names it references.
-    assert shop.config["password"] == PG["password"]
-    assert shop.secrets and all(f"${{{n}}}" in str(shop.config) for n in shop.secrets)
+    assert shop.document is not None
+    assert shop.document["password"] == PG["password"]
+    assert shop.secrets == ["SHOP_PASSWORD"]
     assert prod.tools and all(t.description for t in prod.tools)
-    assert env.service.views_of({"v2": {"metadata": {}}}) == {}
+    # Another member may not read adam's agent-owned connection.
+    other = Principal(uuid4(), "devuser", "member", False)
+    hidden = env.service.views_of({"sales": compiled.config}, other)["sales"]
+    assert all(v.document is None and v.secrets is None for v in hidden)
+    assert env.service.views_of({"v2": {"metadata": {}}}, ADAM) == {}
 
 
 def test_source_tools_follow_the_definition(env) -> None:
@@ -494,7 +570,7 @@ def test_a_moved_source_needs_its_values_sent_again(env) -> None:
         secrets={"SHOP_PASSWORD": "admin-pw"},
     )
     env.service.prepare(compile_bundle(sent), sent, ROOT)
-    assert env.validated[-1]["env"] == {"SHOP_PASSWORD": "admin-pw"}
+    assert env.validated[-1]["env"] == {"IXS0_SHOP_PASSWORD": "admin-pw"}
 
 
 def test_a_referenced_host_sent_anew_needs_the_password_too(env) -> None:
@@ -719,3 +795,345 @@ def test_a_check_reveals_for_its_caller(env, monkeypatch) -> None:
     env.service.check(ADAM, "sales", compiled.config)
     assert seen[-1]["purpose"] == "source.check"
     assert (seen[-1]["actor"], seen[-1]["via"]) == ("adam", ADAM.via)
+
+
+# -- named sources (phase 2, S2) --------------------------------------------
+
+
+def _named(env, name: str, **fields: Any) -> Any:
+    """A stored Toolbox connection someone added, named ``name``."""
+    return env.connections.add(
+        name=name,
+        config={k: v for k, v in PG.items() if k != "type"} | fields.pop("config", {}),
+        secrets=fields.pop("secrets", {"SHOP_PASSWORD": f"{name}-pw"}),
+        **fields,
+    )
+
+
+def _compiled(env, sources: dict[str, Any], **extra: Any) -> tuple[Any, Bundle]:
+    bundle = _bundle(sources, **extra)
+    return compile_bundle(bundle, principal=ADAM), bundle
+
+
+def test_a_named_source_records_its_connection(env) -> None:
+    crm = _named(env, "crm_ro", scope="instance", owner="admin")
+    compiled, _ = _compiled(env, {"crm": {"type": "postgres", "connection": "crm_ro"}})
+    assert compiled.definition["sources"]["crm"] == {
+        "type": "postgres",
+        "connection": "crm_ro",
+        "connection_id": str(crm.id),
+        "scope": "instance",
+        "owner": "admin",
+        "access": "read_only",
+    }
+    dependencies = compiled.config["dependencies"]
+    assert dependencies["sources"] == {
+        "crm": {
+            "type": "postgres",
+            "connection": str(crm.id),
+            "inline": False,
+            "access": "read_only",
+        }
+    }
+    assert dependencies["toolbox"]["sources"]["crm"] == {
+        "type": "postgres",
+        "connection": str(crm.id),
+    }
+
+
+def test_a_v3_manifest_without_sources_records_none(env) -> None:
+    from toolbox.runtime import needs_apply
+
+    compiled, _ = _compiled(env, {})
+    assert compiled.config["dependencies"]["sources"] == {}
+    assert "toolbox" not in compiled.config["dependencies"]
+    assert needs_apply(compiled.config) is False
+    stale = copy.deepcopy(compiled.config)
+    del stale["dependencies"]["sources"]
+    assert needs_apply(stale) is True
+
+
+@pytest.mark.parametrize(
+    ("source", "connection", "error_id"),
+    [
+        ({"type": "mysql"}, {}, "source_type_mismatch"),
+        ({"type": "postgres", "access": "read_write"}, {}, "source_access_widened"),
+        ({"type": "postgres"}, {"name": "other"}, "source_connection_not_found"),
+    ],
+)
+def test_a_named_source_is_refused(
+    env, source: dict[str, Any], connection: dict[str, Any], error_id: str
+) -> None:
+    _named(env, connection.get("name", "crm_ro"))
+    with pytest.raises(ApiError) as caught:
+        _compiled(env, {"crm": {**source, "connection": "crm_ro"}})
+    assert (caught.value.status_code, caught.value.error_id) == (400, error_id)
+
+
+def test_read_write_beside_a_read_write_connection_is_kept(env) -> None:
+    _named(env, "crm_rw", access="read_write")
+    compiled, _ = _compiled(
+        env,
+        {"crm": {"type": "postgres", "connection": "crm_rw", "access": "read_write"}},
+    )
+    assert compiled.config["dependencies"]["sources"]["crm"]["access"] == "read_write"
+    # Without access the source takes the connection's.
+    compiled, _ = _compiled(env, {"crm": {"type": "postgres", "connection": "crm_rw"}})
+    assert compiled.v3.sources["crm"].access == "read_write"
+
+
+def test_a_named_source_takes_only_type_connection_and_access(env) -> None:
+    from app.manifest.schema import ManifestError
+
+    _named(env, "crm_ro")
+    with pytest.raises(ManifestError, match="host"):
+        _compiled(
+            env, {"crm": {"type": "postgres", "connection": "crm_ro", "host": "h"}}
+        )
+
+
+def test_remap_names_a_connection_for_a_source(env) -> None:
+    crm = _named(env, "crm_ro")
+    compiled, _ = _compiled(env, {"shop": PG}, connections={"shop": "crm_ro"})
+    assert compiled.config["dependencies"]["sources"]["shop"]["connection"] == str(
+        crm.id
+    )
+    assert compiled.v3.secrets == []
+    with pytest.raises(ApiError) as caught:
+        _compiled(env, {"shop": PG}, connections={"nope": "crm_ro"})
+    assert (caught.value.status_code, caught.value.error_id) == (
+        400,
+        "remap_unknown_source",
+    )
+
+
+def test_moving_a_source_to_another_connection_of_that_name_changes_the_digest(
+    env,
+) -> None:
+    first = _named(env, "crm_ro")
+    before, _ = _compiled(env, {"crm": {"type": "postgres", "connection": "crm_ro"}})
+    env.connections.known.pop(first.id)
+    _named(env, "crm_ro")
+    after, _ = _compiled(env, {"crm": {"type": "postgres", "connection": "crm_ro"}})
+    assert before.digest != after.digest
+
+
+def test_two_sources_keep_their_own_password(env) -> None:
+    """Two named connections that both reference ``${PASSWORD}`` load into one
+    child under their own names, with their own values."""
+    _named(env, "a", config={"password": "${PASSWORD}"}, secrets={"PASSWORD": "pa"})
+    _named(env, "b", config={"password": "${PASSWORD}"}, secrets={"PASSWORD": "pb"})
+    compiled, bundle = _compiled(
+        env,
+        {
+            "one": {"type": "postgres", "connection": "a"},
+            "two": {"type": "postgres", "connection": "b"},
+        },
+    )
+    env.service.prepare(compiled, bundle, ADAM)
+    [validated] = env.validated
+    assert validated["env"] == {"IXS0_PASSWORD": "pa", "IXS1_PASSWORD": "pb"}
+    assert validated["sources"]["one"]["password"] == "${IXS0_PASSWORD}"
+    assert validated["sources"]["two"]["password"] == "${IXS1_PASSWORD}"
+
+
+def test_child_names_never_collide() -> None:
+    from sources.service import child_env_names, original_names
+
+    sources = {
+        "crm": {"type": "postgres", "password": "${RO_PASSWORD}"},
+        "crm_ro": {"type": "postgres", "password": "${PASSWORD}"},
+    }
+    values = {
+        "crm": {"RO_PASSWORD": SecretStr("one")},
+        "crm_ro": {"PASSWORD": SecretStr("two")},
+    }
+    rendered, env = child_env_names(sources, values)
+    assert env == {"IXS0_RO_PASSWORD": "one", "IXS1_PASSWORD": "two"}
+    assert rendered["crm_ro"]["password"] == "${IXS1_PASSWORD}"
+    assert original_names("${IXS1_PASSWORD} is not set") == "${PASSWORD} is not set"
+
+
+def test_a_named_source_lends_the_appliers_personal_connection(env) -> None:
+    from sources.service import lends_of, refuse_unconfirmed
+
+    mine = _named(env, "mine")
+    _named(env, "shared", scope="instance", owner="admin")
+    compiled, _ = _compiled(
+        env,
+        {
+            "crm": {"type": "postgres", "connection": "mine"},
+            "inv": {"type": "postgres", "connection": "shared"},
+        },
+    )
+    lends = lends_of(compiled, {})
+    assert [(lend.source, lend.connection_id) for lend in lends] == [
+        ("crm", str(mine.id))
+    ]
+    assert lends[0].runners == "every member with agents:sales:run"
+    with pytest.raises(ApiError) as caught:
+        refuse_unconfirmed("sales", lends, [])
+    assert (caught.value.status_code, caught.value.error_id) == (
+        409,
+        "lend_confirmation_required",
+    )
+    assert caught.value.detail == (
+        "Applying sales makes your personal connection mine usable by everyone "
+        "who may run the agent."
+    )
+    refuse_unconfirmed("sales", lends, [str(mine.id)])
+    # A connection the agent holds now is not lent again.
+    held = {
+        "crm": SourceRow("sales", "crm", "postgres", {}, {}, mine.id, agent_owned=False)
+    }
+    assert lends_of(compiled, held) == []
+
+
+def test_an_inline_source_that_becomes_named_loses_its_connection(env) -> None:
+    secret_id = uuid4()
+    env.vault.values[secret_id] = "pw"
+    env.rows["shop"] = _row(
+        "shop", {**PG, "access": "read_only"}, {"SHOP_PASSWORD": secret_id}
+    )
+    crm = _named(env, "crm_ro")
+    compiled, bundle = _compiled(env, {"shop": PG}, connections={"shop": "crm_ro"})
+    prepared = env.service.prepare(compiled, bundle, ADAM)
+    [result] = env.service.store(compiled, prepared, ADAM, "s")
+    assert (result.status, result.connection.id) == ("updated", str(crm.id))
+    assert result.connection.agent_owned is False
+    # The row points at crm_ro first, then the agent-owned connection goes,
+    # and the name only it held.
+    assert env.upserts == ["shop"]
+    assert env.connections.removed == [("sales", "shop")]
+    assert env.connections.stored == []
+    assert env.vault.deleted == [secret_id]
+    assert env.vault.puts == []
+
+
+def test_a_named_source_that_becomes_inline_gets_a_connection(env) -> None:
+    crm = _named(env, "crm_ro")
+    env.rows["shop"] = SourceRow(
+        "sales", "shop", "postgres", {}, {}, crm.id, agent_owned=False
+    )
+    compiled, bundle = _compiled(env, {"shop": PG}, secrets={"SHOP_PASSWORD": "pw"})
+    prepared = env.service.prepare(compiled, bundle, ADAM)
+    prepared.fill(compiled)
+    [result] = env.service.store(compiled, prepared, ADAM, "s")
+    [stored] = env.connections.stored
+    assert stored["connection_id"] == prepared.ids["shop"]
+    assert result.connection.agent_owned is True
+    assert compiled.config["dependencies"]["sources"]["shop"] == {
+        "type": "postgres",
+        "connection": str(prepared.ids["shop"]),
+        "inline": True,
+        "access": "read_only",
+    }
+    assert env.connections.removed == []  # crm_ro stays
+
+
+def test_a_dropped_named_source_keeps_its_connection(env) -> None:
+    crm = _named(env, "crm_ro")
+    env.rows["crm"] = SourceRow(
+        "sales", "crm", "postgres", {}, {"SHOP_PASSWORD": uuid4()}, crm.id,
+        agent_owned=False,
+    )  # fmt: skip
+    compiled, bundle = _compiled(env, {})
+    prepared = env.service.prepare(compiled, bundle, ADAM)
+    [result] = env.service.store(compiled, prepared, ADAM, "s")
+    assert result.status == "removed"
+    assert env.dropped == ["crm"] and env.connections.removed == []
+    # A named connection's secrets are never the agent's.
+    assert env.vault.deleted == []
+    env.service.forget("sales")
+    assert env.vault.deleted == []
+
+
+def test_a_named_ibmi_source_signs_on_and_binds_its_connection(env) -> None:
+    prod = env.connections.add(name="prod_ro", type="ibmi", scope="instance")
+    compiled, bundle = _compiled(
+        env, {"prod": {"type": "ibmi", "connection": "prod_ro"}}
+    )
+    prepared = env.service.prepare(compiled, bundle, ADAM)
+    assert env.connections.checked == [prod.id]
+    assert env.connections.puts == []  # no agent-owned connection
+    [result] = env.service.store(compiled, prepared, ADAM, "surface-3")
+    assert result.enforced_by == "statement_gate"
+    assert env.bound == [("sales", "prod", prod.id, "surface-3")]
+
+
+def test_an_inline_ibmi_source_applied_again_without_its_secret_is_unchanged(
+    env,
+) -> None:
+    secret_id = uuid4()
+    env.vault.values[secret_id] = "ibm"
+    first, _ = _compiled(env, {"prod": IBMI}, pins={"prod": PIN})
+    doc = first.v3.sources["prod"].document
+    env.rows["prod"] = _row("prod", doc, {"PROD_PASSWORD": secret_id})
+    env.connections.current = {
+        "prod": SimpleNamespace(
+            id=uuid4(), host="ibmi.example.com", port=8076, tls_fingerprint=PIN
+        )
+    }
+    env.connections.status = "unchanged"
+    compiled, bundle = _compiled(env, {"prod": IBMI})
+    prepared = env.service.prepare(compiled, bundle, ADAM)
+    [result] = env.service.store(compiled, prepared, ADAM, "s")
+    assert result.status == "unchanged"
+    # And a rollback to a version with the same inline document passes.
+    env.rows["prod"] = SourceRow(
+        "sales", "prod", "ibmi", doc, {"PROD_PASSWORD": secret_id},
+        prepared.ids["prod"], agent_owned=True,
+    )  # fmt: skip
+    prepared.fill(compiled)
+    env.service.rollback_check(ADAM, "sales", compiled.config, compiled.config, [])
+
+
+def _version(env, sources: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    compiled, _ = _compiled(env, sources, **extra)
+    for name, entry in compiled.config["dependencies"]["sources"].items():
+        if entry["inline"]:
+            entry["connection"] = str(uuid4())
+    return compiled.config
+
+
+def test_rollback_rules(env) -> None:
+    """Rules 2 to 4: a named connection still exists with its type; an inline
+    source is the current one; another person's personal connection the
+    agent does not hold is refused, the caller's own is lent once confirmed."""
+    other = Principal(uuid4(), "devuser", "member", False)
+    mine = _named(env, "mine")
+    shared = _named(env, "shared", scope="instance", owner="admin")
+    target = _version(env, {"crm": {"type": "postgres", "connection": "mine"}})
+    now = _version(env, {"crm": {"type": "postgres", "connection": "shared"}})
+    env.rows["crm"] = SourceRow(
+        "sales", "crm", "postgres", {}, {}, shared.id, agent_owned=False
+    )
+    with pytest.raises(ApiError) as caught:
+        env.service.rollback_check(other, "sales", target, now, [])
+    assert (caught.value.status_code, caught.value.error_id) == (
+        403,
+        "connection_not_owned",
+    )
+    with pytest.raises(ApiError) as caught:
+        env.service.rollback_check(ADAM, "sales", target, now, [])
+    assert caught.value.error_id == "lend_confirmation_required"
+    env.service.rollback_check(ADAM, "sales", target, now, [str(mine.id)])
+    # Rule 2: the connection is gone, or is of another type now.
+    env.connections.known.pop(mine.id)
+    with pytest.raises(ApiError) as caught:
+        env.service.rollback_check(ADAM, "sales", target, now, [str(mine.id)])
+    assert (caught.value.status_code, caught.value.error_id) == (409, "sources_changed")
+    assert "crm" in caught.value.detail and "Apply the manifest again" in (
+        caught.value.detail
+    )
+    shared.type = "mysql"
+    with pytest.raises(ApiError) as caught:
+        env.service.rollback_check(ADAM, "sales", now, now, [])
+    assert caught.value.error_id == "sources_changed"
+    # Rule 3: an inline source whose document differs from the current one.
+    old = _version(env, {"shop": {**PG, "host": "old.example.com"}})
+    new = _version(env, {"shop": PG})
+    env.rows["shop"] = _row("shop", PG, {})
+    with pytest.raises(ApiError) as caught:
+        env.service.rollback_check(ADAM, "sales", old, new, [])
+    assert caught.value.error_id == "sources_changed"

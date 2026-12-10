@@ -797,3 +797,56 @@ def test_a_members_company_run_uses_the_agents_bindings(
                     resolve_target(AGENT, "list_holds", user_id="adam")
     finally:
         current_principal.reset(token)
+
+
+@pytest.mark.parametrize(
+    ("applied", "jdbc", "access", "suffix"),
+    [
+        ("read_only", "all", "read call", ":ro"),
+        ("read_only", "read call", "read call", ""),
+        ("read_write", "all", "all", ""),
+    ],
+)
+def test_a_read_only_ibmi_source_caps_an_all_connection(
+    wired: tuple[UUID, _Connections, _Engine],
+    monkeypatch: pytest.MonkeyPatch,
+    applied: str,
+    jdbc: str,
+    access: str,
+    suffix: str,
+) -> None:
+    """A named ibmi source applied with ``access: read_only`` runs a
+    connection whose JDBC access is ``all`` at ``read call``, on its own
+    pool; a call's access is the narrower of the two."""
+    from pydantic import SecretStr
+
+    from connections.service import ConnectionTarget
+    from mapepire.connection import DaemonServer
+
+    release, connections, _ = wired
+
+    def target(connection_id: UUID, **_: Any) -> ConnectionTarget:
+        return ConnectionTarget(
+            connection_id=connection_id,
+            name="prod",
+            user="AGENTSVC",
+            system_name=None,
+            server=DaemonServer(host="h", user="AGENTSVC", password=SecretStr("x")),
+            jdbc_options={"access": jdbc, "naming": "system"},
+            access=jdbc,  # type: ignore[arg-type]
+            pool_key=f"conn:{connection_id}:v1",
+            owner="adam",
+        )
+
+    monkeypatch.setattr(connections, "target", target)
+    agent = Agent(
+        id="order-holds",
+        dependencies={
+            **(AGENT.dependencies or {}),
+            "sources": {"release": {"type": "ibmi", "access": applied}},
+        },
+    )
+    resolved = resolve_target(agent, "release_hold", user_id="adam")
+    assert resolved.target.access == access
+    assert resolved.target.jdbc_options == {"access": access, "naming": "system"}
+    assert resolved.target.pool_key == f"conn:{release}:v1{suffix}"

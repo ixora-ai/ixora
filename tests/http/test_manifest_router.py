@@ -270,6 +270,7 @@ def test_apply_creates_the_folder_agent(client, db) -> None:
         "toolkits": [],
         "skills": [],
         "sources": [],
+        "lends": [],
     }
     kwargs = db.create_component_with_config.call_args.kwargs
     assert kwargs["component_id"] == "order-holds"

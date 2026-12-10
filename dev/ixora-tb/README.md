@@ -59,17 +59,44 @@ The wrapper `dev/ixora-tb/tb <identity> <command>` runs the CLI with `HOME=$TB_S
 
 ## Logins
 
-Each demo database has a read-only login, and the example agents use it. On these logins the database grants are what stop a write: the read-only session setting that Ixora adds for `access: read_only` can be turned off with a `SET`, so it is only a second guard.
+Each demo database has a read-only login, and the example agents use it. On these logins the database grants are what stop a write: the read-only session setting that Ixora adds for `access: read_only` can be turned off with a `SET`, so it is only a second guard. The two member logins give `bob` connections of his own with narrower grants.
 
-| Database | Login | Password in `tb.env` | Manifest reference | Grants |
+| Database | Login | Password in `tb.env` | Used by | Grants |
 |---|---|---|---|---|
-| Postgres `shop` | `shop` | `TB_SHOP_PASSWORD` | `${SHOP_PASSWORD}` | Owner of the database and its tables |
-| Postgres `shop` | `shop_ro` | `TB_SHOP_RO_PASSWORD` | `${SHOP_RO_PASSWORD}` | `SELECT` on the tables, and `pg_monitor` for the statistics views |
-| MySQL `support` | `support_ro` | `TB_SUPPORT_RO_PASSWORD` | `${SUPPORT_RO_PASSWORD}` | `SELECT` on `support`, `PROCESS`, `SELECT` on `performance_schema`, and `SELECT` and `EXECUTE` on `sys` |
+| Postgres `shop` | `shop` | `TB_SHOP_PASSWORD` | Connection `shop_rw` | Owner of the database and its tables |
+| Postgres `shop` | `shop_ro` | `TB_SHOP_RO_PASSWORD` | Connection `shop_ro` | `SELECT` on the tables, and `pg_monitor` for the statistics views |
+| Postgres `shop` | `shop_member` | `TB_SHOP_MEMBER_PASSWORD` | Connection `my_shop` | `SELECT` on `customers`, `products`, `orders` and `order_items` |
+| MySQL `support` | `support_ro` | `TB_SUPPORT_RO_PASSWORD` | `mysql-support`'s inline source, as `${SUPPORT_RO_PASSWORD}` | `SELECT` on `support`, `PROCESS`, `SELECT` on `performance_schema`, and `SELECT` and `EXECUTE` on `sys` |
+| MySQL `support` | `support_member` | `TB_SUPPORT_MEMBER_PASSWORD` | Connection `my_support` | `SELECT` on `support` |
 
-The `tb.env` names carry a `TB_` prefix on purpose. `tb.env` is also the API container's environment, and with different names no agent can pick a password up from there by accident; the only way in is `ixora agents apply`, which reads the manifest's reference from your shell.
+The `tb.env` names carry a `TB_` prefix on purpose. `tb.env` is also the API container's environment, and with different names no agent can pick a password up from there by accident; the only way in is `ixora connections add` or `ixora agents apply`, which read the password from your shell.
+
+A data volume seeded before the member logins existed lacks them. `seed/add_member_logins.sh` creates both on the running databases (and sets their passwords and grants again when they exist); it reads the two passwords from `tb.env` and prints neither. Add the two `TB_*_MEMBER_PASSWORD` lines to an older `tb.env` first, as `tb.env.example` shows.
+
+```bash
+dev/ixora-tb/seed/add_member_logins.sh
+```
 
 The admin logins (`postgres` with `TB_PG_ADMIN_PASSWORD`, `root` with `TB_MYSQL_ROOT_PASSWORD`) are only for the containers and their health checks. Postgres preloads `pg_stat_statements`, so the monitor tool `list_query_stats` has data to read.
+
+## Connections
+
+The example agents run on stored connections, which `seed/connections.sh` creates through `dev/ixora-tb/tb` once the identities and the member logins exist. It reads each password from `tb.env`, pipes it to `ixora connections add --password-stdin`, and prints none. You can run it again, because it skips a connection that already exists.
+
+| Connection | Type | Scope and owner | Login |
+|---|---|---|---|
+| `shop_ro` | `postgres` | instance, added by `admin` | `shop_ro` on `tb-demo-pg:5432/shop` |
+| `inventory` | `sqlite` | instance, added by `admin` | the file `/app/dev/ixora-tb/data/inventory.db` |
+| `shop_rw` | `postgres` | personal, `alice` | `shop`, with `access: read_write` |
+| `my_shop` | `postgres` | personal, `bob` | `shop_member` |
+| `my_support` | `mysql` | personal, `bob` | `support_member` |
+
+```bash
+dev/ixora-tb/seed/connections.sh
+dev/ixora-tb/tb admin connections list --all
+```
+
+A manifest source names a connection with `connection: <name>`, which resolves to the applier's own personal connection of that name, else to the instance one. Nobody can name another person's personal connection, so `bob` maps a source of `postgres-sales` to his own with `agents apply --connection shop_rw=my_shop`. [`examples/toolbox/README.md`](../../examples/toolbox/README.md) applies each example agent as its identity.
 
 ## Seed data
 

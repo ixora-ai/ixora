@@ -1,6 +1,13 @@
-"""An ixora/v3 agent's sources: their agent-owned connections (one per
-inline source, of any type, holding its document and secret ids), their
-secrets, and the Toolbox configuration the agent's child loads.
+"""An ixora/v3 agent's sources: their connections (a stored one a named
+source resolves to, or one agent-owned connection per inline source, of any
+type, holding its document and secret ids), the inline sources' secrets, and
+the Toolbox configuration the agent's child loads.
+
+:func:`resolve_sources` resolves each named source for the applier (compile).
+A named source's secrets are its connection's: apply never stores, reseals
+or deletes them, and an apply never changes a named connection. An apply
+that would lend the applier's personal connection to the agent's runners
+needs the bundle's ``confirm_lend`` (:func:`lends_of`).
 
 Manifest apply runs two steps here (:mod:`app.manifest.apply`):
 
@@ -52,7 +59,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cache
 from typing import TYPE_CHECKING, Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, SecretStr
 from sqlalchemy import delete, func, select
@@ -60,7 +67,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
 
 from app.errors import ApiError
-from app.manifest.schema import Bundle, SourceResult
+from app.manifest.schema import Bundle, Lend, SourceConnection, SourceResult
 from auth.principals import Principal
 from connections.service import (
     Connection,
@@ -77,12 +84,17 @@ from vault.errors import SecretNotFound
 
 if TYPE_CHECKING:
     from app.manifest.compile import Compiled
+    from app.manifest.schema import AgentManifestV3
     from app.manifest.v3 import Lowered, SourceSpec
 
 logger = logging.getLogger(__name__)
 
 SECRET_KIND = "agent.source.secret"
 IBMI = "ibmi"
+# A Toolbox child's environment name of source ``i``'s ``${NAME}``
+# (:func:`child_env_names`): two sources that both reference ``${PASSWORD}``
+# keep their own values.
+_CHILD_NAME = re.compile(r"\bIXS\d+_")
 
 
 @dataclass(frozen=True)
@@ -103,19 +115,16 @@ class SourceRow:
     # The connection's owner, and whether they are disabled.
     owner: str = ""
     owner_disabled: bool = False
+    # Whether the connection is the source's agent-owned one (an inline
+    # source), and the connection's name and scope.
+    agent_owned: bool = True
+    connection_name: str = ""
+    scope: str = "personal"
 
 
 class SourceTool(BaseModel):
     name: str
     description: str = ""
-
-
-class SourceEndpoint(BaseModel):
-    """Where an ibmi source's managed connection points, as it is stored
-    (the host resolved and normalized)."""
-
-    host: str
-    port: int
 
 
 class SourceView(BaseModel):
@@ -125,24 +134,22 @@ class SourceView(BaseModel):
     name: str
     type: str
     engine: Literal["toolbox", "ibmi"]
-    # A Toolbox source's ``access``; None for ibmi (its options.access).
+    # The access a call runs with: the narrower of the applied access and
+    # the connection's current one.
     access: str | None
-    # An ibmi source's managed connection.
-    connection: str | None
-    # The source document as the manifest wrote it: ``${NAME}`` stays text.
-    config: dict[str, Any]
-    # The ``${NAME}`` references the source document holds.
-    secrets: list[str]
+    connection: SourceConnection | None
+    # The connection's document (``${NAME}`` stays text, a literal
+    # credential is masked for everyone but its owner) and the names of its
+    # secrets; None for a caller who may not read the connection.
+    document: dict[str, Any] | None
+    secrets: list[str] | None
     # A Toolbox source: its child is running, stopped, or failed its last
-    # start (error). An ibmi source: bound to its managed connection, else
-    # stopped.
-    state: Literal["running", "stopped", "error", "bound"]
+    # start (error). An ibmi source: ready, or error when its connection is
+    # gone or its owner disabled.
+    state: Literal["running", "stopped", "error", "ready"]
+    processes: int
     tools: list[SourceTool]
     error: str | None = None
-    # An ibmi source's managed connection's host and port, for its owner or
-    # an admin (a ``${NAME}`` host's value is theirs); None otherwise, and
-    # for a Toolbox source.
-    endpoint: SourceEndpoint | None = None
 
 
 class SourceCheck(SourceView):
@@ -190,6 +197,66 @@ def source_tools(definition: Mapping[str, Any]) -> dict[str, list[str]]:
         for name, found in attached.items():
             out[name] += found.tools
     return out
+
+
+def narrower(access: str, other: str) -> str:
+    """The narrower of two accesses (``read_only`` or ``read_write``)."""
+    return "read_write" if access == other == "read_write" else "read_only"
+
+
+def is_named(doc: Mapping[str, Any]) -> bool:
+    """Whether a ``dependencies.toolbox.sources`` entry names a stored
+    connection (``{type, connection: <id>}``) rather than holding a document."""
+    return set(doc) == {"type", "connection"}
+
+
+def child_env_names(
+    sources: Mapping[str, Mapping[str, Any]],
+    values: Mapping[str, Mapping[str, SecretStr]],
+) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+    """The sources of one Toolbox config with each ``${NAME}`` rewritten to
+    ``${IXS<i>_NAME}`` (``i``: the source's index among the sorted source
+    names), and the child environment those names hold (``values``: each
+    source's values by name). Raises :class:`ToolboxUnavailable` when two
+    child names would collide."""
+    from app.manifest.v3 import REF
+
+    rewritten: dict[str, dict[str, Any]] = {}
+    env: dict[str, str] = {}
+    for index, name in enumerate(sorted(sources)):
+        own = values.get(name, {})
+
+        def child(match: re.Match[str], index: int = index, own: Any = own) -> str:
+            ref = match.group(1)
+            if ref not in own:
+                raise LookupError(
+                    f"No stored value for {ref}; apply the agent's manifest again"
+                )
+            key = f"IXS{index}_{ref}"
+            if key in env and env[key] != own[ref].get_secret_value():
+                raise _toolbox().ToolboxUnavailable(
+                    f"Two sources map to the child variable for ${{{ref}}}"
+                )
+            env[key] = own[ref].get_secret_value()
+            return "${" + key + "}"
+
+        def walk(value: Any) -> Any:
+            if isinstance(value, str):
+                return REF.sub(child, value)
+            if isinstance(value, Mapping):
+                return {k: walk(v) for k, v in value.items()}
+            if isinstance(value, list):
+                return [walk(v) for v in value]
+            return value
+
+        rewritten[name] = walk(dict(sources[name]))
+    return rewritten, env
+
+
+def original_names(text: str) -> str:
+    """``text`` (a Toolbox message) with each child name back to the
+    ``${NAME}`` the source wrote."""
+    return _CHILD_NAME.sub("", text)
 
 
 def _descriptions(definition: Mapping[str, Any]) -> dict[str, str]:
@@ -446,10 +513,13 @@ def check_document(
 
 def check_applier(compiled: Compiled, principal: Principal) -> None:
     """:func:`check_document` of each inline source of a manifest (an
-    agent-owned connection: personal), before its values are known."""
+    agent-owned connection: personal), before its values are known. A named
+    source's connection was checked when it was stored."""
     lowered = compiled.v3
     assert lowered is not None
     for name, spec in lowered.sources.items():
+        if not spec.inline:
+            continue
         check_document(
             spec.type, spec.document, principal, "personal", where=f"sources.{name}"
         )
@@ -542,6 +612,18 @@ class Prepared:
     rows: dict[str, SourceRow]
     # ibmi source -> (its managed connection, what prepare did to it)
     connections: dict[str, tuple[Connection, str]] = field(default_factory=dict)
+    # Inline source -> the id of its agent-owned connection (an existing
+    # one, or the id store creates it with).
+    ids: dict[str, UUID] = field(default_factory=dict)
+
+    def fill(self, compiled: Compiled) -> None:
+        """Write each inline source's connection id into the version's
+        ``dependencies.sources`` before it is written (the definition, and
+        so the digest, does not hold it)."""
+        sources = compiled.config.get("dependencies", {}).get("sources", {})
+        for name, connection_id in self.ids.items():
+            if name in sources:
+                sources[name]["connection"] = str(connection_id)
 
     def discard(self) -> None:
         """Undo what can be undone when the write fails: remove the managed
@@ -593,6 +675,9 @@ class SourcesService:
                 connections.c.config,
                 connections.c.secret_ids,
                 connections.c.access.label("connection_access"),
+                connections.c.agent_id.label("connection_agent"),
+                connections.c.name.label("connection_name"),
+                connections.c.scope.label("connection_scope"),
                 principals.c.name.label("owner"),
                 principals.c.disabled_at,
             )
@@ -602,9 +687,20 @@ class SourcesService:
         )
         with self._db().connect() as db:
             for row in db.execute(query):
-                document = {"type": row.type, **dict(row.config)}
-                if row.type != IBMI:
-                    document["access"] = row.connection_access
+                agent_owned = row.connection_agent is not None
+                if agent_owned:
+                    document = {"type": row.type, **dict(row.config)}
+                    if row.type != IBMI:
+                        document["access"] = row.connection_access
+                else:  # as the definition records a named source
+                    document = {
+                        "type": row.type,
+                        "connection": row.connection_name,
+                        "connection_id": str(row.connection_id),
+                        "scope": row.connection_scope,
+                        "owner": row.owner,
+                        "access": row.access,
+                    }
                 found.setdefault(row.agent_id, {})[row.source] = SourceRow(
                     agent_id=row.agent_id,
                     source=row.source,
@@ -617,8 +713,22 @@ class SourcesService:
                     access=row.access,
                     owner=row.owner,
                     owner_disabled=row.disabled_at is not None,
+                    agent_owned=agent_owned,
+                    connection_name=row.connection_name,
+                    scope=row.connection_scope,
                 )
         return found
+
+    @staticmethod
+    def _stored(rows: Mapping[str, SourceRow]) -> dict[str, UUID]:
+        """The secret ids the agent's inline sources hold, by name (a named
+        connection's secrets are never the agent's)."""
+        return {
+            n: i
+            for row in rows.values()
+            if row.agent_owned
+            for n, i in row.secret_ids.items()
+        }
 
     def rows(self, agent_id: str) -> dict[str, SourceRow]:
         return self.rows_of([agent_id]).get(agent_id, {})
@@ -634,11 +744,13 @@ class SourcesService:
         assert lowered is not None
         agent_id = compiled.agent_id
         rows = self.rows(agent_id)
-        stored = {n: i for row in rows.values() for n, i in row.secret_ids.items()}
+        stored = self._stored(rows)
         values, changed = self._values(agent_id, lowered, bundle, stored, principal)
         self._require_resent(agent_id, lowered, bundle, rows, changed)
         self._check_values(lowered, values)
         for name, spec in lowered.sources.items():
+            if not spec.inline:
+                continue
             check_document(
                 spec.type,
                 spec.document,
@@ -649,14 +761,27 @@ class SourcesService:
             )
         pins = self._pins(agent_id, lowered, bundle, values)
         if lowered.toolbox is not None:
-            self._validate_toolbox(lowered, values)
+            self._validate_toolbox(lowered, values, principal)
+        for name, spec in lowered.sources.items():
+            if spec.engine == IBMI and spec.connection is not None:
+                try:  # a named IBM i connection signs on before the write
+                    self.connections.check_source(principal, spec.connection.id)
+                except (ConnectionsError, VaultError) as exc:
+                    raise _refusal(name, exc) from None
         prepared = Prepared(agent_id, values, changed, rows)
+        owned = self.connections.agent_owned(agent_id)
         try:
             for name, spec in lowered.sources.items():
+                if not spec.inline:
+                    continue
                 if spec.engine == IBMI:
                     prepared.connections[name] = self._put_connection(
                         principal, agent_id, spec, values, pins[name]
                     )
+                    prepared.ids[name] = prepared.connections[name][0].id
+                else:
+                    current = owned.get(name)
+                    prepared.ids[name] = uuid4() if current is None else current.id
         except BaseException:
             prepared.discard()
             raise
@@ -788,7 +913,7 @@ class SourcesService:
         pins: dict[str, str] = {}
         required: list[str] = []
         for name, spec in lowered.sources.items():
-            if spec.engine != IBMI:
+            if spec.engine != IBMI or not spec.inline:
                 continue
             pin = spec.document.get("fingerprint") or bundle.pins.get(name)
             connection = current.get(name)
@@ -816,7 +941,10 @@ class SourcesService:
         return pins
 
     def _validate_toolbox(
-        self, lowered: Lowered, values: Mapping[str, SecretStr]
+        self,
+        lowered: Lowered,
+        values: Mapping[str, SecretStr],
+        principal: Principal,
     ) -> None:
         service = _toolbox()
         assert lowered.toolbox is not None
@@ -828,23 +956,34 @@ class SourcesService:
                 "sources; "
                 f"{', '.join(lowered.toolbox['sources'])} need Toolbox.",
             )
-        env = {
-            name: values[name].get_secret_value()
-            for name in service.refs(lowered.toolbox["sources"])
-        }
+        documents: dict[str, dict[str, Any]] = {}
+        own: dict[str, dict[str, SecretStr]] = {}
+        for name, doc in lowered.toolbox["sources"].items():
+            if is_named(doc):
+                spec = lowered.sources[name]
+                assert spec.connection is not None
+                connection, found = self.connections.source_values(
+                    spec.connection.id, purpose="agent.apply", actor=principal
+                )
+                documents[name] = _named_document(connection, spec.access)
+                own[name] = found
+            else:
+                documents[name] = doc
+                own[name] = {n: values[n] for n in _refs(doc)}
         try:
+            rendered, env = child_env_names(documents, own)
             service.validate(
-                lowered.toolbox["sources"],
-                lowered.toolbox["tools"],
-                lowered.toolbox["prebuilt"],
-                env,
+                rendered, lowered.toolbox["tools"], lowered.toolbox["prebuilt"], env
             )
         except service.ToolboxNotInstalled as exc:
             raise ApiError(501, "toolbox_not_installed", exc.detail) from None
         except service.ToolboxRejected as exc:
+            shown = [v for found in own.values() for v in found.values()]
             raise ApiError(
-                422, "toolbox_rejected", _mask(exc.detail, values.values())
+                422, "toolbox_rejected", original_names(_mask(exc.detail, shown))
             ) from None
+        except service.ToolboxUnavailable as exc:
+            raise ApiError(502, "toolbox_unavailable", exc.detail) from None
 
     def _put_connection(
         self,
@@ -877,16 +1016,16 @@ class SourcesService:
     ) -> list[SourceResult]:
         """Store the secrets, connections and rows, bind the ibmi slots to
         ``surface``, remove the dropped sources, restart the Toolbox child
-        (module docs, step 2). Returns each source's status, the removed ones
-        last."""
+        (module docs, step 2). A named source's row points at its stored
+        connection; when it was inline before, its agent-owned connection is
+        deleted once the row no longer holds it. Returns each source's
+        status, the removed ones last."""
         from runtime.bindings import get_bindings_service
 
         lowered = compiled.v3
         assert lowered is not None
         agent_id = compiled.agent_id
-        stored = {
-            n: i for row in prepared.rows.values() for n, i in row.secret_ids.items()
-        }
+        stored = self._stored(prepared.rows)
         # Every value is sealed again under the applier, who owns the
         # agent's connections from now on (the latest-applier rule).
         ids: dict[str, UUID] = {
@@ -905,6 +1044,7 @@ class SourcesService:
         }
         results: list[SourceResult] = []
         bindings = get_bindings_service()
+        replaced: list[str] = []  # inline sources that are named now
         for name, spec in lowered.sources.items():
             signed, did = prepared.connections.get(name, (None, None))
             row = prepared.rows.get(name)
@@ -919,56 +1059,53 @@ class SourcesService:
                 status = "updated"
             else:
                 status = "unchanged"
-            access = str(spec.document.get("access", "read_only"))
-            try:
-                connection = self.connections.put_agent_owned(
-                    principal,
-                    agent_id,
-                    name,
-                    type_=spec.type,
-                    config={
-                        k: v
-                        for k, v in spec.document.items()
-                        if k not in ("type", "access")
-                    },
-                    secret_ids={n: ids[n] for n in dict.fromkeys(spec.refs)},
-                    access=access,
-                )
-            except (ConnectionsError, VaultError) as exc:
-                raise _refusal(name, exc) from None
-            self._upsert(
-                agent_id,
-                spec,
-                connection,
-                access if spec.engine != IBMI else connection.access,
-                principal,
-            )
-            if signed is not None:
+            if spec.connection is not None:
+                connection = spec.connection
+                if row is not None and row.agent_owned:
+                    replaced.append(name)
+            else:
+                try:
+                    connection = self.connections.put_agent_owned(
+                        principal,
+                        agent_id,
+                        name,
+                        type_=spec.type,
+                        config={
+                            k: v
+                            for k, v in spec.document.items()
+                            if k not in ("type", "access")
+                        },
+                        secret_ids={n: ids[n] for n in dict.fromkeys(spec.refs)},
+                        access=spec.access,
+                        connection_id=prepared.ids.get(name),
+                    )
+                except (ConnectionsError, VaultError) as exc:
+                    raise _refusal(name, exc) from None
+            self._upsert(agent_id, spec, connection, spec.access, principal)
+            if spec.engine == IBMI:
                 bindings.bind_managed(principal, agent_id, name, connection.id, surface)
-            results.append(
-                SourceResult(
-                    name=name,
-                    type=spec.type,
-                    engine=spec.engine,
-                    status=status,
-                    connection=None if signed is None else connection.name,
-                    tools=spec.tools,
-                )
-            )
+            results.append(_result(spec, status, connection))
+        for name in replaced:
+            # The row holds the named connection now (the foreign key
+            # restricts): the agent-owned one and its own secrets go.
+            self.connections.remove_agent_owned(agent_id, name, actor=principal)
         for name, row in prepared.rows.items():
             if name in lowered.sources:
                 continue
-            # The row goes before its connection (the foreign key restricts).
-            removed = self.connections.remove_agent_owned(
-                agent_id, name, actor=principal
-            )
+            if row.agent_owned:
+                # The row goes before its connection (the foreign key restricts).
+                self.connections.remove_agent_owned(agent_id, name, actor=principal)
+            else:  # a named connection stays
+                self._drop_row(agent_id, name)
             results.append(
                 SourceResult(
                     name=name,
                     type=row.type,
                     engine="ibmi" if row.type == IBMI else "toolbox",
                     status="removed",
-                    connection=removed[0] if removed and row.type == IBMI else None,
+                    connection=None,
+                    access=None,
+                    enforced_by="statement_gate" if row.type == IBMI else "grants",
                     tools=[],
                 )
             )
@@ -979,10 +1116,19 @@ class SourcesService:
             _toolbox().get_supervisor().restart(agent_id)
         return results
 
+    def _drop_row(self, agent_id: str, source: str) -> None:
+        with self._db().begin() as db:
+            db.execute(
+                delete(agent_sources).where(
+                    agent_sources.c.agent_id == agent_id,
+                    agent_sources.c.source == source,
+                )
+            )
+
     def _upsert(
         self,
         agent_id: str,
-        spec: SourceSpec,
+        spec: SourceSpec | _Mapped,
         connection: Connection,
         access: str,
         principal: Principal,
@@ -1016,27 +1162,127 @@ class SourcesService:
 
     # -- rollback and delete -------------------------------------------------
 
-    def rebind(self, principal: Principal, agent_id: str, surface: str) -> None:
-        """After a rollback (the sources unchanged): bind the managed slots to
-        the surface of the version that now runs, and restart the child."""
+    def rollback_check(
+        self,
+        principal: Principal,
+        agent_id: str,
+        target: Mapping[str, Any],
+        now: Mapping[str, Any] | None,
+        confirm_lend: Iterable[str],
+    ) -> None:
+        """Refuse making the stored config ``target`` current over ``now``
+        (rules 2 to 4 of a rollback; the caller is the agent's owner or an
+        admin): 409 ``sources_changed`` when a named source's connection is
+        gone or has another type, or an inline source's document or secret
+        names differ from the current one's; 403 ``connection_not_owned``
+        for another person's personal connection that the agent does not
+        hold now; 409 ``lend_confirmation_required`` for the caller's own
+        that is not confirmed."""
+        from toolbox.runtime import needs_apply, needs_apply_refusal
+
+        if needs_apply(target):
+            raise needs_apply_refusal(agent_id)
+        mapping = _mapping(target)
+        wanted = definition_sources(target)
+        current = definition_sources(now or {})
+        rows = self.rows(agent_id)
+        held = {row.connection_id for row in rows.values()}
+        named = {
+            n: UUID(str(m["connection"]))
+            for n, m in mapping.items()
+            if not m.get("inline")
+        }
+        found = self.connections.by_ids(named.values())
+        lends: list[Lend] = []
+        for name, entry in mapping.items():
+            if entry.get("inline"):
+                if current.get(name) != wanted.get(name) or (
+                    name in rows and not rows[name].agent_owned
+                ):
+                    raise _rollback_changed(agent_id, name, "its settings differ")
+                continue
+            connection = found.get(named[name])
+            if connection is None or connection.type != entry.get("type"):
+                raise _rollback_changed(
+                    agent_id,
+                    name,
+                    "its connection was removed"
+                    if connection is None
+                    else f"its connection is a {connection.type} connection now",
+                )
+            if connection.scope != "personal" or connection.id in held:
+                continue
+            if connection.owner_id != principal.id:
+                raise ApiError(
+                    403,
+                    "connection_not_owned",
+                    f"Version of {agent_id} runs source {name} on "
+                    f"{connection.owner}'s personal connection {connection.name}, "
+                    "which the agent does not use now; only its owner can make "
+                    "that version current.",
+                )
+            lends.append(_lend(agent_id, name, connection))
+        refuse_unconfirmed(agent_id, lends, confirm_lend)
+
+    def restore(
+        self,
+        principal: Principal,
+        agent_id: str,
+        config: Mapping[str, Any],
+        surface: str,
+    ) -> None:
+        """After a rollback (:meth:`rollback_check` passed): the agent's rows
+        point at the connections of the version that runs now, its ibmi slots
+        are bound to them with that version's surface, an inline source the
+        version no longer has loses its agent-owned connection, and the
+        Toolbox child restarts."""
         from runtime.bindings import get_bindings_service
 
         bindings = get_bindings_service()
+        mapping = _mapping(config)
         rows = self.rows(agent_id)
-        for name, connection in self.connections.agent_owned(agent_id).items():
-            if connection.type == IBMI:
+        found = self.connections.by_ids(
+            UUID(str(m["connection"])) for m in mapping.values() if not m.get("inline")
+        )
+        owned = self.connections.agent_owned(agent_id)
+        for name, entry in mapping.items():
+            connection = (
+                owned.get(name)
+                if entry.get("inline")
+                else found.get(UUID(str(entry["connection"])))
+            )
+            if connection is None:  # rollback_check refuses this
+                continue
+            self._upsert(
+                agent_id,
+                _Mapped(name, str(entry["type"])),
+                connection,
+                str(entry["access"]),
+                principal,
+            )
+            if entry["type"] == IBMI:
                 bindings.bind_managed(principal, agent_id, name, connection.id, surface)
-        if any(row.type != IBMI for row in rows.values()):
+        for name, row in rows.items():
+            if name in mapping and mapping[name].get("inline"):
+                continue
+            if row.agent_owned:
+                self.connections.remove_agent_owned(agent_id, name, actor=principal)
+            elif name not in mapping:
+                self._drop_row(agent_id, name)
+        if any(row.type != IBMI for row in rows.values()) or any(
+            m.get("type") != IBMI for m in mapping.values()
+        ):
             _toolbox().get_supervisor().restart(agent_id)
 
     def forget(self, agent_id: str, actor: Principal | None = None) -> None:
         """Drop an agent's sources: its rows, then its agent-owned connections
-        (with their bindings), its secrets and its Toolbox child. Runs when the
+        (with their bindings), its secrets and its Toolbox child. A named
+        connection stays. Runs when the
         agent is deleted, and when an ixora/v2 manifest replaces an ixora/v3
         one (``actor`` is then the applier)."""
         rows = self.rows(agent_id)
         self.connections.remove_agent_owned(agent_id, actor=actor)
-        for secret_id in {i for row in rows.values() for i in row.secret_ids.values()}:
+        for secret_id in set(self._stored(rows).values()):
             self._delete_secret(secret_id, actor)
         with self._db().begin() as db:
             db.execute(
@@ -1050,63 +1296,87 @@ class SourcesService:
     def views_of(
         self,
         configs: Mapping[str, Mapping[str, Any]],
-        *,
-        endpoints: bool = False,
+        principal: Principal,
     ) -> dict[str, list[SourceView]]:
         """Each agent's sources (``configs``: agent id -> the stored config
-        that runs), with the agent-owned connections read in one query. With
-        ``endpoints`` (the caller owns the agents or is an admin), each ibmi
-        source carries its connection's host and port."""
+        that runs), with their rows and connections read in one query each.
+        A connection's document and secret names are shown to whoever may
+        read it (an instance one to everyone, a personal or agent-owned one
+        to its owner, every one to an admin); a literal credential in it
+        only to its owner (an admin, for an instance one)."""
         from app.manifest.compile import DEFINITION_KEY
+        from connections.router import _reads_literals
 
         wanted = {a: c for a, c in configs.items() if definition_sources(c)}
         if not wanted:
             return {}
-        managed = self.connections.agent_owned_of(wanted)
+        rows = self.rows_of(wanted)
+        found = self.connections.by_ids(
+            {row.connection_id for agent in rows.values() for row in agent.values()}
+        )
         supervisor = _toolbox().get_supervisor()
         views: dict[str, list[SourceView]] = {}
         for agent_id, config in wanted.items():
             definition = config.get(DEFINITION_KEY) or {}
             tools = source_tools(definition)
             described = _descriptions(definition)
-            connections = managed.get(agent_id, {})
-            rows: list[SourceView] = []
+            mapping = _mapping(config)
+            out: list[SourceView] = []
             for name, doc in definition_sources(config).items():
-                connection = connections.get(name)
                 ibmi = doc["type"] == IBMI
-                rows.append(
+                row = rows.get(agent_id, {}).get(name)
+                connection = None if row is None else found.get(row.connection_id)
+                applied = (mapping.get(name) or {}).get("access") or (
+                    None if row is None else row.access
+                )
+                if ibmi:
+                    ready = connection is not None and not (
+                        row is not None and row.owner_disabled
+                    )
+                    state: Any = "ready" if ready else "error"
+                    processes = 0
+                else:
+                    state = supervisor.state(agent_id)
+                    processes = 1 if state == "running" else 0
+                out.append(
                     SourceView(
                         name=name,
                         type=doc["type"],
                         engine="ibmi" if ibmi else "toolbox",
-                        access=None if ibmi else doc.get("access"),
+                        access=(
+                            applied
+                            if connection is None or applied is None
+                            else narrower(applied, connection.access)
+                        ),
                         connection=(
-                            connection.name if ibmi and connection is not None else None
+                            None if connection is None else _connection(connection)
                         ),
-                        config=masked_config(doc),
-                        secrets=_refs(doc),
-                        state=(
-                            ("bound" if connection is not None else "stopped")
-                            if ibmi
-                            else supervisor.state(agent_id)
+                        document=(
+                            None
+                            if connection is None
+                            or not _may_read(connection, principal)
+                            else (
+                                connection.document()
+                                if _reads_literals(connection, principal)
+                                else masked_config(connection.document())
+                            )
                         ),
+                        secrets=(
+                            None
+                            if connection is None
+                            or not _may_read(connection, principal)
+                            else connection.secret_names()
+                        ),
+                        state=state,
+                        processes=processes,
                         tools=[
                             SourceTool(name=t, description=described.get(t, ""))
                             for t in tools.get(name, [])
                         ],
-                        error=None if ibmi else supervisor.error(agent_id),
-                        endpoint=(
-                            SourceEndpoint(host=connection.host, port=connection.port)
-                            if endpoints
-                            and ibmi
-                            and connection is not None
-                            and connection.host is not None
-                            and connection.port is not None
-                            else None
-                        ),
+                        error=(None if ibmi else supervisor.error(agent_id)),
                     )
                 )
-            views[agent_id] = rows
+            views[agent_id] = out
         return views
 
     def _env(
@@ -1115,58 +1385,108 @@ class SourcesService:
         names: Iterable[str],
         purpose: str,
         principal: Principal | None = None,
-    ) -> dict[str, str]:
-        """The stored values of ``names`` (LookupError for one never stored),
-        revealed for ``principal`` when a caller asked for them."""
-        ids = {
-            n: i
-            for row in self.rows(agent_id).values()
-            for n, i in row.secret_ids.items()
-        }
-        env: dict[str, str] = {}
+    ) -> dict[str, SecretStr]:
+        """The stored values of the inline sources' ``names`` (LookupError for
+        one never stored), revealed for ``principal`` when a caller asked for
+        them."""
+        ids = self._stored(self.rows(agent_id))
+        env: dict[str, SecretStr] = {}
         for name in names:
             if name not in ids:
                 raise LookupError(
                     f"No stored value for {name}; apply the agent's manifest again"
                 )
-            env[name] = (
-                self._secrets()
-                .reveal(
-                    ids[name],
-                    purpose=purpose,
-                    agent_id=agent_id,
-                    actor=None if principal is None else principal.name,
-                    via=None if principal is None else principal.via,
-                )
-                .get_secret_value()
+            env[name] = self._secrets().reveal(
+                ids[name],
+                purpose=purpose,
+                agent_id=agent_id,
+                actor=None if principal is None else principal.name,
+                via=None if principal is None else principal.via,
             )
         return env
+
+    def _documents(
+        self,
+        agent_id: str,
+        sources: Mapping[str, Mapping[str, Any]],
+        purpose: str,
+        principal: Principal | None = None,
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+        """``dependencies.toolbox.sources`` (or some of them) rendered for one
+        Toolbox config: a named source from its connection, at the narrower
+        of its applied access and the connection's, and every ``${NAME}``
+        under its child name (:func:`child_env_names`), with the environment
+        that holds the values."""
+        rows = self.rows(agent_id)
+        documents: dict[str, dict[str, Any]] = {}
+        own: dict[str, dict[str, SecretStr]] = {}
+        inline: dict[str, SecretStr] | None = None
+        for name, doc in sources.items():
+            if is_named(doc):
+                row = rows.get(name)
+                if row is None:
+                    raise LookupError(
+                        f"Source {name} has no connection; apply the agent's "
+                        "manifest again"
+                    )
+                connection, own[name] = self.connections.source_values(
+                    row.connection_id, purpose=purpose, actor=principal
+                )
+                documents[name] = _named_document(connection, row.access)
+            else:
+                if inline is None:
+                    inline = self._env(
+                        agent_id,
+                        _toolbox().refs(
+                            {n: d for n, d in sources.items() if not is_named(d)}
+                        ),
+                        purpose,
+                        principal,
+                    )
+                documents[name] = dict(doc)
+                own[name] = {n: inline[n] for n in _refs(doc)}
+        return child_env_names(documents, own)
 
     def check(
         self, principal: Principal, agent_id: str, config: Mapping[str, Any]
     ) -> list[SourceCheck]:
-        """Connect to each source now, with its stored secrets: an ibmi source
-        signs on through its managed connection, a Toolbox source is loaded
-        alone (``toolbox invoke``)."""
+        """Connect to each source now: a named source signs on through its
+        connection (the connection's own check), an inline ibmi source
+        through its agent-owned connection, and an inline Toolbox source is
+        loaded alone with its stored secrets (``toolbox invoke``)."""
         from app.manifest.compile import DEFINITION_KEY
 
         service = _toolbox()
         definition = config.get(DEFINITION_KEY) or {}
         toolbox = definition.get("toolbox") or {}
+        marker = (config.get("dependencies") or {}).get("toolbox") or {}
+        mapping = _mapping(config)
         views = {
             v.name: v
-            for v in self.views_of({agent_id: config}, endpoints=True).get(agent_id, [])
+            for v in self.views_of({agent_id: config}, principal).get(agent_id, [])
         }
+        rows = self.rows(agent_id)
         checks: list[SourceCheck] = []
         for name, doc in definition_sources(config).items():
             detail: str | None = None
             try:
-                if doc["type"] == IBMI:
+                row = rows.get(name)
+                if not (mapping.get(name) or {}).get("inline", True):
+                    if row is None:
+                        raise LookupError(
+                            f"Source {name} has no connection; apply the agent's "
+                            "manifest again"
+                        )
+                    self.connections.check_source(principal, row.connection_id)
+                elif doc["type"] == IBMI:
                     self.connections.check_agent_owned(principal, agent_id, name)
                 else:
-                    alone = {name: doc}
+                    alone = {name: (marker.get("sources") or {}).get(name, doc)}
+                    rendered, env = self._documents(
+                        agent_id, alone, "source.check", principal
+                    )
                     service.validate(
-                        alone,
+                        rendered,
                         {
                             t: spec
                             for t, spec in (toolbox.get("tools") or {}).items()
@@ -1177,14 +1497,14 @@ class SourcesService:
                             for e in toolbox.get("prebuilt") or []
                             if (e if isinstance(e, str) else e.get("source")) == name
                         ],
-                        self._env(
-                            agent_id, service.refs(alone), "source.check", principal
-                        ),
+                        env,
                     )
             except (ConnectionsError, VaultError, LookupError) as exc:
                 detail = str(exc)
-            except service.ToolboxError as exc:
+            except ApiError as exc:
                 detail = exc.detail
+            except service.ToolboxError as exc:
+                detail = original_names(exc.detail)
             checks.append(
                 SourceCheck(
                     **views[name].model_dump(), ok=detail is None, detail=detail
@@ -1209,12 +1529,12 @@ class SourcesService:
         disabled = [
             row
             for row in self.rows(agent_id).values()
-            if row.type != IBMI and row.owner_disabled
+            if row.type != IBMI and row.owner_disabled and row.scope != "instance"
         ]
         if disabled:
             raise OwnerDisabled(disabled[0].owner, disabled[0].source)
-        env = self._env(agent_id, service.refs(spec["sources"]), "toolbox.start")
-        return service.render(spec["sources"], spec["tools"], spec["prebuilt"]), env
+        sources, env = self._documents(agent_id, spec["sources"], "toolbox.start")
+        return service.render(sources, spec["tools"], spec["prebuilt"]), env
 
 
 def diff_results(
@@ -1226,19 +1546,14 @@ def diff_results(
     assert lowered is not None
     before: dict[str, Any] = dict((previous or {}).get("sources") or {})
     results = [
-        SourceResult(
-            name=name,
-            type=spec.type,
-            engine=spec.engine,
-            status=(
-                "new"
-                if name not in before
-                else "unchanged"
-                if before[name] == spec.document
-                else "changed"
-            ),
-            connection=None,
-            tools=spec.tools,
+        _result(
+            spec,
+            "new"
+            if name not in before
+            else "unchanged"
+            if before[name] == spec.document
+            else "changed",
+            spec.connection,
         )
         for name, spec in lowered.sources.items()
     ]
@@ -1249,12 +1564,148 @@ def diff_results(
             engine="ibmi" if doc.get("type") == IBMI else "toolbox",
             status="removed",
             connection=None,
+            access=None,
+            enforced_by="statement_gate" if doc.get("type") == IBMI else "grants",
             tools=[],
         )
         for name, doc in before.items()
         if name not in lowered.sources
     ]
     return results
+
+
+def resolve_sources(
+    manifest: AgentManifestV3, principal: Principal | None
+) -> dict[str, Connection]:
+    """The stored connection each named source of ``manifest`` resolves to
+    for ``principal``, who applies it (:meth:`connections.service.
+    ConnectionsService.resolve`)."""
+    from app.manifest.schema import ManifestError
+    from app.manifest.v3 import named_connections
+
+    names = named_connections(manifest)
+    if not names:
+        return {}
+    if principal is None:
+        raise ManifestError("A source that names a connection needs an applier.")
+    service = get_connections_service()
+    return {source: service.resolve(principal, name) for source, name in names.items()}
+
+
+def lends_of(compiled: Compiled, rows: Mapping[str, SourceRow]) -> list[Lend]:
+    """The personal connections an apply of ``compiled`` lends: a named
+    source's personal connection (always the applier's own) that no current
+    row of the agent holds."""
+    lowered = compiled.v3
+    assert lowered is not None
+    held = {row.connection_id for row in rows.values()}
+    return [
+        _lend(compiled.agent_id, name, spec.connection)
+        for name, spec in lowered.sources.items()
+        if spec.connection is not None
+        and spec.connection.scope == "personal"
+        and spec.connection.agent_id is None
+        and spec.connection.id not in held
+    ]
+
+
+def refuse_unconfirmed(
+    agent_id: str, lends: list[Lend], confirmed: Iterable[str]
+) -> None:
+    """409 ``lend_confirmation_required`` unless ``confirmed`` holds the id
+    of every lent connection."""
+    ok = set(confirmed)
+    if all(lend.connection_id in ok for lend in lends):
+        return
+    names = ", ".join(dict.fromkeys(lend.connection for lend in lends))
+    raise ApiError(
+        409,
+        "lend_confirmation_required",
+        f"Applying {agent_id} makes your personal connection"
+        f"{'s' if len({lend.connection for lend in lends}) > 1 else ''} {names} "
+        "usable by everyone who may run the agent.",
+        lends=[lend.model_dump() for lend in lends],
+    )
+
+
+def _lend(agent_id: str, source: str, connection: Connection) -> Lend:
+    return Lend(
+        source=source,
+        connection=connection.name,
+        connection_id=str(connection.id),
+        type=connection.type,
+        runners=f"every member with agents:{agent_id}:run",
+    )
+
+
+@dataclass(frozen=True)
+class _Mapped:
+    """A source of a stored version, as :meth:`SourcesService._upsert` needs
+    it."""
+
+    name: str
+    type: str
+
+
+def _mapping(config: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """A stored config's ``dependencies.sources`` ({} without)."""
+    dependencies = config.get("dependencies")
+    sources = dependencies.get("sources") if isinstance(dependencies, dict) else None
+    return dict(sources) if isinstance(sources, dict) else {}
+
+
+def _rollback_changed(agent_id: str, source: str, why: str) -> ApiError:
+    return ApiError(
+        409,
+        "sources_changed",
+        f"Source {source} of that version of {agent_id} cannot run now: {why}. "
+        "Apply the manifest again.",
+    )
+
+
+def _named_document(connection: Connection, access: str) -> dict[str, Any]:
+    """A stored Toolbox connection as one source of a Toolbox config, at the
+    narrower of ``access`` and the connection's own."""
+    return {
+        "type": connection.type,
+        **connection.config,
+        "access": narrower(access, connection.access),
+    }
+
+
+def _connection(connection: Connection) -> SourceConnection:
+    return SourceConnection(
+        id=str(connection.id),
+        name=connection.name,
+        scope="instance" if connection.scope == "instance" else "personal",
+        owner=connection.owner,
+        agent_owned=connection.agent_id is not None,
+    )
+
+
+def _result(
+    spec: SourceSpec, status: Any, connection: Connection | None
+) -> SourceResult:
+    return SourceResult(
+        name=spec.name,
+        type=spec.type,
+        engine=spec.engine,
+        status=status,
+        connection=None if connection is None else _connection(connection),
+        access="read_write" if spec.access == "read_write" else "read_only",
+        enforced_by="statement_gate" if spec.engine == IBMI else "grants",
+        tools=spec.tools,
+    )
+
+
+def _may_read(connection: Connection, principal: Principal) -> bool:
+    """Whether ``principal`` may read ``connection``: an instance one,
+    their own, or any for an admin."""
+    return (
+        principal.is_admin
+        or connection.scope == "instance"
+        or connection.owner_id == principal.id
+    )
 
 
 def load(agent_id: str) -> tuple[str, dict[str, str]] | None:

@@ -50,6 +50,7 @@ from app.manifest.schema import (
     ApplyResult,
     Bundle,
     ManifestError,
+    RollbackRequest,
     RollbackResult,
     VersionInfo,
     manifest_json_schema,
@@ -189,8 +190,20 @@ def _sources(row: Any) -> dict[str, Any]:
     return definition_sources(config) if isinstance(config, dict) else {}
 
 
+def _is_v3(row: Any) -> bool:
+    config = row.get("config") if isinstance(row, dict) else None
+    return (
+        isinstance(config, dict)
+        and ixora_metadata(config).get("manifest") == API_VERSION_V3
+    )
+
+
 def _set_current(
-    agent_id: str, version: int, principal: Principal, scoped_user_id: str | None
+    agent_id: str,
+    version: int,
+    principal: Principal,
+    scoped_user_id: str | None,
+    confirm_lend: list[str] | None = None,
 ) -> RollbackResult:
     db = get_postgres_db()
     component = _agent_component(agent_id, scoped_user_id)
@@ -202,7 +215,20 @@ def _set_current(
     now = db.get_config(agent_id, version=previous) if previous is not None else None
     target = db.get_config(agent_id, version=version)
     # A missing target is answered below (version_not_found).
-    if target and _sources(target) != _sources(now):
+    if target and _is_v3(target):
+        # Rules 2 to 4 (docs/agent-runtime): its named connections exist with
+        # their types, its inline sources are the current ones, and it lends
+        # only the caller's own personal connection, once confirmed.
+        from sources.service import get_sources_service
+
+        get_sources_service().rollback_check(
+            principal,
+            agent_id,
+            target["config"],
+            (now or {}).get("config"),
+            confirm_lend or [],
+        )
+    elif target and _sources(target) != _sources(now):
         # The sources' secrets and connections are stored once, for the
         # sources that run: only an apply changes them.
         raise ApiError(
@@ -228,10 +254,10 @@ def _set_current(
         db.upsert_component(component_id=agent_id, **projection)
     surface = definition_surface(config)
     if ixora_metadata(config).get("manifest") == API_VERSION_V3:
-        # Its managed connections fill its slots: they cover the version.
+        # Its rows point at the version's connections, which fill its slots.
         from sources.service import get_sources_service
 
-        get_sources_service().rebind(principal, agent_id, surface)
+        get_sources_service().restore(principal, agent_id, config, surface)
     # The caller chose this version: their own bindings cover it.
     get_bindings_service().reconfirm(principal, agent_id, surface)
     return RollbackResult(
@@ -250,11 +276,19 @@ async def set_current_version(
     request: Request,
     agent_id: str = Path(description="Agent id"),
     version: int = Path(description="Published version to make current"),
+    body: RollbackRequest | None = None,
     principal: Principal = Depends(current_principal),
 ) -> RollbackResult:
     """Make a published version current: rollback, by the agent's owner or an
     admin. Bindings of other principals' connections cover it only if its
-    tool surface is unchanged."""
+    tool surface is unchanged. ``confirm_lend`` confirms lending the caller's
+    personal connections that the version names and the agent does not use
+    now."""
     return await asyncio.to_thread(
-        _set_current, agent_id, version, principal, get_scoped_user_id(request)
+        _set_current,
+        agent_id,
+        version,
+        principal,
+        get_scoped_user_id(request),
+        body.confirm_lend if body is not None else [],
     )

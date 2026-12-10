@@ -661,11 +661,14 @@ class AgentManifestV3(_Strict):
         default_factory=dict,
         max_length=MAX_SOURCES,
         description=(
-            "Database connections keyed by name: Toolbox source documents "
-            "(`type: postgres`, …) or `type: ibmi` (host, port, user, password, "
-            "fingerprint, options). Secrets are `${NAME}` references; the CLI "
-            "sends their values. `access: read_only|read_write` (default "
-            "read_only) on a Toolbox source; the login's grants are the boundary."
+            "Database connections keyed by name. Either a stored connection "
+            "(`{type, connection: <name>}`, with an optional `access` that may "
+            "only narrow the connection's), or an inline document: a Toolbox "
+            "source (`type: postgres`, …) or `type: ibmi` (host, port, user, "
+            "password, fingerprint, options). Inline secrets are `${NAME}` "
+            "references; the CLI sends their values. `access: "
+            "read_only|read_write` (default read_only) on an inline Toolbox "
+            "source; the login's grants are the boundary."
         ),
     )
     tools: dict[ToolName, dict[str, Any]] = Field(
@@ -799,6 +802,23 @@ class Bundle(_Strict):
             "for each new or moved ibmi source."
         ),
     )
+    connections: dict[SourceName, Name] = Field(
+        default_factory=dict,
+        max_length=MAX_SOURCES,
+        description=(
+            "ixora/v3 only: source name to the stored connection it runs on, "
+            "replacing the manifest's `connection` or inline fields "
+            "(`ixora agents apply --connection <source>=<name>`)."
+        ),
+    )
+    confirm_lend: list[str] = Field(
+        default_factory=list,
+        max_length=MAX_SOURCES,
+        description=(
+            "ixora/v3 only: the ids of the personal connections the applier "
+            "agrees to lend to everyone who may run the agent."
+        ),
+    )
 
     @field_validator("manifest", mode="wrap")
     @classmethod
@@ -883,6 +903,16 @@ class SkillUse(BaseModel):
 SourceStatus = Literal["created", "updated", "unchanged", "removed", "new", "changed"]
 
 
+class SourceConnection(BaseModel):
+    """The connection a source runs on."""
+
+    id: str
+    name: str
+    scope: Literal["personal", "instance"]
+    owner: str
+    agent_owned: bool
+
+
 class SourceResult(BaseModel):
     """One of a v3 agent's sources, and what the apply (or a diff) does to it."""
 
@@ -896,10 +926,34 @@ class SourceResult(BaseModel):
             "shows only on apply)."
         )
     )
-    connection: str | None = Field(
-        description="The managed IBM i connection (`<agent>.<source>`); null for Toolbox."
+    connection: SourceConnection | None = Field(
+        description=(
+            "The connection the source runs on: a stored one, or the source's "
+            "agent-owned one; null for a removed source, and on a diff for an "
+            "inline source."
+        )
+    )
+    access: Literal["read_only", "read_write"] | None = Field(
+        default=None,
+        description="The effective access at apply; null for a removed source.",
+    )
+    enforced_by: Literal["statement_gate", "grants"] = Field(
+        description=(
+            "What enforces access: the IBM i statement gate, or the login's "
+            "grants on every Toolbox type."
+        )
     )
     tools: list[str] = Field(description="The tools that run on this source.")
+
+
+class Lend(BaseModel):
+    """A personal connection an apply makes usable by the agent's runners."""
+
+    source: str
+    connection: str
+    connection_id: str
+    type: str
+    runners: str
 
 
 class ApplyResult(BaseModel):
@@ -966,6 +1020,12 @@ class ApplyResult(BaseModel):
         default_factory=list,
         description="An ixora/v3 agent's sources; empty for ixora/v2.",
     )
+    lends: list[Lend] = Field(
+        default_factory=list,
+        description=(
+            "The personal connections the apply lent (a diff's would-be lends)."
+        ),
+    )
 
 
 class VersionInfo(BaseModel):
@@ -985,6 +1045,12 @@ class VersionInfo(BaseModel):
     followup_model: str | None = Field(
         default=None, description="The version's manifest `followup_model`."
     )
+
+
+class RollbackRequest(BaseModel):
+    """``POST /agents/{id}/versions/{version}/current`` body (optional)."""
+
+    confirm_lend: list[str] = Field(default_factory=list, max_length=MAX_SOURCES)
 
 
 class RollbackResult(BaseModel):

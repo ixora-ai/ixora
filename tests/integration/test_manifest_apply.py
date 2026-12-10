@@ -1124,3 +1124,307 @@ def test_only_the_owner_or_an_admin_changes_a_store(agno_db) -> None:
     assert stores.set_private("common1-perf", False, None).private is False
     with pytest.raises(stores.StoreNotFound):
         stores.set_private("nobody-applied-this", True, None)
+
+
+# -- named sources (phase 2, S2) ----------------------------------------------
+#
+# The real connections and sources services on Postgres, with the vault;
+# Toolbox loads are faked (no binary), and so are host lookups.
+
+CRM_PW = "crm-secret-value"
+
+
+@pytest.fixture
+def s2(client, caller, bound_engine, monkeypatch) -> SimpleNamespace:  # type: ignore[no-untyped-def]
+    import os
+
+    import sources.service as sources_mod
+    import toolbox.service as toolbox_service
+    from connections.service import ConnectionsService
+    from sources.service import SourcesService
+    from tests.fixtures.dns import fake_source_dns
+    from vault.keyring import KEY_BYTES, Keyring
+    from vault.service import Vault
+
+    fake_source_dns(monkeypatch)
+    people = {
+        "devuser": Principal(id=uuid4(), name="devuser", role="member", is_admin=False),
+        "bob": Principal(id=uuid4(), name="bob", role="member", is_admin=False),
+        "root": Principal(id=uuid4(), name="root", role="admin", is_admin=True),
+    }
+    with bound_engine.begin() as conn:
+        for p in people.values():
+            add_principal(conn, p.id, p.name, p.role)
+    caller.principal = people["devuser"]
+    vault = Vault(Keyring((os.urandom(KEY_BYTES),)), bound_engine)
+    connections = ConnectionsService(engine=bound_engine, vault=vault)
+    sources = SourcesService(engine=bound_engine, vault=vault)
+    loads: list[tuple[dict[str, Any], dict[str, str]]] = []
+    supervisor = SimpleNamespace(
+        restarted=[],
+        restart=lambda agent_id: supervisor.restarted.append(agent_id),
+        stop=lambda agent_id: None,
+        state=lambda agent_id: "stopped",
+        error=lambda agent_id: None,
+    )
+    monkeypatch.setattr(toolbox_service, "available", lambda: True)
+    monkeypatch.setattr(
+        toolbox_service,
+        "validate",
+        lambda srcs, tools, prebuilt, env: loads.append((srcs, dict(env))),
+    )
+    monkeypatch.setattr(toolbox_service, "get_supervisor", lambda: supervisor)
+    monkeypatch.setattr(sources_mod, "get_connections_service", lambda: connections)
+    monkeypatch.setattr(apply_mod, "get_connections_service", lambda: connections)
+    monkeypatch.setattr(sources_mod, "get_sources_service", lambda: sources)
+
+    def add(who: str, name: str, scope: str = "personal", **doc: Any) -> Any:
+        from pydantic import SecretStr
+
+        return connections.add(
+            people[who],
+            name=name,
+            scope=scope,
+            document={
+                "type": "postgres",
+                "host": "192.0.2.20",
+                "port": 5432,
+                "database": "crm",
+                "user": "crm_reader",
+                "password": "${CRM_PASSWORD}",
+                **doc,
+            },
+            secrets={"CRM_PASSWORD": SecretStr(CRM_PW)},
+        )
+
+    return SimpleNamespace(
+        people=people, connections=connections, sources=sources, loads=loads,
+        supervisor=supervisor, add=add, caller=caller,
+    )  # fmt: skip
+
+
+def _v3(sources: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    return {
+        "manifest": {
+            "apiVersion": "ixora/v3",
+            "kind": "Agent",
+            "id": AGENT,
+            "name": "Order holds",
+            "sources": sources,
+        },
+        **extra,
+    }
+
+
+def _named(connection: str, **extra: Any) -> dict[str, Any]:
+    return {"type": "postgres", "connection": connection, **extra}
+
+
+INLINE = {
+    "type": "postgres",
+    "host": "192.0.2.21",
+    "port": 5432,
+    "database": "shop",
+    "user": "reader",
+    "password": "${SHOP_PASSWORD}",
+}
+
+
+def test_a_named_source_runs_on_the_stored_connection(client, agno_db, s2) -> None:
+    crm = s2.add("root", "crm", scope="instance")
+    result = apply(client, _v3({"crm": _named("crm")}))
+    [source] = result["sources"]
+    assert source["connection"] == {
+        "id": str(crm.id),
+        "name": "crm",
+        "scope": "instance",
+        "owner": "root",
+        "agent_owned": False,
+    }
+    assert (source["access"], source["enforced_by"], result["lends"]) == (
+        "read_only",
+        "grants",
+        [],
+    )
+    config = agno_db.get_config(AGENT)["config"]
+    assert config["dependencies"]["sources"] == {
+        "crm": {
+            "type": "postgres",
+            "connection": str(crm.id),
+            "inline": False,
+            "access": "read_only",
+        }
+    }
+    assert s2.sources.rows(AGENT)["crm"].connection_id == crm.id
+    # The child renders the connection's document under its own names.
+    rendered, env = s2.sources.load(AGENT)
+    assert "${IXS0_CRM_PASSWORD}" in rendered and CRM_PW not in rendered
+    assert env == {"IXS0_CRM_PASSWORD": CRM_PW}
+    # Deleting the agent keeps the named connection and its secret.
+    s2.sources.forget(AGENT)
+    assert s2.sources.rows(AGENT) == {}
+    kept, values = s2.connections.source_values(crm.id, purpose="t", actor=None)
+    assert values["CRM_PASSWORD"].get_secret_value() == CRM_PW
+
+
+def test_a_name_resolves_to_the_appliers_own_connection_first(
+    client, agno_db, s2
+) -> None:
+    """The applier's personal connection of that name, else the instance one;
+    never another person's, and an admin is no exception."""
+    shared = s2.add("root", "crm", scope="instance")
+    s2.add("bob", "bobs")
+    assert apply(client, _v3({"crm": _named("crm")}))["sources"][0]["connection"][
+        "id"
+    ] == str(shared.id)
+    for name in ("bobs", "bob/bobs", str(shared.id)):
+        resp = client.post("/manifests:diff", json=_v3({"crm": _named(name)}))
+        assert (resp.status_code, resp.json()["error_id"]) == (
+            400,
+            "source_connection_not_found",
+        ), name
+    s2.caller.principal = s2.people["root"]
+    resp = client.post("/manifests:apply", json=_v3({"crm": _named("bobs")}))
+    assert resp.json()["error_id"] == "source_connection_not_found"
+    # An applier's own connection of the same name moves the source: a change.
+    s2.caller.principal = s2.people["devuser"]
+    mine = s2.add("devuser", "crm")
+    resp = client.post("/manifests:apply", json=_v3({"crm": _named("crm")}))
+    assert (resp.status_code, resp.json()["error_id"]) == (
+        409,
+        "lend_confirmation_required",
+    )
+    assert resp.json()["lends"] == [
+        {
+            "source": "crm",
+            "connection": "crm",
+            "connection_id": str(mine.id),
+            "type": "postgres",
+            "runners": f"every member with agents:{AGENT}:run",
+        }
+    ]
+    diff = apply(client, _v3({"crm": _named("crm")}), dry_run=True)
+    assert [lend["connection_id"] for lend in diff["lends"]] == [str(mine.id)]
+    moved = apply(client, _v3({"crm": _named("crm")}, confirm_lend=[str(mine.id)]))
+    assert (moved["action"], moved["version"]) == ("updated", 2)
+    assert [lend["connection_id"] for lend in moved["lends"]] == [str(mine.id)]
+    # Held now: applying again lends nothing.
+    again = apply(client, _v3({"crm": _named("crm")}))
+    assert (again["action"], again["lends"]) == ("unchanged", [])
+
+
+def test_a_member_may_not_name_an_instance_sqlite_connection(
+    client, agno_db, s2, tmp_path
+) -> None:
+    database = tmp_path / "inventory.db"
+    database.write_bytes(b"")
+    s2.connections.add(
+        s2.people["root"],
+        name="inventory",
+        scope="instance",
+        document={"type": "sqlite", "database": str(database)},
+        secrets={},
+    )
+    source = {"type": "sqlite", "connection": "inventory"}
+    for route in ("/manifests:diff", "/manifests:apply"):
+        resp = client.post(route, json=_v3({"inv": source}))
+        assert (resp.status_code, resp.json()["error_id"]) == (
+            403,
+            "sqlite_admin_only",
+        )
+    s2.caller.principal = s2.people["root"]
+    assert apply(client, _v3({"inv": source}))["action"] == "created"
+
+
+def test_an_inline_source_and_a_named_one_trade_places(client, agno_db, s2) -> None:
+    crm = s2.add("root", "crm", scope="instance")
+    first = apply(client, _v3({"shop": INLINE}, secrets={"SHOP_PASSWORD": "pw"}))
+    owned = s2.connections.agent_owned(AGENT)["shop"]
+    assert first["sources"][0]["connection"]["id"] == str(owned.id)
+    config = agno_db.get_config(AGENT)["config"]
+    assert config["dependencies"]["sources"]["shop"]["connection"] == str(owned.id)
+    # --connection turns it into a named source: the row moves, the
+    # agent-owned connection and its secret go.
+    named = apply(client, _v3({"shop": INLINE}, connections={"shop": "crm"}))
+    assert named["sources"][0]["status"] == "updated"
+    assert s2.sources.rows(AGENT)["shop"].connection_id == crm.id
+    assert s2.connections.agent_owned(AGENT) == {}
+    with s2.connections._db().connect() as db:
+        from sqlalchemy import text
+
+        assert (
+            db.scalar(
+                text(
+                    "SELECT count(*) FROM ixora.vault_secrets "
+                    "WHERE kind = 'agent.source.secret'"
+                )
+            )
+            == 0
+        )
+    # And back to inline: a new agent-owned connection.
+    back = apply(client, _v3({"shop": INLINE}, secrets={"SHOP_PASSWORD": "pw"}))
+    again = s2.connections.agent_owned(AGENT)["shop"]
+    assert again.id != owned.id
+    assert back["sources"][0]["connection"]["id"] == str(again.id)
+    assert s2.connections.by_id(crm.id).name == "crm"  # never changed
+
+
+def test_rollback_follows_the_lend_and_ownership_rules(client, agno_db, s2) -> None:
+    mine = s2.add("devuser", "mine")
+    s2.add("root", "crm", scope="instance")
+    apply(client, _v3({"crm": _named("mine")}, confirm_lend=[str(mine.id)]))
+    apply(client, _v3({"crm": _named("crm")}))
+    # Rule 4: root may roll back, but not onto devuser's connection.
+    s2.caller.principal = s2.people["root"]
+    resp = client.post(f"/agents/{AGENT}/versions/1/current")
+    assert (resp.status_code, resp.json()["error_id"]) == (403, "connection_not_owned")
+    # devuser may, once he confirms the lend.
+    s2.caller.principal = s2.people["devuser"]
+    resp = client.post(f"/agents/{AGENT}/versions/1/current")
+    assert (resp.status_code, resp.json()["error_id"]) == (
+        409,
+        "lend_confirmation_required",
+    )
+    resp = client.post(
+        f"/agents/{AGENT}/versions/1/current", json={"confirm_lend": [str(mine.id)]}
+    )
+    assert resp.status_code == 200, resp.text
+    assert s2.sources.rows(AGENT)["crm"].connection_id == mine.id
+    assert AGENT in s2.supervisor.restarted
+    # Rule 2: version 2's connection is gone.
+    apply(client, _v3({"crm": _named("mine")}))  # version 3, held: no lend
+    s2.connections.remove(s2.people["root"], "crm", scope="instance")
+    resp = client.post(f"/agents/{AGENT}/versions/2/current")
+    assert (resp.status_code, resp.json()["error_id"]) == (409, "sources_changed")
+    assert "Apply the manifest again" in resp.json()["detail"]
+
+
+def test_rollback_needs_the_current_inline_document(client, agno_db, s2) -> None:
+    apply(client, _v3({"shop": INLINE}, secrets={"SHOP_PASSWORD": "pw"}))
+    apply(
+        client,
+        _v3({"shop": {**INLINE, "database": "shop2"}}, secrets={"SHOP_PASSWORD": "pw"}),
+    )
+    resp = client.post(f"/agents/{AGENT}/versions/1/current")
+    assert (resp.status_code, resp.json()["error_id"]) == (409, "sources_changed")
+
+
+def test_widening_a_connection_keeps_an_applied_agent_narrow(
+    client, agno_db, s2
+) -> None:
+    from pydantic import SecretStr
+
+    crm = s2.add("root", "crm", scope="instance")
+    apply(client, _v3({"crm": _named("crm")}))
+    updated = s2.connections.update(
+        s2.people["root"],
+        "crm",
+        scope="instance",
+        document={**crm.document(), "access": "read_write"},
+        secrets={"CRM_PASSWORD": SecretStr(CRM_PW)},
+    )
+    assert updated.connection.access == "read_write"
+    assert updated.agents_kept_narrow == [AGENT]
+    assert s2.sources.rows(AGENT)["crm"].access == "read_only"
+    rendered, _ = s2.sources.load(AGENT)
+    assert "default_transaction_read_only" in rendered

@@ -708,7 +708,7 @@ def _runtime_views(
         for agent_id, d in definitions.items()
         if isinstance(d, StoredAgent) and d.ixora.get("manifest") == "ixora/v3"
     }
-    sources = get_sources_service().views_of(v3) if v3 else {}
+    sources = get_sources_service().views_of(v3, principal) if v3 else {}
     return [
         _runtime_view(
             agent_id,
@@ -870,19 +870,13 @@ def _v3_agent(agent_id: str, request: Request, *, owner: bool) -> StoredAgent:
 
 
 @runtime_router.get("/agents/{agent_id}/sources", response_model=list[SourceView])
-def get_sources(agent_id: str, request: Request) -> list[SourceView]:
+def get_sources(
+    agent_id: str, request: Request, principal: Principal = Depends(current_principal)
+) -> list[SourceView]:
     """The agent's sources ([] for an agent whose manifest declares none);
-    each ibmi source's endpoint for its owner or an admin."""
+    a connection's document only for a caller who may read it."""
     agent = _v3_agent(agent_id, request, owner=False)
-    try:
-        _require_owner(agent_id, agent, get_scoped_user_id(request))
-    except ApiError:
-        endpoints = False
-    else:
-        endpoints = True
-    views = get_sources_service().views_of(
-        {agent_id: agent.config}, endpoints=endpoints
-    )
+    views = get_sources_service().views_of({agent_id: agent.config}, principal)
     return views.get(agent_id, [])
 
 

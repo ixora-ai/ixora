@@ -279,12 +279,26 @@ def test_sqlite_build_is_deterministic(tmp_path: Path) -> None:
 needs_toolbox = pytest.mark.skipif(not shutil.which("toolbox"), reason="no toolbox")
 
 
+# The documents of the connections seed/connections.sh adds, which the
+# examples' named sources (``connection: <name>``) run on.
+CONNECTIONS: dict[str, dict[str, object]] = {
+    "shop_ro": {"host": "tb-demo-pg", "port": 5432, "database": "shop",
+                "user": "shop_ro", "password": "${PASSWORD}"},
+    "shop_rw": {"host": "tb-demo-pg", "port": 5432, "database": "shop",
+                "user": "shop", "password": "${PASSWORD}"},
+    "inventory": {"database": "/app/dev/ixora-tb/data/inventory.db"},
+}  # fmt: skip
+
+
 def _render(agent: str, overrides: dict[str, dict]) -> str:
-    """Flat Toolbox config for the agent's own tools, Ixora keys dropped."""
+    """Flat Toolbox config for the agent's own tools, Ixora keys dropped; a
+    named source gets its demo connection's document."""
     manifest, tools = _load(agent)
     docs = []
     for name, src in manifest["sources"].items():
         doc = {"kind": "source", "name": name}
+        if "connection" in src:
+            src = {"type": src["type"], **CONNECTIONS[src["connection"]]}
         doc.update({k: v for k, v in src.items() if k != "access"})
         doc.update(overrides.get(name, {}))
         docs.append(doc)

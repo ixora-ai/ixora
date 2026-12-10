@@ -560,3 +560,84 @@ async def test_a_run_gets_the_tools_and_their_confirmation(
         await tools.close()
     finally:
         sup.stop_all()
+
+
+V3 = {"ixora": {"managed_by": "manifest", "manifest": "ixora/v3"}}
+V2 = {"ixora": {"managed_by": "manifest", "manifest": "ixora/v2"}}
+
+
+def _v3(**dependencies: Any) -> dict[str, Any]:
+    return {"id": "sales", "metadata": V3, "dependencies": dependencies}
+
+
+def test_a_v3_version_without_sources_needs_an_apply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A v3 version stored before sources were recorded is refused at run,
+    continue (its stamped version) and schedule; v2 versions and v3 ones
+    with ``sources: {}`` run."""
+    stale = _v3(ibmi_toolsets=[])
+    _stored(
+        monkeypatch,
+        _Db(
+            {
+                "sales": {1: stale, 2: _v3(sources={})},
+                "old": {1: stale},
+                "legacy": {1: {"metadata": V2, "dependencies": {}}},
+            },
+            {"sales": 2, "old": 1, "legacy": 1},
+        ),
+    )
+    rec = _Recorder()
+    monkeypatch.setattr(runtime, "get_supervisor", lambda: rec)
+    refusal = runtime.run_refusal("agents", "old")
+    assert refusal is not None
+    assert (refusal.status_code, refusal.error_id) == (409, "agent_needs_apply")
+    assert refusal.detail == (
+        "Agent old was applied before its sources were stored with the "
+        "version. Apply its manifest again."
+    )
+    # A continued run checks the version it is stamped with.
+    pinned = runtime.run_refusal("agents", "sales", 1)
+    assert pinned is not None and pinned.error_id == "agent_needs_apply"
+    assert runtime.run_refusal("agents", "sales") is None
+    assert runtime.run_refusal("agents", "legacy") is None
+    scheduled = runtime.schedule_refusal("agents", "old", None)
+    assert scheduled is not None and scheduled.error_id == "agent_needs_apply"
+    assert runtime.schedule_refusal("agents", "sales", None) is None
+    assert runtime.schedule_refusal("agents", "legacy", None) is None
+
+
+def test_a_schedule_of_an_agent_that_needs_an_apply_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The guard asks :func:`schedule_refusal` before the bindings check."""
+    import runtime.guard as guard_mod
+
+    monkeypatch.setattr(guard_mod, "get_scoped_user_id", lambda request: "adam")
+    monkeypatch.setattr(
+        runtime,
+        "schedule_refusal",
+        lambda kind, component_id, user_id: ApiError(409, "agent_needs_apply", "x"),
+    )
+    monkeypatch.setattr(
+        guard_mod, "_bindings_required", lambda *a, **k: pytest.fail("not reached")
+    )
+    body = b'{"endpoint": "/agents/sales/runs", "method": "POST"}'
+    refusal = guard_mod._schedule_refusal(body, None, SimpleNamespace(app=None))
+    assert refusal is not None and refusal.error_id == "agent_needs_apply"
+
+
+def test_a_pinned_version_must_run_on_the_current_connections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The child serves the current mapping: a run pinned to a version whose
+    ``dependencies.sources`` differ (another connection or access) is 409."""
+    marker = {"sources": {"shop": {"type": "postgres", "connection": "c1"}}}
+    entry = {"type": "postgres", "connection": "c1", "inline": False}
+    current = _v3(toolbox=marker, sources={"shop": {**entry, "access": "read_only"}})
+    wider = _v3(toolbox=marker, sources={"shop": {**entry, "access": "read_write"}})
+    _stored(monkeypatch, _Db({"sales": {1: wider, 2: current}}, {"sales": 2}))
+    monkeypatch.setattr(runtime, "get_supervisor", lambda: _Recorder())
+    refusal = runtime.run_refusal("agents", "sales", 1)
+    assert refusal is not None and refusal.error_id == "sources_changed"

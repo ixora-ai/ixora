@@ -284,6 +284,70 @@ def _changed(kind: str, component_id: str, agent_id: str, pinned: int) -> Any:
     )
 
 
+def _served(config: Any) -> Any:
+    """What a pinned run of a stored config needs to match the current
+    version: its Toolbox marker and its ``dependencies.sources`` (each
+    source's connection and access); None for neither."""
+    from runtime.agents import is_manifest_managed
+
+    if not isinstance(config, dict) or not is_manifest_managed(config.get("metadata")):
+        return None
+    sources = (config.get("dependencies") or {}).get("sources")
+    marker = toolbox_marker(config)
+    if marker is None and not sources:
+        return None
+    return marker, sources or {}
+
+
+def needs_apply(config: Any) -> bool:
+    """Whether a stored config is an ixora/v3 version compiled before its
+    sources were recorded (no ``dependencies.sources``): it runs only once its
+    manifest is applied again. An ixora/v2 version is never checked."""
+    from runtime.agents import ixora_metadata, is_manifest_managed
+
+    if not isinstance(config, dict) or not is_manifest_managed(config.get("metadata")):
+        return False
+    if ixora_metadata(config).get("manifest") != "ixora/v3":
+        return False
+    dependencies = config.get("dependencies")
+    return not isinstance(dependencies, dict) or "sources" not in dependencies
+
+
+def needs_apply_refusal(agent_id: str) -> Any:
+    """409 ``agent_needs_apply`` (an :class:`app.errors.ApiError`)."""
+    from app.errors import ApiError
+
+    return ApiError(
+        409,
+        "agent_needs_apply",
+        f"Agent {agent_id} was applied before its sources were stored with the "
+        "version. Apply its manifest again.",
+        agent=agent_id,
+    )
+
+
+def schedule_refusal(kind: str, component_id: str, user_id: str | None) -> Any:
+    """The refusal of a schedule that runs ``/{kind}/{component_id}`` at
+    its current version: 409 ``agent_needs_apply`` for an agent it runs that
+    must be applied again (:func:`needs_apply`), else None."""
+    from db.session import get_postgres_db
+    from runtime.agents import stored_agent
+
+    if kind == "agents":
+        runners: list[tuple[str, int | None]] = [(component_id, None)]
+    elif kind in _KIND_TYPES:
+        if get_postgres_db().get_component(component_id, user_id=user_id) is None:
+            return None
+        runners = list(dict.fromkeys(_runs_agents(component_id, None, set())))
+    else:
+        return None
+    for agent_id, _ in runners:
+        current = stored_agent(agent_id, user_id)
+        if current is not None and needs_apply(current.config):
+            return needs_apply_refusal(agent_id)
+    return None
+
+
 def run_refusal(
     kind: str,
     component_id: str,
@@ -319,11 +383,15 @@ def run_refusal(
         if current is None:
             continue
         marker = _stored_marker(current.config)
+        loaded: Any = current.config
         if pinned is not None and pinned != current.version:
             row = db.get_config(agent_id, version=pinned)
-            old = _stored_marker((row or {}).get("config"))
-            if old is not None and old != marker:
+            loaded = (row or {}).get("config")
+            old = _served(loaded)
+            if old is not None and old != _served(current.config):
                 return _changed(kind, component_id, agent_id, pinned)
+        if needs_apply(loaded):
+            return needs_apply_refusal(agent_id)
         if marker is None or agent_id in started:
             continue
         started.add(agent_id)

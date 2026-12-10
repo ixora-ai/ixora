@@ -397,6 +397,11 @@ def _schedule_refusal(
         )
     if not retargets:
         return None
+    from toolbox.runtime import schedule_refusal
+
+    refusal: ApiError | None = schedule_refusal(kind, component_id, user_id)
+    if refusal is not None:
+        return refusal
     return _bindings_required(kind, component_id, "Cannot schedule", user_id)
 
 

@@ -6,11 +6,13 @@ description: Answers questions about stock levels and movements in the demo inve
 instructions: { file: instructions.md }
 
 sources:
+  # The instance connection inventory (an admin adds it): the SQLite file
+  # /app/dev/ixora-tb/data/inventory.db, which the demo stack mounts. Build the
+  # file first with dev/ixora-tb/seed/make_sqlite.py. Only an admin may apply
+  # an agent with a SQLite source.
   inventory:
     type: sqlite
-    # The demo stack mounts the repository at /app. Build the file first with
-    # dev/ixora-tb/seed/make_sqlite.py.
-    database: /app/dev/ixora-tb/data/inventory.db
+    connection: inventory
 
 tools:
   low_stock:

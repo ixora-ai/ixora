@@ -2,7 +2,13 @@
 the v2 compiler.
 
 A v3 manifest names its connections (``sources``) and its tools in Toolbox's
-schema. :func:`lower` checks the rules :class:`~app.manifest.schema.
+schema. A source is either inline (a whole document, whose secrets are
+``${NAME}`` references) or named: ``{type, connection: <name>}``, a stored
+connection that :func:`sources.service.resolve_sources` resolves for the
+applier before lowering (its personal connection of that name, else the
+instance one), optionally with an ``access`` that may only narrow the
+connection's. :func:`remap` first applies the bundle's ``connections`` (``agents
+apply --connection``). :func:`lower` checks the rules :class:`~app.manifest.schema.
 AgentManifestV3` cannot express, then splits the manifest in two:
 
 - the IBM i part becomes a synthetic v2 :class:`~app.manifest.schema.
@@ -26,6 +32,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from app.errors import ApiError
 from app.manifest.bundle import resolve_v3_tools
 from app.manifest.schema import (
     AgentManifest,
@@ -35,7 +42,9 @@ from app.manifest.schema import (
 )
 from connections.service import (
     DEFAULT_PORT,
+    Connection,
     InvalidConnection,
+    ibmi_access,
     merged_options,
     normalize_fingerprint,
     normalize_host,
@@ -48,6 +57,8 @@ ACCESS = ("read_only", "read_write")
 REF = re.compile(r"\$\{([A-Z][A-Z0-9_]*)\}")
 _WHOLE_REF = re.compile(r"\$\{[A-Z][A-Z0-9_]*\}")
 _IBMI_KEYS = ("type", "host", "port", "user", "password", "fingerprint", "options")
+# The keys of a source that names a stored connection.
+_NAMED_KEYS = ("type", "connection", "access")
 # Ixora writes these on every Toolbox document; a manifest may not.
 _RENDERED_KEYS = ("kind", "name")
 # Names a reference may not take: the Toolbox child's environment holds
@@ -78,16 +89,26 @@ class SourceSpec:
 
     name: str
     type: str
-    # The document, ``${NAME}`` references as text; ``port`` (ibmi) and
-    # ``access`` (Toolbox) filled in.
+    # As the definition stores it. Inline: the document, ``${NAME}``
+    # references as text, ``port`` (ibmi) and ``access`` (Toolbox) filled in.
+    # Named: ``{type, connection, connection_id, scope, owner, access}``.
     document: dict[str, Any]
-    # The ``${NAME}`` references in its strings, in order.
+    # The ``${NAME}`` references in its strings, in order (none when named).
     refs: list[str]
     tools: list[str]
+    # A named source's stored connection; None for an inline source.
+    connection: Connection | None = None
+    # The effective access at apply: the agent's cap (``read_only`` or
+    # ``read_write``).
+    access: str = "read_only"
 
     @property
     def engine(self) -> Engine:
         return "ibmi" if self.type == IBMI else "toolbox"
+
+    @property
+    def inline(self) -> bool:
+        return self.connection is None
 
 
 @dataclass(frozen=True)
@@ -109,8 +130,24 @@ class Lowered:
 
     @property
     def secrets(self) -> list[str]:
-        """Every ``${NAME}`` the sources reference, once, in order."""
+        """Every ``${NAME}`` the inline sources reference, once, in order."""
         return list(dict.fromkeys(n for s in self.sources.values() for n in s.refs))
+
+    def dependencies(self) -> dict[str, dict[str, Any]]:
+        """``dependencies.sources``: each source's type, connection id (an
+        inline source's is filled in by apply, once its agent-owned
+        connection exists), whether it is inline, and its effective access."""
+        return {
+            name: {
+                "type": spec.type,
+                "connection": (
+                    None if spec.connection is None else str(spec.connection.id)
+                ),
+                "inline": spec.inline,
+                "access": spec.access,
+            }
+            for name, spec in self.sources.items()
+        }
 
 
 def _toolbox() -> Any:
@@ -357,15 +394,119 @@ def source_document(
     return _toolbox_source(where, doc)
 
 
+def named_connections(manifest: AgentManifestV3) -> dict[str, str]:
+    """Each named source's connection name, by source (the shape is checked
+    by :func:`lower`)."""
+    return {
+        name: doc["connection"]
+        for name, doc in manifest.sources.items()
+        if isinstance(doc.get("connection"), str)
+    }
+
+
+def remap(manifest: AgentManifestV3, connections: Mapping[str, str]) -> AgentManifestV3:
+    """``manifest`` with each source in ``connections`` (the bundle's,
+    ``agents apply --connection``) turned into ``{type, connection: <name>}``.
+    The source keeps its type, and an ``access`` it sets. 400
+    ``remap_unknown_source`` for a name the manifest does not declare."""
+    if not connections:
+        return manifest
+    unknown = sorted(set(connections) - set(manifest.sources))
+    if unknown:
+        raise ApiError(
+            400,
+            "remap_unknown_source",
+            f"--connection names {', '.join(unknown)}, which "
+            f"{'is not a source' if len(unknown) == 1 else 'are not sources'} of "
+            f"{manifest.id} ({', '.join(manifest.sources) or 'none'}).",
+            sources=unknown,
+        )
+    sources = dict(manifest.sources)
+    for name, connection in connections.items():
+        doc = sources[name]
+        sources[name] = {
+            "type": doc.get("type"),
+            "connection": connection,
+            **({"access": doc["access"]} if "access" in doc else {}),
+        }
+    return manifest.model_copy(update={"sources": sources})
+
+
+def _named_source(
+    where: str, doc: Mapping[str, Any], connection: Connection | None
+) -> tuple[dict[str, Any], str]:
+    """A source that names a stored connection, as the definition records
+    it, and its effective access. Raises 400 ``source_type_mismatch`` when
+    the connection has another type and 400 ``source_access_widened`` when
+    ``access`` would widen it."""
+    unknown = sorted(set(doc) - set(_NAMED_KEYS))
+    if unknown:
+        raise ManifestError(
+            f"{where}: a source with `connection` takes only "
+            f"{', '.join(_NAMED_KEYS)}; {', '.join(unknown)} belong to the "
+            "stored connection (`ixora connections get <name>`)."
+        )
+    type_ = doc.get("type")
+    if not isinstance(type_, str) or not type_:
+        raise ManifestError(f"{where}: needs a `type`.")
+    if not _toolbox().source_type_known(type_):
+        raise ManifestError(
+            f"{where}: {type_!r} is not a source type MCP Toolbox 1.19 knows (or ibmi)."
+        )
+    name = doc["connection"]
+    if not isinstance(name, str) or not name:
+        raise ManifestError(f"{where}.connection: must be a connection name.")
+    access = doc.get("access")
+    if access is not None and access not in ACCESS:
+        raise ManifestError(f"{where}.access: must be read_only or read_write.")
+    if connection is None:  # compile resolves every name first
+        raise ManifestError(f"{where}: connection {name!r} was not resolved.")
+    if connection.type != type_:
+        raise ApiError(
+            400,
+            "source_type_mismatch",
+            f"{where}: connection {name} is a {connection.type} connection, not "
+            f"{type_}.",
+        )
+    if access == "read_write" and connection.access == "read_only":
+        raise ApiError(
+            400,
+            "source_access_widened",
+            f"{where}: access read_write would widen connection {name}, whose "
+            "access is read_only; a manifest can only narrow it.",
+        )
+    effective = access or connection.access
+    return {
+        "type": type_,
+        "connection": name,
+        "connection_id": str(connection.id),
+        "scope": connection.scope,
+        "owner": connection.owner,
+        "access": effective,
+    }, effective
+
+
 def _sources(
-    manifest: AgentManifestV3,
-) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    manifest: AgentManifestV3, named: Mapping[str, Connection]
+) -> tuple[dict[str, dict[str, Any]], dict[str, str], list[str]]:
+    """``(documents as the definition records them, effective access,
+    warnings)``, by source."""
     sources: dict[str, dict[str, Any]] = {}
+    access: dict[str, str] = {}
     warnings: list[str] = []
     for name, doc in manifest.sources.items():
-        sources[name], found = source_document(f"sources.{name}", doc)
+        where = f"sources.{name}"
+        if "connection" in doc:
+            sources[name], access[name] = _named_source(where, doc, named.get(name))
+            continue
+        sources[name], found = source_document(where, doc)
         warnings += found
-    return sources, warnings
+        access[name] = (
+            ibmi_access(merged_options({}, sources[name].get("options")))
+            if sources[name]["type"] == IBMI
+            else str(sources[name]["access"])
+        )
+    return sources, access, warnings
 
 
 def _check_tools(
@@ -447,8 +588,13 @@ def _prebuilt(
     return ibmi_slot, toolsets, toolbox
 
 
-def lower(manifest: AgentManifestV3, files: Mapping[str, str]) -> Lowered:
+def lower(
+    manifest: AgentManifestV3,
+    files: Mapping[str, str],
+    named: Mapping[str, Connection] | None = None,
+) -> Lowered:
     """Check a v3 manifest and split it for the v2 compiler (module docs).
+    ``named`` holds the stored connection each named source resolved to.
 
     Raises :class:`ManifestError` for a source, tool or prebuilt entry the
     rules refuse: an unknown source type, a password that is not a
@@ -459,7 +605,7 @@ def lower(manifest: AgentManifestV3, files: Mapping[str, str]) -> Lowered:
     from agents.tools.ibmi_studio_shared import _IBMI_TOOLS
 
     service = _toolbox()
-    sources, warnings = _sources(manifest)
+    sources, access, warnings = _sources(manifest, named or {})
     tools = resolve_v3_tools(manifest.tools, manifest.tool_files, files)
     _check_tools(tools, sources)
     ibmi_slot, toolsets, toolbox_prebuilt = _prebuilt(manifest.prebuilt, sources)
@@ -469,7 +615,17 @@ def lower(manifest: AgentManifestV3, files: Mapping[str, str]) -> Lowered:
         raise ManifestError(f"prebuilt: {exc}") from None
 
     ibmi_sources = [n for n, s in sources.items() if s["type"] == IBMI]
-    toolbox_sources = {n: s for n, s in sources.items() if s["type"] != IBMI}
+    # A named source's entry is its type and connection id: the loader
+    # renders it from the connection (sources.service.SourcesService.load).
+    toolbox_sources = {
+        n: (
+            {"type": s["type"], "connection": s["connection_id"]}
+            if "connection_id" in s
+            else s
+        )
+        for n, s in sources.items()
+        if s["type"] != IBMI
+    }
     ibmi_tools = {n: t for n, t in tools.items() if t["type"] == IBMI_SQL}
     toolbox_tools = {n: t for n, t in tools.items() if t["type"] != IBMI_SQL}
     prebuilt_names = {t: s for s, a in attached.items() for t in a.tools}
@@ -502,7 +658,16 @@ def lower(manifest: AgentManifestV3, files: Mapping[str, str]) -> Lowered:
         else:
             on = [t for t, spec in toolbox_tools.items() if spec["source"] == name]
             on += attached[name].tools if name in attached else []
-        specs[name] = SourceSpec(name, doc["type"], doc, references(doc), on)
+        connection = (named or {}).get(name) if "connection_id" in doc else None
+        specs[name] = SourceSpec(
+            name,
+            doc["type"],
+            doc,
+            [] if connection is not None else references(doc),
+            on,
+            connection,
+            access[name],
+        )
 
     synthetic = AgentManifest.model_validate(
         {

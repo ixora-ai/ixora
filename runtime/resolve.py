@@ -77,6 +77,7 @@ from connections.service import (
     ConnectionTarget,
     OwnerDisabled,
     get_connections_service,
+    read_only_target,
 )
 from db.engine import get_engine
 from db.tables import connections
@@ -458,8 +459,19 @@ def resolve_target(
         raise ConnectionOwnerDisabled(
             agent_id, slot, exc.owner, exc.name, bind_command(agent_id, names, [slot])
         ) from None
+    if _source_access(agent, slot) == "read_only":
+        target = read_only_target(target)
     _touch_last_used(connection_id)
     return Resolved(target, via)
+
+
+def _source_access(agent: Any, slot: str) -> str | None:
+    """The access an ixora/v3 agent's ibmi source ``slot`` was applied with
+    (``dependencies.sources``); None for another agent."""
+    dependencies = getattr(agent, "dependencies", None)
+    sources = dependencies.get("sources") if isinstance(dependencies, dict) else None
+    source = sources.get(slot) if isinstance(sources, dict) else None
+    return source.get("access") if isinstance(source, dict) else None
 
 
 def _touch_last_used(connection_id: UUID) -> None:

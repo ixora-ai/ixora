@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
 import toolbox.service as toolbox_service
@@ -16,10 +18,11 @@ import runtime.router as router_mod
 from app.manifest import Bundle, compile_bundle
 from runtime.agents import StoredAgent
 from runtime.bindings import Slot
-from sources.service import SourceCheck
+from sources.service import SourceCheck, SourceRow, SourcesService
 from tests.fixtures.manifests import stub_platform
 from tests.http.conftest import Callers
 from tests.http.test_runtime_router import (  # noqa: F401 (fixtures)
+    ADAM,
     ADMIN,
     EVE,
     _call_as,
@@ -121,13 +124,41 @@ def toolbox(monkeypatch) -> SimpleNamespace:
 
     monkeypatch.setattr(toolbox_service, "call", call)
     monkeypatch.setattr(toolbox_service, "get_supervisor", lambda: _Supervisor())
-    managed = {
-        "prod": SimpleNamespace(name="sales.prod", host="ibmi.example.com", port=8076)
+
+    def conn(
+        name: str, type_: str, document: dict[str, Any], secrets: list[str]
+    ) -> Any:
+        found = SimpleNamespace(
+            id=uuid4(), name=name, type=type_, scope="personal", owner="adam",
+            owner_id=ADAM.id, agent_id="sales", access="read_only",
+        )  # fmt: skip
+        found.document = lambda: document
+        found.secret_names = lambda: secrets
+        return found
+
+    shop = conn(
+        "sales.shop",
+        "postgres",
+        {**PG, "access": "read_only", "queryParams": {"password": "literal"}},
+        ["SHOP_PASSWORD"],
+    )
+    prod = conn("sales.prod", "ibmi", {"type": "ibmi"}, ["PASSWORD"])
+    known = {c.id: c for c in (shop, prod)}
+    rows = {
+        "shop": SourceRow("sales", "shop", "postgres", {}, {}, shop.id),
+        "prod": SourceRow("sales", "prod", "ibmi", {}, {}, prod.id),
     }
-    connections = SimpleNamespace(agent_owned_of=lambda ids: {a: managed for a in ids})
+    connections = SimpleNamespace(
+        by_ids=lambda ids: {i: known[i] for i in ids if i in known}
+    )
     import sources.service as sources_mod
 
+    service = SourcesService(engine=MagicMock(), vault=MagicMock())
+    monkeypatch.setattr(
+        service, "rows_of", lambda ids: {a: rows for a in ids if a == "sales"}
+    )
     monkeypatch.setattr(sources_mod, "get_connections_service", lambda: connections)
+    monkeypatch.setattr(router_mod, "get_sources_service", lambda: service)
     return SimpleNamespace(calls=calls, outcome=outcome)
 
 
@@ -136,46 +167,51 @@ def test_sources_lists_each_source(client: TestClient, sales, toolbox) -> None: 
     assert resp.status_code == 200, resp.text
     views = {v["name"]: v for v in resp.json()}
     shop = views["shop"]
-    assert {k: shop[k] for k in shop if k not in ("config", "tools")} == {
+    assert {k: shop[k] for k in shop if k not in ("document", "tools")} == {
         "name": "shop",
         "type": "postgres",
         "engine": "toolbox",
         "access": "read_only",
-        "connection": None,
+        "connection": {
+            "id": shop["connection"]["id"],
+            "name": "sales.shop",
+            "scope": "personal",
+            "owner": "adam",
+            "agent_owned": True,
+        },
         "secrets": ["SHOP_PASSWORD"],
         "state": "error",
+        "processes": 0,
         "error": "toolbox exited: password authentication failed",
-        "endpoint": None,
     }
-    assert shop["config"]["password"] == "${SHOP_PASSWORD}"
+    # Its owner reads the document as stored, literal credentials included.
+    assert shop["document"]["password"] == "${SHOP_PASSWORD}"
+    assert shop["document"]["queryParams"]["password"] == "literal"
     assert [t["name"] for t in shop["tools"]] == ["top_customers"]
-    assert views["prod"]["connection"] == "sales.prod"
-    assert views["prod"]["state"] == "bound"
+    assert views["prod"]["connection"]["name"] == "sales.prod"
+    assert views["prod"]["state"] == "ready"
     assert "validate_and_run_sql" in [t["name"] for t in views["prod"]["tools"]]
-    # The owner sees where the managed connection points, as stored.
-    assert views["prod"]["endpoint"] == {"host": "ibmi.example.com", "port": 8076}
     # A v2 manifest agent has none.
     assert client.get("/agents/order-holds/sources").json() == []
 
 
-def test_only_the_owner_or_an_admin_sees_an_endpoint(
+def test_only_who_may_read_a_connection_sees_its_document(
     client: TestClient,  # noqa: F811
     callers: Callers,
     sales,
     toolbox,
 ) -> None:
-    """A ``${NAME}`` host's value is the owner's: another caller who may read
-    the agent sees its sources without the endpoint."""
+    """Another member who may read the agent sees its sources without the
+    document and secret names of adam's connections; an admin sees them,
+    with a literal credential masked."""
     _call_as(client, callers, EVE)
     views = {v["name"]: v for v in client.get("/agents/sales/sources").json()}
-    assert views["prod"]["connection"] == "sales.prod"
-    assert views["prod"]["endpoint"] is None
+    assert views["prod"]["connection"]["name"] == "sales.prod"
+    assert all(v["document"] is None and v["secrets"] is None for v in views.values())
     _call_as(client, callers, ADMIN)
     views = {v["name"]: v for v in client.get("/agents/sales/sources").json()}
-    assert views["prod"]["endpoint"] == {"host": "ibmi.example.com", "port": 8076}
-    # The runtime view never carries it.
-    runtime = client.get("/agents/sales/runtime").json()["sources"]
-    assert all(s["endpoint"] is None for s in runtime)
+    assert views["shop"]["document"]["queryParams"]["password"] == "***"
+    assert views["shop"]["secrets"] == ["SHOP_PASSWORD"]
 
 
 def test_the_runtime_view_shows_the_sources(
@@ -194,12 +230,12 @@ CHECKED = {
     "engine": "toolbox",
     "access": "read_only",
     "connection": None,
-    "config": {"type": "postgres", "password": "${SHOP_PASSWORD}"},
+    "document": {"type": "postgres", "password": "${SHOP_PASSWORD}"},
     "secrets": ["SHOP_PASSWORD"],
     "state": "stopped",
+    "processes": 0,
     "tools": [{"name": "top_customers", "description": "Top customers."}],
     "error": None,
-    "endpoint": None,
     "ok": False,
     "detail": "refused",
 }

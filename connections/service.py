@@ -63,7 +63,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cache
 from typing import Any, Literal, TypeVar, cast, get_args
@@ -496,6 +496,26 @@ def _unreachable(where: str) -> str:
 
 def _pool_key(connection_id: UUID, version: int) -> str:
     return f"conn:{connection_id}:v{version}"
+
+
+def _read_only_pool_key(connection_id: UUID, version: int) -> str:
+    """The pool of the agents whose source caps an ``all`` connection at
+    ``read call`` (:func:`read_only_target`): its jobs never share state with
+    the connection's own."""
+    return f"{_pool_key(connection_id, version)}:ro"
+
+
+def read_only_target(target: ConnectionTarget) -> ConnectionTarget:
+    """``target`` capped at JDBC access ``read call`` on its own pool, when its
+    connection allows ``all``; else ``target``."""
+    if target.access != "all":
+        return target
+    return replace(
+        target,
+        jdbc_options={**target.jdbc_options, "access": "read call"},
+        access="read call",
+        pool_key=f"{target.pool_key}:ro",
+    )
 
 
 def _explore_pool_key(connection_id: UUID, version: int) -> str:
@@ -1002,6 +1022,7 @@ class ConnectionsService:
         exploration)."""
         self._targets.pop(connection_id, None)
         _run(close_pool, _pool_key(connection_id, version))
+        _run(close_pool, _read_only_pool_key(connection_id, version))
         _run(close_pool, _explore_pool_key(connection_id, version))
 
     # -- documents and secrets ----------------------------------------------
@@ -1502,6 +1523,47 @@ class ConnectionsService:
         self._may_use(principal, row, ref, "check")
         return self._check(principal, row)
 
+    def resolve(self, principal: Principal, name: str) -> Connection:
+        """The stored connection a manifest source's ``connection: <name>``
+        names for ``principal``, who applies it: their personal connection of
+        that name, else the instance one. Never another person's personal
+        connection and never an agent-owned one (admins included), and only a
+        plain name: no id, no ``<owner>/<name>``. 400
+        ``source_connection_not_found`` otherwise; 403 ``sqlite_admin_only``
+        for a SQLite connection named by a member."""
+        rows: Sequence[Row[Any]] = []
+        if _NAME.fullmatch(name) and not _is_uuid(name):
+            with self._db().connect() as db:
+                rows = db.execute(_ROWS.where(_matching(principal, name, None))).all()
+        if not rows:
+            raise ApiError(
+                400,
+                "source_connection_not_found",
+                f"No connection named {name!r} that you may name: neither a "
+                "personal connection of yours nor an instance connection.",
+                connection=name,
+            )
+        row = next((r for r in rows if r.scope == "personal"), rows[0])
+        if row.type == SQLITE and not principal.is_admin:
+            raise _sqlite_admin_only(row.name)
+        return _to_connection(row)
+
+    def source_values(
+        self, connection_id: UUID, *, purpose: str, actor: Principal | None
+    ) -> tuple[Connection, dict[str, SecretStr]]:
+        """A stored Toolbox connection that an agent's source names, and its
+        values by name (revealed with its document digest)."""
+        row = self._by_id(connection_id)
+        return _to_connection(row), self._reveal_values(
+            row, purpose=purpose, actor=actor
+        )
+
+    def check_source(self, actor: Principal, connection_id: UUID) -> Connection:
+        """:meth:`check` of the connection an agent's source names, by id: the
+        caller may change the agent (its owner or an admin), which is the
+        check ``sources:check`` already made."""
+        return self._check(actor, self._by_id(connection_id))
+
     def check_agent_owned(
         self, actor: Principal, agent_id: str, source: str
     ) -> Connection:
@@ -1926,10 +1988,12 @@ class ConnectionsService:
         config: Mapping[str, Any],
         secret_ids: Mapping[str, UUID],
         access: str,
+        connection_id: UUID | None = None,
     ) -> Connection:
         """Store an inline source's document and secret ids on its agent-owned
-        connection (created here for a Toolbox source; an ibmi source's comes
-        from :meth:`sign_on_agent_owned`), and make ``actor``, who applied the
+        connection (created here for a Toolbox source, with ``connection_id``
+        when given; an ibmi source's comes from :meth:`sign_on_agent_owned`),
+        and make ``actor``, who applied the
         agent, its owner: an ibmi password moves to them (the same secret id).
         The source's own values move in :meth:`sources.service.SourcesService.
         store`. A change to the document, its secrets or its access raises
@@ -1948,7 +2012,7 @@ class ConnectionsService:
                     raise ConnectionNotFound(
                         f"Agent {agent_id} has no connection for {source}"
                     )
-                connection_id = uuid4()
+                connection_id = connection_id or uuid4()
                 tx.execute(
                     insert(connections).values(
                         id=connection_id,

@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
 import toolbox.service as toolbox_service
@@ -328,11 +329,12 @@ def sources(monkeypatch) -> SimpleNamespace:
         return [
             SourceResult(
                 name="shop", type="postgres", engine="toolbox", status="created",
-                connection=None, tools=["top_customers"],
+                connection=None, access="read_only", enforced_by="grants",
+                tools=["top_customers"],
             )
         ]  # fmt: skip
 
-    service = SimpleNamespace(prepare=prepare, store=store)
+    service = SimpleNamespace(prepare=prepare, store=store, rows=lambda _: {})
     monkeypatch.setattr(sources_mod, "get_sources_service", lambda: service)
     monkeypatch.setattr(toolbox_service, "available", lambda: True)
     return SimpleNamespace(calls=calls, prepared=prepared)
@@ -410,7 +412,9 @@ def test_sources_refusals_pass_through(
         raise ApiError(400, "secret_missing", "No value", names=["SHOP_PASSWORD"])
 
     monkeypatch.setattr(
-        sources_mod, "get_sources_service", lambda: SimpleNamespace(prepare=prepare)
+        sources_mod,
+        "get_sources_service",
+        lambda: SimpleNamespace(prepare=prepare, rows=lambda _: {}),
     )
     resp = client.post("/manifests:apply", json=_body())
     assert resp.status_code == 400
@@ -422,10 +426,39 @@ def test_sources_refusals_pass_through(
     db.create_component_with_config.assert_not_called()
 
 
+def _rollback_service(monkeypatch, rows: dict[str, Any]) -> Any:
+    """A real SourcesService over fake rows and connections, recording what
+    a successful rollback restores."""
+    from sources.service import SourcesService
+
+    service = SourcesService(engine=MagicMock(), vault=MagicMock())
+    service.restored = []  # type: ignore[attr-defined]
+    monkeypatch.setattr(service, "rows", lambda agent_id: rows)
+    monkeypatch.setattr(
+        service,
+        "restore",
+        lambda principal, agent_id, config, surface: service.restored.append(  # type: ignore[attr-defined]
+            (agent_id, surface)
+        ),
+    )
+    connections = SimpleNamespace(by_ids=lambda ids: {})
+    monkeypatch.setattr(sources_mod, "get_connections_service", lambda: connections)
+    monkeypatch.setattr(sources_mod, "get_sources_service", lambda: service)
+    return service
+
+
+def _shop_row() -> Any:
+    from sources.service import SourceRow
+
+    return SourceRow("sales", "shop", "postgres", {}, {}, uuid4())
+
+
 def test_rollback_refuses_a_version_with_other_sources(
     client,  # noqa: F811
     db,  # noqa: F811
+    monkeypatch,
 ) -> None:
+    _rollback_service(monkeypatch, {"shop": _shop_row()})
     current = compile_bundle(Bundle.model_validate(_body()))
     older = _compile(
         sources={"shop": {**PG, "host": "old"}}, tools={"top_customers": TOP}
@@ -445,16 +478,7 @@ def test_rollback_to_the_same_sources_rebinds_them(
     db,  # noqa: F811
     monkeypatch,
 ) -> None:
-    rebound: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        sources_mod,
-        "get_sources_service",
-        lambda: SimpleNamespace(
-            rebind=lambda principal, agent_id, surface: rebound.append(
-                (agent_id, surface)
-            )
-        ),
-    )
+    service = _rollback_service(monkeypatch, {"shop": _shop_row()})
     current = compile_bundle(Bundle.model_validate(_body()))
     older = _compile(
         sources={"shop": PG},
@@ -467,7 +491,7 @@ def test_rollback_to_the_same_sources_rebinds_them(
     db.set_current_version.return_value = True
     resp = client.post("/agents/sales/versions/1/current")
     assert resp.status_code == 200, resp.text
-    assert rebound == [("sales", definition_surface(older.config))]
+    assert service.restored == [("sales", definition_surface(older.config))]
 
 
 def test_rollback_to_a_missing_version_is_not_found(

@@ -576,18 +576,24 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
     base, a toolkit the applier may not use, conflicting options).
 
     An ixora/v3 manifest is lowered onto the same compiler
-    (:func:`app.manifest.v3.lower`); its definition adds ``sources`` and
-    ``toolbox``, and its config ``dependencies.toolbox`` when a source runs on
-    Toolbox."""
+    (:func:`app.manifest.v3.lower`), after the bundle's ``connections``
+    remap its sources and each named source resolves for ``principal``; its
+    definition adds ``sources`` (a named source with its connection's id,
+    so the digest covers it) and ``toolbox``, and its config
+    ``dependencies.sources`` and, when a source runs on Toolbox,
+    ``dependencies.toolbox``."""
     if isinstance(bundle.manifest, AgentManifestV3):
-        from app.manifest.v3 import lower
+        from app.manifest.v3 import lower, remap
+        from sources.service import resolve_sources
 
-        lowered = lower(bundle.manifest, bundle.files)
+        manifest = remap(bundle.manifest, bundle.connections)
+        lowered = lower(manifest, bundle.files, resolve_sources(manifest, principal))
         return _compile(lowered.manifest, bundle, principal, lowered)
-    if bundle.secrets or bundle.pins:
+    if bundle.secrets or bundle.pins or bundle.connections or bundle.confirm_lend:
         raise ManifestError(
-            "secrets and pins belong to an ixora/v3 manifest's sources; an "
-            "ixora/v2 agent runs on connections bound with `ixora agents bind`."
+            "secrets, pins, connections and confirm_lend belong to an ixora/v3 "
+            "manifest's sources; an ixora/v2 agent runs on connections bound "
+            "with `ixora agents bind`."
         )
     return _compile(bundle.manifest, bundle, principal, None)
 
@@ -727,6 +733,10 @@ def _compile(
         dependencies["company"] = False
     if file_marker is not None:
         dependencies["filesystem"] = file_marker
+    if v3 is not None:
+        # Each source's connection and effective access: what the runtime
+        # reads (an inline source's connection id is filled in by apply).
+        dependencies["sources"] = v3.dependencies()
     if v3 is not None and v3.toolbox is not None:
         dependencies["toolbox"] = v3.toolbox
 

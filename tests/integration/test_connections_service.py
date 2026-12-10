@@ -456,7 +456,11 @@ def test_a_new_password_signs_on_bumps_the_version_and_closes_the_old_pool(
 
     assert updated.credential_version == 2
     assert ibmi.calls[-1][0].password.get_secret_value() == "n3w"
-    assert closed_pools == [f"conn:{conn.id}:v1", f"conn:{conn.id}:v1:explore"]
+    assert closed_pools == [
+        f"conn:{conn.id}:v1",
+        f"conn:{conn.id}:v1:ro",
+        f"conn:{conn.id}:v1:explore",
+    ]
     target = service.target(conn.id)
     assert target.server.password.get_secret_value() == "n3w"
     assert target.pool_key == f"conn:{conn.id}:v2"
@@ -497,7 +501,11 @@ def test_options_and_pin_changes(
     )
     assert options == {"access": "all", "libraries": "ORDLIB"}
     assert _reveals(bound_engine) == [("connection.update", "adam", None)]
-    assert closed_pools == [f"conn:{conn.id}:v1", f"conn:{conn.id}:v1:explore"]
+    assert closed_pools == [
+        f"conn:{conn.id}:v1",
+        f"conn:{conn.id}:v1:ro",
+        f"conn:{conn.id}:v1:explore",
+    ]
     # The password is sealed again, to the new pin.
     assert service.target(conn.id).server.fingerprint == NEW_PIN
 
@@ -505,7 +513,11 @@ def test_options_and_pin_changes(
 
     assert unchanged.credential_version == 2
     assert len(ibmi.calls) == 2
-    assert closed_pools == [f"conn:{conn.id}:v1", f"conn:{conn.id}:v1:explore"]
+    assert closed_pools == [
+        f"conn:{conn.id}:v1",
+        f"conn:{conn.id}:v1:ro",
+        f"conn:{conn.id}:v1:explore",
+    ]
 
 
 def test_an_update_that_fails_to_sign_on_changes_nothing(
@@ -855,7 +867,11 @@ def test_remove_deletes_the_row_and_the_secret_and_closes_the_pool(
         service.get(people["adam"], conn.name)
     with bound_engine.connect() as db:
         assert db.execute(select(func.count()).select_from(vault_secrets)).scalar() == 0
-    assert closed_pools == [f"conn:{conn.id}:v1", f"conn:{conn.id}:v1:explore"]
+    assert closed_pools == [
+        f"conn:{conn.id}:v1",
+        f"conn:{conn.id}:v1:ro",
+        f"conn:{conn.id}:v1:explore",
+    ]
 
 
 def _bind_row(engine: Engine, agent_id: str, connection_id: UUID) -> None:
@@ -1182,7 +1198,11 @@ def test_an_options_change_retires_the_explore_pool_too(
 
     update_ibmi(service, people["adam"], conn.name, options={"naming": "system"})
 
-    assert closed_pools == [f"conn:{conn.id}:v1", f"conn:{conn.id}:v1:explore"]
+    assert closed_pools == [
+        f"conn:{conn.id}:v1",
+        f"conn:{conn.id}:v1:ro",
+        f"conn:{conn.id}:v1:explore",
+    ]
     target = service.explore_target(people["adam"], conn.name)
     assert target.pool_key == f"conn:{conn.id}:v2:explore"
     assert target.jdbc_options["naming"] == "system"
@@ -1245,8 +1265,10 @@ def test_routes_drive_the_service_end_to_end(
     assert removed.status_code == 204
     assert closed_pools == [
         f"conn:{conn_id}:v1",
+        f"conn:{conn_id}:v1:ro",
         f"conn:{conn_id}:v1:explore",
         f"conn:{conn_id}:v2",
+        f"conn:{conn_id}:v2:ro",
         f"conn:{conn_id}:v2:explore",
     ]
     for response in (added, listed, updated, in_use):
