@@ -84,6 +84,15 @@ link pins such a version. The body of a team or workflow run, and of every
 continue, is read and replayed to agno. An agent, team or workflow the caller
 may not see passes, and agno answers 404.
 
+Members (:func:`member_refusal`): a run or a continue of a stored team, at
+the version it loads, is refused with 403 ``member_run_denied`` unless the
+caller also holds ``agents:<id>:run`` for every stored agent the team runs
+(nested teams' members included), so a role limited to named agents cannot
+run another agent through a team. The scopes are the ones the caller acts
+with (:func:`auth.context.caller_scopes`): a scheduled run's are its owner's.
+A code-defined team (the built-in IBM i team) and agno's manager team
+(Ixora Assistant, ``superagent``) are not checked here.
+
 Refusals of an agent carry ``agent``. Paths may carry a mount prefix, for an
 app mounted under a path prefix. Whatever passes here, each tool call still
 resolves its own connection (:mod:`runtime.resolve`), against the version
@@ -114,6 +123,7 @@ from app.asgi import (
     without_form_field,
 )
 from app.errors import ApiError
+from auth.context import caller_scopes
 from db.session import get_postgres_db
 from runtime.agents import (
     ConnectionRequired,
@@ -253,9 +263,13 @@ class RunGuardMiddleware:
                         )
                     else:
                         version = await form_field(scope, body, "version")
-                        refusal, leases = await run_in_threadpool(
-                            _toolbox_refusal, kind, component_id, version, scope
+                        refusal = await run_in_threadpool(
+                            _member_refusal, kind, component_id, scope, version
                         )
+                        if refusal is None:
+                            refusal, leases = await run_in_threadpool(
+                                _toolbox_refusal, kind, component_id, version, scope
+                            )
             elif method == "POST" and (resumed := _CONTINUE.search(path)):
                 kind, component_id, run_id = resumed.groups()
                 body, receive = await buffered(receive)
@@ -272,6 +286,16 @@ class RunGuardMiddleware:
                 if refusal is None and kind == "agents":
                     refusal, route = await run_in_threadpool(
                         _override_continue, component_id, run_id, session_id, scope
+                    )
+                if refusal is None:
+                    refusal = await run_in_threadpool(
+                        _member_refusal,
+                        kind,
+                        component_id,
+                        scope,
+                        None,
+                        run_id,
+                        session_id,
                     )
                 if refusal is None:
                     refusal, leases = await run_in_threadpool(
@@ -370,6 +394,68 @@ def builtin_refusal(
             "Write it as an ixora/v3 manifest and apply it."
         )
     return ApiError(409, "agent_needs_conversion", detail, agent=unconverted)
+
+
+def _member_refusal(
+    kind: str,
+    component_id: str,
+    scope: Scope,
+    version: str | None = None,
+    run_id: str | None = None,
+    session_id: str | None = None,
+) -> ApiError | None:
+    """The per-member refusal (:func:`member_refusal`) of a team run, at the
+    version it loads: the ``version`` form field of a new run, the version a
+    continued run (``run_id``) is stamped with."""
+    from toolbox.runtime import pinned_version, stamped_version
+
+    if kind != "teams":
+        return None
+    known, user_id = _scoped_user(scope)
+    if not known:
+        return None
+    at = (
+        stamped_version(kind, run_id, session_id, user_id)
+        if run_id is not None
+        else pinned_version(version)
+    )
+    return member_refusal(
+        component_id, at, user_id, caller_scopes(scope.get("state") or {})
+    )
+
+
+def member_refusal(
+    team_id: str, version: int | None, user_id: str | None, scopes: list[str]
+) -> ApiError | None:
+    """403 ``member_run_denied`` when the stored team ``team_id``, at
+    ``version`` (None: its current one), runs a stored agent the caller may
+    not run: ``scopes`` (the caller's, :func:`auth.context.caller_scopes`)
+    do not hold ``agents:<id>:run`` for it. None for a code-defined team
+    (the built-in IBM i team), for agno's manager team, which has no stored
+    row, and for a team the caller may not see (agno answers 404)."""
+    from auth.scopes import holds
+    from toolbox.runtime import runs_agents
+
+    if code_components(team_id):
+        return None
+    db = get_postgres_db()
+    team = db.get_component(team_id, user_id=user_id)
+    if team is None or team.get("component_type") != "team":
+        return None
+    for agent_id, _ in runs_agents(team_id, version):
+        member = db.get_component(agent_id)
+        if member is None or member.get("component_type") != "agent":
+            continue  # a code-defined component, refused or run as built in
+        if not holds(scopes, f"agents:{agent_id}:run"):
+            return ApiError(
+                403,
+                "member_run_denied",
+                f"Team {team_id} runs agent {agent_id}, which you may not run: "
+                f"running the team needs agents:{agent_id}:run as well as the "
+                "team's run scope.",
+                agent=agent_id,
+            )
+    return None
 
 
 def _carries_ibmi(config: Any) -> bool:

@@ -23,6 +23,7 @@ or an admin, or to anyone when it has no owner, as agno's ``GET
 Mounted before AgentOS so these paths win.
 
 Refusals: ``manifest_invalid`` (400), ``not_agent_owner`` (403),
+``member_run_denied`` (403, a team apply whose applier may not run a member),
 ``version_conflict`` (409, with ``current_version``; also ``agent_id_taken`` /
 ``agent_archived`` for an id no manifest may take), ``agent_not_found`` /
 ``version_not_found`` (404), ``invalid_version`` (400, a draft or a version
@@ -59,6 +60,7 @@ from app.manifest.schema import (
     VersionInfo,
     manifest_json_schema_v3,
 )
+from auth.context import caller_scopes
 from auth.dependencies import current_principal
 from auth.principals import Principal
 from db import get_postgres_db
@@ -285,6 +287,7 @@ async def set_current_version(
 async def _run_team(
     request: Request, body: TeamBundle, principal: Principal, *, write: bool
 ) -> TeamApplyResult:
+    from app.manifest.team import MemberRunDenied
     from app.manifest.team import run as run_team
 
     scoped_user_id = get_scoped_user_id(request)
@@ -295,9 +298,12 @@ async def _run_team(
             write=write,
             scoped_user_id=scoped_user_id,
             creator=scoped_user_id or getattr(request.state, "user_id", None),
+            scopes=caller_scopes(request.state),
         )
     except NotAgentOwner as exc:
         raise ApiError(403, "not_agent_owner", str(exc)) from exc
+    except MemberRunDenied as exc:
+        raise ApiError(403, "member_run_denied", str(exc)) from exc
     except ManifestError as exc:
         raise ApiError(400, "manifest_invalid", exc.detail) from exc
     except ApplyConflict as exc:

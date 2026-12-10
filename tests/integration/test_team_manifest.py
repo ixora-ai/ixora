@@ -75,6 +75,8 @@ def _scoped(user_id: str, *, admin: bool = False) -> dict[str, Any]:
     return {
         "user_id": user_id,
         "scopes": [ADMIN_SCOPE] if admin else ["components:write"],
+        # What the caller middleware sets: the scopes the caller acts with.
+        "ixora_scopes": [ADMIN_SCOPE] if admin else ["components:write", "agents:run"],
         "admin_scope": ADMIN_SCOPE,
         "user_isolation_enabled": True,
     }

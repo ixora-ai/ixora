@@ -147,6 +147,12 @@ over a route's own agent, team or workflow is checked for that one resource
 `tests/integration/test_role_gate_drift.py` pins that ixora's check on a role's
 scopes decides as agno's role engine does.
 
+A team run is also checked per member: a run or a continue of a stored team
+needs `agents:<id>:run` for every stored agent it runs, as well as the team's
+own run scope, so a role limited to named agents cannot run another agent
+through a team (`403 member_run_denied`, `runtime/guard.py`). A scheduled run
+is checked against its owner's scopes. See [teams.md](../teams.md#runs).
+
 `GET /auth/scopes` returns the live matrix: for each resource and each action
 some route requires, the scope, whether granting it is privileged, whether it
 belongs to the admin role only (`reserved`), and whether the caller holds it

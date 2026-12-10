@@ -16,6 +16,10 @@ middleware then:
 - puts a person's role scopes on ``request.state.scopes`` (an admin's token
   scope stays as it is): a non-admin's access JWT carries no scopes, while
   agno's schedule and approval gates read them from there;
+- puts the scopes the caller acts with on ``request.state.ixora_scopes``
+  (:data:`auth.context.CALLER_SCOPES`): the ones above, except that a run
+  agno's scheduler fires acts with its owner's scopes, not the scheduler
+  token's; the run guard's per-member check of a team run reads them;
 - applies ixora's route policy (:func:`auth.scopes.route_policy`): the scopes
   of ixora's own routes, checked against those scopes (a listing of agents
   also admits a caller who may read only some, :data:`auth.scopes.LISTINGS`),
@@ -78,7 +82,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.cors import LOOPBACK_ORIGIN
 from app.errors import ApiError
-from auth.context import client_ip, current_principal
+from auth.context import CALLER_SCOPES, client_ip, current_principal
 from auth.decisions import (
     RECORDED,
     bearer_token,
@@ -339,6 +343,7 @@ class CallerMiddleware:
         state["authenticated"] = True
         state["scopes"] = list(INTERNAL_SERVICE_SCOPES) if scheduled else [ADMIN_SCOPE]
         state["admin_scope"] = ADMIN_SCOPE
+        state[CALLER_SCOPES] = list(state["scopes"])
         return SCHEDULER_PRINCIPAL if scheduled else LOCAL_PRINCIPAL
 
     async def _token_mode(
@@ -360,6 +365,7 @@ class CallerMiddleware:
         except SQLAlchemyError:
             logger.exception("Resolving the caller failed")
             raise _unavailable() from None
+        state[CALLER_SCOPES] = list(scopes)
 
         if (
             policy.kind == "ixora"
@@ -391,8 +397,9 @@ class CallerMiddleware:
         or for a person who is not an admin their role's, which also go on
         ``state["scopes"]`` for agno's gates downstream."""
         if state.get("user_id") == INTERNAL_SCHEDULER_USER_ID:
-            owner = self._scheduled(headers.get(SCHEDULE_OWNER_HEADER), policy, route)
-            return owner, scopes
+            return self._scheduled(
+                headers.get(SCHEDULE_OWNER_HEADER), policy, route, scopes
+            )
         account = state.get("service_account_name")
         if account is not None:
             return (
@@ -425,18 +432,20 @@ class CallerMiddleware:
         return principal, scopes
 
     def _scheduled(
-        self, raw_owner: str | None, policy: Policy, route: str
-    ) -> Principal:
+        self, raw_owner: str | None, policy: Policy, route: str, token: list[str]
+    ) -> tuple[Principal, list[str]]:
         """agno's scheduler firing a schedule: the owner (``X-Schedule-Owner``)
         must still be active and hold the route's scopes (a person through
         their role, an account through its stored scopes, within its roles);
-        an unowned schedule runs as ``__scheduler__``. agno re-checks only
+        an unowned schedule runs as ``__scheduler__``, with the scheduler
+        token's scopes (``token``). agno re-checks only
         an owner who holds a stored role, on a schedule that saved no
         authority; this is the check for service-account owners, ixora's
         routes and the owner's active state.
-        ``route`` is ``"METHOD /path"``."""
+        ``route`` is ``"METHOD /path"``. Returns the principal and the scopes
+        it acts with: the owner's, never the scheduler token's."""
         if raw_owner is None:
-            return SCHEDULER_PRINCIPAL
+            return SCHEDULER_PRINCIPAL, token
         owner = unquote(raw_owner)
         via = INTERNAL_SCHEDULER_USER_ID
         person: Principal | None = None
@@ -473,7 +482,7 @@ class CallerMiddleware:
                 f"Schedule owner {owner!r} no longer holds {', '.join(lacking)} "
                 f"for {route}.",
             )
-        return replace(person, is_admin=False, via=via)
+        return replace(person, is_admin=False, via=via), list(owner_scopes)
 
     def _service_account(
         self, name: str, scopes: list[str], is_admin: bool

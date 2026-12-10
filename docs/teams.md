@@ -32,7 +32,7 @@ The schema is narrow on purpose and refuses any other key. The leader has no `so
 
 ### Apply, diff and pins
 
-`POST /teams:apply` and `POST /teams:diff` take `{manifest, files, source, expected_version}`, the agent bundle without its `secrets`, `pins`, `connections` and `confirm_lend`. Both need the same scopes as an agent's apply and diff (`components:write`, `components:read`), so a member may create a team. The first apply makes the caller the team's owner, and afterwards only the owner or an admin may apply to it. The answer is:
+`POST /teams:apply` and `POST /teams:diff` take `{manifest, files, source, expected_version}`, the agent bundle without its `secrets`, `pins`, `connections` and `confirm_lend`. Both need the same scopes as an agent's apply and diff (`components:write`, `components:read`), so a member may create a team. An apply also needs `agents:<id>:run` for every member, because the team's runs need it ([Runs](#runs)); a diff does not. The first apply makes the caller the team's owner, and afterwards only the owner or an admin may apply to it. The answer is:
 
 ```json
 {
@@ -77,6 +77,7 @@ Every version an apply writes pins each member at the member's current version, 
 | 400 `manifest_invalid` | A member is not an applied `ixora/v3` agent the applier may see, the instructions file is missing, or the text holds a credential. |
 | 403 `agent_id_reserved` | A caller who is not an admin applies a team whose id is one of the four ids the built-in IBM i team depends on. |
 | 403 `not_agent_owner` | Someone other than the owner or an admin applies to the team. |
+| 403 `member_run_denied` | The applier does not hold `agents:<id>:run` for a member. The sentence names the member. |
 | 409 `team_id_taken` | The id belongs to an agent, a code-defined agent or team, or a stored team no team manifest defines. |
 | 409 `team_archived` | The id belongs to an archived team. |
 | 409 `version_conflict` | `expected_version` is not the current version. |
@@ -93,7 +94,7 @@ A team manifest stores no model. Each time the team loads, ixora builds the lead
 
 ### Runs
 
-A team run is authorised by `teams:<id>:run` and takes no connection override (`400 override_not_supported`). Each member runs on its own sources: its tool calls use the member's connections, and the audit line names the caller. A member tool that needs approval pauses the whole team run, and the paused run's requirement names the member (`member_agent_id`); continuing the team run with the requirement confirmed runs the tool on the member's connection. The leader has no tools, so it has nothing of its own to approve.
+A run or a continue of a stored team needs `teams:<id>:run` and, for every stored agent the team runs (nested teams' members included), `agents:<id>:run`, so a role limited to named agents cannot run another agent through a team. A caller who lacks a member's scope gets `403 member_run_denied`, which names the team and the member. The check reads the team version the run loads (a pinned `version`, or the version a continued run is stamped with). A scheduled run is checked against the schedule owner's scopes, not the scheduler's; a schedule with no owner runs with the scheduler's `agents:run`. A Slack bot cannot answer for a stored team, so no Slack run reaches the check. The built-in `ibmi-team` and Ixora Assistant (`superagent`) are not checked per member. A team run takes no connection override (`400 override_not_supported`). Each member runs on its own sources: its tool calls use the member's connections, and the audit line names the caller. A member tool that needs approval pauses the whole team run, and the paused run's requirement names the member (`member_agent_id`); continuing the team run with the requirement confirmed runs the tool on the member's connection. The leader has no tools, so it has nothing of its own to approve.
 
 ## Inventory
 

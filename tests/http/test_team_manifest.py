@@ -566,3 +566,27 @@ def test_the_scopes_each_route_needs(client, store, callers: Callers) -> None:
     assert client.get("/teams/shop-team/members").status_code == 403
     _call_as(client, callers, ALICE_SA, ["teams:read"])
     assert client.get("/teams/shop-team/members").status_code == 404
+
+
+def test_an_apply_needs_the_run_scope_of_every_member(
+    client, store, callers: Callers, roles
+) -> None:
+    """A team's runs need ``agents:<id>:run`` for each member, so its apply
+    does too; a diff writes nothing and answers as before."""
+    roles.set_role_scopes(
+        "role:builder",
+        ["components:read", "components:write", "agents:postgres-sales:run"],
+        name="builder",
+    )
+    builder = Principal(uuid4(), "alice", "builder", False, credential_id=str(uuid4()))
+    _call_as(client, callers, builder)
+
+    resp = client.post("/teams:apply", json=_bundle())
+    assert resp.status_code == 403
+    assert resp.json() == {
+        "detail": "Team shop-team names agent mysql-support, which you may not "
+        "run: a team's members need agents:mysql-support:run, as its runs do.",
+        "error_id": "member_run_denied",
+    }
+    assert store.writes == []
+    assert _apply(client, _bundle(), diff=True)["action"] == "created"

@@ -709,10 +709,11 @@ def test_a_task_dispatch_needs_the_accepters_task_scopes(
     policy = route_policy("POST", "/company/tasks/t1/runs")
 
     with pytest.raises(ApiError) as refused:
-        middleware._scheduled("viewuser", policy, route)
+        middleware._scheduled("viewuser", policy, route, [])
     assert refused.value.error_id == "schedule_owner_denied"
-    accepted = middleware._scheduled("devuser", policy, route)
+    accepted, scopes = middleware._scheduled("devuser", policy, route, [])
     assert (accepted.name, accepted.is_admin) == ("devuser", False)
+    assert "tasks:write" in scopes
 
 
 # --------------------------------------------------------------------------

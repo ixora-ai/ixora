@@ -822,10 +822,12 @@ def _runs_agents(
             yield from _runs_agents(child, None, seen)
 
 
-def runs_agents(component_id: str) -> list[tuple[str, int | None]]:
-    """The agents the current version of a stored team or workflow runs,
-    once each (:func:`_runs_agents`)."""
-    return list(dict.fromkeys(_runs_agents(component_id, None, set())))
+def runs_agents(
+    component_id: str, version: int | None = None
+) -> list[tuple[str, int | None]]:
+    """The agents a version of a stored team or workflow runs (``version``
+    None: its current one), once each (:func:`_runs_agents`)."""
+    return list(dict.fromkeys(_runs_agents(component_id, version, set())))
 
 
 def _manifest_team(team_id: str) -> bool:

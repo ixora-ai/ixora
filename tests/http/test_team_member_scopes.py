@@ -1,0 +1,221 @@
+"""HTTP-tier tests for the run guard's per-member check of a stored team.
+
+A run or a continue of a stored team needs, besides the team's run scope,
+``agents:<id>:run`` for every stored agent the team runs (403
+``member_run_denied``), checked against the scopes the caller acts with: a
+person's role, a service account's stored scopes, and a scheduled run's
+owner. Requests pass through agno's real ``AuthMiddleware`` and ixora's caller
+middleware (the ``callers`` fixture) to the run guard and a stand-in run
+route; agno's component store is the in-memory store of
+``tests/http/test_team_manifest.py``.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import db.session
+import runtime.agents as agents_mod
+import runtime.guard as guard_mod
+from auth.principals import SCHEDULER_PRINCIPAL, Principal
+from runtime.guard import RunGuardMiddleware
+from tests.http.conftest import Callers
+from tests.http.test_team_manifest import _Store
+
+TEAM = "shop-team"
+SALES, SUPPORT = "postgres-sales", "mysql-support"
+
+
+def _member(agent_id: str) -> dict[str, Any]:
+    """An ixora/v3 member with no sources: nothing starts for it."""
+    return {
+        "id": agent_id,
+        "name": agent_id,
+        "metadata": {"ixora": {"managed_by": "manifest", "manifest": "ixora/v3"}},
+        "dependencies": {"sources": {}},
+    }
+
+
+def _team(team_id: str, members: list[str]) -> dict[str, Any]:
+    return {
+        "id": team_id,
+        "name": team_id,
+        "members": [{"type": "agent", "agent_id": m} for m in members],
+        "metadata": {"ixora": {"managed_by": "manifest", "kind": "Team"}},
+    }
+
+
+def _links(members: list[str]) -> list[dict[str, Any]]:
+    return [
+        {"link_kind": "member", "child_component_id": m, "child_version": 1}
+        for m in members
+    ]
+
+
+@pytest.fixture
+def store(monkeypatch: pytest.MonkeyPatch) -> _Store:
+    found = _Store()
+    for agent_id in (SALES, SUPPORT):
+        found.put(agent_id, "agent", _member(agent_id), owner="alice")
+    found.put(
+        TEAM,
+        "team",
+        _team(TEAM, [SALES, SUPPORT]),
+        owner="alice",
+        links=_links([SALES, SUPPORT]),
+    )
+    for module in (guard_mod, agents_mod, db.session):
+        monkeypatch.setattr(module, "get_postgres_db", lambda: found)
+    return found
+
+
+@pytest.fixture
+def client(store: _Store, callers: Callers) -> TestClient:
+    app = FastAPI()
+
+    @app.post("/teams/{team_id}/runs")
+    def run(team_id: str) -> dict[str, str]:
+        return {"ran": team_id}
+
+    @app.post("/teams/{team_id}/runs/{run_id}/continue")
+    def resume(team_id: str, run_id: str) -> dict[str, str]:
+        return {"continued": run_id}
+
+    app.add_middleware(RunGuardMiddleware)
+    return TestClient(callers.app(app))
+
+
+def _runner(roles: Any, scopes: list[str]) -> Principal:
+    """A person whose role ``runner`` holds ``scopes``."""
+    roles.set_role_scopes("role:runner", scopes, name="runner")
+    return Principal(uuid4(), "devuser", "runner", False, credential_id=str(uuid4()))
+
+
+ONE_MEMBER = ["teams:run", "teams:superagent:run", f"agents:{SALES}:run"]
+BOTH_MEMBERS = [*ONE_MEMBER, f"agents:{SUPPORT}:run"]
+
+
+def _post(client: TestClient, callers: Callers, principal: Principal, path: str) -> Any:
+    return client.post(
+        path, data={"message": "hi"}, headers=callers.headers(principal, None)
+    )
+
+
+def test_a_caller_who_may_not_run_a_member_may_not_run_the_team(
+    client, callers, roles
+) -> None:
+    runner = _runner(roles, ONE_MEMBER)
+    for path in (f"/teams/{TEAM}/runs", f"/teams/{TEAM}/runs/r1/continue"):
+        resp = _post(client, callers, runner, path)
+        assert resp.status_code == 403, resp.text
+        body = resp.json()
+        assert (body["error_id"], body["agent"]) == ("member_run_denied", SUPPORT)
+        assert body["detail"] == (
+            f"Team {TEAM} runs agent {SUPPORT}, which you may not run: running "
+            f"the team needs agents:{SUPPORT}:run as well as the team's run scope."
+        )
+
+
+def test_a_caller_who_may_run_every_member_runs_the_team(
+    client, callers, roles
+) -> None:
+    runner = _runner(roles, BOTH_MEMBERS)
+    assert _post(client, callers, runner, f"/teams/{TEAM}/runs").json() == {"ran": TEAM}
+    resp = _post(client, callers, runner, f"/teams/{TEAM}/runs/r1/continue")
+    assert resp.json() == {"continued": "r1"}
+
+
+def test_a_nested_teams_members_count(client, callers, roles, store) -> None:
+    store.put(
+        "outer-team",
+        "team",
+        {"id": "outer-team", "members": [{"type": "team", "team_id": TEAM}]},
+        owner="alice",
+        links=[{"link_kind": "member", "child_component_id": TEAM, "child_version": 1}],
+    )
+    runner = _runner(roles, ONE_MEMBER)
+    resp = _post(client, callers, runner, "/teams/outer-team/runs")
+    assert (resp.status_code, resp.json()["agent"]) == (403, SUPPORT)
+
+
+def test_the_scopes_of_a_service_account_and_an_admin(client, callers) -> None:
+    account = Principal(
+        uuid4(), "devuser", "member", False, via="sa:ci", credential_id=str(uuid4())
+    )
+    headers = callers.headers(account, ONE_MEMBER)
+    resp = client.post(f"/teams/{TEAM}/runs", data={"message": "x"}, headers=headers)
+    assert (resp.status_code, resp.json()["error_id"]) == (403, "member_run_denied")
+
+    admin = Principal(uuid4(), "admin", "admin", True, credential_id=str(uuid4()))
+    assert _post(client, callers, admin, f"/teams/{TEAM}/runs").status_code == 200
+
+
+def test_a_scheduled_run_is_checked_against_its_owner(client, callers, roles) -> None:
+    """The scheduler's own token holds ``agents:run``; the run acts with the
+    schedule owner's scopes."""
+    roles.set_role_scopes("role:runner", ONE_MEMBER, name="runner")
+    owner = Principal(uuid4(), "devuser", "runner", False, via="__scheduler__")
+    resp = _post(client, callers, owner, f"/teams/{TEAM}/runs")
+    assert (resp.status_code, resp.json()["error_id"]) == (403, "member_run_denied")
+
+    roles.set_role_scopes("role:runner", BOTH_MEMBERS, name="runner")
+    assert _post(client, callers, owner, f"/teams/{TEAM}/runs").status_code == 200
+
+
+def test_an_unowned_schedule_runs_with_the_scheduler_token(client, callers) -> None:
+    """An unowned schedule has no owner whose scopes could narrow it: it runs
+    with the scheduler token's ``agents:run``, as it runs any agent."""
+    resp = _post(client, callers, SCHEDULER_PRINCIPAL, f"/teams/{TEAM}/runs")
+    assert resp.status_code == 200, resp.text
+
+
+def test_code_defined_and_manager_teams_are_not_checked(
+    client, callers, roles, store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The built-in IBM i team is code-defined (a stored row with its id
+    never runs), and agno's manager team has no stored row."""
+    store.put(
+        "ibmi-team",
+        "team",
+        _team("ibmi-team", [SUPPORT]),
+        links=_links([SUPPORT]),
+    )
+    monkeypatch.setattr(
+        guard_mod,
+        "code_components",
+        lambda i: [object()] if i == "ibmi-team" else [],
+    )
+    runner = _runner(roles, [*ONE_MEMBER, "teams:ibmi-team:run"])
+    for team_id in ("ibmi-team", "superagent"):
+        resp = _post(client, callers, runner, f"/teams/{team_id}/runs")
+        assert resp.status_code == 200, (team_id, resp.text)
+
+
+def test_a_team_the_caller_may_not_see_is_left_to_agno(
+    client, callers, roles, store
+) -> None:
+    store.components[TEAM]["private"] = True
+    store.components[TEAM]["user_id"] = "bob"
+    runner = _runner(roles, ONE_MEMBER)
+    assert _post(client, callers, runner, f"/teams/{TEAM}/runs").status_code == 200
+
+
+def test_a_pinned_run_checks_the_version_it_loads(
+    client, callers, roles, store
+) -> None:
+    """Version 2 drops the member the caller may not run; a run pinned to
+    version 1 still runs it."""
+    store.put(TEAM, "team", _team(TEAM, [SALES]), owner="alice", links=_links([SALES]))
+    runner = _runner(roles, ONE_MEMBER)
+    assert _post(client, callers, runner, f"/teams/{TEAM}/runs").status_code == 200
+    resp = client.post(
+        f"/teams/{TEAM}/runs",
+        data={"message": "hi", "version": "1"},
+        headers=callers.headers(runner, None),
+    )
+    assert (resp.status_code, resp.json()["agent"]) == (403, SUPPORT)
