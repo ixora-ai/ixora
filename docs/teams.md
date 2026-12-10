@@ -79,8 +79,8 @@ Every version an apply writes pins each member at the member's current version, 
 | 403 `not_agent_owner` | Someone other than the owner or an admin applies to the team. |
 | 403 `member_run_denied` | The applier does not hold `agents:<id>:run` for a member. The sentence names the member. |
 | 409 `team_id_reserved` | The id is one of the four agent ids the built-in IBM i team depends on (`ibmi-agent`, `ibmi-knowledge-agent`, `ibmi-security-agent`, `ibmi-sysadmin-agent`). No caller, an admin included, may give a team one of them. |
-| 409 `team_id_taken` | The id belongs to an agent, a code-defined agent or team, or a stored team no team manifest defines. |
-| 409 `team_archived` | The id belongs to an archived team. |
+| 409 `team_id_taken` | The id belongs to an agent (archived or not), a code-defined agent or team, or a live stored team no team manifest defines. The sentence says which. |
+| 409 `team_archived` | The id belongs to an archived team, which you may restore. |
 | 409 `version_conflict` | `expected_version` is not the current version, or it is `0` and the team exists. |
 
 ### Read-only, rollback and delete

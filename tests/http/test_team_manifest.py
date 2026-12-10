@@ -433,19 +433,31 @@ def test_a_missing_instructions_file_is_refused(client) -> None:
 
 
 @pytest.mark.parametrize(
-    ("existing", "error_id"),
+    ("existing", "error_id", "holder"),
     [
-        ("agent", "team_id_taken"),
-        ("studio-team", "team_id_taken"),
-        ("archived", "team_archived"),
-        ("code", "team_id_taken"),
+        ("agent", "team_id_taken", "an agent defined by a manifest"),
+        ("archived-agent", "team_id_taken", "an archived agent defined by a manifest"),
+        ("studio-team", "team_id_taken", "a team no manifest defines"),
+        ("archived", "team_archived", None),
+        ("code", "team_id_taken", "a code-defined agent or team on this instance"),
     ],
 )
 def test_an_id_a_team_manifest_cannot_take(
-    client, store, monkeypatch: pytest.MonkeyPatch, existing: str, error_id: str
+    client,
+    store,
+    monkeypatch: pytest.MonkeyPatch,
+    existing: str,
+    error_id: str,
+    holder: str | None,
 ) -> None:
-    if existing == "agent":
-        store.put("shop-team", "agent", _agent_config("shop-team"), owner="alice")
+    if existing in ("agent", "archived-agent"):
+        store.put(
+            "shop-team",
+            "agent",
+            _agent_config("shop-team"),
+            owner="alice",
+            deleted=existing == "archived-agent",
+        )
     elif existing == "studio-team":
         store.put("shop-team", "team", {"id": "shop-team", "name": "S"}, owner="alice")
     elif existing == "archived":
@@ -462,6 +474,8 @@ def test_an_id_a_team_manifest_cannot_take(
     resp = client.post("/teams:apply", json=_bundle())
 
     assert (resp.status_code, resp.json()["error_id"]) == (409, error_id)
+    if holder is not None:
+        assert resp.json()["detail"].startswith(f"'shop-team' is {holder}; choose")
     assert store.writes == []
 
 

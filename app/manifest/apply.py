@@ -157,6 +157,24 @@ class _Outcome:
     lends: list[Lend] = field(default_factory=list)
 
 
+def _holder(component_type: Any, managed: bool, archived: bool) -> str:
+    """What holds an id, for a refusal: ``an agent no manifest defines``,
+    ``an archived team defined by a team manifest``."""
+    if component_type == "agent":
+        noun = "agent " + (
+            "defined by a manifest" if managed else "no manifest defines"
+        )
+    elif component_type == "team":
+        noun = "team " + (
+            "defined by a team manifest" if managed else "no manifest defines"
+        )
+    else:
+        noun = str(component_type)
+    if archived:
+        return f"an archived {noun}"
+    return f"{'an' if noun[0] in 'aeiou' else 'a'} {noun}"
+
+
 def _load_current(
     db: Any,
     agent_id: str,
@@ -164,7 +182,12 @@ def _load_current(
     component_type: ComponentType = ComponentType.AGENT,
 ) -> _Current:
     """The component a manifest of ``component_type`` applies to (an agent,
-    or a team: its refusals say ``team_id_taken`` and ``team_archived``)."""
+    or a team: its refusals say ``team_id_taken`` and ``team_archived``).
+
+    The id is taken (``*_id_taken``) by a code-defined component, by a
+    component of the other kind, archived or not, and by a live component of
+    this kind that no manifest defines; each refusal names what holds it.
+    ``*_archived`` is an archived component of this kind."""
     noun = component_type.value
     if code_components(agent_id):
         # AgentOS serves the code-defined component; a stored one would never run.
@@ -189,26 +212,24 @@ def _load_current(
                 error_id=f"{noun}_id_taken",
             )
         return _Current(exists=False)
-    if component.get("deleted_at") is not None:
+    version = component.get("current_version")
+    managed = is_manifest_managed(component.get("metadata"))
+    archived = component.get("deleted_at") is not None
+    # Another kind holds the id, archived or not: restoring it would not
+    # free the id, so the refusal says what holds it.
+    kind = component.get("component_type")
+    if kind != component_type.value or (not archived and not managed):
+        raise ApplyConflict(
+            f"'{agent_id}' is {_holder(kind, managed, archived)}; choose another id.",
+            None if archived else version,
+            error_id=f"{noun}_id_taken",
+        )
+    if archived:
         raise ApplyConflict(
             f"'{agent_id}' is archived; restore it (POST /components/{agent_id}"
             "/restore) or choose another id.",
             None,
             error_id=f"{noun}_archived",
-        )
-    version = component.get("current_version")
-    if component.get("component_type") != component_type.value or not (
-        is_manifest_managed(component.get("metadata"))
-    ):
-        what = (
-            "was not defined by a manifest"
-            if component_type == ComponentType.AGENT
-            else "is not a team defined by a manifest"
-        )
-        raise ApplyConflict(
-            f"'{agent_id}' exists and {what}; choose another id.",
-            version,
-            error_id=f"{noun}_id_taken",
         )
     row = db.get_config(agent_id, version=version) if version is not None else None
     config: dict[str, Any] = (row or {}).get("config") or {}

@@ -632,14 +632,59 @@ def test_ids_of_other_components_are_refused(client, db) -> None:
     resp = client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_FILE))
     assert resp.status_code == 409
     assert resp.json()["error_id"] == "agent_id_taken"
-    assert "was not defined by a manifest" in resp.json()["detail"]
+    assert resp.json()["detail"] == (
+        "'order-holds' is an agent no manifest defines; choose another id."
+    )
 
-    db.get_component.return_value = {"deleted_at": 1700000000, "metadata": {}}
+    db.get_component.return_value = {
+        "component_type": "agent",
+        "deleted_at": 1700000000,
+        "metadata": {},
+    }
     resp = client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_FILE))
     assert resp.status_code == 409
     assert resp.json()["error_id"] == "agent_archived"
     assert "is archived" in resp.json()["detail"]
     assert resp.json()["current_version"] is None
+
+
+@pytest.mark.parametrize(
+    ("row", "holder"),
+    [
+        ({"component_type": "team", "metadata": {}}, "a team no manifest defines"),
+        (
+            {
+                "component_type": "team",
+                "metadata": {"ixora": {"managed_by": "manifest"}},
+            },
+            "a team defined by a team manifest",
+        ),
+        (
+            {
+                "component_type": "team",
+                "metadata": {"ixora": {"managed_by": "manifest"}},
+                "deleted_at": 1700000000,
+            },
+            "an archived team defined by a team manifest",
+        ),
+        ({"component_type": "workflow", "metadata": {}}, "a workflow"),
+    ],
+)
+def test_an_id_another_kind_holds_is_taken_even_when_archived(
+    client, db, row: dict, holder: str
+) -> None:
+    """Restoring a component of another kind would not free its id, so an
+    archived one answers ``agent_id_taken`` too, and the sentence says what
+    holds the id."""
+    db.get_component.return_value = {
+        "current_version": 1,
+        "deleted_at": None,
+        **row,
+    }
+    resp = client.post("/manifests:diff", json=load_bundle(ORDER_HOLDS_FILE))
+    assert resp.status_code == 409
+    assert resp.json()["error_id"] == "agent_id_taken"
+    assert resp.json()["detail"] == f"'order-holds' is {holder}; choose another id."
 
 
 @pytest.mark.parametrize("deleted_at", [None, 1700000000])

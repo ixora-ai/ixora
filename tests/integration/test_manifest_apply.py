@@ -362,7 +362,7 @@ def test_an_id_taken_by_another_component_is_refused(client, agno_db) -> None:
     )
     resp = client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_DIR))
     assert resp.status_code == 409
-    assert "was not defined by a manifest" in resp.json()["detail"]
+    assert "is an agent no manifest defines" in resp.json()["detail"]
     # The guard leaves components no manifest defines alone.
     assert client.patch(f"/components/{AGENT}", json={"name": "S"}).status_code == 200
 
