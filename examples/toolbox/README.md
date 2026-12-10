@@ -5,7 +5,7 @@ These four agents use the `ixora/v3` manifest, in which an agent declares its da
 | Example | Database | Its own tools | Prebuilt tools |
 |---|---|---|---|
 | [postgres-sales](postgres-sales) | Postgres `shop` on the demo stack | `top_customers`, `category_revenue`, `sales_by_month`, `order_detail`, `whoami`, and `flag_order`, which writes and pauses for approval | `data`, `monitor` and `health` toolsets |
-| [mysql-support](mysql-support) | MySQL `support` on the demo stack | `waiting_tickets`, `agent_performance`, `customer_tickets`, `ticket_history`, `tickets_by_status` (in `tools/tickets.yaml`) | `data` and `monitor` toolsets, with `execute_sql` pausing for approval |
+| [mysql-support](mysql-support) | MySQL `support` on the demo stack | `waiting_tickets`, `agent_performance`, `customer_tickets`, `ticket_history`, `tickets_by_status`, `whoami` (in `tools/tickets.yaml`) | `data` and `monitor` toolsets, with `execute_sql` pausing for approval |
 | [sqlite-inventory](sqlite-inventory) | SQLite file on the demo stack | `low_stock`, `item_stock`, `recent_movements`, `warehouse_summary` | `list_tables` (`execute_sql` is excluded) |
 | [ibmi-employees](ibmi-employees) | Db2 for i `SAMPLE` schema on your IBM i | `department_headcount`, `hired_between`, `project_staffing`, `manager_reports` | `employee_information` toolset |
 
@@ -46,7 +46,14 @@ dev/ixora-tb/tb alice agents run postgres-sales 'Who are our top 3 customers by 
 dev/ixora-tb/tb alice agents run postgres-sales 'Flag order 12 for review: the address looks wrong.'   # pauses for approval
 ```
 
-`postgres-sales` and `mysql-support` set `allow_override: true`, which lets a person who runs the agent name a connection of their own for a source, for one run, with `agents run <agent> '…' --connection <source>=<name>`. Override of a Postgres or MySQL source is not built yet, so for now such a run is refused with `override_not_supported`.
+`postgres-sales` and `mysql-support` set `allow_override: true`, which lets a person who runs the agent name a connection of their own for a source, for one run, with `agents run <agent> '…' --connection <source>=<name>`. The connection must have the source's type, and while the run lasts that source's calls sign on as the connection's login, never with wider access than the source was applied with. Each agent has a `whoami` tool that shows which login a run uses:
+
+```bash
+dev/ixora-tb/tb bob agents run postgres-sales 'Which login do you run as? Call whoami.' --connection shop=my_shop
+dev/ixora-tb/tb bob agents run mysql-support 'Which login do you run as? Call whoami.' --connection support=my_support
+```
+
+The first run's `whoami` returns `shop_member` and the second's `support_member@%`, where the same runs without `--connection` return `shop_ro` and `support_ro@%`.
 
 Another member cannot name alice's connection. `bob` applying a copy of the manifest gets `source_connection_not_found` for `shop_rw` and maps that source to a connection of his own with `--connection shop_rw=my_shop`.
 

@@ -4,8 +4,10 @@
 object from source name to connection name). The run guard checks it, takes
 it out of the body, and publishes the route; the agent's pre-hook
 (:func:`runtime.override.pre_hook`) records the row and marks the run. Each
-refusal of section 4.4 is answered before the run starts. The stored agent,
-the connections and the row store are fakes; nothing opens a connection.
+refusal of section 4.4 is answered before the run starts, and a run that
+overrides a Toolbox source asks the guard's lease step for the process of the
+route's connections. The stored agent, the connections, the row store and the
+lease step are fakes; nothing opens a connection.
 """
 
 from __future__ import annotations
@@ -132,8 +134,17 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     monkeypatch.setattr(guard_mod, "stored_agent", stored_agent)
     monkeypatch.setattr(guard_mod, "_builtin_refusal", lambda *a: None)
-    monkeypatch.setattr(guard_mod, "_toolbox_refusal", lambda *a: (None, {}))
-    monkeypatch.setattr(guard_mod, "_continue_refusal", lambda *a: (None, {}))
+    # The Toolbox lease step: records what the guard asks it for, and
+    # answers ``state["toolbox"]`` (no refusal and no lease by default).
+    state["toolbox"] = (None, {})
+    state["leased"] = []
+
+    def toolbox(*args: Any) -> Any:
+        state["leased"].append(args)
+        return state["toolbox"]
+
+    monkeypatch.setattr(guard_mod, "_toolbox_refusal", toolbox)
+    monkeypatch.setattr(guard_mod, "_continue_refusal", toolbox)
     monkeypatch.setattr(guard_mod, "connection_refusal", lambda *a: None)
     monkeypatch.setattr(
         "connections.service.get_connections_service", lambda: state["connections"]
@@ -253,7 +264,6 @@ def test_a_personal_toolkit_turns_override_off(
         ({"system": "my_shop"}, 400, "override_type_mismatch"),
         ({"system": "gone_owner"}, 409, "connection_owner_disabled"),
         ({"shop": "inventory"}, 403, "sqlite_admin_only"),
-        ({"shop": "my_shop"}, 400, "override_not_supported"),
         ("not json", 400, "invalid_request"),
         ({"system": 3}, 400, "invalid_request"),
     ],
@@ -265,10 +275,52 @@ def test_each_refusal_is_answered_before_the_run(
     status: int,
     error_id: str,
 ) -> None:
-    resp = _run(client, connections)
-    _refused(resp, status, error_id, world)
-    if error_id == "override_not_supported":
-        assert resp.json()["detail"] == "override of a postgres source is not built yet"
+    _refused(_run(client, connections), status, error_id, world)
+    assert world["leased"] == []  # no Toolbox process for a refused run
+
+
+def test_a_toolbox_source_is_overridden_on_its_override_process(
+    client: TestClient, world: dict[str, Any]
+) -> None:
+    """The guard leases the Toolbox process of the route's connections, and
+    the pre-hook records the row for the run."""
+    my_shop = world["connections"].named["my_shop"]
+    resp = _run(client, {"shop": "my_shop", "system": "my_system"})
+    assert resp.status_code == 200, resp.text
+    [(kind, agent_id, _, _, overrides)] = world["leased"]
+    assert (kind, agent_id) == ("agents", "probe")
+    assert overrides == {"shop": my_shop.id, "system": world["mine"].id}
+    [(run_id, route, metadata)] = world["seen"]
+    assert route.overrides == overrides
+    assert metadata[override_mod.OVERRIDE_MARKER] is True
+    assert world["rows"][run_id].overrides == overrides
+
+
+def test_an_admin_may_name_a_sqlite_connection(
+    client: TestClient, world: dict[str, Any]
+) -> None:
+    world["caller"][0] = ADMIN
+    sqlite = _Conn(uuid4(), "inv_file", "sqlite", "instance")
+    world["connections"].named["inv_file"] = sqlite
+    world["config"]["dependencies"]["sources"]["inv"] = {
+        "type": "sqlite",
+        "connection": str(uuid4()),
+    }
+    resp = _run(client, {"inv": "inv_file"})
+    assert resp.status_code == 200, resp.text
+    assert world["leased"][0][-1] == {"inv": sqlite.id}
+
+
+def test_an_override_at_the_ceiling_is_refused_before_the_run(
+    client: TestClient, world: dict[str, Any]
+) -> None:
+    world["toolbox"] = (
+        ApiError(503, "toolbox_at_capacity", "busy", headers={"Retry-After": "5"}),
+        {},
+    )
+    resp = _run(client, {"shop": "my_shop"})
+    _refused(resp, 503, "toolbox_at_capacity", world)
+    assert resp.headers["retry-after"] == "5"
 
 
 def test_a_background_run_takes_no_override(
@@ -393,6 +445,29 @@ def test_the_guard_checks_a_continue_against_the_paused_run(
         # own store, which these tests do not fill).
         assert resp.status_code != 409
         assert "override_connection_gone" not in resp.text
+
+
+def test_a_continue_leases_the_process_its_run_paused_on(
+    client: TestClient, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A continue of a run that overrode a Toolbox source asks for the
+    process of the row's connections, whoever approves it."""
+    from types import SimpleNamespace
+
+    class _Db:
+        def get_session(self, session_id: str, **kwargs: Any) -> Any:
+            run = SimpleNamespace(metadata={override_mod.OVERRIDE_MARKER: True})
+            return SimpleNamespace(get_run=lambda run_id: run)
+
+    monkeypatch.setattr(guard_mod, "get_postgres_db", _Db)
+    monkeypatch.setattr(guard_mod, "_paused_run_metadata", _real_paused_run_metadata)
+    my_shop = world["connections"].named["my_shop"]
+    world["rows"]["run-1"] = override_mod._Row("probe", {"shop": my_shop.id})
+    world["caller"][0] = ADMIN
+    client.post("/agents/probe/runs/run-1/continue", data={"session_id": "s"})
+    [(kind, agent_id, run_id, session_id, _, overrides)] = world["leased"]
+    assert (kind, agent_id, run_id, session_id) == ("agents", "probe", "run-1", "s")
+    assert overrides == {"shop": my_shop.id}
 
 
 def _schedule_request() -> Request:

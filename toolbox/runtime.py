@@ -7,7 +7,10 @@ toolkit instance serves exactly one run.
 
 **The process.** A run holds a lease on one Toolbox process
 (:mod:`toolbox.supervisor`), keyed by the agent version and the connections
-its sources run on (:meth:`sources.service.SourcesService.agent_key`). The
+its sources run on (:meth:`sources.service.SourcesService.agent_key`): an
+``override`` key when the run names other connections
+(:mod:`runtime.override`), so people who override with the same connections
+share a process and nobody else does. The
 run guard takes the lease for a REST run (:func:`run_refusal`) and publishes
 it in :data:`guard_leases`; the agent's pre-hook (:func:`lease_for_run`)
 adopts it, or takes its own (a background run, Slack, a run started inside
@@ -160,8 +163,12 @@ class ToolboxMCPTools(MCPTools):
 
     def _lease_for_continue(self) -> Lease:
         """A continue's lease (no pre-hook ran): the guard's, else a new one
-        on the agent's current key."""
+        on the agent's current key, with the connections of the route the
+        run paused on (the guard publishes it from the run's override row),
+        so an overridden run continues on its ``override`` process, started
+        again if it stopped."""
         from runtime.agents import stored_agent
+        from runtime.override import run_route
 
         adopted = _adopt(self.agent_id, None)
         if adopted is not None:
@@ -169,7 +176,13 @@ class ToolboxMCPTools(MCPTools):
         current = stored_agent(self.agent_id)
         if current is None:
             raise ToolboxUnavailable(f"Agent {self.agent_id} is gone")
-        key = _key(self.agent_id, current.version, current.config, None)
+        route = run_route.get()
+        overrides = (
+            route.overrides
+            if route is not None and route.agent_id == self.agent_id
+            else None
+        )
+        key = _key(self.agent_id, current.version, current.config, overrides)
         if key is None:
             raise ToolboxUnavailable(f"Agent {self.agent_id} has no Toolbox source")
         return get_supervisor().lease(key, actor=_actor())

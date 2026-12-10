@@ -73,7 +73,9 @@ the agents' pre-hooks to adopt; a lease no run adopted is released when the
 request ends. A run whose process cannot start is refused with 502
 ``toolbox_unavailable`` (501 ``toolbox_not_installed``, 503
 ``toolbox_at_capacity`` with ``Retry-After: 5`` at the ceiling) before agno
-loads it, because agno would run on without the tools. A run that
+loads it, because agno would run on without the tools. An agent run that
+overrides a Toolbox source, and the continue of one, lease the ``override``
+process of the route's connections. A run that
 would load an agent at a version whose Toolbox sources or tools differ from
 the current ones is refused with 409 ``sources_changed``: a run pinned with
 ``version`` (read as agno reads the field), a continued run stamped with a

@@ -159,7 +159,9 @@ def test_manifest_shape(agent: str) -> None:
 
     reads = [t for t in tools.values() if not t.get("confirm")]
     assert 3 <= len([t for t in reads if t.get("parameters")]) <= 5
-    assert len(reads) <= 5
+    # Up to five tools for questions, plus the parameterless whoami that
+    # shows which login a run with --connection uses.
+    assert len(reads) <= 6
     for name, tool in tools.items():
         assert TOOL_RE.match(name), name
         assert tool["description"]

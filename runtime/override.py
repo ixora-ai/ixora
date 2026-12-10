@@ -16,8 +16,10 @@ run_model`. The route is never read from the run form's ``dependencies``,
 person may override (not a service account, a schedule or a chat interface);
 a team or workflow run, a continue and a background run take no override; an
 agent that uses a personal toolkit takes none, because the caller's data would
-reach a host only the toolkit's owner approved. Until Toolbox processes are
-keyed by connection, only an ``ibmi`` source can be overridden.
+reach a host only the toolkit's owner approved. Any source can be overridden: an ``ibmi``
+source's calls resolve to the override connection (:mod:`runtime.resolve`),
+and a Toolbox source's run on an ``override`` process
+(:meth:`sources.service.SourcesService.agent_key`).
 
 **The pin.** Every manifest agent gets :func:`pre_hook` at load
 (``app._agent_load``). agno runs pre-hooks at the start of every new run, on
@@ -30,8 +32,9 @@ and swallows any other exception a pre-hook raises, so every refusal and every
 failure of the hook is an ``InputCheckError``, and the run ends before its
 first tool call.
 
-From then on the row is the truth for the run: an IBM i tool call reads it by
-run id (:func:`run_overrides`, cached per run), not the context variable, so
+From then on the row is the truth for the run: an IBM i tool call and a
+Toolbox call (:func:`toolbox.runtime.pin_refusal`) read it by run id
+(:func:`run_overrides`, cached per run), not the context variable, so
 a run continued after an approval pause runs on the connections it paused on,
 whoever approves it. A call of a run that carries the marker and has no row,
 or whose context variable holds overrides while no row exists, is refused
@@ -74,8 +77,6 @@ OVERRIDE_MARKER = "ixora_override"
 CACHE_SIZE = 4096
 # The form field of an agent run.
 FIELD = "connections"
-
-IBMI = "ibmi"
 
 
 @dataclass(frozen=True)
@@ -345,8 +346,6 @@ def route_for(
                 f"Connection {name} belongs to {connection.owner}, who is disabled.",
                 agent=agent_id,
             )
-        if source_type != IBMI:
-            raise not_supported(f"override of a {source_type} source is not built yet")
         chosen[source] = connection.id
     return RunRoute(agent_id, chosen, principal)
 

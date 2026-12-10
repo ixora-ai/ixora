@@ -484,6 +484,49 @@ def test_load_renders_the_keys_version_with_its_secrets(env, monkeypatch) -> Non
     ]
 
 
+@pytest.mark.parametrize(
+    ("applied", "override_access"),
+    [("read_only", "read_write"), ("read_write", "read_only")],
+)
+def test_an_override_process_signs_on_as_the_override_never_wider(
+    env, monkeypatch, applied: str, override_access: str
+) -> None:
+    """An ``override`` process renders the overridden source from the
+    override connection, with the narrower of the source's applied access
+    and the connection's, on the fixed tools' source and on its ``__free``
+    copy alike."""
+    import db.session
+
+    raw = _bundle({"shop": PG}).model_dump(by_alias=True, exclude_none=True)
+    raw["manifest"]["prebuilt"] = [{"source": "shop", "toolsets": ["data"]}]
+    config = copy.deepcopy(compile_bundle(Bundle.model_validate(raw)).config)
+    config["dependencies"]["sources"] = {
+        "shop": {"type": "postgres", "connection": str(uuid4()), "access": applied}
+    }
+    monkeypatch.setattr(
+        db.session,
+        "get_postgres_db",
+        lambda: SimpleNamespace(get_config=lambda *a, **k: {"config": config}),
+    )
+    mine = env.connections.add(
+        name="my_shop", access=override_access,
+        config={**{k: v for k, v in PG.items() if k != "type"}, "user": "member"},
+        secrets={"SHOP_PASSWORD": "mine"}, credential_version=2,
+    )  # fmt: skip
+    key = env.service.agent_key("sales", 1, config, {"shop": mine.id})
+    assert key is not None and key.kind == "override"
+    rendered = env.service.load(key, ADAM, "r1")
+    docs = {d["name"]: d for d in yaml.safe_load_all(rendered.config) if d}
+    assert set(docs) >= {"shop", "shop__free", "top_customers", "execute_sql"}
+    assert docs["execute_sql"]["source"] == "shop__free"
+    for name in ("shop", "shop__free"):
+        assert docs[name]["user"] == "member"
+        assert docs[name]["queryParams"]["default_transaction_read_only"] == "on"
+    assert rendered.env == {"IXS0_SHOP_PASSWORD": "mine"}
+    assert rendered.audit["shop"].connection == "my_shop"
+    assert env.connections.revealed[0]["via"] == "override"
+
+
 def test_load_checks_every_row_before_it_reveals(env, monkeypatch) -> None:
     from connections.service import OwnerDisabled
 

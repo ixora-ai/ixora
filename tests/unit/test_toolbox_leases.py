@@ -8,7 +8,7 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from agno.agent import Agent
@@ -545,4 +545,121 @@ async def test_a_call_waits_on_the_loop_for_a_slot_then_is_refused(
     await freer
     assert proc is taken and proc.in_flight == 1
     sup.end_call(proc)
+    held.release()
+
+
+# ---------------------------------------------------------------------------
+# Override processes
+# ---------------------------------------------------------------------------
+
+MINE, THEIRS = str(uuid4()), str(uuid4())
+
+
+@pytest.fixture
+def by_route(sup: Supervisor, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``_key`` as :meth:`sources.service.SourcesService.agent_key` builds it:
+    an overridden source runs on the override's connection, on an
+    ``override`` key."""
+
+    def key(agent_id: str, version: Any, config: Any, overrides: Any) -> ProcessKey:
+        chosen = {n: str(c) for n, c in (overrides or {}).items() if n == "shop"}
+        sources = (("shop", chosen.get("shop", "c1"), 1),)
+        return ProcessKey("override" if chosen else "agent", agent_id, version, sources)
+
+    monkeypatch.setattr(runtime, "_key", key)
+
+
+def _routed(agent: Agent, run_id: str, connection: str | None) -> None:
+    from auth.principals import Principal
+    from runtime.override import RunRoute, run_route
+
+    route = (
+        None
+        if connection is None
+        else RunRoute(
+            "sales",
+            {"shop": UUID(connection)},
+            Principal(uuid4(), "devuser", "member", False),
+        )
+    )
+    token = run_route.set(route)
+    try:
+        runtime.lease_for_run(
+            agent, "sales", CONFIG, SimpleNamespace(run_id=run_id, metadata={})
+        )
+    finally:
+        run_route.reset(token)
+
+
+async def test_each_route_gets_its_own_process_and_a_route_is_shared(
+    sup: Supervisor, stored: None, by_route: None
+) -> None:
+    agents = [_agent() for _ in range(4)]
+    _routed(agents[0], "r1", None)  # the agent's own connections
+    _routed(agents[1], "r2", MINE)
+    _routed(agents[2], "r3", MINE)  # the same override: the same process
+    _routed(agents[3], "r4", THEIRS)
+    held = [toolbox_tools(a).lease for a in agents]  # type: ignore[union-attr]
+    kinds = [lease.key.kind for lease in held]  # type: ignore[union-attr]
+    assert kinds == ["agent", "override", "override", "override"]
+    procs = [lease.process for lease in held]  # type: ignore[union-attr]
+    assert procs[1] is procs[2]
+    assert len({id(p) for p in procs}) == 3
+    assert procs[1].leases == 2
+    for agent in agents:
+        await toolbox_tools(agent).close()  # type: ignore[union-attr]
+    assert all(p.leases == 0 for p in procs)
+
+
+async def test_a_continue_after_its_process_stopped_starts_the_same_key(
+    sup: Supervisor, stored: None, by_route: None
+) -> None:
+    """No pre-hook runs on a continue: ``connect`` leases the process of
+    the route the guard published, started again when it stopped."""
+    from auth.principals import Principal
+    from runtime.override import RunRoute, run_route
+
+    agent = _agent()
+    _routed(agent, "r1", MINE)
+    tools = toolbox_tools(agent)
+    assert tools is not None and tools.lease is not None
+    paused = tools.lease.key
+    first = tools.lease.process
+    await tools.close()
+    sup.stop(lambda k: k == paused)
+    assert first.state in ("stopping", "stopped")
+
+    resumed = ToolboxMCPTools("sales", confirm=[], config=CONFIG)
+    token = run_route.set(
+        RunRoute(
+            "sales", {"shop": UUID(MINE)}, Principal(uuid4(), "admin", "admin", True)
+        )
+    )
+    try:
+        lease = await asyncio.to_thread(resumed._lease_for_continue)
+    finally:
+        run_route.reset(token)
+    assert lease.key == paused and lease.process is not first
+    assert lease.process.state == "running"
+    lease.release()
+
+
+async def test_a_call_on_a_process_its_pin_does_not_name_runs_nothing(
+    sup: Supervisor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run pinned to ``my_shop`` whose toolkit reached the agent's own
+    process is refused at the call, before a call slot is taken."""
+    import runtime.override as override
+
+    monkeypatch.setattr(override, "run_overrides", lambda *a, **k: {"shop": UUID(MINE)})
+    monkeypatch.setitem(runtime._owners, KEY.sources[0][1], (float("inf"), None))
+    held = sup.lease(KEY)
+    tools = ToolboxMCPTools("sales", confirm=[])
+    tools.hold(held, "r1")
+    with pytest.raises(runtime.ToolboxError, match="pinned to other connections"):
+        async with tools.get_temporary_session_for_run(
+            SimpleNamespace(run_id="r1", metadata={"ixora_override": True})
+        ):
+            pass
+    assert held.process.in_flight == 0
     held.release()

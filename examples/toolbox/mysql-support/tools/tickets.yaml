@@ -73,3 +73,9 @@ tools:
       - name: status
         type: string
         description: open, pending, solved or closed.
+
+  whoami:
+    type: mysql-sql
+    source: support
+    description: The database login this agent's support source runs as.
+    statement: SELECT CURRENT_USER() AS login
