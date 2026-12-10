@@ -441,6 +441,13 @@ def test_a_sqlite_path_is_encoded_for_its_uri() -> None:
         ("file:/srv/mode=prod/a.db", "file:/srv/mode=prod/a.db?mode=ro"),
         ("file:/srv/a.db?cache=shared", "file:/srv/a.db?cache=shared&mode=ro"),
         ("file:/srv/a.db?mode=ro&cache=shared", "file:/srv/a.db?mode=ro&cache=shared"),
+        ("/srv/a&mode=ro", "file:/srv/a&mode=ro?mode=ro"),
+        ("file:/srv/a&mode=ro", "file:/srv/a&mode=ro?mode=ro"),
+        ("file:/srv/a.db#x?mode=ro", "file:/srv/a.db?mode=ro#x?mode=ro"),
+        (
+            "file:/srv/x&mode=rw/a.db?cache=shared",
+            "file:/srv/x&mode=rw/a.db?cache=shared&mode=ro",
+        ),
     ],
 )
 def test_a_read_only_sqlite_path_with_mode_in_it_opens_read_only(
@@ -450,6 +457,23 @@ def test_a_read_only_sqlite_path_with_mode_in_it_opens_read_only(
     still opened with ``mode=ro``."""
     [source] = _docs(render({"s": {"type": "sqlite", "database": database}}, {}, []))
     assert source["database"] == rendered
+
+
+@pytest.mark.parametrize(
+    ("database", "refused"),
+    [
+        ("/srv/a&mode=rw", False),
+        ("file:/srv/a.db#x?mode=rw", False),
+        ("file:/srv/x&mode=rw/a.db?cache=shared", False),
+        ("file:/srv/a.db?mode=rwc", True),
+        ("file:/srv/a.db?cache=shared&mode=rwc#x", True),
+    ],
+)
+def test_a_read_only_sqlite_mode_is_read_from_the_query_only(
+    database: str, refused: bool
+) -> None:
+    doc = {"type": "sqlite", "database": database}
+    assert (source_refusal("sqlite", doc, True) is not None) is refused
 
 
 @pytest.mark.parametrize(

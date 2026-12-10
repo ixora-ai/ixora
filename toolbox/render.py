@@ -70,8 +70,8 @@ _READ_ONLY_NAMES = {
 # document sets none (Toolbox's default is max(4, CPU count), which differs
 # by host). A document may lower it, never raise it.
 POOL_MAX_CONNS = 4
-# A ``mode=`` parameter of a SQLite file URI.
-_SQLITE_MODE = re.compile(r"([?&])mode=([^&#]*)")
+# A ``mode=`` parameter in the query string of a SQLite file URI.
+_SQLITE_MODE = re.compile(r"(^|&)mode=([^&]*)")
 
 # Source types whose free-form SQL tools (type ``<type>-execute-sql``) run on
 # a copy of their source, ``<source>__free``, with a pool of its own, so a
@@ -191,7 +191,8 @@ def source_refusal(type_: str, doc: Mapping[str, Any], read_only: bool) -> str |
             )
     database = doc.get("database")
     if type_ == "sqlite" and read_only and isinstance(database, str):
-        if any(m.group(2) != "ro" for m in _SQLITE_MODE.finditer(database)):
+        _, query, _ = _uri_parts(database)
+        if any(m.group(2) != "ro" for m in _SQLITE_MODE.finditer(query or "")):
             return (
                 "database: access: read_only opens the file with mode=ro; "
                 "leave mode out, or use access: read_write"
@@ -239,6 +240,15 @@ def _source_string(text: str) -> str:
         )
     parts.append(escape(text[last:]))
     return _Quoted("".join(parts))
+
+
+def _uri_parts(text: str) -> tuple[str, str | None, str]:
+    """A SQLite URI as its path, its query string (None when it has no
+    ``?``) and its fragment with the ``#``. A ``?`` after the first ``#``
+    belongs to the fragment."""
+    body, hash_, fragment = text.partition("#")
+    path, mark, query = body.partition("?")
+    return path, (query if mark else None), hash_ + fragment
 
 
 def _uri_path(text: str) -> str:
@@ -592,11 +602,12 @@ def _toolbox_source(name: str, doc: dict[str, Any]) -> dict[str, Any]:
         database = out["database"]
         if not database.startswith("file:"):
             database = f"file:{_uri_path(database)}"
-        if _SQLITE_MODE.search(database):
-            database = _SQLITE_MODE.sub(r"\1mode=ro", database)
+        path, query, fragment = _uri_parts(database)
+        if query and _SQLITE_MODE.search(query):
+            query = _SQLITE_MODE.sub(r"\1mode=ro", query)
         else:
-            database += ("&" if "?" in database else "?") + "mode=ro"
-        out["database"] = database
+            query = f"{query}&mode=ro" if query else "mode=ro"
+        out["database"] = f"{path}?{query}{fragment}"
     return {"kind": "source", "name": name, **_own(_walk(out, _source_string))}
 
 
