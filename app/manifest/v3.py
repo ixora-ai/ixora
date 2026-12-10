@@ -55,6 +55,7 @@ from connections.service import (
     normalize_host,
     normalize_user,
 )
+from toolbox.render import FREE_SUFFIX
 
 IBMI = "ibmi"
 IBMI_SQL = "ibmi-sql"
@@ -542,6 +543,11 @@ def _sources(
     warnings: list[str] = []
     for name, raw in manifest.sources.items():
         where = f"sources.{name}"
+        if name.endswith(FREE_SUFFIX):
+            raise ManifestError(
+                f"{where}: a source name cannot end in {FREE_SUFFIX}; Ixora gives "
+                "that name to the copy of a source that runs its free-form SQL."
+            )
         declared = _requires(where, raw)
         if declared is not None:
             requires[name] = declared

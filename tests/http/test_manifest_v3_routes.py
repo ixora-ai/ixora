@@ -319,6 +319,11 @@ def test_call_on_a_disabled_owners_connection_starts_nothing(
             502,
             "toolbox_unavailable",
         ),
+        (
+            toolbox_service.ToolboxBusy("every call slot is busy"),
+            503,
+            "toolbox_at_capacity",
+        ),
     ],
 )
 def test_call_refusals(

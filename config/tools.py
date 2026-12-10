@@ -40,11 +40,14 @@ class ToolSettings(BaseSettings):
     mapepire_max_pools: int = Field(default=32, alias="MAPEPIRE_MAX_POOLS")
 
     # Toolbox processes (toolbox/supervisor.py): how long one with no run and
-    # no call in flight lives, and how many the API runs at once.
+    # no call in flight lives, how many the API runs at once, and how many
+    # calls each runs at once. 12 processes keep one Postgres login under 96
+    # sessions when its source runs execute_sql (two pools of 4 per process).
     toolbox_idle_seconds: float = Field(default=900, alias="IXORA_TOOLBOX_IDLE_SECONDS")
     toolbox_max_processes: int = Field(
-        default=24, ge=1, alias="IXORA_TOOLBOX_MAX_PROCESSES"
+        default=12, ge=1, alias="IXORA_TOOLBOX_MAX_PROCESSES"
     )
+    toolbox_max_calls: int = Field(default=16, ge=1, alias="IXORA_TOOLBOX_MAX_CALLS")
 
     rag_url: str = Field(default="http://rag-api:8000", alias="RAG_API_URL")
     rag_timeout: int = Field(default=30, alias="RAG_API_TIMEOUT")

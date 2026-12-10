@@ -23,7 +23,8 @@ call (:meth:`ToolboxMCPTools.get_temporary_session_for_run`). The toolkit
 refuses the call when an owner of one of the process's connections is
 disabled (read at most every :data:`OWNER_SECONDS` per connection) or when
 the process disagrees with the run's override pin (:mod:`runtime.override`),
-counts the call in flight, stamps the audit fields (:mod:`runtime.audit`) and
+counts the call in flight (waiting on the event loop, up to the call timeout,
+while every call slot of the process is taken), stamps the audit fields (:mod:`runtime.audit`) and
 hands out the process's pooled MCP client. A transport failure stops the
 process; the call is not retried, because its statement may have run.
 :func:`check_per_call_session` stops the boot when agno's entry point no
@@ -74,11 +75,13 @@ from toolbox.service import (
     Lease,
     ProcessKey,
     ToolboxAtCapacity,
+    ToolboxBusy,
     ToolboxError,
     ToolboxNotInstalled,
     ToolboxUnavailable,
     get_supervisor,
 )
+from toolbox.supervisor import CALL_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -196,9 +199,7 @@ class ToolboxMCPTools(MCPTools):
                 "ran. Start the run again."
             )
         supervisor = get_supervisor()
-        proc = await _shielded(
-            asyncio.to_thread(self._begin, lease, run_context), supervisor.end_call
-        )
+        proc = await self._slot(supervisor, lease, run_context)
         try:
             self._record(proc, lease.key)
             try:
@@ -211,15 +212,34 @@ class ToolboxMCPTools(MCPTools):
         finally:
             supervisor.end_call(proc)
 
+    async def _slot(self, supervisor: Any, lease: Lease, run_context: Any) -> Any:
+        """The call's start (:meth:`_begin`), retried on the event loop while
+        every call slot of the process is taken, for up to the call timeout:
+        a waiting call holds no worker thread."""
+        deadline = time.monotonic() + CALL_SECONDS
+        pause = 0.02
+        while True:
+            try:
+                return await _shielded(
+                    asyncio.to_thread(self._begin, lease, run_context),
+                    supervisor.end_call,
+                )
+            except ToolboxBusy:
+                if time.monotonic() + pause > deadline:
+                    raise
+            await asyncio.sleep(pause)
+            pause = min(pause * 2, 0.5)
+
     def _begin(self, lease: Lease, run_context: Any) -> Any:
-        """The per-call checks (module docs), then the call's start."""
+        """The per-call checks (module docs), then the call's start, which
+        does not wait for a call slot."""
         refusal = owner_refusal(self.agent_id, lease.key)
         if refusal is not None:
             raise ToolboxError(refusal)
         refusal = pin_refusal(self.agent_id, lease.key, run_context)
         if refusal is not None:
             raise ToolboxError(refusal)
-        return get_supervisor().begin_call(lease)
+        return get_supervisor().begin_call(lease, wait=0)
 
     def _record(self, proc: Any, key: ProcessKey) -> None:
         from runtime.audit import caller_name, record_call

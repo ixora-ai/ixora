@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import toolbox.service as toolbox_service
+import yaml
 from pydantic import SecretStr
 
 import sources.service as sources_mod
@@ -520,11 +521,15 @@ def test_an_explore_process_gets_the_types_explore_tools(env) -> None:
         for line in rendered.config.splitlines()
         if line.startswith("name: ")
     ]
-    assert sorted(n for n in names if n != "explore") == [
+    assert sorted(n for n in names if n not in ("explore", "explore__free")) == [
         "execute_sql",
         "list_schemas",
         "list_tables",
     ]
+    # Free-form SQL runs on its own copy of the source (toolbox.render).
+    docs = {d["name"]: d for d in yaml.safe_load_all(rendered.config) if d}
+    assert docs["execute_sql"]["source"] == "explore__free"
+    assert docs["list_tables"]["source"] == "explore"
     assert env.connections.revealed[0]["via"] == "explore"
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import stat
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -399,9 +400,48 @@ def test_a_missing_binary_is_not_installed(tmp_path: Path, monkeypatch) -> None:
         service.validate(SOURCES, TOOLS, [], {})
 
 
-def test_the_settings_default_the_idle_time_and_the_ceiling(tmp_path: Path) -> None:
+def test_the_settings_default_the_idle_time_and_the_ceilings(tmp_path: Path) -> None:
     sup = Supervisor(tmp_path)
-    assert (sup.idle_seconds, sup.max_processes) == (900, 24)
+    assert (sup.idle_seconds, sup.max_processes, sup.max_calls) == (900, 12, 16)
+
+
+def test_calls_in_flight_wait_for_a_slot_then_are_refused(fake: Supervisor) -> None:
+    fake.max_calls = 2
+    held = fake.lease(_key())
+    first, second = fake.begin_call(held), fake.begin_call(held)
+    with pytest.raises(service.ToolboxBusy, match="2 call slots"):
+        fake.begin_call(held, wait=0)
+    with pytest.raises(service.ToolboxAtCapacity):  # the same refusal kind
+        fake.begin_call(held, wait=0.1)
+    assert first.in_flight == 2
+
+    # A waiting call takes the slot a finished call gives back.
+    got: list[object] = []
+    waiter = threading.Thread(target=lambda: got.append(fake.begin_call(held, wait=10)))
+    waiter.start()
+    time.sleep(0.1)
+    assert not got
+    fake.end_call(second)
+    waiter.join(5)
+    assert got == [first] and first.in_flight == 2
+
+    # Another key's process has slots of its own.
+    other = fake.lease(_key(conn="c2"))
+    fake.end_call(fake.begin_call(other, wait=0))
+    other.release()
+
+    # A stop wakes a waiter, whose call moves to a fresh process.
+    moved: list[object] = []
+    waiter = threading.Thread(
+        target=lambda: moved.append(fake.begin_call(held, wait=10))
+    )
+    waiter.start()
+    time.sleep(0.1)
+    fake.stop(lambda k: k == _key())
+    waiter.join(10)
+    assert moved and moved[0] is not first and moved[0].in_flight == 1
+    fake.end_call(moved[0])
+    held.release()
 
 
 @needs_toolbox

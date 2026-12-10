@@ -52,6 +52,7 @@ from toolbox.supervisor import (
     SourceAudit,
     Supervisor,
     ToolboxAtCapacity,
+    ToolboxBusy,
     ToolboxError,
     ToolboxNotInstalled,
     ToolboxUnavailable,
@@ -73,6 +74,7 @@ __all__ = [
     "Supervisor",
     "ToolError",
     "ToolboxAtCapacity",
+    "ToolboxBusy",
     "ToolboxError",
     "ToolboxNotInstalled",
     "ToolboxRejected",
@@ -225,7 +227,9 @@ def call(
     its rows. The call holds a lease and counts in flight for its length.
 
     Raises :class:`ToolboxUnavailable` (or :class:`ToolboxAtCapacity`) when
-    no process can serve it, and :class:`ToolError` with Toolbox's text when
+    no process can serve it, :class:`ToolboxBusy` (a
+    :class:`ToolboxAtCapacity`) when every call slot of the process stayed
+    taken for the call timeout, and :class:`ToolError` with Toolbox's text when
     the tool, or Toolbox, refuses the call.
     """
     supervisor = supervisor or get_supervisor()

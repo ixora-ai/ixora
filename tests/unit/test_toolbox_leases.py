@@ -466,10 +466,10 @@ async def test_a_cancelled_call_start_gives_its_count_back(sup: Supervisor) -> N
     started, go = threading.Event(), threading.Event()
     real = sup.begin_call
 
-    def slow(lease: Any) -> Any:
+    def slow(lease: Any, **kwargs: Any) -> Any:
         started.set()
         go.wait(5)
-        return real(lease)
+        return real(lease, **kwargs)
 
     sup.begin_call = slow  # type: ignore[method-assign]
     tools = ToolboxMCPTools("sales", confirm=[])
@@ -514,3 +514,35 @@ def test_a_drain_clears_a_failed_start(tmp_path: Path, monkeypatch) -> None:
     assert sup.state(lambda k: True)[0] == "error"
     sup.drain(lambda k: k.agent_id == "sales")
     assert sup.state(lambda k: True) == ("stopped", 0, None)
+
+
+async def test_a_call_waits_on_the_loop_for_a_slot_then_is_refused(
+    sup: Supervisor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import runtime.override as override
+
+    monkeypatch.setattr(override, "run_overrides", lambda *a, **k: None)
+    monkeypatch.setitem(runtime._owners, KEY.sources[0][1], (float("inf"), None))
+    monkeypatch.setattr(runtime, "CALL_SECONDS", 1.0)
+    sup.max_calls = 1
+    held = sup.lease(KEY)
+    tools = ToolboxMCPTools("sales", confirm=[])
+    tools.hold(held, "r1")
+    taken = sup.begin_call(held)
+
+    # Every slot stays taken: refused after the call timeout, nothing counted.
+    with pytest.raises(runtime.ToolboxBusy):
+        await tools._slot(sup, held, SimpleNamespace(run_id="r1"))
+    assert taken.in_flight == 1
+
+    # A slot that frees while the call waits is taken; the loop stays free.
+    async def free_soon() -> None:
+        await asyncio.sleep(0.2)
+        sup.end_call(taken)
+
+    freer = asyncio.ensure_future(free_soon())
+    proc = await tools._slot(sup, held, SimpleNamespace(run_id="r1"))
+    await freer
+    assert proc is taken and proc.in_flight == 1
+    sup.end_call(proc)
+    held.release()

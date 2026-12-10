@@ -1066,6 +1066,20 @@ def test_a_toolbox_error_is_an_envelope(
     assert len(toolbox_conn.released) == 1
 
 
+def test_busy_call_slots_are_the_capacity_envelope(
+    post: Post, toolbox_conn: _ToolboxExplore
+) -> None:
+    import toolbox.service as toolbox_service
+
+    toolbox_conn.error = toolbox_service.ToolboxBusy("every call slot is busy")
+    env = post(op="sql", statement="SELECT 1")
+    assert env["error"] == {
+        "code": "RUNTIME_TOOLBOX_AT_CAPACITY",
+        "message": "every call slot is busy",
+    }
+    assert len(toolbox_conn.released) == 1
+
+
 @pytest.mark.parametrize(
     ("body", "status", "error_id"),
     [

@@ -258,7 +258,81 @@ def test_prebuilt_tools_are_repointed_and_not_renamed() -> None:
     tools = [d for d in docs if d["kind"] == "tool"]
 
     assert [t["name"] for t in tools] == prebuilt_tool_names("postgres", ["data"])
-    assert {t["source"] for t in tools} == {"shop"}
+    assert {t["source"] for t in tools if t["name"] != "execute_sql"} == {"shop"}
+
+
+def _by_name(docs: list[dict]) -> dict[str, dict]:
+    return {f"{d['kind']}:{d['name']}": d for d in docs}
+
+
+def test_free_form_sql_runs_on_its_own_copy_of_the_source() -> None:
+    mysql = {"type": "mysql", "host": "db", "user": "u", "password": "${MY}"}
+    tools = {
+        "top": {
+            "type": "postgres-sql",
+            "source": "shop",
+            "statement": "SELECT 1",
+            "description": "d",
+        },
+        "free": {"type": "postgres-execute-sql", "source": "shop", "description": "d"},
+        "tickets": {
+            "type": "mysql-sql",
+            "source": "support",
+            "statement": "SELECT 1",
+            "description": "d",
+        },
+        "my_free": {
+            "type": "mysql-execute-sql",
+            "source": "support",
+            "description": "d",
+        },
+    }
+    docs = _by_name(
+        documents(
+            {"shop": PG, "support": mysql},
+            tools,
+            [{"source": "shop", "toolsets": ["data"]}],
+        )
+    )
+
+    # The copy is the rendered source under its own name: same login, same
+    # read-only default, its own pool.
+    copy = dict(docs["source:shop__free"], name="shop")
+    assert copy == docs["source:shop"]
+    assert (
+        docs["source:shop__free"]["queryParams"]["default_transaction_read_only"]
+        == "on"
+    )
+    assert docs["source:support__free"]["queryParams"]["transaction_read_only"] == "1"
+    # Every free-form tool moves, the prebuilt one and a manifest tool of
+    # that type; fixed tools stay.
+    assert docs["tool:execute_sql"]["source"] == "shop__free"
+    assert docs["tool:free"]["source"] == "shop__free"
+    assert docs["tool:my_free"]["source"] == "support__free"
+    assert docs["tool:top"]["source"] == "shop"
+    assert docs["tool:list_tables"]["source"] == "shop"
+    assert docs["tool:tickets"]["source"] == "support"
+    # Sources come first in the file.
+    kinds = [d["kind"] for d in documents({"shop": PG}, tools, [])]
+    assert kinds == ["source", "source", "tool", "tool"]
+
+
+def test_no_copy_without_a_fixed_tool_or_on_other_types() -> None:
+    only_free = {
+        "free": {"type": "postgres-execute-sql", "source": "shop", "description": "d"}
+    }
+    docs = documents({"shop": PG}, only_free, [])
+    assert [d["name"] for d in docs if d["kind"] == "source"] == ["shop"]
+
+    sqlite = {"type": "sqlite", "database": "/tmp/x.db"}
+    docs = documents({"inv": sqlite}, {}, ["inv"])
+    assert [d["name"] for d in docs if d["kind"] == "source"] == ["inv"]
+    assert {d["source"] for d in docs if d["kind"] == "tool"} == {"inv"}
+
+
+def test_a_source_with_the_copys_name_is_refused() -> None:
+    with pytest.raises(SourceInvalid, match="shop__free"):
+        documents({"shop": PG, "shop__free": PG}, {}, ["shop"])
 
 
 def test_prebuilt_placeholders_take_the_source_value_or_default() -> None:

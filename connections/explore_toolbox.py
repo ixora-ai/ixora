@@ -315,6 +315,10 @@ def run(principal: Principal, connection: Connection, op: Any) -> Envelope:
         return _envelope(
             tool, connection, started, code=TOOLBOX_ERROR, message=exc.detail
         )
+    except toolbox.ToolboxBusy as exc:
+        return _envelope(
+            tool, connection, started, code=TOOLBOX_AT_CAPACITY, message=exc.detail
+        )
     except toolbox.ToolboxError as exc:
         return _envelope(
             tool, connection, started, code=TOOLBOX_UNAVAILABLE, message=exc.detail

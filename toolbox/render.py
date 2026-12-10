@@ -53,6 +53,13 @@ _PREBUILT_KEYS = {"source", "toolsets", "exclude", "confirm"}
 # Source types on which ``access: read_only`` writes a session setting.
 SESSION_READ_ONLY = frozenset({"postgres", "mysql", "sqlite"})
 
+# Source types whose free-form SQL tools (type ``<type>-execute-sql``) run on
+# a copy of their source, ``<source>__free``, with a pool of its own, so a
+# ``SET`` sent through one never reaches the source's fixed-statement tools.
+# Measured on Postgres and MySQL (evidence row 4 of the ixora-tb build).
+FREE_TYPES = frozenset({"postgres", "mysql"})
+FREE_SUFFIX = "__free"
+
 # Every source type Toolbox v1.19.0 registers (internal/sources/*).
 SOURCE_TYPES = frozenset(
     {
@@ -555,7 +562,46 @@ def documents(
                 lambda s, f=found, src=source: escape(_bind_fields(s, f, src)),
             )
             docs.append({"kind": "tool", "name": tool, **body, "source": source_name})
-    return docs
+    return _split_free(sources, docs)
+
+
+def free_form(source_type: Any, tool_type: Any) -> bool:
+    """True for a free-form SQL tool that runs on its source's copy."""
+    return source_type in FREE_TYPES and tool_type == f"{source_type}-execute-sql"
+
+
+def _split_free(
+    sources: dict[str, dict[str, Any]], docs: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """``docs`` with each free-form SQL tool moved to ``<source>__free``, a
+    copy of its source document, when the source also serves a fixed tool:
+    the two then never share a pooled database session (module
+    :data:`FREE_TYPES`)."""
+    by_source: dict[str, list[dict[str, Any]]] = {}
+    for doc in docs:
+        if doc["kind"] == "tool":
+            by_source.setdefault(str(doc.get("source")), []).append(doc)
+    copies: list[dict[str, Any]] = []
+    for doc in docs:
+        if doc["kind"] != "source":
+            continue
+        tools = by_source.get(doc["name"], [])
+        free = [t for t in tools if free_form(doc.get("type"), t.get("type"))]
+        if not free or len(free) == len(tools):
+            continue
+        name = doc["name"] + FREE_SUFFIX
+        if name in sources:
+            raise SourceInvalid(
+                f"Source {name!r} has the name Ixora gives the free-form SQL "
+                f"source of {doc['name']!r}; rename it"
+            )
+        copies.append({**copy.deepcopy(doc), "name": name})
+        for tool in free:
+            tool["source"] = name
+    if not copies:
+        return docs
+    count = sum(1 for d in docs if d["kind"] == "source")
+    return docs[:count] + copies + docs[count:]
 
 
 def render(

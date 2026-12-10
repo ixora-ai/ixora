@@ -192,6 +192,11 @@ def test_adding_a_reserved_toolset_changes_the_digest() -> None:
     assert sql.digest != both.digest
 
 
+def test_a_source_name_ending_in_free_is_reserved() -> None:
+    with pytest.raises(ManifestError, match="cannot end in __free"):
+        _compile(sources={"shop__free": PG})
+
+
 def test_an_unknown_ibmi_toolset_is_refused() -> None:
     with pytest.raises(ManifestError, match="unknown toolsets nope"):
         _compile(

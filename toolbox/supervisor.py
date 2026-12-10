@@ -34,6 +34,11 @@ over the ceiling stops the least recently used process with no lease and no
 call (``override`` ones first, then ``explore``, then ``agent``), or raises
 :class:`ToolboxAtCapacity`. Nothing waits.
 
+**Calls in flight.** A process runs at most ``IXORA_TOOLBOX_MAX_CALLS`` calls
+at once. :meth:`Supervisor.begin_call` waits for a free slot for up to
+``wait`` seconds and then raises :class:`ToolboxBusy`, with nothing run. The
+cap bounds a MySQL source's sessions, which Toolbox does not.
+
 **Pooled client.** Each process has one long-lived MCP client, owned by one
 task on the event loop that first asked for it (:meth:`Supervisor.session`).
 A stop from another thread signals that task with
@@ -147,6 +152,10 @@ class ToolboxUnavailable(ToolboxError):
 
 class ToolboxAtCapacity(ToolboxError):
     """Every process the ceiling allows holds a run or a call."""
+
+
+class ToolboxBusy(ToolboxAtCapacity):
+    """Every call slot of a process stayed taken; nothing ran."""
 
 
 def set_loader(fn: Loader) -> None:
@@ -339,21 +348,27 @@ class Supervisor:
         *,
         idle_seconds: float | None = None,
         max_processes: int | None = None,
+        max_calls: int | None = None,
         loader: Loader | None = None,
     ) -> None:
         self._data_dir = Path(data_dir) if data_dir is not None else None
-        if idle_seconds is None or max_processes is None:
+        if idle_seconds is None or max_processes is None or max_calls is None:
             from config import settings
 
             if idle_seconds is None:
                 idle_seconds = float(settings.tools.toolbox_idle_seconds)
             if max_processes is None:
                 max_processes = int(settings.tools.toolbox_max_processes)
+            if max_calls is None:
+                max_calls = int(settings.tools.toolbox_max_calls)
         self.idle_seconds = idle_seconds
         self.max_processes = max_processes
+        self.max_calls = max_calls
         self._loader = loader
         self._procs: dict[ProcessKey, list[Process]] = {}
         self._lock = threading.Lock()
+        # Signalled when a call ends or a process stops (call slots).
+        self._slots = threading.Condition(self._lock)
         self._serial = 0
         self._errors: dict[ProcessKey, str] = {}
         self._reaper: threading.Thread | None = None
@@ -502,10 +517,13 @@ class Supervisor:
 
     # -- calls ---------------------------------------------------------------
 
-    def begin_call(self, lease: Lease) -> Process:
-        """Count one call on the lease's process. A process that no longer
-        serves is replaced once: the lease moves to the key's current process
-        (which may start). Raises :class:`ToolboxUnavailable` otherwise."""
+    def begin_call(self, lease: Lease, *, wait: float = CALL_SECONDS) -> Process:
+        """Count one call on the lease's process, waiting up to ``wait``
+        seconds for one of its :attr:`max_calls` slots (:class:`ToolboxBusy`
+        after that). A process that no longer serves is replaced once: the
+        lease moves to the key's current process (which may start). Raises
+        :class:`ToolboxUnavailable` otherwise."""
+        deadline = time.monotonic() + wait
         for attempt in (0, 1):
             dead: list[Process] = []
             with self._lock:
@@ -514,6 +532,16 @@ class Supervisor:
                     proc.state = "stopping"
                     dead.append(proc)
                 ok = proc.serves() and not lease.released
+                while ok and proc.in_flight >= self.max_calls:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        raise ToolboxBusy(
+                            f"Every one of the {self.max_calls} call slots of the "
+                            f"Toolbox process of {lease.key.agent_id or 'this connection'} "
+                            "is busy; nothing ran. Try again in a few seconds."
+                        )
+                    self._slots.wait(left)
+                    ok = proc.serves() and not lease.released
                 if ok:
                     proc.in_flight += 1
                     proc.last_used = time.monotonic()
@@ -539,6 +567,7 @@ class Supervisor:
     def end_call(self, proc: Process) -> None:
         with self._lock:
             proc.in_flight -= 1
+            self._slots.notify_all()
             proc.last_used = time.monotonic()
             stop = self._done(proc)
         if stop:
@@ -824,6 +853,7 @@ class Supervisor:
             directory.parent.rmdir()  # only when no other process of the key uses it
         with self._lock:
             proc.state = "stopped"
+            self._slots.notify_all()  # callers waiting for a slot of it
             procs = self._procs.get(proc.key, [])
             if proc in procs:
                 procs.remove(proc)
