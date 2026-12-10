@@ -1,4 +1,4 @@
-"""sources.service: an ixora/v3 agent's secrets, managed IBM i connections
+"""sources.service: an ixora/v3 agent's secrets, agent-owned connections
 and Toolbox configuration, over fake connections, vault, bindings and
 Toolbox supervisor (no database, no network, no Toolbox binary)."""
 
@@ -90,17 +90,24 @@ class _Connections:
     def __init__(self) -> None:
         self.current: dict[str, Any] = {}
         self.puts: list[dict[str, Any]] = []
+        self.stored: list[dict[str, Any]] = []
         self.removed: list[tuple[str, str | None]] = []
         self.status = "created"
         self.refuse: Exception | None = None
 
-    def managed(self, agent_id: str) -> dict[str, Any]:
+    def agent_owned(self, agent_id: str) -> dict[str, Any]:
         return self.current
 
-    def managed_of(self, agent_ids: Any) -> dict[str, Any]:
+    def agent_owned_of(self, agent_ids: Any) -> dict[str, Any]:
         return {a: self.current for a in agent_ids}
 
-    def put_managed(self, actor, agent_id, source, **kwargs: Any) -> Any:
+    def put_agent_owned(self, actor, agent_id, source, **kwargs: Any) -> Any:
+        self.stored.append({"source": source, "owner": actor.name, **kwargs})
+        return SimpleNamespace(
+            id=uuid4(), name=managed_name(agent_id, source), access="read_only"
+        )
+
+    def sign_on_agent_owned(self, actor, agent_id, source, **kwargs: Any) -> Any:
         if self.refuse is not None:
             raise self.refuse
         self.puts.append({"source": source, **kwargs})
@@ -110,7 +117,7 @@ class _Connections:
         )  # fmt: skip
         return connection, self.status
 
-    def remove_managed(self, agent_id, source=None, *, actor=None) -> list[str]:
+    def remove_agent_owned(self, agent_id, source=None, *, actor=None) -> list[str]:
         self.removed.append((agent_id, source))
         return [f"{agent_id}.{source}"]
 
@@ -163,7 +170,7 @@ def env(monkeypatch) -> SimpleNamespace:
     monkeypatch.setattr(
         service,
         "_upsert",
-        lambda agent_id, spec, ids, conn, p: upserts.append(spec.name),
+        lambda agent_id, spec, conn, access, p: upserts.append(spec.name),
     )
     monkeypatch.setattr(sources_mod, "get_sources_service", lambda: service)
     return SimpleNamespace(
@@ -173,7 +180,7 @@ def env(monkeypatch) -> SimpleNamespace:
 
 
 def _row(source: str, doc: dict[str, Any], ids: dict[str, UUID]) -> SourceRow:
-    return SourceRow("sales", source, doc["type"], doc, ids, None)
+    return SourceRow("sales", source, doc["type"], doc, ids, uuid4())
 
 
 def test_prepare_refuses_a_missing_secret(env) -> None:
@@ -297,7 +304,12 @@ def test_a_stored_secret_is_reused(env) -> None:
     assert prepared.changed == set()
     results = env.service.store(compiled, prepared, ADAM, "surface-1")
     assert [(r.name, r.status) for r in results] == [("shop", "unchanged")]
-    assert env.vault.puts == []  # nothing rotated
+    # Sealed again under the applier, with the same id and value.
+    assert env.vault.puts == ["sales/SHOP_PASSWORD"]
+    assert env.vault.values == {secret_id: "pw"}
+    [stored] = env.connections.stored
+    assert stored["secret_ids"] == {"SHOP_PASSWORD": secret_id}
+    assert stored["owner"] == "adam"
     assert env.supervisor.restarted == ["sales"]
 
 

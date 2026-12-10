@@ -73,7 +73,12 @@ from app.manifest.schema import MAX_PROFILES, Name, within_limits
 from auth.dependencies import current_principal
 from auth.principals import Principal
 from auth.scopes import holds, readable
-from connections.service import Connection, ConnectionManaged, ConnectionNotFound
+from connections.service import (
+    Connection,
+    ConnectionManaged,
+    ConnectionNotFound,
+    InvalidConnection,
+)
 from db.session import get_postgres_db
 from filesystems.stores import FileStore
 from filesystems.stores import list_stores as list_file_stores
@@ -538,6 +543,8 @@ async def put_bindings(
         raise ApiError(404, "agent_not_found", str(exc)) from None
     except ConnectionNotFound as exc:
         raise ApiError(404, "connection_not_found", str(exc)) from None
+    except InvalidConnection as exc:
+        raise ApiError(422, "invalid_connection", str(exc)) from None
     except NotConnectionOwner as exc:
         raise ApiError(403, "connection_not_owned", str(exc)) from None
     except ConnectionManaged as exc:

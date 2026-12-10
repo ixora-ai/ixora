@@ -17,6 +17,7 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -65,6 +66,76 @@ from tests.integration.conftest import add_principal
 PIN = "sha256:" + "ab" * 32
 NEW_PIN = "sha256:" + "cd" * 32
 PASSWORD = f"canary-{uuid4().hex}"
+
+
+def ibmi_document(
+    host: str = "acmedev.example.com",
+    user: str = "ohinspect",
+    fingerprint: str = PIN,
+    port: int = 8076,
+    options: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    document: dict[str, Any] = {
+        "type": "ibmi",
+        "host": host,
+        "port": port,
+        "user": user,
+        "password": "${PASSWORD}",
+        "fingerprint": fingerprint,
+    }
+    if options is not None:
+        document["options"] = options
+    return document
+
+
+def add_ibmi(
+    service: ConnectionsService,
+    owner: Principal,
+    *,
+    name: str | None = None,
+    password: SecretStr = SecretStr(PASSWORD),
+    scope: str = "personal",
+    **document: Any,
+) -> service_mod.Connection:
+    """Add an IBM i connection; named ``<user>@acmedev`` by default."""
+    user = str(document.get("user", "ohinspect"))
+    return service.add(
+        owner,
+        name=name or f"{user.strip().lower()}@acmedev",
+        scope=scope,
+        document=ibmi_document(**document),
+        secrets={"PASSWORD": password},
+    )
+
+
+def update_ibmi(
+    service: ConnectionsService,
+    principal: Principal,
+    ref: str,
+    *,
+    password: SecretStr | None = None,
+    options: dict[str, str] | None = None,
+    unset_options: tuple[str, ...] | list[str] = (),
+    fingerprint: str | None = None,
+) -> service_mod.Connection:
+    """An IBM i connection's document with these changes: the whole document
+    goes, and a changed one carries its password (the one given, else the
+    one it was added with)."""
+    current = service.get(principal, ref)
+    document = current.document()
+    document["options"] = {
+        k: v for k, v in document["options"].items() if k not in unset_options
+    } | (options or {})
+    if fingerprint is not None:
+        document["fingerprint"] = fingerprint
+    secrets: dict[str, SecretStr] = {}
+    if password is not None:
+        secrets["PASSWORD"] = password
+    elif document != current.document():
+        secrets["PASSWORD"] = SecretStr(PASSWORD)
+    if document == current.document():
+        return service.update(principal, ref, secrets=secrets).connection
+    return service.update(principal, ref, document=document, secrets=secrets).connection
 
 
 @dataclass
@@ -160,13 +231,7 @@ def add(
     service: ConnectionsService, people: dict[str, Principal]
 ) -> Callable[..., service_mod.Connection]:
     def _add(owner: str = "adam", **kwargs: Any) -> service_mod.Connection:
-        values: dict[str, Any] = {
-            "host": "acmedev.example.com",
-            "user": "ohinspect",
-            "password": SecretStr(PASSWORD),
-            "fingerprint": PIN,
-        }
-        return service.add(people[owner], **(values | kwargs))
+        return add_ibmi(service, people[owner], **kwargs)
 
     return _add
 
@@ -232,7 +297,7 @@ def test_add_signs_on_through_the_pin_and_seals_the_password(
     )
     assert conn.special_authorities == ["*JOBCTL"]
     assert conn.options == {"access": "read call"}
-    assert conn.access == "read call"
+    assert (conn.jdbc_access, conn.access) == ("read call", "read_only")
     assert (conn.tls_fingerprint, conn.credential_version) == (PIN, 1)
     assert conn.last_checked_at is not None
 
@@ -387,7 +452,7 @@ def test_a_new_password_signs_on_bumps_the_version_and_closes_the_old_pool(
 ) -> None:
     conn = add()
 
-    updated = service.update(people["adam"], conn.name, password=SecretStr("n3w"))
+    updated = update_ibmi(service, people["adam"], conn.name, password=SecretStr("n3w"))
 
     assert updated.credential_version == 2
     assert ibmi.calls[-1][0].password.get_secret_value() == "n3w"
@@ -413,7 +478,8 @@ def test_options_and_pin_changes(
     conn = add(options={"naming": "system"})
     adam = people["adam"]
 
-    updated = service.update(
+    updated = update_ibmi(
+        service,
         adam,
         conn.name,
         options={"access": "all", "libraries": "ORDLIB"},
@@ -435,7 +501,7 @@ def test_options_and_pin_changes(
     # The password is sealed again, to the new pin.
     assert service.target(conn.id).server.fingerprint == NEW_PIN
 
-    unchanged = service.update(adam, conn.name, options={"access": "all"})
+    unchanged = update_ibmi(service, adam, conn.name, options={"access": "all"})
 
     assert unchanged.credential_version == 2
     assert len(ibmi.calls) == 2
@@ -453,7 +519,7 @@ def test_an_update_that_fails_to_sign_on_changes_nothing(
     ibmi.error = MapepireAuthError("rejected the credentials")
 
     with pytest.raises(SignOnFailed):
-        service.update(people["adam"], conn.name, password=SecretStr("wrong"))
+        update_ibmi(service, people["adam"], conn.name, password=SecretStr("wrong"))
 
     ibmi.error = None
     assert service.get(people["adam"], conn.name).credential_version == 1
@@ -480,7 +546,7 @@ def test_only_the_owner_updates_a_connection(
     for change in changes:
         for ref in (f"adam/{adams.name}", str(adams.id)):
             with pytest.raises(ConnectionNotOwned, match="only its owner changes it"):
-                service.update(people["root"], ref, **change)
+                update_ibmi(service, people["root"], ref, **change)
     assert len(ibmi.calls) == 1  # the add's sign-on only
     assert _audit(bound_engine) == []  # no password was revealed
     assert service.get(people["adam"], adams.name).credential_version == 1
@@ -609,8 +675,12 @@ def test_check_and_update_are_held_too(
     with pytest.raises(SignOnThrottled):
         service.check(people["adam"], conn.name)
     with pytest.raises(SignOnThrottled):
-        service.update(people["adam"], conn.name, password=SecretStr("n3w"))
+        update_ibmi(service, people["adam"], conn.name, password=SecretStr("n3w"))
     with pytest.raises(SignOnThrottled):
+        add(owner="root")  # the same profile on the same system, by someone else
+    # Check is for whoever may explore: another owner's personal connection
+    # is not checked, admins included.
+    with pytest.raises(ConnectionNotOwned):
         service.check(people["root"], f"adam/{conn.name}")
     assert len(ibmi.calls) == 3  # the add and the two rejected checks
 
@@ -640,12 +710,11 @@ def test_a_day_of_guessing_lands_two_rejections(
 
     def guess() -> None:
         with pytest.raises((SignOnFailed, SignOnThrottled)):
-            service.add(
+            add_ibmi(
+                service,
                 people["bob"],
-                host="acmedev.example.com",
                 user="ohinspect",
                 password=SecretStr("guess"),
-                fingerprint=PIN,
             )
 
     start = clock.now
@@ -709,12 +778,11 @@ def test_one_sign_on_at_a_time_per_person_and_two_per_profile(
     monkeypatch.setattr(service_mod, "sign_on", slow_rejection)
 
     def _add(who: str, user: str = "ohinspect") -> service_mod.Connection:
-        return service.add(
+        return add_ibmi(
+            service,
             people[who],
-            host="acmedev.example.com",
             user=user,
             password=SecretStr(PASSWORD),
-            fingerprint=PIN,
         )
 
     with ThreadPoolExecutor(2) as pool:
@@ -767,7 +835,7 @@ def test_remove_is_refused_while_agents_are_bound(
     with pytest.raises(ConnectionInUse) as info:
         service.remove(people["adam"], conn.name)
 
-    assert info.value.agent_ids == ["order-holds", "audit"]
+    assert info.value.agent_ids == ["audit", "order-holds"]
     assert service.get(people["adam"], conn.name).id == conn.id
 
 
@@ -899,7 +967,7 @@ def test_a_row_edited_to_another_host_fails_to_decrypt(
         service.check(people["adam"], conn.name)
     # A new password is not sent to where the edited row now points.
     with pytest.raises(VaultError):
-        service.update(people["adam"], conn.name, password=SecretStr("n3w"))
+        update_ibmi(service, people["adam"], conn.name, password=SecretStr("n3w"))
     assert len(ibmi.calls) == 1  # only the add signed on
 
 
@@ -978,12 +1046,11 @@ def test_the_audit_names_the_person_and_what_acts_for_them(
     """adam's service account acts for adam: every vault operation it causes
     is adam's, through ``sa:ci-nightly``."""
     ci = replace(people["adam"], via="sa:ci-nightly")
-    conn = service.add(
+    conn = add_ibmi(
+        service,
         ci,
-        host="acmedev.example.com",
         user="ohinspect",
         password=SecretStr(PASSWORD),
-        fingerprint=PIN,
     )
     service.check(ci, conn.name)
     token = current_principal.set(ci)
@@ -992,7 +1059,7 @@ def test_the_audit_names_the_person_and_what_acts_for_them(
     finally:
         current_principal.reset(token)
     service.explore_target(ci, conn.name)
-    service.update(ci, conn.name, password=SecretStr("n3w-password"))
+    update_ibmi(service, ci, conn.name, password=SecretStr("n3w-password"))
     service.remove(ci, conn.name)
 
     by_ci = ("adam", "sa:ci-nightly")
@@ -1065,7 +1132,7 @@ def test_explore_target_caps_access_at_read_call(
     target = service.explore_target(people["adam"], conn.name)
 
     assert (target.access, target.jdbc_options["access"]) == (explored, explored)
-    assert service.get(people["adam"], conn.name).access == access
+    assert service.get(people["adam"], conn.name).jdbc_access == access
 
 
 def test_every_explore_target_reveals_and_audits_and_nothing_is_cached(
@@ -1093,7 +1160,7 @@ def test_only_the_owner_explores_as_a_connection(
     roots = add(owner="root", name="mine")
 
     for ref in (f"adam/{adams.name}", str(adams.id)):
-        with pytest.raises(ConnectionNotOwned, match="you explore only as your own"):
+        with pytest.raises(ConnectionNotOwned, match="only its owner explores it"):
             service.explore_target(people["root"], ref)
     with pytest.raises(ConnectionNotFound):
         service.explore_target(people["bob"], str(adams.id))
@@ -1113,7 +1180,7 @@ def test_an_options_change_retires_the_explore_pool_too(
     through a fresh pool."""
     conn = add()
 
-    service.update(people["adam"], conn.name, options={"naming": "system"})
+    update_ibmi(service, people["adam"], conn.name, options={"naming": "system"})
 
     assert closed_pools == [f"conn:{conn.id}:v1", f"conn:{conn.id}:v1:explore"]
     target = service.explore_target(people["adam"], conn.name)
@@ -1142,16 +1209,16 @@ def test_routes_drive_the_service_end_to_end(
     @app.middleware("http")
     async def as_adam(request: Any, call_next: Any) -> Any:
         request.state.principal = people["adam"]
+        request.state.scopes = ["agents:*:read"]  # used_by lists every agent
         return await call_next(request)
 
     client = TestClient(app)
     added = client.post(
         "/connections",
         json={
-            "host": "acmedev.example.com",
-            "user": "ohinspect",
-            "password": PASSWORD,
-            "fingerprint": PIN,
+            "name": "ohinspect@acmedev",
+            "document": ibmi_document(),
+            "secrets": {"PASSWORD": PASSWORD},
         },
     )
     assert added.status_code == 201, added.text
@@ -1161,13 +1228,13 @@ def test_routes_drive_the_service_end_to_end(
 
     listed = client.get("/connections")
     updated = client.patch(
-        "/connections/adam/ohinspect@acmedev", json={"password": "n3w"}
+        "/connections/adam/ohinspect@acmedev", json={"secrets": {"PASSWORD": "n3w"}}
     )
     in_use = client.delete("/connections/ohinspect@acmedev")
     bindings.bound.clear()
     removed = client.delete(f"/connections/{conn_id}")
 
-    assert [c["bound_agents"] for c in listed.json()] == [["order-holds"]]
+    assert [c["used_by"] for c in listed.json()] == [["order-holds"]]
     assert added.json()["is_default"] is True
     assert default.json()["id"] == str(conn_id)
     assert client.get("/connections:default").json()["error_id"] == (
@@ -1325,10 +1392,10 @@ def test_a_failed_forget_of_sources_is_retried_whole(
     bound_engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An agent's ``agent_sources`` rows go last, so a forget that fails part
-    way (the vault refuses a delete) leaves the rows, and a v2 apply keyed on
-    them (``app.manifest.apply``) runs it again; the second run finishes even
-    though some secrets are already gone."""
+    """A forget removes each agent-owned connection with its source row and
+    its secrets in one transaction, so one that fails part way (the vault
+    refuses a delete) leaves the rows, and a v2 apply keyed on them
+    (``app.manifest.apply``) runs it again; the second run finishes."""
     from db.tables import agent_sources
     from sources.service import SourcesService
 
@@ -1343,14 +1410,33 @@ def test_a_failed_forget_of_sources_is_retried_whole(
         ).id
         for name in ("A", "B")
     }
+    import toolbox.service as toolbox_service
+
+    monkeypatch.setattr(
+        toolbox_service,
+        "get_supervisor",
+        lambda: type("S", (), {"stop": lambda self, a: None})(),
+    )
+    connection_id = uuid4()
     with bound_engine.begin() as tx:
+        tx.execute(
+            insert(connections).values(
+                id=connection_id,
+                type="postgres",
+                owner_id=adam.id,
+                name="sales.shop",
+                agent_id="sales",
+                agent_source="shop",
+                config={"password": "${A}", "user": "${B}"},
+                secret_ids={n: str(i) for n, i in ids.items()},
+            )
+        )
         tx.execute(
             insert(agent_sources).values(
                 agent_id="sales",
                 source="shop",
-                type="ibmi",  # no Toolbox child to stop
-                config={"type": "ibmi"},
-                secret_ids={n: str(i) for n, i in ids.items()},
+                type="postgres",
+                connection_id=connection_id,
                 applied_by=adam.id,
             )
         )
@@ -1379,3 +1465,440 @@ def test_a_failed_forget_of_sources_is_retried_whole(
             select(func.count()).where(vault_secrets.c.id.in_(list(ids.values())))
         ).scalar_one()
     assert left == 0
+
+
+# ---------------------------------------------------------------------------
+# Toolbox connections: Postgres, MySQL, SQLite
+# ---------------------------------------------------------------------------
+
+CRM = f"crm-{uuid4().hex}"
+
+
+@dataclass
+class FakeToolbox:
+    """Stands in for ``toolbox.service.validate``: records each load."""
+
+    loads: list[tuple[dict[str, Any], dict[str, str]]] = field(default_factory=list)
+    error: Exception | None = None
+    gate: threading.Event | None = None
+    started: threading.Event = field(default_factory=threading.Event)
+
+    def validate(
+        self,
+        sources: dict[str, dict[str, Any]],
+        tools: dict[str, Any],
+        prebuilt: list[Any],
+        env: dict[str, str],
+    ) -> None:
+        self.loads.append((sources["source"], dict(env)))
+        self.started.set()
+        if self.gate is not None:
+            self.gate.wait(10)
+        if self.error is not None:
+            raise self.error
+
+
+@pytest.fixture
+def toolbox(monkeypatch: pytest.MonkeyPatch) -> FakeToolbox:
+    import toolbox.service as toolbox_service
+
+    fake = FakeToolbox()
+    monkeypatch.setattr(toolbox_service, "available", lambda: True)
+    monkeypatch.setattr(toolbox_service, "validate", fake.validate)
+    return fake
+
+
+def _postgres(host: str = "192.0.2.20") -> dict[str, Any]:
+    return {
+        "type": "postgres",
+        "host": host,
+        "port": 5432,
+        "database": "crm",
+        "user": "crm_reader",
+        "password": "${CRM_PASSWORD}",
+    }
+
+
+def _add_crm(
+    service: ConnectionsService,
+    who: Principal,
+    scope: str = "personal",
+    **document: Any,
+) -> service_mod.Connection:
+    return service.add(
+        who,
+        name="crm",
+        scope=scope,
+        document=_postgres(**document),
+        secrets={"CRM_PASSWORD": SecretStr(CRM)},
+    )
+
+
+def test_a_postgres_connection_loads_once_and_seals_its_secret(
+    service: ConnectionsService,
+    toolbox: FakeToolbox,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+) -> None:
+    conn = _add_crm(service, people["adam"])
+
+    [(source, env)] = toolbox.loads
+    assert source["type"] == "postgres" and source["access"] == "read_only"
+    assert env == {"CRM_PASSWORD": CRM}
+    assert (conn.type, conn.scope, conn.access) == ("postgres", "personal", "read_only")
+    assert conn.document()["password"] == "${CRM_PASSWORD}"
+    assert _stored_anywhere(bound_engine, CRM) == []
+    with bound_engine.connect() as db:
+        kind = db.scalar(
+            select(vault_secrets.c.kind).where(
+                vault_secrets.c.id == UUID(str(conn.secret_ids["CRM_PASSWORD"]))
+            )
+        )
+    assert kind == "connection.secret"
+    # A Postgres connection is not one an IBM i agent profile takes.
+    assert service.default(people["adam"]) is None
+
+
+def test_a_host_that_reaches_the_stack_is_refused(
+    service: ConnectionsService,
+    toolbox: FakeToolbox,
+    people: dict[str, Principal],
+) -> None:
+    """A member's personal connection and an admin's instance one are both
+    checked; the stack's own database is refused before any load."""
+    for who, scope in (("adam", "personal"), ("root", "instance")):
+        with pytest.raises(service_mod.ApiError) as refused:
+            _add_crm(service, people[who], scope, host="agentos-db")
+        assert refused.value.error_id == "source_host_refused"
+    assert toolbox.loads == []
+
+
+def test_sqlite_and_instance_scope_are_for_admins(
+    service: ConnectionsService,
+    toolbox: FakeToolbox,
+    people: dict[str, Principal],
+) -> None:
+    with pytest.raises(service_mod.ApiError) as sqlite:
+        service.add(
+            people["adam"],
+            name="local",
+            document={"type": "sqlite", "database": "/tmp/x.db"},
+        )
+    with pytest.raises(service_mod.ApiError) as instance:
+        _add_crm(service, people["adam"], "instance")
+    assert (sqlite.value.error_id, instance.value.error_id) == (
+        "sqlite_admin_only",
+        "admin_required",
+    )
+    assert toolbox.loads == []
+
+
+def test_every_reference_needs_a_value(
+    service: ConnectionsService,
+    toolbox: FakeToolbox,
+    people: dict[str, Principal],
+) -> None:
+    with pytest.raises(service_mod.ApiError) as missing:
+        service.add(people["adam"], name="crm", document=_postgres())
+    assert (missing.value.error_id, missing.value.extra["names"]) == (
+        "secret_missing",
+        ["CRM_PASSWORD"],
+    )
+    with pytest.raises(service_mod.ApiError) as invalid:
+        service.add(
+            people["adam"],
+            name="crm",
+            document=_postgres(),
+            secrets={"CRM_PASSWORD": SecretStr("line\nbreak")},
+        )
+    assert invalid.value.error_id == "secret_invalid"
+    assert toolbox.loads == []
+
+
+def test_a_rejected_load_stores_nothing(
+    service: ConnectionsService,
+    toolbox: FakeToolbox,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+) -> None:
+    import toolbox.service as toolbox_service
+
+    toolbox.error = toolbox_service.ToolboxRejected("password authentication failed")
+    with pytest.raises(service_mod.ApiError) as rejected:
+        _add_crm(service, people["adam"])
+    assert rejected.value.error_id == "toolbox_rejected"
+    with bound_engine.connect() as db:
+        assert db.scalar(select(func.count()).select_from(connections)) == 0
+        assert db.scalar(select(func.count()).select_from(vault_secrets)) == 0
+
+
+def test_a_toolbox_load_counts_as_a_sign_on(
+    service: ConnectionsService,
+    toolbox: FakeToolbox,
+    people: dict[str, Principal],
+) -> None:
+    """One sign-on at a time per person: a second add while the first loads
+    is refused (429 rate_limited)."""
+    toolbox.gate = threading.Event()
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(_add_crm, service, people["adam"])
+        assert toolbox.started.wait(10)
+        with pytest.raises(SignOnThrottled):
+            service.add(
+                people["adam"],
+                name="crm2",
+                document=_postgres(),
+                secrets={"CRM_PASSWORD": SecretStr(CRM)},
+            )
+        toolbox.gate.set()
+        assert first.result(10).name == "crm"
+    assert len(toolbox.loads) == 1
+
+
+def test_explore_is_ibmi_only(
+    service: ConnectionsService,
+    toolbox: FakeToolbox,
+    people: dict[str, Principal],
+) -> None:
+    _add_crm(service, people["adam"])
+    with pytest.raises(service_mod.ApiError) as refused:
+        service.explore_target(people["adam"], "crm")
+    assert refused.value.error_id == "explore_op_unsupported"
+
+
+def test_a_document_edited_outside_the_service_fails_to_decrypt(
+    service: ConnectionsService,
+    toolbox: FakeToolbox,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+) -> None:
+    """The secret is bound to the document's digest: a row moved to another
+    host (say by hand in the database) does not hand it the password."""
+    conn = _add_crm(service, people["adam"])
+    service.check(people["adam"], "crm")
+    with bound_engine.begin() as tx:
+        tx.execute(
+            update(connections)
+            .where(connections.c.id == conn.id)
+            .values(config=dict(conn.config, host="203.0.113.9"))
+        )
+    with pytest.raises(VaultError, match="failed to decrypt"):
+        service.check(people["adam"], "crm")
+    assert len(toolbox.loads) == 2  # the add and the first check
+
+
+def test_names_resolve_personal_first_then_instance(
+    service: ConnectionsService,
+    toolbox: FakeToolbox,
+    people: dict[str, Principal],
+) -> None:
+    shared = _add_crm(service, people["root"], "instance")
+    assert service.get(people["adam"], "crm").id == shared.id
+    mine = _add_crm(service, people["adam"])
+    assert service.get(people["adam"], "crm").id == mine.id
+    assert service.get(people["adam"], "crm", "instance").id == shared.id
+    assert service.get(people["bob"], "crm").id == shared.id
+    # bob reads the instance connection, but only an admin changes it.
+    with pytest.raises((ConnectionNotOwned, service_mod.ApiError)):
+        service.update(people["bob"], "crm", secrets={"CRM_PASSWORD": SecretStr("n3w")})
+
+
+def test_an_instance_connection_outlives_its_admins_disable(
+    service: ConnectionsService,
+    toolbox: FakeToolbox,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+) -> None:
+    """An instance connection is the instance's: a disabled admin who added
+    it does not stop others using it."""
+    shared = _add_crm(service, people["root"], "instance")
+    with bound_engine.begin() as tx:
+        tx.execute(
+            update(principals)
+            .where(principals.c.id == people["root"].id)
+            .values(disabled_at=func.now())
+        )
+    service.check(people["bob"], "crm")
+    assert service.get(people["bob"], "crm").id == shared.id
+
+
+# ---------------------------------------------------------------------------
+# agent-owned connections
+# ---------------------------------------------------------------------------
+
+
+def _source_secret(service: ConnectionsService, owner: Principal, name: str) -> UUID:
+    return (
+        service._secrets()
+        .put(
+            owner_id=owner.id,
+            kind="agent.source.secret",
+            name=f"sales/{name}",
+            value=SecretStr("pw"),
+        )
+        .id
+    )
+
+
+def _hold(engine: Engine, connection: service_mod.Connection, by: Principal) -> None:
+    from db.tables import agent_sources
+
+    with engine.begin() as tx:
+        tx.execute(
+            insert(agent_sources).values(
+                agent_id=connection.agent_id,
+                source=connection.agent_source,
+                type=connection.type,
+                connection_id=connection.id,
+                access=connection.access,
+                applied_by=by.id,
+            )
+        )
+
+
+def test_the_latest_applier_owns_the_agents_connections(
+    service: ConnectionsService,
+    people: dict[str, Principal],
+) -> None:
+    adam, root = people["adam"], people["root"]
+    secret = _source_secret(service, adam, "SHOP_PASSWORD")
+    config = {"host": "192.0.2.20", "password": "${SHOP_PASSWORD}"}
+    first = service.put_agent_owned(
+        adam,
+        "sales",
+        "shop",
+        type_="postgres",
+        config=config,
+        secret_ids={"SHOP_PASSWORD": secret},
+        access="read_only",
+    )
+    again = service.put_agent_owned(
+        root,
+        "sales",
+        "shop",
+        type_="postgres",
+        config=config,
+        secret_ids={"SHOP_PASSWORD": secret},
+        access="read_only",
+    )
+    assert (first.owner, again.owner) == ("adam", "root")
+    assert again.id == first.id
+    assert again.credential_version == first.credential_version  # unchanged
+    # An agent-owned connection is reached by id only, never by name.
+    with pytest.raises(ConnectionNotFound):
+        service.get(root, again.name)
+    changed = service.put_agent_owned(
+        root,
+        "sales",
+        "shop",
+        type_="postgres",
+        config=config,
+        secret_ids={"SHOP_PASSWORD": secret},
+        access="read_write",
+    )
+    assert changed.credential_version == first.credential_version + 1
+
+
+def test_a_value_two_sources_share_goes_with_the_last_one(
+    service: ConnectionsService,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+) -> None:
+    """Two inline sources of one agent may reference the same name; removing
+    one source keeps the value the other still lists. Each source's row goes
+    first: the foreign key restricts deleting a connection a row holds."""
+    adam = people["adam"]
+    shared = _source_secret(service, adam, "PASSWORD")
+    owned = {
+        source: service.put_agent_owned(
+            adam,
+            "sales",
+            source,
+            type_="postgres",
+            config={"host": "192.0.2.20", "password": "${PASSWORD}"},
+            secret_ids={"PASSWORD": shared},
+            access="read_only",
+        )
+        for source in ("shop", "crm")
+    }
+    for connection in owned.values():
+        _hold(bound_engine, connection, adam)
+
+    with pytest.raises(IntegrityError), bound_engine.begin() as tx:
+        tx.execute(delete(connections).where(connections.c.id == owned["shop"].id))
+
+    assert service.remove_agent_owned("sales", "shop", actor=adam) == ["sales.shop"]
+    with bound_engine.connect() as db:
+        assert db.scalar(select(func.count()).where(vault_secrets.c.id == shared)) == 1
+    assert service.remove_agent_owned("sales", actor=adam) == ["sales.crm"]
+    with bound_engine.connect() as db:
+        assert db.scalar(select(func.count()).where(vault_secrets.c.id == shared)) == 0
+        assert db.scalar(select(func.count()).select_from(connections)) == 0
+
+
+def _disable(engine: Engine, who: Principal, disabled: bool = True) -> None:
+    with engine.begin() as tx:
+        tx.execute(
+            update(principals)
+            .where(principals.c.id == who.id)
+            .values(disabled_at=func.now() if disabled else None)
+        )
+
+
+def test_after_an_admin_applies_the_admin_answers_for_the_source(
+    service: ConnectionsService,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """adam applied agent sales, then root applied it again: the connection
+    is root's now, so disabling adam leaves the source loadable and disabling
+    root does not."""
+    import sources.service as sources_mod
+    from sources.service import SourcesService
+
+    monkeypatch.setattr(sources_mod, "get_connections_service", lambda: service)
+    adam, root = people["adam"], people["root"]
+    secret = _source_secret(service, adam, "SHOP_PASSWORD")
+    for applier in (adam, root):
+        connection = service.put_agent_owned(
+            applier,
+            "sales",
+            "shop",
+            type_="postgres",
+            config={"host": "192.0.2.20", "password": "${SHOP_PASSWORD}"},
+            secret_ids={"SHOP_PASSWORD": secret},
+            access="read_only",
+        )
+    _hold(bound_engine, connection, root)
+    sources = SourcesService(engine=bound_engine, vault=service._vault)
+
+    _disable(bound_engine, adam)
+    assert sources.rows("sales")["shop"].owner_disabled is False
+    _disable(bound_engine, root)
+    assert sources.rows("sales")["shop"].owner_disabled is True
+    import runtime.agents
+
+    spec = {"sources": {"shop": {"type": "postgres"}}, "tools": {}, "prebuilt": []}
+    monkeypatch.setattr(
+        runtime.agents,
+        "stored_agent",
+        lambda agent_id: SimpleNamespace(config={"dependencies": {"toolbox": spec}}),
+    )
+    with pytest.raises(OwnerDisabled):
+        sources.load("sales")
+
+
+def test_an_instance_ibmi_connection_serves_everyone_after_its_admin_goes(
+    service: ConnectionsService,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+) -> None:
+    shared = add_ibmi(service, people["root"], name="shared", scope="instance")
+    _disable(bound_engine, people["root"])
+
+    assert service.target(shared.id, agent_id="order-holds").server.host == (
+        "acmedev.example.com"
+    )
+    # Every member explores an instance connection (read call at most).
+    assert service.explore_target(people["bob"], "shared").access == "read call"

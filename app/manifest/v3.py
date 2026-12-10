@@ -66,7 +66,8 @@ _RESERVED_NAMES = frozenset(
         "NO_PROXY",
     }
 )
-_RESERVED_PREFIXES = ("LD_", "DYLD_", "SSL_CERT_")
+# ``IXS``: the Toolbox child's own names for a source's references.
+_RESERVED_PREFIXES = ("LD_", "DYLD_", "SSL_CERT_", "IXS")
 
 Engine = Literal["toolbox", "ibmi"]
 
@@ -240,10 +241,9 @@ def _reference(where: str, value: Any) -> str:
     return value
 
 
-def _ibmi_source(name: str, doc: Mapping[str, Any]) -> dict[str, Any]:
+def _ibmi_source(where: str, doc: Mapping[str, Any]) -> dict[str, Any]:
     """A ``type: ibmi`` source checked as ``ixora connections add`` checks
     one, with ``port`` filled in."""
-    where = f"sources.{name}"
     unknown = sorted(set(doc) - set(_IBMI_KEYS))
     if unknown:
         hint = (
@@ -291,10 +291,9 @@ def _ibmi_source(name: str, doc: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _toolbox_source(
-    name: str, doc: Mapping[str, Any]
+    where: str, doc: Mapping[str, Any]
 ) -> tuple[dict[str, Any], list[str]]:
     """A Toolbox source with ``access`` filled in, and the warnings it carries."""
-    where = f"sources.{name}"
     type_ = str(doc["type"])
     if "password" in doc:
         _reference(f"{where}.password", doc["password"])
@@ -332,32 +331,39 @@ def _toolbox_source(
     return {**doc, "access": access}, [*warnings, warning]
 
 
+def source_document(
+    where: str, doc: Mapping[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """One source document checked (a manifest's source, or a stored
+    connection's document): its type, reserved names and keys, ``port``
+    (ibmi) or ``access`` (Toolbox) filled in, and the warnings it carries.
+    Raises :class:`ManifestError` naming ``where``."""
+    type_ = doc.get("type")
+    if not isinstance(type_, str) or not type_:
+        raise ManifestError(f"{where}: needs a `type`.")
+    _reserved(where, doc)
+    if type_ == IBMI:
+        return _ibmi_source(where, doc), []
+    if not _toolbox().source_type_known(type_):
+        raise ManifestError(
+            f"{where}: {type_!r} is not a source type MCP Toolbox 1.19 knows (or ibmi)."
+        )
+    rendered = sorted(set(doc) & set(_RENDERED_KEYS))
+    if rendered:
+        raise ManifestError(
+            f"{where}: {', '.join(rendered)} is set by Ixora (the source's name "
+            "is its key under sources); leave it out."
+        )
+    return _toolbox_source(where, doc)
+
+
 def _sources(
     manifest: AgentManifestV3,
 ) -> tuple[dict[str, dict[str, Any]], list[str]]:
-    service = _toolbox()
     sources: dict[str, dict[str, Any]] = {}
     warnings: list[str] = []
     for name, doc in manifest.sources.items():
-        type_ = doc.get("type")
-        if not isinstance(type_, str) or not type_:
-            raise ManifestError(f"sources.{name}: needs a `type`.")
-        _reserved(f"sources.{name}", doc)
-        if type_ == IBMI:
-            sources[name] = _ibmi_source(name, doc)
-            continue
-        if not service.source_type_known(type_):
-            raise ManifestError(
-                f"sources.{name}: {type_!r} is not a source type MCP Toolbox "
-                "1.19 knows (or ibmi)."
-            )
-        rendered = sorted(set(doc) & set(_RENDERED_KEYS))
-        if rendered:
-            raise ManifestError(
-                f"sources.{name}: {', '.join(rendered)} is set by Ixora (the "
-                "source's name is its key under sources); leave it out."
-            )
-        sources[name], found = _toolbox_source(name, doc)
+        sources[name], found = source_document(f"sources.{name}", doc)
         warnings += found
     return sources, warnings
 

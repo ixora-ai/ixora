@@ -124,7 +124,7 @@ def toolbox(monkeypatch) -> SimpleNamespace:
     managed = {
         "prod": SimpleNamespace(name="sales.prod", host="ibmi.example.com", port=8076)
     }
-    connections = SimpleNamespace(managed_of=lambda ids: {a: managed for a in ids})
+    connections = SimpleNamespace(agent_owned_of=lambda ids: {a: managed for a in ids})
     import sources.service as sources_mod
 
     monkeypatch.setattr(sources_mod, "get_connections_service", lambda: connections)

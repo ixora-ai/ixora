@@ -1,42 +1,43 @@
-"""``/connections`` routes: stored IBM i sign-ons.
+"""``/connections`` routes: stored database connections (IBM i and every
+MCP Toolbox source type).
 
-Every route needs a principal. Members see and change their own connections;
-admins also reach others' as ``<owner>/<name>`` (to read, check and remove
-them) and list everyone's with ``?all=true``. Only the owner changes a
-connection (``PATCH``), admins included: another owner's is
-``connection_not_owned`` (403). Passwords go in and never come out.
+Every route needs a principal. A connection is *personal* (its owner's) or
+*instance* (every member reads, checks and explores it; admins add, change
+and remove it). A member lists their personal connections and every instance
+one; an admin lists everyone's, agent-owned ones included, with ``?all=true``.
+``?type`` and ``?scope`` narrow the list. ``{ref}`` is an id, a name (the
+caller's personal connection, else the instance one; ``?scope`` picks), or
+``<owner>/<name>`` for an admin. An agent-owned connection (an ixora/v3
+agent's inline source) is named by its id and changes only through
+``ixora agents apply``: update and remove answer ``connection_managed`` (409).
+
+Every route that returns a connection returns its view (:class:`ConnectionView`):
+the document with ``${NAME}`` references, the names of its secrets (never
+their values), and the agents that use it among those the caller may read. A
+credential written as literal text in a document is shown only to the
+connection's owner (an admin for an instance connection); everyone else sees
+``***``.
 
 ``/connections:default`` reads (``GET``), sets (``PUT {"connection": ref}``),
-and clears (``DELETE``) the caller's own default connection; the first
-connection a principal adds while they have none becomes it.
+and clears (``DELETE``) the caller's own default connection, a personal IBM i
+one; the first such connection a principal adds while they have none becomes
+it.
 
-A connection an ixora/v3 agent's manifest declares (``managed_by``) changes
-only through ``ixora agents apply``: update, remove and set-default answer
-``connection_managed`` (409, with ``agent``).
+Refusals answer ``{"detail", "error_id"}`` plus ``agents`` (in use),
+``agent`` (agent-owned), ``names`` (secrets), or ``expected``/``actual``
+(certificate mismatch). A stored value that no longer decrypts is
+``credential_unreadable`` (409). A sign-on (add, check, update; IBM i or
+Toolbox) the service holds is ``rate_limited`` (429).
 
-Refusals answer ``{"detail", "error_id"}`` plus ``agents`` (in use) or
-``expected``/``actual`` (certificate mismatch); listing everyone's
-connections without the admin role is ``admin_required`` (403). A stored
-password that no longer decrypts (its row was edited outside ixora, or its key
-left the keyring) is ``credential_unreadable`` (409): remove the connection and
-add it again. No default is ``no_default_connection`` (404); another owner's
-connection as the default is ``connection_not_owned`` (403). A sign-on (add,
-check, update) the service holds is ``rate_limited`` (429): sign-ons as that
-profile on that system are on hold after rejections in a row, one of the
-caller's is in progress, or too many of the caller's were rejected.
-
-``POST /{ref}/explore`` reads the IBM i as one of the caller's own connections,
-read-only (:mod:`connections.explore`); another owner's is
-``connection_not_owned`` (403), admins included, and a manifest SQL tool it
-cannot resolve is ``manifest_invalid`` (400) or ``unknown_tool`` (422). A
-caller with ``EXPLORE_REQUESTS_PER_PERSON`` explore requests open (each until
-its response has been read) is ``rate_limited`` (429).
+``POST /{ref}/explore`` reads an IBM i connection read-only
+(:mod:`connections.explore`); explore on any other type answers
+``explore_op_unsupported`` (400).
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
-from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -45,6 +46,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from app.errors import ApiError, ApiRoute
 from auth.dependencies import current_principal
 from auth.principals import Principal
+from auth.scopes import readable
 from connections.explore import ExploreRequest, explore
 from connections.service import (
     DEFAULT_PORT,
@@ -61,7 +63,6 @@ from connections.service import (
     SignOnThrottled,
     get_connections_service,
 )
-from runtime import bindings
 from vault import VaultError, VaultUnavailable
 
 _REFUSALS: dict[type[Exception], tuple[int, str]] = {
@@ -127,13 +128,10 @@ class ProbeBody(BaseModel):
 class AddBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    host: str
-    port: int = DEFAULT_PORT
-    user: str
-    password: SecretStr = Field(min_length=1)
-    fingerprint: str
-    name: str | None = None
-    options: dict[str, str] | None = None
+    name: str = Field(min_length=1)
+    scope: str = "personal"
+    document: dict[str, Any]
+    secrets: dict[str, SecretStr] = {}
 
 
 class DefaultBody(BaseModel):
@@ -145,22 +143,122 @@ class DefaultBody(BaseModel):
 class UpdateBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    password: SecretStr | None = Field(default=None, min_length=1)
-    options: dict[str, str] | None = None
-    unset_options: list[str] = []
-    fingerprint: str | None = None
+    document: dict[str, Any] | None = None
+    secrets: dict[str, SecretStr] = {}
 
 
-@dataclass(frozen=True)
-class BoundConnection(Connection):
-    """A connection and the agents whose profile slots it fills."""
-
-    bound_agents: list[str] = field(kw_only=True)
+class AgentRef(BaseModel):
+    id: str
+    source: str
 
 
-def _with_agents(conn: Connection) -> BoundConnection:
-    agents = bindings.get_bindings_service().agents_bound_to(conn.id)
-    return BoundConnection(**asdict(conn), bound_agents=agents)
+class IbmiProfile(BaseModel):
+    """What the IBM i reported at the last sign-on."""
+
+    system_name: str | None
+    release: str | None
+    special_authorities: list[str]
+    group_profile: str | None
+
+
+class ConnectionView(BaseModel):
+    """A connection as a caller sees it: no secret values."""
+
+    id: str
+    name: str
+    type: str
+    scope: str
+    owner: str
+    agent: AgentRef | None
+    access: str
+    document: dict[str, Any]
+    secrets: list[str]
+    ibmi: IbmiProfile | None
+    used_by: list[str]
+    # The owner's default connection (a personal IBM i one).
+    is_default: bool
+    credential_version: int
+    created_at: datetime
+    updated_at: datetime
+    last_checked_at: datetime | None
+    last_used_at: datetime | None
+
+
+class Replaced(BaseModel):
+    agents: list[str]
+    processes: int
+    agents_kept_narrow: list[str]
+
+
+class UpdatedView(ConnectionView):
+    replaced: Replaced
+
+
+class CheckResult(BaseModel):
+    ok: bool
+    type: str
+    checked_at: datetime | None
+    ibmi: IbmiProfile | None
+
+
+def _profile(conn: Connection) -> IbmiProfile | None:
+    if conn.type != "ibmi":
+        return None
+    return IbmiProfile(
+        system_name=conn.system_name,
+        release=conn.release,
+        special_authorities=conn.special_authorities,
+        group_profile=conn.group_profile,
+    )
+
+
+def _reads_literals(conn: Connection, principal: Principal) -> bool:
+    """Who sees a credential written as literal text: the owner of a
+    personal or agent-owned connection, an admin for an instance one."""
+    if conn.scope == "instance":
+        return principal.is_admin
+    return conn.owner_id == principal.id
+
+
+def _view(conn: Connection, request: Request, principal: Principal) -> ConnectionView:
+    from sources.service import masked_config
+
+    document = conn.document()
+    if not _reads_literals(conn, principal):
+        document = masked_config(document)
+    used_by = get_connections_service().used_by(conn.id)
+    allowed = readable(getattr(request.state, "scopes", None) or [], "agents")
+    if "*" not in allowed:
+        used_by = [a for a in used_by if a in allowed]
+    return ConnectionView(
+        id=str(conn.id),
+        name=conn.name,
+        type=conn.type,
+        scope=conn.scope,
+        owner=conn.owner,
+        agent=(
+            None
+            if conn.agent_id is None
+            else AgentRef(id=conn.agent_id, source=conn.agent_source or "")
+        ),
+        access=conn.access,
+        document=document,
+        secrets=conn.secret_names(),
+        ibmi=_profile(conn),
+        used_by=used_by,
+        is_default=conn.is_default,
+        credential_version=conn.credential_version,
+        created_at=conn.created_at,
+        updated_at=conn.updated_at,
+        last_checked_at=conn.last_checked_at,
+        last_used_at=conn.last_used_at,
+    )
+
+
+def _scope(scope: str | None) -> str | None:
+    if scope is not None and scope not in ("personal", "instance"):
+        raise InvalidConnection("scope must be personal or instance")
+    return scope
 
 
 @connections_router.post("/probe", response_model=CertificateInfo)
@@ -174,29 +272,31 @@ async def probe_certificate(
     )
 
 
-@connections_router.post("", status_code=201, response_model=Connection)
+@connections_router.post("", status_code=201, response_model=ConnectionView)
 def add_connection(
-    body: AddBody, principal: Principal = Depends(current_principal)
-) -> Connection:
-    """Sign on through the pinned certificate and store the connection; it
-    becomes the caller's default when they have none (``is_default``)."""
-    return get_connections_service().add(
+    body: AddBody, request: Request, principal: Principal = Depends(current_principal)
+) -> ConnectionView:
+    """Check the document, sign on with it, then store the connection. A
+    personal IBM i connection becomes the caller's default when they have
+    none (``is_default``)."""
+    conn = get_connections_service().add(
         principal,
-        host=body.host,
-        port=body.port,
-        user=body.user,
-        password=body.password,
-        fingerprint=body.fingerprint,
         name=body.name,
-        options=body.options,
+        scope=body.scope,
+        document=body.document,
+        secrets=body.secrets,
     )
+    return _view(conn, request, principal)
 
 
-@connections_router.get("", response_model=list[BoundConnection])
+@connections_router.get("", response_model=list[ConnectionView])
 def list_connections(
+    request: Request,
     all_owners: bool = Query(False, alias="all"),
+    type: str | None = Query(None),
+    scope: str | None = Query(None),
     principal: Principal = Depends(current_principal),
-) -> list[BoundConnection]:
+) -> list[ConnectionView]:
     if all_owners and not principal.is_admin:
         raise ApiError(
             403,
@@ -205,14 +305,17 @@ def list_connections(
         )
     service = get_connections_service()
     return [
-        _with_agents(conn) for conn in service.list(principal, all_owners=all_owners)
+        _view(conn, request, principal)
+        for conn in service.list(
+            principal, all_owners=all_owners, type=type, scope=_scope(scope)
+        )
     ]
 
 
-@connections_router.get(":default", response_model=Connection)
+@connections_router.get(":default", response_model=ConnectionView)
 def get_default_connection(
-    principal: Principal = Depends(current_principal),
-) -> Connection:
+    request: Request, principal: Principal = Depends(current_principal)
+) -> ConnectionView:
     """The caller's default connection."""
     default = get_connections_service().default(principal)
     if default is None:
@@ -221,15 +324,18 @@ def get_default_connection(
             "no_default_connection",
             "You have no default connection. Set one: ixora connections default <name>",
         )
-    return default
+    return _view(default, request, principal)
 
 
-@connections_router.put(":default", response_model=Connection)
+@connections_router.put(":default", response_model=ConnectionView)
 def set_default_connection(
-    body: DefaultBody, principal: Principal = Depends(current_principal)
-) -> Connection:
-    """Make one of the caller's own connections their default."""
-    return get_connections_service().set_default(principal, body.connection)
+    body: DefaultBody,
+    request: Request,
+    principal: Principal = Depends(current_principal),
+) -> ConnectionView:
+    """Make one of the caller's own personal IBM i connections their default."""
+    conn = get_connections_service().set_default(principal, body.connection)
+    return _view(conn, request, principal)
 
 
 @connections_router.delete(":default", status_code=204)
@@ -241,12 +347,18 @@ def clear_default_connection(
     return Response(status_code=204)
 
 
-@connections_router.post("/{ref:path}/check", response_model=Connection)
+@connections_router.post("/{ref:path}/check", response_model=CheckResult)
 def check_connection(
-    ref: str, principal: Principal = Depends(current_principal)
-) -> Connection:
-    """Sign on again; refresh the release, special authorities, and group profile."""
-    return get_connections_service().check(principal, ref)
+    ref: str,
+    scope: str | None = Query(None),
+    principal: Principal = Depends(current_principal),
+) -> CheckResult:
+    """Sign on again with the stored values; an IBM i sign-on refreshes the
+    release, special authorities and group profile."""
+    conn = get_connections_service().check(principal, ref, _scope(scope))
+    return CheckResult(
+        ok=True, type=conn.type, checked_at=conn.last_checked_at, ibmi=_profile(conn)
+    )
 
 
 @connections_router.post("/{ref:path}/explore")
@@ -256,38 +368,63 @@ async def explore_connection(
     request: Request,
     principal: Principal = Depends(current_principal),
 ) -> dict[str, Any]:
-    """Run one read-only exploration operation as one of the caller's own
-    connections: its profile, JDBC options (access at most ``read call``), and
-    library list. Statement outcomes are an Envelope (HTTP 200, ``ok`` true or false)."""
+    """Run one read-only exploration operation on an IBM i connection the
+    caller may explore: its profile, JDBC options (access at most ``read
+    call``), and library list. Statement outcomes are an Envelope (HTTP 200,
+    ``ok`` true or false)."""
     return await explore(principal, ref, body.root, request.scope.get("state"))
 
 
-@connections_router.get("/{ref:path}", response_model=BoundConnection)
+@connections_router.get("/{ref:path}", response_model=ConnectionView)
 def get_connection(
-    ref: str, principal: Principal = Depends(current_principal)
-) -> BoundConnection:
-    return _with_agents(get_connections_service().get(principal, ref))
+    ref: str,
+    request: Request,
+    scope: str | None = Query(None),
+    principal: Principal = Depends(current_principal),
+) -> ConnectionView:
+    conn = get_connections_service().get(principal, ref, _scope(scope))
+    return _view(conn, request, principal)
 
 
-@connections_router.patch("/{ref:path}", response_model=Connection)
+@connections_router.patch("/{ref:path}", response_model=UpdatedView)
 def update_connection(
-    ref: str, body: UpdateBody, principal: Principal = Depends(current_principal)
-) -> Connection:
-    """Change the stored password, JDBC options, or pinned certificate."""
-    return get_connections_service().update(
+    ref: str,
+    body: UpdateBody,
+    request: Request,
+    scope: str | None = Query(None),
+    principal: Principal = Depends(current_principal),
+) -> UpdatedView:
+    """Replace the whole document, or rotate the values in ``secrets``."""
+    done = get_connections_service().update(
         principal,
         ref,
-        password=body.password,
-        options=body.options,
-        unset_options=body.unset_options,
-        fingerprint=body.fingerprint,
+        document=body.document,
+        secrets=body.secrets,
+        scope=_scope(scope),
+    )
+    view = _view(done.connection, request, principal)
+    allowed = readable(getattr(request.state, "scopes", None) or [], "agents")
+    shown = (
+        (lambda ids: ids)
+        if "*" in allowed
+        else (lambda ids: [a for a in ids if a in allowed])
+    )
+    return UpdatedView(
+        **view.model_dump(),
+        replaced=Replaced(
+            agents=shown(done.agents),
+            processes=done.processes,
+            agents_kept_narrow=shown(done.agents_kept_narrow),
+        ),
     )
 
 
 @connections_router.delete("/{ref:path}", status_code=204)
 def remove_connection(
-    ref: str, principal: Principal = Depends(current_principal)
+    ref: str,
+    scope: str | None = Query(None),
+    principal: Principal = Depends(current_principal),
 ) -> Response:
-    """Delete the connection and its stored password; 409 while agents are bound."""
-    get_connections_service().remove(principal, ref)
+    """Delete the connection and its stored values; 409 while agents use it."""
+    get_connections_service().remove(principal, ref, _scope(scope))
     return Response(status_code=204)

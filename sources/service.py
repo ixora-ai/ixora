@@ -1,5 +1,6 @@
-"""An ixora/v3 agent's sources: their secrets, their managed IBM i
-connections, and the Toolbox configuration the agent's child loads.
+"""An ixora/v3 agent's sources: their agent-owned connections (one per
+inline source, of any type, holding its document and secret ids), their
+secrets, and the Toolbox configuration the agent's child loads.
 
 Manifest apply runs two steps here (:mod:`app.manifest.apply`):
 
@@ -10,27 +11,31 @@ Manifest apply runs two steps here (:mod:`app.manifest.apply`):
    otherwise), each ibmi source a certificate pin
    (400 ``source_pin_required``), the Toolbox sources are loaded once with the
    secrets (``toolbox invoke``; 422 ``toolbox_rejected``, 501
-   ``toolbox_not_installed``), and each ibmi source's managed connection is
-   created or changed, which signs on only when something changed.
+   ``toolbox_not_installed``), and each ibmi source's agent-owned connection
+   is created or changed, which signs on only when something changed.
 2. :func:`store`, after the write and also when the definition is unchanged,
    so a rotated password lands: the secrets go to the vault (kind
-   ``agent.source.secret``, named ``<agent>/<NAME>``, owned by the applier),
-   one ``agent_sources`` row per source, the managed connections' slots are
-   bound with the surface that runs, sources the manifest dropped are removed,
-   and the agent's Toolbox child stops when the configuration or secrets it
-   would load now differ from those it runs on (it starts again on its next
-   use).
+   ``agent.source.secret``, named ``<agent>/<NAME>``, sealed again under the
+   applier), each source's document and secret ids to its agent-owned
+   connection (which moves to the applier), one ``agent_sources`` row per
+   source, the ibmi slots are bound with the surface that runs, sources the
+   manifest dropped are removed (their row before their connection), and
+   the agent's Toolbox child stops when the configuration or secrets it would
+   load now differ from those it runs on (it starts again on its next use).
 
-:func:`check_applier` runs before both, on diff and apply: a ``type: sqlite``
-source is for admins only (a SQLite file has no login, so its boundary is the
-API process's own files), and a non-admin's database source must name one
-host (in ``host``, a URL field or an address field) that resolves, and to no
-loopback, unspecified or link-local address and no address of this stack's
-own services or of this container; its ``queryParams`` may not name another
-host. Addresses are compared, not names, so a container name or an IP address
-of a service is refused like the service's name. The check runs when the
-manifest is applied: the child resolves the host again when it connects, so
-DNS that answers differently then is not caught.
+:func:`check_document` is the host check of every source document: a
+manifest's inline source (on diff and apply) and a connection's document
+(add and update). A ``type: sqlite`` document is for admins only (a SQLite
+file has no login, so its boundary is the API process's own files). For a
+non-admin, and for an admin on an instance connection, a database document
+must name one host (in ``host``, a URL field or an address field) that
+resolves, and to no loopback, unspecified or link-local address and no
+address of this stack's own services or of this container; its
+``queryParams`` may not name another host. Addresses are compared, not names,
+so a container name or an IP address of a service is refused like the
+service's name. It is a deny list, run when the document is stored: the
+child resolves the host again when it connects, so DNS that answers
+differently then is not caught.
 
 :func:`forget_sources` undoes all of it when the agent is deleted, and
 :func:`load` is the Toolbox supervisor's loader: the agent's Toolbox YAML
@@ -61,11 +66,12 @@ from connections.service import (
     Connection,
     ConnectionsError,
     InvalidConnection,
+    OwnerDisabled,
     get_connections_service,
     normalize_host,
 )
 from db.engine import get_engine
-from db.tables import agent_sources
+from db.tables import agent_sources, connections, principals
 from vault import Vault, VaultError, get_vault
 from vault.errors import SecretNotFound
 
@@ -81,13 +87,22 @@ IBMI = "ibmi"
 
 @dataclass(frozen=True)
 class SourceRow:
+    """An ``agent_sources`` row with its connection's document and secrets."""
+
     agent_id: str
     source: str
     type: str
+    # The source document as the manifest's lowering wrote it (type included;
+    # a Toolbox source's access too), rebuilt from the connection.
     config: dict[str, Any]
-    # NAME -> vault secret id
+    # NAME -> vault secret id, from the connection.
     secret_ids: dict[str, UUID]
-    connection_id: UUID | None
+    connection_id: UUID
+    # The effective access at apply: the agent's cap.
+    access: str = "read_only"
+    # The connection's owner, and whether they are disabled.
+    owner: str = ""
+    owner_disabled: bool = False
 
 
 class SourceTool(BaseModel):
@@ -399,28 +414,45 @@ def _endpoint_host(value: str) -> str | None:
     return host
 
 
-def check_applier(compiled: Compiled, principal: Principal) -> None:
-    """Refuse a source the applier may not declare (module docs): a
-    ``type: sqlite`` source unless they are an admin (403
-    ``sqlite_admin_only``), and, for a non-admin, a database source that
-    would connect to this stack itself (400 ``source_host_refused``,
-    :func:`_refuse_internal`). A host written as a reference is checked in
-    :meth:`SourcesService.prepare`, once its value is known."""
-    lowered = compiled.v3
-    assert lowered is not None
-    if principal.is_admin:
+def check_document(
+    type_: str,
+    document: Mapping[str, Any],
+    principal: Principal,
+    scope: str,
+    *,
+    values: Mapping[str, SecretStr] | None = None,
+    where: str = "document",
+) -> None:
+    """Refuse a source document ``principal`` may not store (module docs): a
+    ``type: sqlite`` one unless they are an admin (403 ``sqlite_admin_only``),
+    and, for a non-admin or on an instance connection, one that would connect
+    to this stack itself (400 ``source_host_refused``). An ``ibmi`` document
+    is not checked here: its sign-on goes through a pinned certificate. A
+    host written as a reference is checked once ``values`` holds its value."""
+    if type_ == IBMI:
         return
-    sqlite = [n for n, s in lowered.sources.items() if s.type == "sqlite"]
-    if sqlite:
+    if type_ == "sqlite" and not principal.is_admin:
         raise ApiError(
             403,
             "sqlite_admin_only",
-            f"sources.{sqlite[0]}: only an admin may declare a SQLite source. "
-            "A SQLite file has no login, so the API process's own files are "
-            "its boundary: a statement can create and write any file the "
-            "instance can write.",
+            f"{where}: only an admin may declare a SQLite source. A SQLite file "
+            "has no login, so the API process's own files are its boundary: a "
+            "statement can create and write any file the instance can write.",
         )
-    _refuse_internal(lowered, {}, str(principal.id))
+    if principal.is_admin and scope != "instance":
+        return
+    _refuse_internal(where, document, values or {}, str(principal.id))
+
+
+def check_applier(compiled: Compiled, principal: Principal) -> None:
+    """:func:`check_document` of each inline source of a manifest (an
+    agent-owned connection: personal), before its values are known."""
+    lowered = compiled.v3
+    assert lowered is not None
+    for name, spec in lowered.sources.items():
+        check_document(
+            spec.type, spec.document, principal, "personal", where=f"sources.{name}"
+        )
 
 
 def _targets(doc: Mapping[str, Any]) -> list[tuple[str, Any]]:
@@ -445,51 +477,45 @@ def _targets(doc: Mapping[str, Any]) -> list[tuple[str, Any]]:
 
 
 def _refuse_internal(
-    lowered: Lowered, values: Mapping[str, SecretStr], person: str
+    where: str, doc: Mapping[str, Any], values: Mapping[str, SecretStr], person: str
 ) -> None:
-    """For a non-admin: refuse (400 ``source_host_refused``) a source whose
-    host, URL or address is not one host, does not resolve, or reaches this
-    stack itself or a loopback or local address
-    (:func:`_host_refusal`), and one whose ``queryParams`` names another
-    host. A field that holds a reference without a value yet is skipped."""
+    """Refuse (400 ``source_host_refused``) a document whose host, URL or
+    address is not one host, does not resolve, or reaches this stack itself
+    or a loopback or local address (:func:`_host_refusal`), and one whose
+    ``queryParams`` names another host. A field that holds a reference
+    without a value yet is skipped."""
     from app.manifest.v3 import REF
 
-    for name, spec in lowered.sources.items():
-        if spec.engine == IBMI:
-            continue
-        for field_name, raw in _targets(spec.document):
-            where = f"sources.{name}.{field_name}"
-            if raw is None:
-                raise ApiError(
-                    400,
-                    "source_host_refused",
-                    f"{where}: a connection parameter may not name a host; "
-                    "only an admin may set it. Put the host in host.",
-                )
-            reason: str | None
-            if not isinstance(raw, str):
-                reason = "is not a single host name or IP address"
-                value = repr(raw)
-            else:
-                text = raw
-                if REF.search(text):
-                    if not all(n in values for n in REF.findall(text)):
-                        continue
-                    text = _substitute(text, values)
-                host = text if field_name == "host" else _endpoint_host(text)
-                reason = (
-                    "has no host to check"
-                    if host is None
-                    else _host_refusal(host, person)
-                )
-                value = repr(host if host is not None else text)
-            if reason is not None:
-                raise ApiError(
-                    400,
-                    "source_host_refused",
-                    f"{where}: {value} {reason}; only an admin may declare a "
-                    "source there.",
-                )
+    for field_name, raw in _targets(doc):
+        at = f"{where}.{field_name}"
+        if raw is None:
+            raise ApiError(
+                400,
+                "source_host_refused",
+                f"{at}: a connection parameter may not name a host; only an "
+                "admin may set it. Put the host in host.",
+            )
+        reason: str | None
+        if not isinstance(raw, str):
+            reason = "is not a single host name or IP address"
+            value = repr(raw)
+        else:
+            text = raw
+            if REF.search(text):
+                if not all(n in values for n in REF.findall(text)):
+                    continue
+                text = _substitute(text, values)
+            host = text if field_name == "host" else _endpoint_host(text)
+            reason = (
+                "has no host to check" if host is None else _host_refusal(host, person)
+            )
+            value = repr(host if host is not None else text)
+        if reason is not None:
+            raise ApiError(
+                400,
+                "source_host_refused",
+                f"{at}: {value} {reason}; only an admin may declare a source there.",
+            )
 
 
 def _refusal(name: str, exc: Exception) -> ApiError:
@@ -524,7 +550,7 @@ class Prepared:
         for source, (_, status) in self.connections.items():
             if status == "created":
                 try:
-                    get_sources_service().connections.remove_managed(
+                    get_sources_service().connections.remove_agent_owned(
                         self.agent_id, source
                     )
                 except Exception:
@@ -555,22 +581,42 @@ class SourcesService:
     # -- rows ----------------------------------------------------------------
 
     def rows_of(self, agent_ids: Iterable[str]) -> dict[str, dict[str, SourceRow]]:
-        """Each agent's ``agent_sources`` rows by source, in one query."""
+        """Each agent's ``agent_sources`` rows by source, with their
+        connections' documents and secret ids, in one query."""
         wanted = list(agent_ids)
         if not wanted:
             return {}
         found: dict[str, dict[str, SourceRow]] = {}
+        query = (
+            select(
+                agent_sources,
+                connections.c.config,
+                connections.c.secret_ids,
+                connections.c.access.label("connection_access"),
+                principals.c.name.label("owner"),
+                principals.c.disabled_at,
+            )
+            .join(connections, connections.c.id == agent_sources.c.connection_id)
+            .join(principals, principals.c.id == connections.c.owner_id)
+            .where(agent_sources.c.agent_id.in_(wanted))
+        )
         with self._db().connect() as db:
-            for row in db.execute(
-                select(agent_sources).where(agent_sources.c.agent_id.in_(wanted))
-            ):
+            for row in db.execute(query):
+                document = {"type": row.type, **dict(row.config)}
+                if row.type != IBMI:
+                    document["access"] = row.connection_access
                 found.setdefault(row.agent_id, {})[row.source] = SourceRow(
                     agent_id=row.agent_id,
                     source=row.source,
                     type=row.type,
-                    config=dict(row.config),
-                    secret_ids={k: UUID(v) for k, v in (row.secret_ids or {}).items()},
+                    config=document,
+                    secret_ids={
+                        k: UUID(str(v)) for k, v in (row.secret_ids or {}).items()
+                    },
                     connection_id=row.connection_id,
+                    access=row.access,
+                    owner=row.owner,
+                    owner_disabled=row.disabled_at is not None,
                 )
         return found
 
@@ -592,8 +638,15 @@ class SourcesService:
         values, changed = self._values(agent_id, lowered, bundle, stored, principal)
         self._require_resent(agent_id, lowered, bundle, rows, changed)
         self._check_values(lowered, values)
-        if not principal.is_admin:
-            _refuse_internal(lowered, values, str(principal.id))
+        for name, spec in lowered.sources.items():
+            check_document(
+                spec.type,
+                spec.document,
+                principal,
+                "personal",
+                values=values,
+                where=f"sources.{name}",
+            )
         pins = self._pins(agent_id, lowered, bundle, values)
         if lowered.toolbox is not None:
             self._validate_toolbox(lowered, values)
@@ -667,7 +720,7 @@ class SourcesService:
         bundle (400 ``secret_missing``), so an apply that moves a source, by
         anyone, an admin included, never sends a stored password to a host
         it chose."""
-        current = self.connections.managed(agent_id)
+        current = self.connections.agent_owned(agent_id)
         missing: list[str] = []
         for name, spec in lowered.sources.items():
             row = rows.get(name)
@@ -731,7 +784,7 @@ class SourcesService:
         """Each ibmi source's pin: the manifest's ``fingerprint``, else the
         bundle's, else its managed connection's when the host and port are
         unchanged."""
-        current = self.connections.managed(agent_id)
+        current = self.connections.agent_owned(agent_id)
         pins: dict[str, str] = {}
         required: list[str] = []
         for name, spec in lowered.sources.items():
@@ -743,7 +796,7 @@ class SourcesService:
                 try:
                     host = normalize_host(_substitute(spec.document["host"], values))
                 except InvalidConnection:
-                    host = None  # put_managed refuses it
+                    host = None  # sign_on_agent_owned refuses it
                 if (connection.host, connection.port) == (host, spec.document["port"]):
                     pin = connection.tls_fingerprint
             if pin is None:
@@ -803,7 +856,7 @@ class SourcesService:
     ) -> tuple[Connection, str]:
         doc = spec.document
         try:
-            return self.connections.put_managed(
+            return self.connections.sign_on_agent_owned(
                 principal,
                 agent_id,
                 spec.name,
@@ -822,9 +875,10 @@ class SourcesService:
     def store(
         self, compiled: Compiled, prepared: Prepared, principal: Principal, surface: str
     ) -> list[SourceResult]:
-        """Store the secrets and rows, bind the managed slots to ``surface``,
-        remove the dropped sources, restart the Toolbox child (module docs,
-        step 2). Returns each source's status, the removed ones last."""
+        """Store the secrets, connections and rows, bind the ibmi slots to
+        ``surface``, remove the dropped sources, restart the Toolbox child
+        (module docs, step 2). Returns each source's status, the removed ones
+        last."""
         from runtime.bindings import get_bindings_service
 
         lowered = compiled.v3
@@ -833,28 +887,26 @@ class SourcesService:
         stored = {
             n: i for row in prepared.rows.values() for n, i in row.secret_ids.items()
         }
-        ids: dict[str, UUID] = {}
-        for name in lowered.secrets:
-            if name in stored and name not in prepared.changed:
-                ids[name] = stored[name]
-                continue
-            ids[name] = (
-                self._secrets()
-                .put(
-                    owner_id=principal.id,
-                    kind=SECRET_KIND,
-                    name=secret_name(agent_id, name),
-                    value=prepared.values[name],
-                    secret_id=stored.get(name),
-                    actor=principal.name,
-                    via=principal.via,
-                )
-                .id
+        # Every value is sealed again under the applier, who owns the
+        # agent's connections from now on (the latest-applier rule).
+        ids: dict[str, UUID] = {
+            name: self._secrets()
+            .put(
+                owner_id=principal.id,
+                kind=SECRET_KIND,
+                name=secret_name(agent_id, name),
+                value=prepared.values[name],
+                secret_id=stored.get(name),
+                actor=principal.name,
+                via=principal.via,
             )
+            .id
+            for name in lowered.secrets
+        }
         results: list[SourceResult] = []
         bindings = get_bindings_service()
         for name, spec in lowered.sources.items():
-            connection, did = prepared.connections.get(name, (None, None))
+            signed, did = prepared.connections.get(name, (None, None))
             row = prepared.rows.get(name)
             if row is None:
                 status = "created"
@@ -867,8 +919,31 @@ class SourcesService:
                 status = "updated"
             else:
                 status = "unchanged"
-            self._upsert(agent_id, spec, ids, connection, principal)
-            if connection is not None:
+            access = str(spec.document.get("access", "read_only"))
+            try:
+                connection = self.connections.put_agent_owned(
+                    principal,
+                    agent_id,
+                    name,
+                    type_=spec.type,
+                    config={
+                        k: v
+                        for k, v in spec.document.items()
+                        if k not in ("type", "access")
+                    },
+                    secret_ids={n: ids[n] for n in dict.fromkeys(spec.refs)},
+                    access=access,
+                )
+            except (ConnectionsError, VaultError) as exc:
+                raise _refusal(name, exc) from None
+            self._upsert(
+                agent_id,
+                spec,
+                connection,
+                access if spec.engine != IBMI else connection.access,
+                principal,
+            )
+            if signed is not None:
                 bindings.bind_managed(principal, agent_id, name, connection.id, surface)
             results.append(
                 SourceResult(
@@ -876,28 +951,24 @@ class SourcesService:
                     type=spec.type,
                     engine=spec.engine,
                     status=status,
-                    connection=None if connection is None else connection.name,
+                    connection=None if signed is None else connection.name,
                     tools=spec.tools,
                 )
             )
         for name, row in prepared.rows.items():
             if name in lowered.sources:
                 continue
-            removed = self.connections.remove_managed(agent_id, name, actor=principal)
-            with self._db().begin() as db:
-                db.execute(
-                    delete(agent_sources).where(
-                        agent_sources.c.agent_id == agent_id,
-                        agent_sources.c.source == name,
-                    )
-                )
+            # The row goes before its connection (the foreign key restricts).
+            removed = self.connections.remove_agent_owned(
+                agent_id, name, actor=principal
+            )
             results.append(
                 SourceResult(
                     name=name,
                     type=row.type,
                     engine="ibmi" if row.type == IBMI else "toolbox",
                     status="removed",
-                    connection=removed[0] if removed else None,
+                    connection=removed[0] if removed and row.type == IBMI else None,
                     tools=[],
                 )
             )
@@ -912,15 +983,14 @@ class SourcesService:
         self,
         agent_id: str,
         spec: SourceSpec,
-        ids: Mapping[str, UUID],
-        connection: Connection | None,
+        connection: Connection,
+        access: str,
         principal: Principal,
     ) -> None:
         values = {
             "type": spec.type,
-            "config": spec.document,
-            "secret_ids": {n: str(ids[n]) for n in dict.fromkeys(spec.refs)},
-            "connection_id": None if connection is None else connection.id,
+            "connection_id": connection.id,
+            "access": access,
             "applied_by": principal.id,
         }
         upsert = insert(agent_sources).values(
@@ -953,18 +1023,19 @@ class SourcesService:
 
         bindings = get_bindings_service()
         rows = self.rows(agent_id)
-        for name, connection in self.connections.managed(agent_id).items():
-            bindings.bind_managed(principal, agent_id, name, connection.id, surface)
+        for name, connection in self.connections.agent_owned(agent_id).items():
+            if connection.type == IBMI:
+                bindings.bind_managed(principal, agent_id, name, connection.id, surface)
         if any(row.type != IBMI for row in rows.values()):
             _toolbox().get_supervisor().restart(agent_id)
 
     def forget(self, agent_id: str, actor: Principal | None = None) -> None:
-        """Drop an agent's sources: its managed connections (with their
-        bindings), its secrets, its rows and its Toolbox child. Runs when the
+        """Drop an agent's sources: its rows, then its agent-owned connections
+        (with their bindings), its secrets and its Toolbox child. Runs when the
         agent is deleted, and when an ixora/v2 manifest replaces an ixora/v3
         one (``actor`` is then the applier)."""
         rows = self.rows(agent_id)
-        self.connections.remove_managed(agent_id, actor=actor)
+        self.connections.remove_agent_owned(agent_id, actor=actor)
         for secret_id in {i for row in rows.values() for i in row.secret_ids.values()}:
             self._delete_secret(secret_id, actor)
         with self._db().begin() as db:
@@ -983,15 +1054,15 @@ class SourcesService:
         endpoints: bool = False,
     ) -> dict[str, list[SourceView]]:
         """Each agent's sources (``configs``: agent id -> the stored config
-        that runs), with the managed connections read in one query. With
+        that runs), with the agent-owned connections read in one query. With
         ``endpoints`` (the caller owns the agents or is an admin), each ibmi
-        source carries its managed connection's host and port."""
+        source carries its connection's host and port."""
         from app.manifest.compile import DEFINITION_KEY
 
         wanted = {a: c for a, c in configs.items() if definition_sources(c)}
         if not wanted:
             return {}
-        managed = self.connections.managed_of(wanted)
+        managed = self.connections.agent_owned_of(wanted)
         supervisor = _toolbox().get_supervisor()
         views: dict[str, list[SourceView]] = {}
         for agent_id, config in wanted.items():
@@ -1009,7 +1080,9 @@ class SourcesService:
                         type=doc["type"],
                         engine="ibmi" if ibmi else "toolbox",
                         access=None if ibmi else doc.get("access"),
-                        connection=None if connection is None else connection.name,
+                        connection=(
+                            connection.name if ibmi and connection is not None else None
+                        ),
                         config=masked_config(doc),
                         secrets=_refs(doc),
                         state=(
@@ -1024,7 +1097,11 @@ class SourcesService:
                         error=None if ibmi else supervisor.error(agent_id),
                         endpoint=(
                             SourceEndpoint(host=connection.host, port=connection.port)
-                            if endpoints and ibmi and connection is not None
+                            if endpoints
+                            and ibmi
+                            and connection is not None
+                            and connection.host is not None
+                            and connection.port is not None
                             else None
                         ),
                     )
@@ -1085,7 +1162,7 @@ class SourcesService:
             detail: str | None = None
             try:
                 if doc["type"] == IBMI:
-                    self.connections.check_managed(principal, agent_id, name)
+                    self.connections.check_agent_owned(principal, agent_id, name)
                 else:
                     alone = {name: doc}
                     service.validate(
@@ -1129,6 +1206,13 @@ class SourcesService:
         if not isinstance(spec, dict) or not spec.get("sources"):
             return None
         service = _toolbox()
+        disabled = [
+            row
+            for row in self.rows(agent_id).values()
+            if row.type != IBMI and row.owner_disabled
+        ]
+        if disabled:
+            raise OwnerDisabled(disabled[0].owner, disabled[0].source)
         env = self._env(agent_id, service.refs(spec["sources"]), "toolbox.start")
         return service.render(spec["sources"], spec["tools"], spec["prebuilt"]), env
 

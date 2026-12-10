@@ -63,6 +63,7 @@ from connections.service import (
     Connection,
     ConnectionsError,
     ConnectionTarget,
+    InvalidConnection,
     get_connections_service,
 )
 from db.engine import get_engine
@@ -523,10 +524,16 @@ class BindingsService:
             if slot in chosen:
                 raise InvalidBinding(f"Profile '{slot}' is assigned more than once")
             connection = service.get(principal, ref)
-            if connection.managed_by is not None:
+            if connection.agent_id is not None:
                 # It fills only its own agent's slot: that agent's next apply
                 # changes or removes it.
-                raise ConnectionManaged(connection.name, connection.managed_by)
+                raise ConnectionManaged(connection.name, connection.agent_id)
+            if connection.type != "ibmi" or connection.scope != "personal":
+                raise InvalidConnection(
+                    f"Connection '{ref}' is a {connection.scope} "
+                    f"{connection.type} connection; a binding takes a personal "
+                    "IBM i one"
+                )
             if connection.owner != principal.name:
                 raise NotConnectionOwner(
                     f"Connection '{ref}' belongs to {connection.owner}; only its "

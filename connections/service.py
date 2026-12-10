@@ -1,29 +1,48 @@
-"""Stored IBM i sign-ons: one system, one user profile, its password (in the
-vault), JDBC options, and a pinned TLS certificate, owned by a principal.
+"""Stored database connections: an IBM i sign-on, or a Toolbox source document
+(Postgres, MySQL, SQLite and every other type MCP Toolbox knows), owned by a
+principal.
 
-Trust on first use: :meth:`ConnectionsService.probe_certificate` shows the
-certificate the Mapepire daemon presents; the caller confirms it and passes its
-fingerprint to :meth:`~ConnectionsService.add`, which signs on through that pin
-before anything is stored. Every job opened on a connection afterwards checks
-the same pin before sending the password.
+A connection has a ``scope``. A *personal* connection is its owner's: only
+they change, check or explore it, and an admin reads it. An *instance*
+connection is every member's to read, check and explore; only admins add,
+change and remove one, and ``owner`` records the admin who added it. A
+*SQLite* connection is for admins only, on every surface that lets the
+caller choose the SQL: a SQLite file has no login, so the API process's own
+files are its boundary.
 
-The password is sealed in the vault (kind ``connection.password``, named by the
-connection id) bound to the host, port, user, and pinned certificate, and
-revealed with the connection row's own copy of them: an edit to the row that
-redirects the password to another system, or swaps the pin for an attacker's
-certificate, makes it fail to decrypt.
+An *agent-owned* connection holds an ixora/v3 agent's inline source (one per
+source; ``agent_id`` and ``agent_source`` say which). Manifest apply creates,
+changes and removes it (:meth:`ConnectionsService.put_agent_owned`,
+:meth:`~ConnectionsService.remove_agent_owned`), and moves it, with its
+secrets, to whoever applied the agent last. Update and remove refuse it
+(:class:`ConnectionManaged`), and a name never resolves to one: it is named by
+its id.
 
-Each owner has at most one *default* connection. It runs the owner's own
-agents, and the code-defined ones, on profile slots no binding fills
-(:mod:`runtime.resolve`); it is never shared. The first connection an owner
-adds while they have none becomes it.
+An IBM i connection keeps its own columns, and its document is rendered from
+them. Trust on first use: :meth:`ConnectionsService.probe_certificate` shows
+the certificate the Mapepire daemon presents; the caller confirms it and puts
+its fingerprint in the document, and :meth:`~ConnectionsService.add` signs on
+through that pin before anything is stored. Every job opened on a connection
+afterwards checks the same pin before sending the password. The password is
+sealed in the vault (kind ``connection.password``, named by the connection id)
+bound to the host, port, user, and pinned certificate, and revealed with the
+connection row's own copy of them: an edit to the row that redirects the
+password to another system, or swaps the pin for an attacker's certificate,
+makes it fail to decrypt.
 
-A *managed* connection belongs to an ixora/v3 agent's manifest: one per
-``type: ibmi`` source, named ``<agent>.<source>``, owned by whoever applied it
-first, and never a default. Manifest apply creates, changes and removes it
-(:meth:`ConnectionsService.put_managed`, :meth:`~ConnectionsService.
-remove_managed`); update, remove and set-default refuse it
-(:class:`ConnectionManaged`).
+A Toolbox connection stores its document (``config``) with ``${NAME}``
+references, and each value in the vault (kind ``connection.secret``, named
+``<connection id>/<NAME>``), sealed to the connection id and a digest of the
+document: the document decides where a value is sent, so a document changed
+outside this service fails to decrypt. Add, update and check sign on through a
+one-off Toolbox load of the one source (``toolbox.service.validate``), which
+counts toward the same per-principal sign-on limit as an IBM i sign-on.
+
+Each owner has at most one *default* connection, a personal IBM i one that is
+not agent-owned. It runs the owner's own agents, and the code-defined ones,
+on profile slots no binding fills (:mod:`runtime.resolve`); it is never
+shared. The first such connection an owner adds while they have none becomes
+it.
 
 Synchronous methods that sign on or close pools run the Mapepire coroutines on
 the application's event loop (where the pools live) when called from a request
@@ -36,13 +55,15 @@ import asyncio
 import base64
 import builtins
 import hashlib
+import json
 import logging
+import os
 import re
 import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cache
 from typing import Any, Literal, TypeVar, cast, get_args
@@ -52,17 +73,18 @@ import anyio
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from pydantic import SecretStr
-from sqlalchemy import ColumnElement, Row, delete, func, insert, select, update
+from sqlalchemy import ColumnElement, Row, delete, func, insert, or_, select, update
 from sqlalchemy.engine import Connection as DbConnection
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
+from app.errors import ApiError
 from auth.context import current_principal
 from auth.principals import Principal
 from auth.rate_limit import RateLimiter
 from connections.signon import SignOn, sign_on
 from db.engine import get_engine, violates_constraint
-from db.tables import agent_bindings, connections, principals
+from db.tables import agent_bindings, agent_sources, connections, principals
 from mapepire import pool as mapepire_pool
 from mapepire import (
     DaemonServer,
@@ -79,12 +101,25 @@ from mapepire import (
     resolve,
 )
 from vault import Vault, VaultError, get_vault, redact
+from vault.errors import SecretNotFound
 
 Access = Literal["read only", "read call", "all"]
 ACCESS_LEVELS: tuple[str, ...] = get_args(Access)
 DEFAULT_ACCESS: Access = "read call"
 DEFAULT_PORT = 8076
 PASSWORD_KIND = "connection.password"
+# The vault kind of a Toolbox connection's values (a connection someone added).
+SECRET_KIND = "connection.secret"
+# The vault kind of an agent-owned connection's values, named
+# ``<agent>/<NAME>``: two inline sources of one agent share a name's value.
+AGENT_SECRET_KIND = "agent.source.secret"
+IBMI = "ibmi"
+SQLITE = "sqlite"
+SCOPES = ("personal", "instance")
+Scope = Literal["personal", "instance"]
+# The reference an IBM i connection's rendered document shows for its password.
+IBMI_PASSWORD = "PASSWORD"
+
 # What one :meth:`ConnectionsService.query` result may take once parsed
 # (mapepire's estimate). Its callers, the manifest and authority checks, copy
 # the rows and keep them, so they get a cap below mapepire's free allowance,
@@ -138,12 +173,14 @@ class ConnectionNameTaken(ConnectionsError):
 
 
 class ConnectionInUse(ConnectionsError):
-    """Agents are bound to the connection (HTTP 409 ``{"agents": [...]}``)."""
+    """Agents run on the connection: their sources hold it, or their slots
+    are bound to it (HTTP 409 ``connection_in_use``, ``{"agents": [...]}``)."""
 
     def __init__(self, agent_ids: Sequence[str]) -> None:
         self.agent_ids = list(agent_ids)
         super().__init__(
-            f"Connection is bound to agent(s): {', '.join(self.agent_ids)}"
+            f"Connection is in use by agent(s): {', '.join(self.agent_ids)}; "
+            "remove it from their manifests or bindings first"
         )
 
 
@@ -211,20 +248,20 @@ class CertificateInfo:
 
 @dataclass(frozen=True)
 class Connection:
-    """A connection as callers may see it: no secrets."""
+    """A connection as callers may see it: no secret values."""
 
     id: UUID
     owner: str
     name: str
-    host: str
-    port: int
-    user: str
+    host: str | None
+    port: int | None
+    user: str | None
     system_name: str | None
     release: str | None
     special_authorities: list[str]
     group_profile: str | None
     options: dict[str, str]
-    tls_fingerprint: str
+    tls_fingerprint: str | None
     credential_version: int
     created_at: datetime
     updated_at: datetime
@@ -232,14 +269,52 @@ class Connection:
     last_used_at: datetime | None
     # Whether this is its owner's default connection.
     is_default: bool
-    # The ixora/v3 agent, and its source, whose manifest declares this
-    # connection; None for a connection someone added.
-    managed_by: str | None = None
-    managed_source: str | None = None
+    type: str = IBMI
+    scope: str = "personal"
+    # ``read_only`` or ``read_write`` (for ibmi, read_write when the JDBC
+    # access is ``all``).
+    access: str = "read_only"
+    # The stored document without type and access; ``{}`` on an ibmi
+    # connection someone added.
+    config: dict[str, Any] = field(default_factory=dict)
+    # NAME -> vault secret id.
+    secret_ids: dict[str, UUID] = field(default_factory=dict)
+    # The ixora/v3 agent, and its source, that owns this connection; None for
+    # a connection someone added.
+    agent_id: str | None = None
+    agent_source: str | None = None
+    owner_id: UUID | None = None
 
     @property
-    def access(self) -> str:
-        return self.options["access"]
+    def jdbc_access(self) -> str | None:
+        """An ibmi connection's JDBC access (``read only``, ``read call``,
+        ``all``)."""
+        return self.options.get("access")
+
+    def document(self) -> dict[str, Any]:
+        """The source document: an ibmi connection's rendered from its
+        columns (the password as ``${PASSWORD}``), a Toolbox one's as stored,
+        with ``access``. ``${NAME}`` references stay text."""
+        if self.type == IBMI and self.agent_id is not None:
+            # As the manifest wrote it: its references are the agent's.
+            return {"type": IBMI, **self.config}
+        if self.type == IBMI:
+            return {
+                "type": IBMI,
+                "host": self.host,
+                "port": self.port,
+                "user": self.user,
+                "password": f"${{{IBMI_PASSWORD}}}",
+                "fingerprint": self.tls_fingerprint,
+                "options": dict(self.options),
+            }
+        return {"type": self.type, **self.config, "access": self.access}
+
+    def secret_names(self) -> list[str]:
+        """The ``${NAME}`` references of the document."""
+        if self.type == IBMI and self.agent_id is None:
+            return [IBMI_PASSWORD]
+        return _references(self.config)
 
 
 @dataclass(frozen=True)
@@ -256,6 +331,19 @@ class ConnectionTarget:
     pool_key: str  # f"conn:{id}:v{credential_version}", ":explore" appended to explore
     # The owner's name: the pool's host lookups count against them.
     owner: str
+
+
+@dataclass(frozen=True)
+class Updated:
+    """An update's connection and what it replaced: the agents that run on
+    the connection, the Toolbox processes stopped so the next call starts on
+    the new settings, and the agents whose applied access stays narrower than
+    the connection's new access until they are applied again."""
+
+    connection: Connection
+    agents: builtins.list[str] = field(default_factory=builtins.list)
+    processes: int = 0
+    agents_kept_narrow: builtins.list[str] = field(default_factory=builtins.list)
 
 
 # ---------------------------------------------------------------------------
@@ -482,14 +570,22 @@ def _to_connection(row: Row[Any]) -> Connection:
         last_checked_at=row.last_checked_at,
         last_used_at=row.last_used_at,
         is_default=row.is_default,
-        managed_by=row.managed_agent_id,
-        managed_source=row.managed_source,
+        type=row.type,
+        scope=row.scope,
+        access=row.access,
+        config=dict(row.config),
+        secret_ids={k: UUID(str(v)) for k, v in (row.secret_ids or {}).items()},
+        agent_id=row.agent_id,
+        agent_source=row.agent_source,
+        owner_id=row.owner_id,
     )
 
 
 def managed_name(agent_id: str, source: str) -> str:
-    """``<agent>.<source>``; ``agent-<hash>.<source>`` when the agent id makes
-    no valid connection name (a character it refuses, or past 64)."""
+    """An agent-owned connection's name: ``<agent>.<source>``;
+    ``agent-<hash>.<source>`` when the agent id makes no valid connection
+    name (a character it refuses, or past 64). ``db.tables`` writes the same
+    rule in SQL for the migration."""
     name = f"{agent_id}.{source}"
     if _NAME.fullmatch(name) and not _is_uuid(name):
         return name
@@ -497,9 +593,49 @@ def managed_name(agent_id: str, source: str) -> str:
     return f"agent-{digest}.{source}"
 
 
-def _refuse_managed(row: Row[Any]) -> None:
-    if row.managed_agent_id is not None:
-        raise ConnectionManaged(row.name, row.managed_agent_id)
+def _references(value: Any) -> list[str]:
+    """The ``${NAME}`` references in ``value``'s strings, once each, in order."""
+    from app.manifest.v3 import references
+
+    return list(dict.fromkeys(references(value)))
+
+
+def ibmi_access(options: Mapping[str, str]) -> str:
+    """The ``access`` column of an ibmi connection: its JDBC access ``all``
+    is ``read_write``, anything else ``read_only``."""
+    return "read_write" if options.get("access") == "all" else "read_only"
+
+
+def document_digest(type_: str, config: Mapping[str, Any]) -> str:
+    """SHA-256 of the canonical JSON of a stored document, type included: a
+    Toolbox connection's secrets are sealed to it."""
+    canonical = json.dumps(
+        {**config, "type": type_}, sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _secret_bound(
+    connection_id: UUID, type_: str, config: Mapping[str, Any]
+) -> dict[str, Any]:
+    return {
+        "connection": str(connection_id),
+        "document": document_digest(type_, config),
+    }
+
+
+def _admin_required(what: str) -> ApiError:
+    return ApiError(403, "admin_required", f"Only an admin {what}")
+
+
+def _sqlite_admin_only(name: str) -> ApiError:
+    return ApiError(
+        403,
+        "sqlite_admin_only",
+        f"Connection '{name}' is a SQLite file: only an admin adds, changes, "
+        "checks or explores one. A SQLite file has no login, so a statement "
+        "can create and write any file the instance can write.",
+    )
 
 
 _ROWS = select(
@@ -516,18 +652,107 @@ def _lock_owner(tx: DbConnection, owner_id: UUID) -> None:
     )
 
 
-def _matching(owner: Principal, ref: str) -> ColumnElement[bool]:
-    """The rows ``ref`` names for ``owner``: a name or id of the caller's own,
-    or ``<owner>/<name>``. Admins reach every owner's rows."""
-    clause: ColumnElement[bool]
+def _visible(principal: Principal) -> ColumnElement[bool]:
+    """The rows ``principal`` may read: every instance connection, and their
+    own personal and agent-owned ones (an admin, everyone's)."""
+    if principal.is_admin:
+        return connections.c.id.is_not(None)
+    return (connections.c.scope == "instance") | (
+        connections.c.owner_id == principal.id
+    )
+
+
+def _matching(principal: Principal, ref: str, scope: str | None) -> ColumnElement[bool]:
+    """The rows ``ref`` may name for ``principal``: an id (any row they may
+    read), ``<owner>/<name>`` (a personal connection; another owner's for an
+    admin only), or a name among the connections that are not agent-owned:
+    their personal one, and the instance one. ``scope`` picks one of the two."""
+    if _is_uuid(ref):
+        return (connections.c.id == UUID(ref)) & _visible(principal)
+    named = connections.c.agent_id.is_(None)
     if "/" in ref:
         owner_name, name = ref.split("/", 1)
-        clause = (principals.c.name == owner_name) & (connections.c.name == name)
-    elif _is_uuid(ref):
-        clause = connections.c.id == UUID(ref)
-    else:
-        return (connections.c.owner_id == owner.id) & (connections.c.name == ref)
-    return clause if owner.is_admin else clause & (connections.c.owner_id == owner.id)
+        clause = (
+            named
+            & (connections.c.scope == "personal")
+            & (principals.c.name == owner_name)
+            & (connections.c.name == name)
+        )
+        if not principal.is_admin:
+            clause = clause & (connections.c.owner_id == principal.id)
+        return clause
+    personal = (connections.c.scope == "personal") & (
+        connections.c.owner_id == principal.id
+    )
+    instance = connections.c.scope == "instance"
+    candidates = {"personal": personal, "instance": instance}.get(
+        scope or "", or_(personal, instance)
+    )
+    return named & (connections.c.name == ref) & candidates
+
+
+def _name_taken(exc: IntegrityError, name: str, scope: str) -> Exception:
+    if violates_constraint(exc, "connections_personal_name_key"):
+        return ConnectionNameTaken(f"You already have a connection named '{name}'")
+    if violates_constraint(exc, "connections_instance_name_key"):
+        return ConnectionNameTaken(f"An instance connection named '{name}' exists")
+    return exc
+
+
+def _refuse_unbindable(row: Row[Any]) -> None:
+    """Bindings and the default connection take a personal IBM i connection
+    someone added (422 ``invalid_connection`` otherwise)."""
+    if row.agent_id is not None:
+        raise ConnectionManaged(row.name, row.agent_id)
+    if row.type != IBMI or row.scope != "personal":
+        raise InvalidConnection(
+            f"Connection '{row.name}' is a {row.scope} {row.type} connection; "
+            "bindings and the default connection take a personal IBM i one"
+        )
+
+
+def _refuse_missing_sqlite(
+    config: Mapping[str, Any], values: Mapping[str, SecretStr]
+) -> None:
+    """Toolbox creates a missing SQLite file when the source may write, so a
+    typo would make a new empty database: refuse a path with no file."""
+    database = config.get("database")
+    if not isinstance(database, str):
+        return
+    whole = re.fullmatch(r"\$\{([A-Z][A-Z0-9_]*)\}", database)
+    if whole is not None and whole.group(1) in values:
+        database = values[whole.group(1)].get_secret_value()
+    if database == ":memory:" or database.startswith("file:") or "${" in database:
+        return
+    if not os.path.isfile(database):
+        raise ApiError(
+            422,
+            "toolbox_rejected",
+            "No SQLite file at that database path in the instance; Ixora does "
+            "not create one",
+        )
+
+
+def _secrets_of(row: Row[Any]) -> builtins.list[UUID]:
+    """The vault secrets a connection row holds: its password, its values."""
+    ids = [UUID(str(i)) for i in (row.secret_ids or {}).values()]
+    if row.password_secret_id is not None:
+        ids.append(row.password_secret_id)
+    return ids
+
+
+def _delete_secret(
+    vault: Vault, secret_id: UUID, actor: Principal | None, tx: DbConnection
+) -> None:
+    try:
+        vault.delete(
+            secret_id,
+            actor=None if actor is None else actor.name,
+            via=None if actor is None else actor.via,
+            conn=tx,
+        )
+    except SecretNotFound:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -564,17 +789,17 @@ class ConnectionsService:
         with self._db().connect() as db:
             return db.execute(_ROWS.where(where)).one_or_none()
 
-    def _find(self, owner: Principal, ref: str) -> Row[Any]:
-        row = self._row(_matching(owner, ref))
-        if row is None:
-            raise ConnectionNotFound(f"Connection '{ref}' not found")
-        return row
-
     def _by_id(self, connection_id: UUID) -> Row[Any]:
         row = self._row(connections.c.id == connection_id)
         if row is None:
             raise ConnectionNotFound(f"Connection '{connection_id}' not found")
         return row
+
+    @staticmethod
+    def _by_id_in(tx: DbConnection, connection_id: UUID) -> Connection:
+        return _to_connection(
+            tx.execute(_ROWS.where(connections.c.id == connection_id)).one()
+        )
 
     def _reveal(
         self,
@@ -779,6 +1004,217 @@ class ConnectionsService:
         _run(close_pool, _pool_key(connection_id, version))
         _run(close_pool, _explore_pool_key(connection_id, version))
 
+    # -- documents and secrets ----------------------------------------------
+
+    @staticmethod
+    def _normalized(document: Any) -> dict[str, Any]:
+        """A request's document, checked as a manifest source is
+        (:func:`app.manifest.v3.source_document`), with ``access`` (Toolbox)
+        or ``port`` (ibmi) filled in. An ibmi document also needs its
+        ``fingerprint``, and writes ``host`` and ``user`` out: only the
+        password is a reference. 422 ``invalid_connection`` otherwise."""
+        from app.manifest.schema import ManifestError
+        from app.manifest.v3 import REF, source_document
+
+        if not isinstance(document, Mapping):
+            raise InvalidConnection("document: must be an object")
+        try:
+            doc, _ = source_document("document", document)
+        except ManifestError as exc:
+            raise InvalidConnection(str(exc)) from None
+        if doc["type"] != IBMI:
+            return doc
+        if "fingerprint" not in doc:
+            raise InvalidConnection(
+                "document.fingerprint: an IBM i connection needs the TLS "
+                "certificate it trusts, as POST /connections/probe returns it"
+            )
+        for key in ("host", "user"):
+            if REF.search(doc[key]):
+                raise InvalidConnection(
+                    f"document.{key}: write the value itself; only the password "
+                    "is a reference"
+                )
+        return {
+            **doc,
+            "host": normalize_host(doc["host"]),
+            "user": normalize_user(doc["user"]),
+            "options": merged_options({}, doc.get("options")),
+        }
+
+    @staticmethod
+    def _values(
+        type_: str,
+        refs: Sequence[str],
+        sent: Mapping[str, SecretStr],
+        stored: Mapping[str, SecretStr],
+    ) -> dict[str, SecretStr]:
+        """The value of each reference: the one sent, else the stored one.
+        Refuses a value the document does not reference (422), a missing one
+        (400 ``secret_missing``) and one that cannot reach the database
+        unchanged (400 ``secret_invalid``)."""
+        from toolbox.service import secret_value_ok
+
+        extra = sorted(set(sent) - set(refs))
+        if extra:
+            raise InvalidConnection(
+                f"secrets: the document does not reference {', '.join(extra)}"
+            )
+        missing = [n for n in refs if n not in sent and n not in stored]
+        if missing:
+            raise ApiError(
+                400,
+                "secret_missing",
+                f"No value for {', '.join(missing)}: send "
+                f"{'it' if len(missing) == 1 else 'them'} in secrets. A stored "
+                "value is reused only while the document is unchanged.",
+                names=missing,
+            )
+        values = {n: sent.get(n) or stored[n] for n in refs}
+        reasons = {
+            n: reason
+            for n, v in values.items()
+            if (
+                reason := (
+                    ("is empty" if not v.get_secret_value() else None)
+                    if type_ == IBMI
+                    else secret_value_ok(v.get_secret_value())
+                )
+            )
+            is not None
+        }
+        if reasons:
+            raise ApiError(
+                400,
+                "secret_invalid",
+                "; ".join(f"{n} {reason}" for n, reason in reasons.items()),
+                names=list(reasons),
+            )
+        return values
+
+    @staticmethod
+    def _check_document(
+        principal: Principal,
+        scope: str,
+        doc: Mapping[str, Any],
+        values: Mapping[str, SecretStr],
+    ) -> None:
+        """The host check (:func:`sources.service.check_document`)."""
+        from sources.service import check_document
+
+        check_document(str(doc["type"]), doc, principal, scope, values=values)
+
+    def _reveal_values(
+        self, row: Row[Any], *, purpose: str, actor: Principal | None
+    ) -> dict[str, SecretStr]:
+        """A Toolbox connection's stored values, by name. A value of a
+        connection someone added is revealed with the row's own document
+        digest, so a document changed outside this service fails here."""
+        bound = (
+            _secret_bound(row.id, row.type, row.config)
+            if row.agent_id is None
+            else None
+        )
+        return {
+            name: self._secrets().reveal(
+                UUID(str(secret_id)),
+                purpose=purpose,
+                actor=None if actor is None else actor.name,
+                via=None if actor is None else actor.via,
+                agent_id=row.agent_id,
+                bound=bound,
+            )
+            for name, secret_id in (row.secret_ids or {}).items()
+        }
+
+    def _toolbox_sign_on(
+        self,
+        actor: Principal,
+        type_: str,
+        config: Mapping[str, Any],
+        access: str,
+        values: Mapping[str, SecretStr],
+    ) -> None:
+        """Load the one source in a one-off Toolbox process, which connects
+        it (``toolbox.service.validate``): 422 ``toolbox_rejected`` with
+        Toolbox's text, masked and shortened, when it does not. Counts as a
+        sign-on of ``actor``: one at a time, and a rejection toward their
+        limit (429 ``rate_limited``)."""
+        import toolbox.service as toolbox
+
+        if not toolbox.available():
+            raise ApiError(
+                501,
+                "toolbox_not_installed",
+                f"This instance has no MCP Toolbox binary, so it cannot connect "
+                f"a {type_} connection.",
+            )
+        if type_ == SQLITE:
+            _refuse_missing_sqlite(config, values)
+        env = {n: v.get_secret_value() for n, v in values.items()}
+        self._admit(actor)
+        rejected = False
+        try:
+            toolbox.validate(
+                {"source": {"type": type_, **config, "access": access}}, {}, [], env
+            )
+        except toolbox.ToolboxNotInstalled as exc:
+            raise ApiError(501, "toolbox_not_installed", exc.detail) from None
+        except toolbox.ToolboxRejected as exc:
+            rejected = True
+            raise ApiError(422, "toolbox_rejected", exc.detail) from None
+        except toolbox.SourceInvalid as exc:
+            raise InvalidConnection(f"document: {exc}") from None
+        finally:
+            with self._signing:
+                self._signing_for.discard(actor.id)
+            if rejected:
+                self._rejections.check(str(actor.id))
+
+    # -- finding and permissions ---------------------------------------------
+
+    def _find(
+        self, principal: Principal, ref: str, scope: str | None = None
+    ) -> Row[Any]:
+        """The row ``ref`` names for ``principal`` (:func:`_matching`): their
+        personal connection before the instance one of the same name."""
+        if scope is not None and scope not in SCOPES:
+            raise InvalidConnection(f"scope must be one of {', '.join(SCOPES)}")
+        with self._db().connect() as db:
+            rows = db.execute(_ROWS.where(_matching(principal, ref, scope))).all()
+        if not rows:
+            raise ConnectionNotFound(f"Connection '{ref}' not found")
+        return next((r for r in rows if r.scope == "personal"), rows[0])
+
+    @staticmethod
+    def _may_change(principal: Principal, row: Row[Any], ref: str) -> None:
+        """Update and remove: an agent-owned connection changes only through
+        apply (409), an instance one by an admin (403), a personal one by its
+        owner (403, admins included)."""
+        if row.agent_id is not None:
+            raise ConnectionManaged(row.name, row.agent_id)
+        if row.scope == "instance":
+            if not principal.is_admin:
+                raise _admin_required("changes or removes an instance connection")
+        elif row.owner_id != principal.id:
+            raise ConnectionNotOwned(
+                f"Connection '{ref}' belongs to {row.owner}; only its owner changes it"
+            )
+        if row.type == SQLITE and not principal.is_admin:
+            raise _sqlite_admin_only(row.name)
+
+    @staticmethod
+    def _may_use(principal: Principal, row: Row[Any], ref: str, verb: str) -> None:
+        """Check and explore: a personal or agent-owned connection by its
+        owner only (admins included), an instance one by every member; a
+        SQLite one by admins only."""
+        if row.scope != "instance" and row.owner_id != principal.id:
+            raise ConnectionNotOwned(
+                f"Connection '{ref}' belongs to {row.owner}; only its owner {verb}s it"
+            )
+        if row.type == SQLITE and not principal.is_admin:
+            raise _sqlite_admin_only(row.name)
+
     # -- public API ----------------------------------------------------------
 
     async def probe_certificate(
@@ -812,37 +1248,55 @@ class ConnectionsService:
         self,
         owner: Principal,
         *,
-        host: str,
-        user: str,
-        password: SecretStr,
-        fingerprint: str,
-        port: int = DEFAULT_PORT,
-        name: str | None = None,
-        options: Mapping[str, str] | None = None,
+        name: str,
+        document: Mapping[str, Any],
+        secrets: Mapping[str, SecretStr] | None = None,
+        scope: str = "personal",
     ) -> Connection:
-        """Sign on through the pinned certificate, then store the connection.
+        """Check the document, sign on with it, then store the connection.
 
-        The default name is ``<user>@<system>``, as the IBM i reports its name.
-        While the owner has no default connection, this one becomes it.
+        ``scope: instance`` is for admins (403 ``admin_required``), a SQLite
+        document too (403 ``sqlite_admin_only``). Every reference needs its
+        value in ``secrets``. A personal IBM i connection becomes its owner's
+        default while they have none.
         """
-        host, port = normalize_host(host), normalize_port(port)
-        user = normalize_user(user)
-        pin = normalize_fingerprint(fingerprint)
-        jdbc_options = merged_options({}, options)
-        if name is not None:
-            validate_name(name)
+        validate_name(name)
+        if scope not in SCOPES:
+            raise InvalidConnection(f"scope must be one of {', '.join(SCOPES)}")
+        if scope == "instance" and not owner.is_admin:
+            raise _admin_required("adds an instance connection")
+        doc = self._normalized(document)
+        type_ = str(doc["type"])
+        if type_ == SQLITE and not owner.is_admin:
+            raise _sqlite_admin_only(name)
+        values = self._values(type_, _references(doc), secrets or {}, {})
+        self._check_document(owner, scope, doc, values)
+        if type_ == IBMI:
+            return self._add_ibmi(owner, name, scope, doc, values)
+        return self._add_toolbox(owner, name, scope, doc, values)
+
+    def _add_ibmi(
+        self,
+        owner: Principal,
+        name: str,
+        scope: str,
+        doc: Mapping[str, Any],
+        values: Mapping[str, SecretStr],
+    ) -> Connection:
+        host, port, user = doc["host"], doc["port"], doc["user"]
+        pin = str(doc["fingerprint"])
+        options: dict[str, str] = dict(doc["options"])
+        [password] = values.values()
         vault = self._secrets()  # unavailable: refuse before signing on
         server = DaemonServer(
             host=host, port=port, user=user, password=password, fingerprint=pin
         )
-        info = self._sign_on(owner, server, jdbc_options)
-        name = name or validate_name(f"{user.lower()}@{info.system_name.lower()}")
-
+        info = self._sign_on(owner, server, options)
         connection_id = uuid4()
         try:
             with self._db().begin() as tx:
                 _lock_owner(tx, owner.id)
-                first = self._default_row(tx, owner.id) is None
+                first = scope == "personal" and self._default_row(tx, owner.id) is None
                 secret = vault.put(
                     owner_id=owner.id,
                     kind=PASSWORD_KIND,
@@ -858,12 +1312,15 @@ class ConnectionsService:
                 tx.execute(
                     insert(connections).values(
                         id=connection_id,
+                        type=IBMI,
+                        scope=scope,
                         owner_id=owner.id,
                         name=name,
+                        access=ibmi_access(options),
                         host=host,
                         port=port,
                         user_profile=user,
-                        options=jdbc_options,
+                        options=options,
                         tls_fingerprint=pin,
                         password_secret_id=secret.id,
                         is_default=first,
@@ -871,31 +1328,93 @@ class ConnectionsService:
                     )
                 )
         except IntegrityError as exc:
-            if violates_constraint(exc, "connections_owner_name_key"):
-                raise ConnectionNameTaken(
-                    f"You already have a connection named '{name}'"
-                ) from None
-            raise
+            raise _name_taken(exc, name, scope) from None
+        return self.by_id(connection_id)
+
+    def _add_toolbox(
+        self,
+        owner: Principal,
+        name: str,
+        scope: str,
+        doc: Mapping[str, Any],
+        values: Mapping[str, SecretStr],
+    ) -> Connection:
+        type_ = str(doc["type"])
+        access = str(doc["access"])
+        config = {k: v for k, v in doc.items() if k not in ("type", "access")}
+        vault = self._secrets()  # unavailable: refuse before signing on
+        self._toolbox_sign_on(owner, type_, config, access, values)
+        connection_id = uuid4()
+        bound = _secret_bound(connection_id, type_, config)
+        try:
+            with self._db().begin() as tx:
+                ids = {
+                    n: vault.put(
+                        owner_id=owner.id,
+                        kind=SECRET_KIND,
+                        name=f"{connection_id}/{n}",
+                        value=value,
+                        bound=bound,
+                        actor=owner.name,
+                        via=owner.via,
+                        conn=tx,
+                    ).id
+                    for n, value in values.items()
+                }
+                tx.execute(
+                    insert(connections).values(
+                        id=connection_id,
+                        type=type_,
+                        scope=scope,
+                        owner_id=owner.id,
+                        name=name,
+                        access=access,
+                        config=config,
+                        secret_ids={n: str(i) for n, i in ids.items()},
+                        last_checked_at=func.now(),
+                    )
+                )
+        except IntegrityError as exc:
+            raise _name_taken(exc, name, scope) from None
         return self.by_id(connection_id)
 
     def list(
-        self, owner: Principal, *, all_owners: bool = False
+        self,
+        principal: Principal,
+        *,
+        all_owners: bool = False,
+        type: str | None = None,
+        scope: str | None = None,
     ) -> builtins.list[Connection]:
-        """The owner's connections; with ``all_owners``, everyone's (callers
-        check the admin role)."""
-        query = _ROWS.order_by(principals.c.name, connections.c.name)
+        """The caller's personal connections and every instance one; with
+        ``all_owners`` (callers check the admin role), everyone's,
+        agent-owned ones included. ``type`` and ``scope`` narrow it."""
+        query = _ROWS.order_by(
+            connections.c.scope, principals.c.name, connections.c.name
+        )
         if not all_owners:
-            query = query.where(connections.c.owner_id == owner.id)
+            query = query.where(
+                connections.c.agent_id.is_(None),
+                (connections.c.scope == "instance")
+                | (connections.c.owner_id == principal.id),
+            )
+        if type is not None:
+            query = query.where(connections.c.type == type)
+        if scope is not None:
+            query = query.where(connections.c.scope == scope)
         with self._db().connect() as db:
             return [_to_connection(row) for row in db.execute(query)]
 
-    def get(self, owner: Principal, ref: str) -> Connection:
-        """``ref`` is a name or id of the owner's; admins may pass ``<owner>/<name>``."""
-        return _to_connection(self._find(owner, ref))
+    def get(
+        self, principal: Principal, ref: str, scope: str | None = None
+    ) -> Connection:
+        """``ref`` is an id, a name (the caller's personal connection, else
+        the instance one; ``scope`` picks), or ``<owner>/<name>`` (admins)."""
+        return _to_connection(self._find(principal, ref, scope))
 
     def by_id(self, connection_id: UUID) -> Connection:
         """The connection with this id, whoever owns it: for wiring that holds
-        the id (bindings), never for a caller's reference."""
+        the id (bindings, sources), never for a caller's reference."""
         return _to_connection(self._by_id(connection_id))
 
     def by_ids(self, connection_ids: Iterable[UUID]) -> dict[UUID, Connection]:
@@ -906,6 +1425,21 @@ class ConnectionsService:
         with self._db().connect() as db:
             rows = db.execute(_ROWS.where(connections.c.id.in_(wanted)))
             return {row.id: _to_connection(row) for row in rows}
+
+    def used_by(self, connection_id: UUID) -> builtins.list[str]:
+        """The agents that run on the connection: those whose sources hold
+        it, and (until bindings go) those whose bound slots it fills."""
+        from runtime.bindings import get_bindings_service
+
+        with self._db().connect() as db:
+            sourced = db.execute(
+                select(agent_sources.c.agent_id)
+                .where(agent_sources.c.connection_id == connection_id)
+                .distinct()
+            ).scalars()
+            agents = set(sourced)
+        agents |= set(get_bindings_service().agents_bound_to(connection_id))
+        return sorted(agents)
 
     @staticmethod
     def _default_row(db: DbConnection, owner_id: UUID) -> Row[Any] | None:
@@ -920,13 +1454,13 @@ class ConnectionsService:
         return None if row is None else _to_connection(row)
 
     def set_default(self, owner: Principal, ref: str) -> Connection:
-        """Make one of the owner's own connections their default.
+        """Make one of the owner's own personal IBM i connections their default.
 
         ``ref`` resolves as for :meth:`get`; an admin who names another
         owner's connection is refused: a default is never shared.
         """
         row = self._find(owner, ref)
-        _refuse_managed(row)
+        _refuse_unbindable(row)
         if row.owner_id != owner.id:
             raise ConnectionNotOwned(
                 f"Connection '{ref}' belongs to {row.owner}; your default "
@@ -959,22 +1493,41 @@ class ConnectionsService:
                 .values(is_default=False, updated_at=connections.c.updated_at)
             )
 
-    def check(self, owner: Principal, ref: str) -> Connection:
-        """Sign on again with the stored password; refresh what the IBM i reports."""
-        return self._check(owner, self._find(owner, ref))
+    def check(
+        self, principal: Principal, ref: str, scope: str | None = None
+    ) -> Connection:
+        """Sign on again with the stored values (whoever may explore the
+        connection); an IBM i sign-on refreshes what the IBM i reports."""
+        row = self._find(principal, ref, scope)
+        self._may_use(principal, row, ref, "check")
+        return self._check(principal, row)
 
-    def check_managed(self, actor: Principal, agent_id: str, source: str) -> Connection:
-        """:meth:`check` of the connection the agent's ibmi ``source`` declares
-        (the caller may change the agent: its owner or an admin)."""
+    def check_agent_owned(
+        self, actor: Principal, agent_id: str, source: str
+    ) -> Connection:
+        """:meth:`check` of the agent's ``source`` connection (the caller may
+        change the agent: its owner or an admin)."""
         row = self._row(
-            (connections.c.managed_agent_id == agent_id)
-            & (connections.c.managed_source == source)
+            (connections.c.agent_id == agent_id)
+            & (connections.c.agent_source == source)
         )
         if row is None:
             raise ConnectionNotFound(f"Agent {agent_id} has no connection for {source}")
         return self._check(actor, row)
 
     def _check(self, actor: Principal, row: Row[Any]) -> Connection:
+        if row.type != IBMI:
+            values = self._reveal_values(row, purpose="connection.check", actor=actor)
+            self._toolbox_sign_on(actor, row.type, row.config, row.access, values)
+            with self._db().begin() as tx:
+                tx.execute(
+                    update(connections)
+                    .where(connections.c.id == row.id)
+                    .values(
+                        updated_at=connections.c.updated_at, last_checked_at=func.now()
+                    )
+                )
+            return self.by_id(row.id)
         password = self._reveal(row, purpose="connection.check", actor=actor)
         info = self._sign_on(
             actor, _server(row, password, row.tls_fingerprint), dict(row.options)
@@ -992,67 +1545,136 @@ class ConnectionsService:
 
     def update(
         self,
-        owner: Principal,
+        principal: Principal,
         ref: str,
         *,
-        password: SecretStr | None = None,
-        options: Mapping[str, str] | None = None,
-        unset_options: Sequence[str] = (),
-        fingerprint: str | None = None,
-    ) -> Connection:
-        """Change the stored password, JDBC options, or pinned certificate.
+        document: Mapping[str, Any] | None = None,
+        secrets: Mapping[str, SecretStr] | None = None,
+        scope: str | None = None,
+    ) -> Updated:
+        """Replace the whole document, or only rotate the values in
+        ``secrets``.
 
-        Only the owner may, admins included: a new pin decides where the
-        stored password is sent, and the options loosen what the owner's
-        bindings run with. The stored password must still decrypt, and the new
-        settings sign on before they are stored. Every change alters how jobs
-        are opened, so it bumps ``credential_version`` (the pool key) and
-        closes the pool of the old version.
+        A personal connection is changed by its owner (admins included), an
+        instance one by an admin, an agent-owned one only by apply. The type
+        never changes. A document that changes must come with every value it
+        references, so a stored value never follows a document that moved.
+        The new settings sign on before they are stored, and every change
+        raises ``credential_version`` (an IBM i connection's old pools close).
         """
-        row = self._find(owner, ref)
-        _refuse_managed(row)
-        if row.owner_id != owner.id:
-            raise ConnectionNotOwned(
-                f"Connection '{ref}' belongs to {row.owner}; only its owner changes it"
-            )
-        jdbc_options = merged_options(row.options, options, unset_options)
-        pin = (
-            row.tls_fingerprint
-            if fingerprint is None
-            else normalize_fingerprint(fingerprint)
+        row = self._find(principal, ref, scope)
+        self._may_change(principal, row, ref)
+        sent = dict(secrets or {})
+        if document is None and not sent:
+            return Updated(_to_connection(row))
+        doc = (
+            _to_connection(row).document()
+            if document is None
+            else self._normalized(document)
         )
-        if (
-            password is None
-            and jdbc_options == row.options
-            and pin == row.tls_fingerprint
-        ):
+        if doc["type"] != row.type:
+            raise InvalidConnection(
+                f"document.type: connection '{row.name}' is {row.type}; a "
+                "connection's type cannot change. Add a new connection."
+            )
+        if row.type == IBMI:
+            connection = self._update_ibmi(principal, row, doc, sent)
+        else:
+            connection = self._update_toolbox(principal, row, doc, sent)
+        if connection.credential_version == row.credential_version:
+            return Updated(connection)
+        return self._replaced(connection)
+
+    def _replaced(self, connection: Connection) -> Updated:
+        """After a change: stop the Toolbox processes of the agents whose
+        sources hold the connection (an IBM i connection's pools closed with
+        its old version), and name the agents kept at a narrower access."""
+        with self._db().connect() as db:
+            sourced = db.execute(
+                select(agent_sources.c.agent_id, agent_sources.c.access).where(
+                    agent_sources.c.connection_id == connection.id
+                )
+            ).all()
+        processes = 0
+        if connection.type != IBMI:
+            from toolbox.service import get_supervisor
+
+            supervisor = get_supervisor()
+            for agent_id in sorted({r.agent_id for r in sourced}):
+                if supervisor.state(agent_id) == "running":
+                    processes += 1
+                supervisor.restart(agent_id)
+        narrow = sorted(
+            {
+                r.agent_id
+                for r in sourced
+                if r.access == "read_only" and connection.access == "read_write"
+            }
+        )
+        return Updated(
+            connection,
+            agents=self.used_by(connection.id),
+            processes=processes,
+            agents_kept_narrow=narrow,
+        )
+
+    def _update_ibmi(
+        self,
+        principal: Principal,
+        row: Row[Any],
+        doc: Mapping[str, Any],
+        sent: Mapping[str, SecretStr],
+    ) -> Connection:
+        host, port, user = doc["host"], doc["port"], doc["user"]
+        pin = str(doc["fingerprint"])
+        options: dict[str, str] = dict(doc["options"])
+        moved = (host, port, user, pin, options) != (
+            row.host,
+            row.port,
+            row.user_profile,
+            row.tls_fingerprint,
+            dict(row.options),
+        )
+        refs = _references(doc)
+        # The stored value stands in for a document that did not move.
+        stored = {} if moved else {n: SecretStr("stored") for n in refs}
+        self._values(IBMI, refs, sent, stored)
+        self._check_document(principal, row.scope, doc, sent)
+        new = sent.get(refs[0])
+        if not moved and new is None:
             return _to_connection(row)
         # Also when a new password is given: a row edited outside ixora fails
         # here, before the new password is sent to where the row now points.
-        current = self._reveal(row, purpose="connection.update", actor=owner)
+        current = self._reveal(row, purpose="connection.update", actor=principal)
+        password = new or current
         info = self._sign_on(
-            owner, _server(row, password or current, pin), jdbc_options
+            principal,
+            DaemonServer(
+                host=host, port=port, user=user, password=password, fingerprint=pin
+            ),
+            options,
         )
-
         with self._db().begin() as tx:
-            # A new pin is sealed into the password's associated data too.
-            if password is not None or pin != row.tls_fingerprint:
-                self._secrets().put(
-                    owner_id=row.owner_id,
-                    kind=PASSWORD_KIND,
-                    name=str(row.id),
-                    value=password or current,
-                    bound=_bound(row.host, row.port, row.user_profile, pin),
-                    secret_id=row.password_secret_id,
-                    actor=owner.name,
-                    via=owner.via,
-                    conn=tx,
-                )
+            self._secrets().put(
+                owner_id=row.owner_id,
+                kind=PASSWORD_KIND,
+                name=str(row.id),
+                value=password,
+                bound=_bound(host, port, user, pin),
+                secret_id=row.password_secret_id,
+                actor=principal.name,
+                via=principal.via,
+                conn=tx,
+            )
             version = tx.execute(
                 update(connections)
                 .where(connections.c.id == row.id)
                 .values(
-                    options=jdbc_options,
+                    host=host,
+                    port=port,
+                    user_profile=user,
+                    options=options,
+                    access=ibmi_access(options),
                     tls_fingerprint=pin,
                     credential_version=connections.c.credential_version + 1,
                     **_profile(info),
@@ -1062,9 +1684,70 @@ class ConnectionsService:
         self.retire(row.id, version - 1)
         return self.by_id(row.id)
 
-    def remove(self, owner: Principal, ref: str) -> None:
-        """Delete the connection and its stored password; refused while an
-        agent runs on it.
+    def _update_toolbox(
+        self,
+        principal: Principal,
+        row: Row[Any],
+        doc: Mapping[str, Any],
+        sent: Mapping[str, SecretStr],
+    ) -> Connection:
+        access = str(doc["access"])
+        config = {k: v for k, v in doc.items() if k not in ("type", "access")}
+        moved = (config, access) != (dict(row.config), row.access)
+        refs = _references(config)
+        stored = (
+            {}
+            if moved
+            else {
+                n: v
+                for n, v in self._reveal_values(
+                    row, purpose="connection.update", actor=principal
+                ).items()
+                if n not in sent
+            }
+        )
+        values = self._values(row.type, refs, sent, stored)
+        self._check_document(principal, row.scope, doc, values)
+        self._toolbox_sign_on(principal, row.type, config, access, values)
+        old = {n: UUID(str(i)) for n, i in (row.secret_ids or {}).items()}
+        bound = _secret_bound(row.id, row.type, config)
+        vault = self._secrets()
+        with self._db().begin() as tx:
+            ids: dict[str, UUID] = {}
+            for name in refs:
+                if moved or name in sent:
+                    ids[name] = vault.put(
+                        owner_id=row.owner_id,
+                        kind=SECRET_KIND,
+                        name=f"{row.id}/{name}",
+                        value=values[name],
+                        bound=bound,
+                        secret_id=old.get(name),
+                        actor=principal.name,
+                        via=principal.via,
+                        conn=tx,
+                    ).id
+                else:
+                    ids[name] = old[name]
+            for name, secret_id in old.items():
+                if name not in ids:
+                    _delete_secret(vault, secret_id, principal, tx)
+            tx.execute(
+                update(connections)
+                .where(connections.c.id == row.id)
+                .values(
+                    config=config,
+                    access=access,
+                    secret_ids={n: str(i) for n, i in ids.items()},
+                    credential_version=connections.c.credential_version + 1,
+                    last_checked_at=func.now(),
+                )
+            )
+        return self.by_id(row.id)
+
+    def remove(self, principal: Principal, ref: str, scope: str | None = None) -> None:
+        """Delete the connection and its stored values; refused while an
+        agent's source holds it or an agent runs on it through a binding.
 
         Bindings that run nothing — of an agent that no longer exists, or one
         whose tools changed since it was bound — are deleted with it. Removing
@@ -1072,50 +1755,51 @@ class ConnectionsService:
         """
         from runtime.bindings import get_bindings_service
 
-        row = self._find(owner, ref)
-        _refuse_managed(row)
-        bindings = get_bindings_service()
-        agents = bindings.agents_bound_to(row.id)
+        row = self._find(principal, ref, scope)
+        self._may_change(principal, row, ref)
+        agents = self.used_by(row.id)
         if agents:
             raise ConnectionInUse(agents)
+        bindings = get_bindings_service()
+        vault = self._secrets()
         try:
             with self._db().begin() as tx:
                 bindings.release_idle(row.id, tx)
-                # The row references the secret: it goes first.
+                # The row references the password: it goes first.
                 tx.execute(delete(connections).where(connections.c.id == row.id))
-                self._secrets().delete(
-                    row.password_secret_id, actor=owner.name, via=owner.via, conn=tx
-                )
+                for secret_id in _secrets_of(row):
+                    _delete_secret(vault, secret_id, principal, tx)
         except IntegrityError as exc:
-            # A bind landed after the check above.
-            if violates_constraint(exc, "agent_bindings_connection_id_fkey"):
-                raise ConnectionInUse(bindings.agents_bound_to(row.id)) from None
+            # A bind or an apply landed after the check above.
+            if violates_constraint(
+                exc, "agent_bindings_connection_id_fkey"
+            ) or violates_constraint(exc, "agent_sources_connection_id_fkey"):
+                raise ConnectionInUse(self.used_by(row.id)) from None
             raise
-        self.retire(row.id, row.credential_version)
+        if row.type == IBMI:
+            self.retire(row.id, row.credential_version)
 
-    # -- managed connections (ixora/v3 ibmi sources) -------------------------
+    # -- agent-owned connections (ixora/v3 inline sources) -------------------
 
-    def managed(self, agent_id: str) -> dict[str, Connection]:
-        """The agent's managed connections, by source."""
-        return self.managed_of([agent_id]).get(agent_id, {})
+    def agent_owned(self, agent_id: str) -> dict[str, Connection]:
+        """The agent's agent-owned connections, by source."""
+        return self.agent_owned_of([agent_id]).get(agent_id, {})
 
-    def managed_of(self, agent_ids: Iterable[str]) -> dict[str, dict[str, Connection]]:
-        """Each agent's managed connections by source, in one query."""
-        wanted = list(agent_ids)
+    def agent_owned_of(
+        self, agent_ids: Iterable[str]
+    ) -> dict[str, dict[str, Connection]]:
+        """Each agent's agent-owned connections by source, in one query."""
+        wanted = builtins.list(agent_ids)
         if not wanted:
             return {}
         with self._db().connect() as db:
-            rows = db.execute(
-                _ROWS.where(connections.c.managed_agent_id.in_(wanted))
-            ).all()
+            rows = db.execute(_ROWS.where(connections.c.agent_id.in_(wanted))).all()
         found: dict[str, dict[str, Connection]] = {}
         for row in rows:
-            found.setdefault(row.managed_agent_id, {})[row.managed_source] = (
-                _to_connection(row)
-            )
+            found.setdefault(row.agent_id, {})[row.agent_source] = _to_connection(row)
         return found
 
-    def put_managed(
+    def sign_on_agent_owned(
         self,
         actor: Principal,
         agent_id: str,
@@ -1128,14 +1812,16 @@ class ConnectionsService:
         fingerprint: str,
         options: Mapping[str, str] | None = None,
     ) -> tuple[Connection, Literal["created", "updated", "unchanged"]]:
-        """Create or change the connection the agent's ibmi ``source`` declares.
+        """Create or change the IBM i connection of the agent's ibmi
+        ``source`` (apply's first step, before the version is written).
 
         Signs on through the pin before anything is stored, and only when
         something changed: the host, port, user, pin, options, or the password
-        (compared with the stored one). A new connection is ``actor``'s, never
-        a default; an existing one keeps its owner, and a new host, port or
-        user changes it in place (the password is sealed to the new ones, and
-        the old pools close), so its bindings stay.
+        (compared with the stored one). A new connection is ``actor``'s; a new
+        host, port or user changes it in place (the password is sealed to the
+        new ones, and the old pools close), so its bindings stay.
+        :meth:`put_agent_owned` then stores the document and moves it to the
+        applier.
         """
         host, port = normalize_host(host), normalize_port(port)
         user = normalize_user(user)
@@ -1143,8 +1829,8 @@ class ConnectionsService:
         jdbc_options = merged_options({}, options)
         vault = self._secrets()  # unavailable: refuse before signing on
         row = self._row(
-            (connections.c.managed_agent_id == agent_id)
-            & (connections.c.managed_source == source)
+            (connections.c.agent_id == agent_id)
+            & (connections.c.agent_source == source)
         )
         server = DaemonServer(
             host=host, port=port, user=user, password=password, fingerprint=pin
@@ -1168,43 +1854,37 @@ class ConnectionsService:
         info = self._sign_on(actor, server, jdbc_options)
         if row is None:
             connection_id = uuid4()
-            name = managed_name(agent_id, source)
-            try:
-                with self._db().begin() as tx:
-                    secret = vault.put(
+            with self._db().begin() as tx:
+                secret = vault.put(
+                    owner_id=actor.id,
+                    kind=PASSWORD_KIND,
+                    name=str(connection_id),
+                    value=password,
+                    bound=_bound(host, port, user, pin),
+                    actor=actor.name,
+                    via=actor.via,
+                    conn=tx,
+                )
+                tx.execute(
+                    insert(connections).values(
+                        id=connection_id,
+                        type=IBMI,
+                        scope="personal",
                         owner_id=actor.id,
-                        kind=PASSWORD_KIND,
-                        name=str(connection_id),
-                        value=password,
-                        bound=_bound(host, port, user, pin),
-                        actor=actor.name,
-                        via=actor.via,
-                        conn=tx,
+                        name=managed_name(agent_id, source),
+                        access=ibmi_access(jdbc_options),
+                        host=host,
+                        port=port,
+                        user_profile=user,
+                        options=jdbc_options,
+                        tls_fingerprint=pin,
+                        password_secret_id=secret.id,
+                        is_default=False,
+                        agent_id=agent_id,
+                        agent_source=source,
+                        **_profile(info),
                     )
-                    tx.execute(
-                        insert(connections).values(
-                            id=connection_id,
-                            owner_id=actor.id,
-                            name=name,
-                            host=host,
-                            port=port,
-                            user_profile=user,
-                            options=jdbc_options,
-                            tls_fingerprint=pin,
-                            password_secret_id=secret.id,
-                            is_default=False,
-                            managed_agent_id=agent_id,
-                            managed_source=source,
-                            **_profile(info),
-                        )
-                    )
-            except IntegrityError as exc:
-                if violates_constraint(exc, "connections_owner_name_key"):
-                    raise ConnectionNameTaken(
-                        f"You already have a connection named '{name}'; rename "
-                        "it, so the agent's source can take the name"
-                    ) from None
-                raise
+                )
             return self.by_id(connection_id), "created"
         with self._db().begin() as tx:
             vault.put(
@@ -1226,6 +1906,7 @@ class ConnectionsService:
                     port=port,
                     user_profile=user,
                     options=jdbc_options,
+                    access=ibmi_access(jdbc_options),
                     tls_fingerprint=pin,
                     credential_version=connections.c.credential_version + 1,
                     **_profile(info),
@@ -1235,35 +1916,128 @@ class ConnectionsService:
         self.retire(row.id, version - 1)
         return self.by_id(row.id), "updated"
 
-    def remove_managed(
+    def put_agent_owned(
+        self,
+        actor: Principal,
+        agent_id: str,
+        source: str,
+        *,
+        type_: str,
+        config: Mapping[str, Any],
+        secret_ids: Mapping[str, UUID],
+        access: str,
+    ) -> Connection:
+        """Store an inline source's document and secret ids on its agent-owned
+        connection (created here for a Toolbox source; an ibmi source's comes
+        from :meth:`sign_on_agent_owned`), and make ``actor``, who applied the
+        agent, its owner: an ibmi password moves to them (the same secret id).
+        The source's own values move in :meth:`sources.service.SourcesService.
+        store`. A change to the document, its secrets or its access raises
+        ``credential_version``."""
+        ids = {n: str(i) for n, i in secret_ids.items()}
+        doc = dict(config)
+        with self._db().begin() as tx:
+            row = tx.execute(
+                _ROWS.where(
+                    connections.c.agent_id == agent_id,
+                    connections.c.agent_source == source,
+                ).with_for_update(of=connections)
+            ).one_or_none()
+            if row is None:
+                if type_ == IBMI:
+                    raise ConnectionNotFound(
+                        f"Agent {agent_id} has no connection for {source}"
+                    )
+                connection_id = uuid4()
+                tx.execute(
+                    insert(connections).values(
+                        id=connection_id,
+                        type=type_,
+                        scope="personal",
+                        owner_id=actor.id,
+                        name=managed_name(agent_id, source),
+                        agent_id=agent_id,
+                        agent_source=source,
+                        access=access,
+                        config=doc,
+                        secret_ids=ids,
+                    )
+                )
+                return self._by_id_in(tx, connection_id)
+            if row.owner_id != actor.id and row.password_secret_id is not None:
+                password = self._reveal(row, purpose="agent.apply", actor=actor)
+                self._secrets().put(
+                    owner_id=actor.id,
+                    kind=PASSWORD_KIND,
+                    name=str(row.id),
+                    value=password,
+                    bound=_row_bound(row),
+                    secret_id=row.password_secret_id,
+                    actor=actor.name,
+                    via=actor.via,
+                    conn=tx,
+                )
+            values: dict[str, Any] = {
+                "owner_id": actor.id,
+                "config": doc,
+                "secret_ids": ids,
+            }
+            if row.type != IBMI:  # an ibmi row's access mirrors its options
+                values["access"] = access
+            changed = (dict(row.config), dict(row.secret_ids or {})) != (doc, ids) or (
+                row.type != IBMI and row.access != access
+            )
+            values["updated_at"] = func.now() if changed else connections.c.updated_at
+            if changed and row.type != IBMI:
+                values["credential_version"] = connections.c.credential_version + 1
+            tx.execute(
+                update(connections).where(connections.c.id == row.id).values(**values)
+            )
+            return self._by_id_in(tx, row.id)
+
+    def remove_agent_owned(
         self,
         agent_id: str,
         source: str | None = None,
         *,
         actor: Principal | None = None,
     ) -> builtins.list[str]:
-        """Delete the agent's managed connections (one ``source``'s, or all),
-        their bindings and their stored passwords; returns their names."""
-        where = connections.c.managed_agent_id == agent_id
+        """Delete the agent's agent-owned connections (one ``source``'s, or
+        all) with the ``agent_sources`` rows that hold them (first: the
+        foreign key restricts), their bindings, their password, and each
+        source value no other agent-owned connection of the agent lists (two
+        inline sources share a name's value). Returns their names."""
+        where = connections.c.agent_id == agent_id
         if source is not None:
-            where = where & (connections.c.managed_source == source)
+            where = where & (connections.c.agent_source == source)
         with self._db().connect() as db:
             rows = db.execute(_ROWS.where(where)).all()
+        vault = self._secrets()
         for row in rows:
             with self._db().begin() as tx:
+                tx.execute(
+                    delete(agent_sources).where(agent_sources.c.connection_id == row.id)
+                )
                 tx.execute(
                     delete(agent_bindings).where(
                         agent_bindings.c.connection_id == row.id
                     )
                 )
                 tx.execute(delete(connections).where(connections.c.id == row.id))
-                self._secrets().delete(
-                    row.password_secret_id,
-                    actor=None if actor is None else actor.name,
-                    via=None if actor is None else actor.via,
-                    conn=tx,
-                )
-            self.retire(row.id, row.credential_version)
+                kept = {
+                    str(i)
+                    for ids in tx.execute(
+                        select(connections.c.secret_ids).where(
+                            connections.c.agent_id == agent_id
+                        )
+                    ).scalars()
+                    for i in (ids or {}).values()
+                }
+                for secret_id in _secrets_of(row):
+                    if str(secret_id) not in kept:
+                        _delete_secret(vault, secret_id, actor, tx)
+            if row.type == IBMI:
+                self.retire(row.id, row.credential_version)
         return [row.name for row in rows]
 
     def target(
@@ -1274,15 +2048,21 @@ class ConnectionsService:
         run_id: str | None = None,
         actor: Principal | None = None,
     ) -> ConnectionTarget:
-        """How to run a call on the connection: pinned server, password, options.
+        """How to run a call on an IBM i connection: pinned server, password,
+        options.
 
         Cached per credential version; building one reveals the password, which
         the vault audits with ``agent_id``, ``run_id`` and ``actor`` (else the
-        request's principal). Raises :class:`OwnerDisabled` when the
-        connection's owner is disabled.
+        request's principal). Raises :class:`OwnerDisabled` when a personal or
+        agent-owned connection's owner is disabled; an instance connection
+        outlives the admin who added it.
         """
         row = self._by_id(connection_id)
-        if row.owner_disabled_at is not None:
+        if row.type != IBMI:
+            raise InvalidConnection(
+                f"Connection '{row.name}' is a {row.type} connection, not an IBM i one"
+            )
+        if row.scope != "instance" and row.owner_disabled_at is not None:
             raise OwnerDisabled(row.owner, row.name)
         pool_key = _pool_key(row.id, row.credential_version)
         cached = self._targets.get(row.id)
@@ -1299,21 +2079,26 @@ class ConnectionsService:
         self._targets[row.id] = target
         return target
 
-    def explore_target(self, owner: Principal, ref: str) -> ConnectionTarget:
-        """How to explore as one of the owner's own connections.
+    def explore_target(self, principal: Principal, ref: str) -> ConnectionTarget:
+        """How to explore an IBM i connection: the caller's own personal or
+        agent-owned one (admins included), or any instance one (SQLite: admins
+        only).
 
-        ``ref`` resolves as for :meth:`get`; another owner's connection is refused,
-        admins included. The target keeps the connection's JDBC options except
-        ``access``, which is at most ``read call``, and has its own pool key. Every
-        call reveals the password (vault audit purpose ``explore``); nothing is cached.
+        The target keeps the connection's JDBC options except ``access``,
+        which is at most ``read call``, and has its own pool key. Every call
+        reveals the password (vault audit purpose ``explore``); nothing is
+        cached. Explore on another type is not built yet (400
+        ``explore_op_unsupported``).
         """
-        row = self._find(owner, ref)
-        if row.owner_id != owner.id:
-            raise ConnectionNotOwned(
-                f"Connection '{ref}' belongs to {row.owner}; you explore only as "
-                "your own connections"
+        row = self._find(principal, ref)
+        self._may_use(principal, row, ref, "explore")
+        if row.type != IBMI:
+            raise ApiError(
+                400,
+                "explore_op_unsupported",
+                f"explore on a {row.type} connection is not built yet",
             )
-        password = self._reveal(row, purpose="explore", actor=owner)
+        password = self._reveal(row, purpose="explore", actor=principal)
         options = dict(row.options)
         if options["access"] == "all":
             options["access"] = "read call"

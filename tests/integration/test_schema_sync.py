@@ -206,7 +206,7 @@ def test_an_older_build_converges(fresh_schema: Engine) -> None:
             # Nullable, with a foreign key an older build's ADD COLUMN lacked.
             "ALTER TABLE ixora.principals DROP COLUMN created_by",
             "DROP INDEX ixora.toolkits_instance_name_key",
-            "ALTER TABLE ixora.connections DROP CONSTRAINT connections_owner_name_key",
+            "ALTER TABLE ixora.model_providers DROP CONSTRAINT model_providers_name_key",
             # A column's unique=True: a constraint without a name in db/tables.py.
             "ALTER TABLE ixora.principals DROP CONSTRAINT principals_name_key",
             "ALTER TABLE ixora.sign_in_keys DROP CONSTRAINT sign_in_keys_kind_check, "

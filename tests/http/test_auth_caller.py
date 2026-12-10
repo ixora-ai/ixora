@@ -477,11 +477,11 @@ def test_an_admins_narrow_token_gets_no_admin_reach_on_connections(
     seen: list[Principal] = []
 
     class _Service:
-        def list(self, owner: Principal, *, all_owners: bool = False) -> list[Any]:
+        def list(self, owner: Principal, **_: Any) -> list[Any]:
             seen.append(owner)
             return []
 
-        def get(self, owner: Principal, ref: str) -> Any:
+        def get(self, owner: Principal, ref: str, scope: str | None = None) -> Any:
             seen.append(owner)
             raise ConnectionNotFound(f"Connection '{ref}' not found")
 

@@ -1,4 +1,4 @@
-"""Managed connections (an ixora/v3 agent's ibmi sources) in
+"""Agent-owned connections (an ixora/v3 agent's inline sources) in
 :class:`connections.service.ConnectionsService`, and their bindings in
 :class:`runtime.bindings.BindingsService`, over a fake engine, vault and
 sign-on (no database, no IBM i)."""
@@ -15,9 +15,10 @@ from pydantic import SecretStr
 
 from auth.principals import Principal
 from connections.service import ConnectionManaged, ConnectionsService
-from db.tables import agent_bindings, connections
+from db.tables import agent_bindings, agent_sources, connections
 
 ADAM = Principal(uuid4(), "adam", "member", False)
+ROOT = Principal(uuid4(), "root", "admin", True)
 PIN = "sha256:" + "ab" * 32
 
 
@@ -34,8 +35,13 @@ def _row(**fields: Any) -> SimpleNamespace:
         "tls_fingerprint": PIN,
         "password_secret_id": uuid4(),
         "credential_version": 3,
-        "managed_agent_id": "sales",
-        "managed_source": "prod",
+        "type": "ibmi",
+        "scope": "personal",
+        "access": "read_only",
+        "config": {},
+        "secret_ids": {},
+        "agent_id": "sales",
+        "agent_source": "prod",
         "system_name": "DEV",
         "release": "V7R5",
         "special_authorities": [],
@@ -103,13 +109,18 @@ def _put(env: SimpleNamespace, password: str = "secret", **fields: Any) -> Any:
         "fingerprint": PIN,
         **fields,
     }
-    return env.service.put_managed(
+    return env.service.sign_on_agent_owned(
         ADAM, "sales", "prod", password=SecretStr(password), **args
     )
 
 
 def _statements(tx: MagicMock) -> list[Any]:
-    return [call.args[0] for call in tx.execute.call_args_list]
+    """The INSERT, UPDATE and DELETE statements ``tx`` ran."""
+    return [
+        call.args[0]
+        for call in tx.execute.call_args_list
+        if hasattr(call.args[0], "table")
+    ]
 
 
 def test_an_unchanged_source_does_not_sign_on(env) -> None:
@@ -143,26 +154,31 @@ def test_a_moved_source_is_changed_in_place(env) -> None:
     assert env.signed == ["other.example.com"]
 
 
-def test_a_new_source_inserts_a_managed_connection(env) -> None:
-    _, status = _put(env)
+def test_a_new_source_inserts_an_agent_owned_connection(env) -> None:
+    _, status = _put(env, options={"access": "all"})
     assert status == "created"
     [insert] = _statements(env.tx)
     params = insert.compile().params
     assert params["is_default"] is False
-    assert (params["managed_agent_id"], params["managed_source"]) == ("sales", "prod")
+    assert (params["agent_id"], params["agent_source"]) == ("sales", "prod")
+    assert (params["type"], params["scope"], params["access"]) == (
+        "ibmi",
+        "personal",
+        "read_write",
+    )
     assert params["name"] == "sales.prod"
     assert params["owner_id"] == ADAM.id
     assert env.vault.puts[0]["owner_id"] == ADAM.id
 
 
-def test_remove_managed_drops_bindings_first(env) -> None:
+def test_remove_agent_owned_drops_the_source_row_and_bindings_first(env) -> None:
     row = _row()
     env.engine.connect.return_value.__enter__.return_value.execute.return_value.all.return_value = [  # noqa: E501
         row
     ]
-    assert env.service.remove_managed("sales", actor=ADAM) == ["sales.prod"]
+    assert env.service.remove_agent_owned("sales", actor=ADAM) == ["sales.prod"]
     tables = [stmt.table.name for stmt in _statements(env.tx)]
-    assert tables == [agent_bindings.name, connections.name]
+    assert tables == [agent_sources.name, agent_bindings.name, connections.name]
     assert env.vault.deleted == [row.password_secret_id]
     assert env.retired == [(row.id, 3)]
 
@@ -170,7 +186,7 @@ def test_remove_managed_drops_bindings_first(env) -> None:
 @pytest.mark.parametrize(
     "call",
     [
-        lambda s: s.update(ADAM, "sales.prod", password=SecretStr("x")),
+        lambda s: s.update(ADAM, "sales.prod", secrets={"PASSWORD": SecretStr("x")}),
         lambda s: s.remove(ADAM, "sales.prod"),
         lambda s: s.set_default(ADAM, "sales.prod"),
     ],
@@ -178,10 +194,34 @@ def test_remove_managed_drops_bindings_first(env) -> None:
 def test_the_connection_routes_refuse_a_managed_connection(
     env, monkeypatch, call
 ) -> None:
-    monkeypatch.setattr(env.service, "_find", lambda owner, ref: _row())
+    monkeypatch.setattr(env.service, "_find", lambda owner, ref, scope=None: _row())
     with pytest.raises(ConnectionManaged) as caught:
         call(env.service)
     assert caught.value.agent_id == "sales"
+
+
+def test_the_latest_applier_takes_the_connection_and_its_password(
+    env, monkeypatch
+) -> None:
+    row = _row(owner_id=ADAM.id, owner="adam", config={"type": "x"})
+    env.tx.execute.return_value.one_or_none.return_value = row
+    monkeypatch.setattr(
+        ConnectionsService, "_by_id_in", staticmethod(lambda tx, cid: cid)
+    )
+    env.service.put_agent_owned(
+        ROOT,
+        "sales",
+        "prod",
+        type_="ibmi",
+        config={"host": "ibmi.example.com"},
+        secret_ids={},
+        access="read_only",
+    )
+    [put] = env.vault.puts
+    assert (put["owner_id"], put["secret_id"]) == (ROOT.id, row.password_secret_id)
+    assert put["bound"]["host"] == "ibmi.example.com"
+    [update] = _statements(env.tx)
+    assert update.compile().params["owner_id"] == ROOT.id
 
 
 def test_bind_managed_upserts_the_slot(monkeypatch) -> None:

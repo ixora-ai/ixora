@@ -46,6 +46,7 @@ from auth.principals import (
 from auth.roles import grouping, role_slug, role_store
 from db.tables import (
     agent_bindings,
+    agent_sources,
     auth_audit,
     connections,
     one_time_codes,
@@ -594,6 +595,42 @@ def test_disable_cascades(
     assert service.reset("bob", hours=None, created_by=None).purpose == "reset"
 
 
+def test_disable_names_the_agents_whose_toolbox_sources_hold_their_connections(
+    service: PrincipalService, bound_engine: Engine
+) -> None:
+    """The caller stops those agents' Toolbox processes. An ibmi source has
+    no process, and an instance connection outlives the admin who added it."""
+    _active(service, "admin", "admin")
+    _active(service, "bob")
+    bob = service.get("bob")
+    assert bob is not None
+    hr = _connection(bound_engine, bob.id, "hr.main")
+    with bound_engine.begin() as tx:
+        held = {"hr": hr}
+        for agent, scope in (("sales", "personal"), ("crm", "instance")):
+            held[agent] = uuid4()
+            tx.execute(
+                insert(connections).values(
+                    id=held[agent],
+                    type="postgres",
+                    scope=scope,
+                    owner_id=bob.id,
+                    name=f"{agent}.main",
+                )
+            )
+        for agent, connection_id in held.items():
+            tx.execute(
+                insert(agent_sources).values(
+                    agent_id=agent,
+                    source="main",
+                    type="ibmi" if agent == "hr" else "postgres",
+                    connection_id=connection_id,
+                )
+            )
+
+    assert service.disable("bob").toolbox_agents == ["sales"]
+
+
 def test_re_enabling_restores_no_password(service: PrincipalService) -> None:
     """The old password stays dead after enable, until a reset code sets a
     new one: whoever knew it (a leaver, a thief) cannot sign in meanwhile."""
@@ -872,6 +909,7 @@ def _connection(engine: Engine, owner_id: UUID, name: str) -> UUID:
                 owner_id=owner_id,
                 name=name,
                 host="acmedev.example.com",
+                port=8076,
                 user_profile="DEVUSER",
                 options={"access": "read call"},
                 tls_fingerprint="sha256:" + "a" * 64,

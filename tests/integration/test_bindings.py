@@ -97,6 +97,7 @@ def _connection(db: Engine, owner: Principal, name: str, user: str) -> UUID:
                 owner_id=owner.id,
                 name=name,
                 host="acmedev.example.com",
+                port=8076,
                 user_profile=user,
                 system_name="ACMEDEV",
                 special_authorities=["*JOBCTL"],
@@ -289,10 +290,10 @@ def test_a_managed_connection_fills_only_its_own_agent(
         tx.execute(
             update(connections)
             .where(connections.c.id == world.inspect)
-            .values(managed_agent_id="sales", managed_source="prod")
+            .values(agent_id="sales", agent_source="prod")
         )
     with pytest.raises(ConnectionManaged, match="agent sales's manifest"):
-        world.service.bind(world.adam, "order-holds", {"inspect": "ohinspect@acmedev"})
+        world.service.bind(world.adam, "order-holds", {"inspect": str(world.inspect)})
     assert world.service.agents_bound_to(world.inspect) == []
 
 

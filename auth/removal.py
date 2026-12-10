@@ -6,16 +6,17 @@ One transaction on the one database the platform uses, in this order:
    and the refusals: an unknown user (404), the caller themselves, the last
    active admin, and ``admin`` while ``IXORA_ADMIN_TOKEN_SHA256`` is set (the
    next boot would re-create it and its key).
-2. Instance toolkits the user added stay: each is recorded as the caller's,
-   and its header values are sealed again under the caller (the vault binds a
-   secret to its owner).
+2. Instance toolkits and instance connections the user added stay: each is
+   recorded as the caller's, and its secrets are sealed again under the
+   caller (the vault binds a secret to its owner; a connection's keep their
+   ids).
 3. The ``ixora`` schema: bindings on the user's connections and on their
    stored agents, those agents' model overrides, their ixora/v3 sources (the
-   ``agent_sources`` rows, the managed connections whoever owns them, with
-   their bindings and passwords, and the source secrets), the sources of
-   other users' ixora/v3 agents that use a secret or a managed connection the
-   user owns (an admin who applied a member's agent owns them; that agent
-   needs an apply with its secrets again), their connections (their
+   ``agent_sources`` rows, then the agent-owned connections whoever owns
+   them, with their bindings, passwords and source secrets), the sources of
+   other users' ixora/v3 agents that hold a connection the user owns (an
+   admin who applied a member's agent last owns its connections; that agent
+   needs an apply with its secrets again), their personal connections (their
    default among them), personal toolkits, vault secrets (a ``vault_audit`` row
    each; the audit trail stays), sign-in keys, one-time codes, and the role
    rows of the service accounts they ever owned. Every other reference to the
@@ -245,12 +246,12 @@ def _remove(
     agno_ids = [name, *(f"{SERVICE_ACCOUNT_PRINCIPAL_PREFIX}{n}" for n, _ in accounts)]
     owned_agents = _owned_components(tx, db, agno_ids)
     agent_ids = [cid for cid, _ in owned_agents if not _code_defined(cid)]
-    owned_connections = _owned_connections(tx, user_id)
-    connection_ids = [c.id for c in owned_connections]
-
     reassigned = _reassign_instance_toolkits(
         tx, user_id, actor, dry_run=dry_run, vault=vault
     )
+    _reassign_instance_connections(tx, user_id, actor, dry_run=dry_run, vault=vault)
+    owned_connections = _owned_connections(tx, user_id)
+    connection_ids = [c.id for c in owned_connections]
 
     # ixora: bindings go before the connections they reference.
     owner = principals.alias("owner")
@@ -387,59 +388,47 @@ class _Sources:
 
 
 def _dependent_agents(tx: Connection, user_id: UUID, agent_ids: list[str]) -> list[str]:
-    """Other users' agents with an ixora/v3 source that uses a secret, or a
-    managed connection, the user owns: their sources go with the user, so no
-    row points at a deleted secret and no child runs on the removed user's
-    values."""
-    owned = set(
-        tx.execute(
-            select(vault_secrets.c.id).where(vault_secrets.c.owner_id == user_id)
-        ).scalars()
-    )
-    found = {
-        row.agent_id
-        for row in tx.execute(
-            select(agent_sources.c.agent_id, agent_sources.c.secret_ids).where(
-                agent_sources.c.agent_id.not_in(agent_ids)
-            )
+    """Other users' agents with an ixora/v3 source whose connection the user
+    owns (an agent-owned one they applied last): their sources go with the
+    user, so no row holds a deleted connection and no child runs on the
+    removed user's values."""
+    return sorted(
+        set(
+            tx.execute(
+                select(agent_sources.c.agent_id)
+                .join(connections, connections.c.id == agent_sources.c.connection_id)
+                .where(
+                    connections.c.owner_id == user_id,
+                    agent_sources.c.agent_id.not_in(agent_ids),
+                )
+            ).scalars()
         )
-        if any(UUID(str(i)) in owned for i in (row.secret_ids or {}).values())
-    }
-    found |= set(
-        tx.execute(
-            select(connections.c.managed_agent_id).where(
-                connections.c.owner_id == user_id,
-                connections.c.managed_agent_id.is_not(None),
-                connections.c.managed_agent_id.not_in(agent_ids),
-            )
-        ).scalars()
     )
-    return sorted(found)
 
 
 def _remove_sources(
     tx: Connection, agent_ids: list[str], count: Callable[[str, int], None]
 ) -> _Sources:
-    """The removed agents' ixora/v3 sources: their ``agent_sources`` rows,
-    and their managed connections whoever owns them (an admin who applied a
-    source to the user's agent owns it), with the bindings on those. Returns
-    the secrets the caller deletes with the user's own."""
+    """The removed agents' ixora/v3 sources: their ``agent_sources`` rows
+    (first: the foreign key restricts), then their agent-owned connections
+    whoever owns them, with the bindings on those. Returns the secrets the
+    caller deletes with the user's own."""
     rows = tx.execute(
         delete(agent_sources)
         .where(agent_sources.c.agent_id.in_(agent_ids))
-        .returning(
-            agent_sources.c.agent_id, agent_sources.c.type, agent_sources.c.secret_ids
-        )
+        .returning(agent_sources.c.agent_id, agent_sources.c.type)
     ).all()
     count(agent_sources.fullname, len(rows))
-    managed = tx.execute(
+    owned = tx.execute(
         select(
             connections.c.id,
             connections.c.credential_version,
             connections.c.password_secret_id,
-        ).where(connections.c.managed_agent_id.in_(agent_ids))
+            connections.c.secret_ids,
+            connections.c.type,
+        ).where(connections.c.agent_id.in_(agent_ids))
     ).all()
-    ids = [m.id for m in managed]
+    ids = [m.id for m in owned]
     count(
         agent_bindings.fullname,
         tx.execute(
@@ -450,11 +439,11 @@ def _remove_sources(
         connections.fullname,
         tx.execute(delete(connections).where(connections.c.id.in_(ids))).rowcount,
     )
-    secrets = {UUID(str(i)) for row in rows for i in (row.secret_ids or {}).values()}
-    secrets |= {m.password_secret_id for m in managed if m.password_secret_id}
+    secrets = {UUID(str(i)) for m in owned for i in (m.secret_ids or {}).values()}
+    secrets |= {m.password_secret_id for m in owned if m.password_secret_id}
     return _Sources(
         secrets=secrets,
-        pools=[(m.id, m.credential_version) for m in managed],
+        pools=[(m.id, m.credential_version) for m in owned if m.type == "ibmi"],
         toolbox_agents=sorted({r.agent_id for r in rows if r.type != "ibmi"}),
     )
 
@@ -670,3 +659,73 @@ def _reassign_instance_toolkits(
             f"moved to you: {exc}",
         ) from None
     return [t.name for t in instance]
+
+
+def _reassign_instance_connections(
+    tx: Connection,
+    user_id: UUID,
+    actor: Principal,
+    *,
+    dry_run: bool,
+    vault: Vault | None,
+) -> list[str]:
+    """Record the instance connections the user added as the caller's, each
+    secret sealed again under the caller with the same id (agents and their
+    stored versions keep naming the connection and its values)."""
+    instance = tx.execute(
+        select(
+            connections.c.id,
+            connections.c.name,
+            connections.c.password_secret_id,
+            connections.c.secret_ids,
+        )
+        .where(connections.c.owner_id == user_id, connections.c.scope == "instance")
+        .order_by(connections.c.name)
+        .with_for_update()
+    ).all()
+    if not instance:
+        return []
+    tx.execute(
+        update(connections)
+        .where(connections.c.id.in_([c.id for c in instance]))
+        .values(owner_id=actor.id)
+    )
+    if dry_run:
+        return [c.name for c in instance]
+    held = {UUID(str(i)) for c in instance for i in (c.secret_ids or {}).values()}
+    held |= {c.password_secret_id for c in instance if c.password_secret_id}
+    secrets = tx.execute(
+        select(
+            vault_secrets.c.id,
+            vault_secrets.c.kind,
+            vault_secrets.c.name,
+            vault_secrets.c.bound,
+        ).where(vault_secrets.c.id.in_(held))
+    ).all()
+    try:
+        for secret in secrets:
+            vault = vault or get_vault()
+            value: SecretStr = vault.reveal(
+                secret.id, purpose=PURPOSE, actor=actor.name, via=actor.via
+            )
+            vault.put(
+                owner_id=actor.id,
+                kind=secret.kind,
+                name=secret.name,
+                value=value,
+                bound=secret.bound,
+                secret_id=secret.id,
+                actor=actor.name,
+                via=actor.via,
+                conn=tx,
+            )
+    except VaultUnavailable as exc:
+        raise ApiError(503, "vault_unavailable", str(exc)) from None
+    except VaultError as exc:
+        raise ApiError(
+            409,
+            "credential_unreadable",
+            f"A value of an instance connection this user added cannot be "
+            f"moved to you: {exc}",
+        ) from None
+    return [c.name for c in instance]
