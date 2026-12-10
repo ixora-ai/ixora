@@ -13,7 +13,9 @@ do. For a caller who is not an admin (outside ``IXORA_AUTH=none``):
   ``learning_not_found`` for a row in an agent namespace the caller may not
   list (the rule of ``GET /learnings/knowledge?agent_id=``: an agent they may
   run whose learning is ``true``). ``PATCH`` and ``DELETE`` of a row in
-  ``shared`` or an agent namespace are refused with 403 ``admin_required``.
+  ``shared`` or an agent namespace are refused with 403 ``admin_required``,
+  and so is ``DELETE /learnings/users/{id}`` while that user owns such a row
+  (agno would delete it with the rest).
 - ``GET /learnings?namespace=agent:<id>`` answers 404 for a namespace the
   caller may not list. Without a namespace this module answers the list
   itself, with agno's filters and the caller's user scope, leaving out the
@@ -47,6 +49,7 @@ from learning.namespaces import AGENT_NAMESPACE_PREFIX, SHARED_NAMESPACE
 
 _LIST = re.compile(r"/learnings/?$")
 _ONE = re.compile(r"/learnings/(?P<id>[^/]+)/?$")
+_USER = re.compile(r"/learnings/users/(?P<id>[^/]+)/?$")
 # ixora's own routes under /learnings (learning.router), and agno's users stats.
 _NOT_A_ROW = frozenset({"knowledge", "users"})
 _FILTERS = (
@@ -110,6 +113,24 @@ def _row_namespace(learning_id: str) -> tuple[bool, str | None]:
     if record is None:
         return False, None
     return True, record.get("namespace")
+
+
+def _holds_admin_rows(user_id: str, learning_type: str | None) -> bool:
+    """Whether ``user_id`` owns a row (of ``learning_type``, when given) in
+    ``shared`` or an agent namespace."""
+    db = _db()
+    table = db._get_table(table_type="learnings")
+    if table is None:
+        return False
+    stmt = select(table.c.learning_id).where(
+        table.c.user_id == user_id,
+        (table.c.namespace == SHARED_NAMESPACE)
+        | table.c.namespace.like(AGENT_NAMESPACE_PREFIX + "%"),
+    )
+    if learning_type is not None:
+        stmt = stmt.where(table.c.learning_type == learning_type)
+    with db.Session() as sess:
+        return sess.execute(stmt.limit(1)).first() is not None
 
 
 def _hidden(db: Any, table: Any, scopes: list[str]) -> list[str]:
@@ -232,6 +253,11 @@ class LearningsGuardMiddleware:
                             )
                             await JSONResponse(page)(scope, receive, send)
                             return
+        elif method == "DELETE" and (user := _USER.search(path)):
+            # agno deletes every row the user owns, in every namespace.
+            learning_type = Request(scope).query_params.get("learning_type")
+            if await run_in_threadpool(_holds_admin_rows, user["id"], learning_type):
+                refusal = _admin_only()
         elif method in ("GET", "PATCH", "DELETE") and (one := _ONE.search(path)):
             learning_id = one["id"]
             if learning_id not in _NOT_A_ROW:

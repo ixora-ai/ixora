@@ -80,6 +80,7 @@ def _client(principal: Principal, isolated: bool | None = None) -> TestClient:
 
     @app.api_route("/learnings", methods=["GET", "POST"])
     @app.api_route("/learnings/{learning_id}", methods=["GET", "PATCH", "DELETE"])
+    @app.api_route("/learnings/users/{user_id}", methods=["DELETE"])
     def _agno(request: Request) -> dict[str, Any]:
         return {"agno": request.url.path}
 
@@ -155,6 +156,30 @@ def test_a_member_cannot_write_into_the_base_or_an_agent_namespace(
     )
     body["namespace"] = "global"
     assert _client(MEMBER).post("/learnings", json=body).status_code == 200
+
+
+def test_a_member_cannot_delete_their_rows_in_the_base_through_the_user_route(
+    rows: None,
+) -> None:
+    """agno's DELETE /learnings/users/{id} deletes the user's rows in every
+    namespace: refused while bob owns one in ``shared``."""
+    client = _client(MEMBER)
+    response = client.delete("/learnings/users/bob")
+    assert (response.status_code, response.json()["error_id"]) == (
+        403,
+        "admin_required",
+    )
+    # Only rows of another type: nothing in the base would go.
+    other = client.delete(
+        "/learnings/users/bob", params={"learning_type": "user_profile"}
+    )
+    assert other.json() == {"agno": "/learnings/users/bob"}
+    # alice owns rows only in her own namespace.
+    assert client.delete("/learnings/users/alice").json() == {
+        "agno": "/learnings/users/alice"
+    }
+    admin = _client(ADMIN).delete("/learnings/users/bob")
+    assert admin.json() == {"agno": "/learnings/users/bob"}
 
 
 def test_an_admin_reaches_agno(rows: None) -> None:
