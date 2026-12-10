@@ -7,6 +7,10 @@
 - ``GET /agents/{id}/versions`` — version history with git source
   (``ref``, ``commit``, ``dirty``).
 - ``POST /agents/{id}/versions/{version}/current`` — roll back (or forward).
+- ``POST /teams:apply`` and ``POST /teams:diff`` — the same for a team
+  manifest (``kind: Team``, :mod:`app.manifest.team`).
+- ``GET /teams/{id}/members`` — a stored team's members, the version it pins
+  of each, their current versions and the state the team runs each in.
 
 The first apply makes the caller the agent's owner (agno's ``components.
 user_id``); only its owner or an admin may apply to it or roll it back
@@ -47,8 +51,11 @@ from app.manifest.schema import (
     ApplyResult,
     Bundle,
     ManifestError,
+    MemberPin,
     RollbackRequest,
     RollbackResult,
+    TeamApplyResult,
+    TeamBundle,
     VersionInfo,
     manifest_json_schema_v3,
 )
@@ -273,3 +280,70 @@ async def set_current_version(
         get_scoped_user_id(request),
         body.confirm_lend if body is not None else [],
     )
+
+
+async def _run_team(
+    request: Request, body: TeamBundle, principal: Principal, *, write: bool
+) -> TeamApplyResult:
+    from app.manifest.team import run as run_team
+
+    scoped_user_id = get_scoped_user_id(request)
+    try:
+        return await run_team(
+            body,
+            principal,
+            write=write,
+            scoped_user_id=scoped_user_id,
+            creator=scoped_user_id or getattr(request.state, "user_id", None),
+        )
+    except NotAgentOwner as exc:
+        raise ApiError(403, "not_agent_owner", str(exc)) from exc
+    except ManifestError as exc:
+        raise ApiError(400, "manifest_invalid", exc.detail) from exc
+    except ApplyConflict as exc:
+        raise ApiError(
+            409, exc.error_id, exc.detail, current_version=exc.current_version
+        ) from exc
+
+
+@manifest_router.post("/teams:apply", response_model=TeamApplyResult)
+async def apply_team(
+    request: Request,
+    body: TeamBundle,
+    principal: Principal = Depends(current_principal),
+) -> TeamApplyResult:
+    """Apply a team bundle: a new published version when the definition
+    changed or a member moved on since the team pinned it."""
+    return await _run_team(request, body, principal, write=True)
+
+
+@manifest_router.post("/teams:diff", response_model=TeamApplyResult)
+async def diff_team(
+    request: Request,
+    body: TeamBundle,
+    principal: Principal = Depends(current_principal),
+) -> TeamApplyResult:
+    """What ``/teams:apply`` would do with this bundle; writes nothing."""
+    return await _run_team(request, body, principal, write=False)
+
+
+@manifest_router.get(
+    "/teams/{team_id}/members",
+    response_model=list[MemberPin],
+    dependencies=[Depends(current_principal)],
+)
+async def list_team_members(
+    request: Request,
+    team_id: str = Path(description="Team id"),
+) -> list[MemberPin]:
+    """A stored team's member agents: the version its current version pins
+    of each, the member's current version, and the state the team runs it
+    in. 404 for a code-defined team and for a team the caller may not see."""
+    from app.manifest.team import team_members
+
+    members = await asyncio.to_thread(
+        team_members, team_id, get_scoped_user_id(request)
+    )
+    if members is None:
+        raise ApiError(404, "team_not_found", f"Stored team '{team_id}' not found")
+    return members

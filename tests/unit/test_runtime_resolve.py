@@ -34,6 +34,9 @@ from runtime.resolve import (
     tool_source,
 )
 
+# A stored team with no model loads with the instance default.
+pytestmark = pytest.mark.usefixtures("environment_default")
+
 ADAM = Principal(id=uuid4(), name="adam", role="member", is_admin=False)
 EVE = Principal(id=uuid4(), name="eve", role="member", is_admin=False)
 # adam's service account: it acts for adam.

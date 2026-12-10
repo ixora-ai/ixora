@@ -338,6 +338,27 @@ def classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
     return sorted(changes, key=lambda c: order[c.class_])
 
 
+def classify_team(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
+    """Every difference between two team definitions: its name, model
+    preference, description and instructions are ``content``; its mode and
+    its members (added, removed, or listed in another order) are
+    ``surface``: who the leader delegates to and how."""
+    out = _content(old, new, [_DIFF_LINES])
+    if old.get("mode") != new.get("mode"):
+        out.append(
+            _change(
+                "surface",
+                f"mode {_show(old.get('mode'))} → {_show(new.get('mode'))}",
+            )
+        )
+    before, after = list(old.get("members") or []), list(new.get("members") or [])
+    out += [_change("surface", f"+ member {m}") for m in after if m not in before]
+    out += [_change("surface", f"− member {m}") for m in before if m not in after]
+    if [m for m in before if m in after] != [m for m in after if m in before]:
+        out.append(_change("surface", "members reordered"))
+    return out
+
+
 def authority_sources(old: Mapping[str, Any], new: Mapping[str, Any]) -> set[str]:
     """The ibmi sources of ``new`` that are new or whose ``requires`` or
     connection changed."""

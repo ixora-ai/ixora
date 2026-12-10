@@ -907,3 +907,153 @@ def manifest_json_schema_v3() -> dict[str, Any]:
     )
     schema["title"] = "Ixora agent manifest (ixora/v3)"
     return schema
+
+
+# ---------------------------------------------------------------------------
+# Team manifest (``team.yaml``, ``kind: Team``)
+# ---------------------------------------------------------------------------
+
+# The members a team names; a leader delegating to more than this many
+# agents has more member descriptions in its prompt than it can route on.
+MAX_TEAM_MEMBERS = 32
+TeamMode = Literal["coordinate", "route", "broadcast"]
+
+
+class TeamManifestV3(_Strict):
+    """``apiVersion: ixora/v3``, ``kind: Team`` — a leader model that
+    delegates to applied ixora/v3 agents. The leader has no tools of its own:
+    each member runs on its own sources, tools and approval settings."""
+
+    apiVersion: Literal["ixora/v3"] = Field(description="Manifest schema version.")
+    kind: Literal["Team"]
+    id: str = Field(description="Stable team id (URL-safe, no whitespace).")
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION)
+    instructions: str | FileRef | None = Field(
+        default=None,
+        description="The leader's instructions, inline or `{file: path}`.",
+    )
+    model: str | None = Field(
+        default=None,
+        description=(
+            "The leader's preferred `provider:model-id`, used only while the "
+            "instance's catalog has it; otherwise the instance default runs."
+        ),
+    )
+    mode: TeamMode = Field(
+        default="coordinate",
+        description=(
+            "How the leader works with its members: `coordinate` (delegate "
+            "and combine the answers), `route` (hand the request to one "
+            "member and return its answer) or `broadcast` (ask every member)."
+        ),
+    )
+    members: list[str] = Field(
+        min_length=1,
+        max_length=MAX_TEAM_MEMBERS,
+        description=(
+            "The ids of applied ixora/v3 agents the leader delegates to. Each "
+            "apply pins every member at its current version."
+        ),
+    )
+
+    @field_validator("instructions", mode="before")
+    @classmethod
+    def _short_instructions(cls, value: Any) -> Any:
+        return short_instructions(value)
+
+    @field_validator("id")
+    @classmethod
+    def _component_id(cls, value: str) -> str:
+        return component_id(value)
+
+    @field_validator("members")
+    @classmethod
+    def _distinct_members(cls, value: list[str]) -> list[str]:
+        for member in value:
+            problem = validate_component_id(member)
+            if problem is not None:
+                raise ValueError(f"member {member[:64]!r}: {problem}")
+        repeated = sorted({m for m in value if value.count(m) > 1})
+        if repeated:
+            raise ValueError(f"a member is listed more than once: {brief(repeated)}")
+        return value
+
+
+class TeamBundle(_Strict):
+    """``POST /teams:apply`` / ``:diff`` body: a team manifest and its files."""
+
+    manifest: TeamManifestV3
+    files: dict[str, str] = Field(
+        default_factory=dict,
+        max_length=MAX_BUNDLE_FILES,
+        description="Referenced files by path relative to the manifest, as text.",
+    )
+    source: SourceInfo = Field(default_factory=SourceInfo)
+    expected_version: int | None = Field(
+        default=None,
+        ge=1,
+        description="The current version this apply replaces; 409 if another landed.",
+    )
+
+
+MemberState = Literal["current", "stale", "blocked", "gone"]
+
+
+class MemberPin(BaseModel):
+    """One member of a team, and the version the team runs it at."""
+
+    agent_id: str
+    name: str | None
+    pinned_version: int | None = Field(
+        description=(
+            "The member version the team version pins (a diff's would-be pin); "
+            "null when the member has no published version."
+        )
+    )
+    previous_pinned_version: int | None = Field(
+        default=None,
+        description="The version the team's current version pins, before an apply.",
+    )
+    current_version: int | None = Field(
+        description="The member's current version; null when it is archived."
+    )
+    state: MemberState = Field(
+        description=(
+            "`current`: the pin is the member's current version. `stale`: an "
+            "older version is pinned and still runs. `blocked`: the pinned "
+            "version declares other Toolbox sources or tools than the current "
+            "one, so the team's runs are refused (409 sources_changed). "
+            "`gone`: the member is archived."
+        )
+    )
+
+
+class TeamApplyResult(BaseModel):
+    team_id: str
+    action: Literal["created", "updated", "repinned", "unchanged"] = Field(
+        description=(
+            "`repinned`: the definition is the same and a new version pins the "
+            "members' current versions."
+        )
+    )
+    version: int | None = Field(
+        description="The version written (apply) or current (unchanged)."
+    )
+    previous_version: int | None
+    source: SourceInfo
+    previous_source: SourceInfo | None
+    changes: list[Change]
+    warnings: list[str]
+    members: list[MemberPin]
+
+
+def team_manifest_json_schema_v3() -> dict[str, Any]:
+    """The editor-facing JSON Schema for a v3 team manifest."""
+    schema = TeamManifestV3.model_json_schema()
+    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+    schema["$id"] = (
+        "https://github.com/ixora-ai/ixora/docs/schemas/team-manifest.v3.schema.json"
+    )
+    schema["title"] = "Ixora team manifest (ixora/v3)"
+    return schema

@@ -157,14 +157,22 @@ class _Outcome:
     lends: list[Lend] = field(default_factory=list)
 
 
-def _load_current(db: Any, agent_id: str, scoped_user_id: str | None) -> _Current:
+def _load_current(
+    db: Any,
+    agent_id: str,
+    scoped_user_id: str | None,
+    component_type: ComponentType = ComponentType.AGENT,
+) -> _Current:
+    """The component a manifest of ``component_type`` applies to (an agent,
+    or a team: its refusals say ``team_id_taken`` and ``team_archived``)."""
+    noun = component_type.value
     if code_components(agent_id):
-        # AgentOS serves the code-defined agent; a stored one would never run.
+        # AgentOS serves the code-defined component; a stored one would never run.
         raise ApplyConflict(
-            f"'{agent_id}' is a code-defined agent on this instance; choose "
-            "another id.",
+            f"'{agent_id}' is a code-defined agent or team on this instance; "
+            "choose another id.",
             None,
-            error_id="agent_id_taken",
+            error_id=f"{noun}_id_taken",
         )
     # agno's catalog rule: a scoped caller sees its own rows (archived ones
     # included), unowned rows, and live published rows.
@@ -178,7 +186,7 @@ def _load_current(db: Any, agent_id: str, scoped_user_id: str | None) -> _Curren
             raise ApplyConflict(
                 f"'{agent_id}' is not available; choose another id.",
                 None,
-                error_id="agent_id_taken",
+                error_id=f"{noun}_id_taken",
             )
         return _Current(exists=False)
     if component.get("deleted_at") is not None:
@@ -186,16 +194,21 @@ def _load_current(db: Any, agent_id: str, scoped_user_id: str | None) -> _Curren
             f"'{agent_id}' is archived; restore it (POST /components/{agent_id}"
             "/restore) or choose another id.",
             None,
-            error_id="agent_archived",
+            error_id=f"{noun}_archived",
         )
     version = component.get("current_version")
-    if component.get("component_type") != ComponentType.AGENT.value or not (
+    if component.get("component_type") != component_type.value or not (
         is_manifest_managed(component.get("metadata"))
     ):
+        what = (
+            "was not defined by a manifest"
+            if component_type == ComponentType.AGENT
+            else "is not a team defined by a manifest"
+        )
         raise ApplyConflict(
-            f"'{agent_id}' exists and was not defined by a manifest; choose another id.",
+            f"'{agent_id}' exists and {what}; choose another id.",
             version,
-            error_id="agent_id_taken",
+            error_id=f"{noun}_id_taken",
         )
     row = db.get_config(agent_id, version=version) if version is not None else None
     config: dict[str, Any] = (row or {}).get("config") or {}
@@ -213,34 +226,42 @@ def _load_current(db: Any, agent_id: str, scoped_user_id: str | None) -> _Curren
 
 def _write(
     db: Any,
-    compiled: Compiled,
+    component_id: str,
+    compiled_config: dict[str, Any],
     current: _Current,
     notes: str | None,
     applied_by: str,
     creator: str | None,
+    *,
+    component_type: ComponentType = ComponentType.AGENT,
+    links: list[dict[str, Any]] | None = None,
 ) -> int:
-    metadata = compiled.config["metadata"]
+    """Write a compiled config (an agent's, or a team's with its member
+    ``links``) as a new published version, stamped with ``applied_by``."""
+    metadata = compiled_config["metadata"]
     stamp = {**metadata["ixora"], "applied_by": applied_by}
-    config = {**compiled.config, "metadata": {**metadata, "ixora": stamp}}
+    config = {**compiled_config, "metadata": {**metadata, "ixora": stamp}}
     try:
         if not current.exists:
             _, row = db.create_component_with_config(
-                component_id=compiled.agent_id,
-                component_type=ComponentType.AGENT,
+                component_id=component_id,
+                component_type=component_type,
                 name=config["name"],
                 config=config,
                 description=config.get("description"),
                 metadata=config["metadata"],
                 stage="published",
                 notes=notes,
+                links=links,
                 user_id=creator,
             )
         else:
             row = db.upsert_config(
-                compiled.agent_id,
+                component_id,
                 config=config,
                 stage="published",
                 notes=notes,
+                links=links,
                 expected_current_version=current.version,
             )
     except ValueError as exc:
@@ -343,7 +364,15 @@ def _decide_write(
             set(),
         )
     version = (
-        _write(db, compiled, current, bundle.source.commit, principal.name, creator)
+        _write(
+            db,
+            compiled.agent_id,
+            compiled.config,
+            current,
+            bundle.source.commit,
+            principal.name,
+            creator,
+        )
         if write
         else None
     )

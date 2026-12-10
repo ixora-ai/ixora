@@ -49,6 +49,9 @@ from auth.context import interface_run
 from runtime.agents import STORED_TEAM_KEY, SURFACE_KEY
 from tests.fakes.approvals import FakeApprovals
 
+# A stored team with no model loads with the instance default.
+pytestmark = pytest.mark.usefixtures("environment_default")
+
 STATEMENT = "SELECT * FROM ACMEDEV.ORDERS"
 
 

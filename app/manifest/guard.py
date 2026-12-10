@@ -2,7 +2,7 @@
 deleted agents.
 
 A component whose metadata says ``managed_by: manifest`` changes only through
-``POST /manifests:apply``. This middleware refuses, with 409
+``POST /manifests:apply`` (an agent) or ``POST /teams:apply`` (a team). This middleware refuses, with 409
 ``definition_managed``, the agno routes that edit a definition:
 
 - ``PATCH /components/{id}``
@@ -10,8 +10,9 @@ A component whose metadata says ``managed_by: manifest`` changes only through
 - ``PATCH /components/{id}/configs/{version}``
 
 agno's rollback, ``POST /components/{id}/configs/{version}/set-current``, is
-refused with 409 ``definition_managed`` for an ixora/v3 agent (its current or
-its target version is a v3 manifest): ixora's own rollback, ``POST
+refused with 409 ``definition_managed`` for an ixora/v3 agent or team (its
+current or its target version is a v3 manifest; a team is rolled back by
+applying its earlier file): ixora's own rollback, ``POST
 /agents/{id}/versions/{version}/current`` (``ixora agents rollback``), refuses
 a version whose sources differ and restarts the agent's Toolbox process, and
 agno's moves the version around both. A v2 agent's rollback through agno, and
@@ -22,7 +23,7 @@ connections they held can be removed.
 
 ``metadata.ixora`` — the stamp that says a manifest defines a component, at
 which manifest version, and who applied each version — is written only by ``POST
-/manifests:apply``. Those routes and ``POST /components`` are refused with 400
+/manifests:apply`` and ``POST /teams:apply``. Those routes and ``POST /components`` are refused with 400
 ``metadata_reserved`` when the body carries it, in the component's
 ``metadata`` or its config's.
 
@@ -251,30 +252,48 @@ def _model_refusal(body: bytes) -> ApiError | None:
     return None
 
 
-def _v3_rollback(component_id: str, version: str) -> bool:
-    """Whether agno's set-current of ``version`` would move an ixora/v3
-    manifest agent: its current or its target version is a v3 manifest."""
+def _v3_rollback(component_id: str, version: str) -> str | None:
+    """The component type (``agent`` or ``team``) when agno's set-current of
+    ``version`` would move an ixora/v3 manifest component: its current or its
+    target version is a v3 manifest; else None."""
     from app.manifest.schema import API_VERSION_V3
     from runtime.agents import ixora_metadata
 
     db = get_postgres_db()
     component = db.get_component(component_id)
     if component is None or not is_manifest_managed(component.get("metadata")):
-        return False
+        return None
     rows = [db.get_config(component_id)]
     if version.isdigit():
         rows.append(db.get_config(component_id, version=int(version)))
-    return any(
+    if any(
         isinstance(row, dict)
         and isinstance(config := row.get("config"), dict)
         and ixora_metadata(config).get("manifest") == API_VERSION_V3
         for row in rows
-    )
+    ):
+        return str(component.get("component_type") or "agent")
+    return None
 
 
-def _managed(component_id: str) -> bool:
+def _managed(component_id: str) -> str | None:
+    """The component type when a manifest defines the component, else None."""
     component = get_postgres_db().get_component(component_id)
-    return component is not None and is_manifest_managed(component.get("metadata"))
+    if component is None or not is_manifest_managed(component.get("metadata")):
+        return None
+    return str(component.get("component_type") or "agent")
+
+
+def managed_message(component_id: str, component_type: str) -> str:
+    """How a component a manifest defines is changed instead."""
+    if component_type == "team":
+        return (
+            f"'{component_id}' is defined by a team manifest; change it with "
+            "ixora teams apply, and roll it back by applying its earlier file."
+        )
+    return (
+        f"'{component_id}' is defined by a manifest; change it with ixora agents apply."
+    )
 
 
 class DefinitionGuardMiddleware:
@@ -287,17 +306,21 @@ class DefinitionGuardMiddleware:
             return
         path, method = scope["path"], scope["method"]
         rollback = _SET_CURRENT.search(path) if method == "POST" else None
-        if rollback is not None and await asyncio.to_thread(
-            _v3_rollback, rollback["id"], rollback["version"]
-        ):
+        moved = (
+            await asyncio.to_thread(_v3_rollback, rollback["id"], rollback["version"])
+            if rollback is not None
+            else None
+        )
+        if rollback is not None and moved is not None:
             component_id = rollback["id"]
-            response = ApiError(
-                409,
-                "definition_managed",
-                f"'{component_id}' is an ixora/v3 agent; roll it back with "
+            detail = (
+                managed_message(component_id, moved)
+                if moved == "team"
+                else f"'{component_id}' is an ixora/v3 agent; roll it back with "
                 f"ixora agents rollback {component_id} <version>, which checks "
-                "its sources and restarts its Toolbox process.",
-            ).response()
+                "its sources and restarts its Toolbox process."
+            )
+            response = ApiError(409, "definition_managed", detail).response()
             await response(scope, receive, send)
             return
         match = _COMPONENT_PATH.search(path)
@@ -315,12 +338,10 @@ class DefinitionGuardMiddleware:
         if not edits:
             await self.app(scope, receive, send)
             return
-        if await asyncio.to_thread(_managed, component_id):
+        managed = await asyncio.to_thread(_managed, component_id)
+        if managed is not None:
             response = ApiError(
-                409,
-                "definition_managed",
-                f"'{component_id}' is defined by a manifest; "
-                "change it with ixora agents apply.",
+                409, "definition_managed", managed_message(component_id, managed)
             ).response()
             await response(scope, receive, send)
             return

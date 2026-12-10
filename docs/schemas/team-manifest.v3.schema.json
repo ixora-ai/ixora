@@ -1,0 +1,119 @@
+{
+  "$defs": {
+    "FileRef": {
+      "additionalProperties": false,
+      "description": "A file in the bundle, relative to the manifest.",
+      "properties": {
+        "file": {
+          "description": "Path relative to the manifest file.",
+          "title": "File",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "title": "FileRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``apiVersion: ixora/v3``, ``kind: Team`` \u2014 a leader model that\ndelegates to applied ixora/v3 agents. The leader has no tools of its own:\neach member runs on its own sources, tools and approval settings.",
+  "properties": {
+    "apiVersion": {
+      "const": "ixora/v3",
+      "description": "Manifest schema version.",
+      "title": "Apiversion",
+      "type": "string"
+    },
+    "kind": {
+      "const": "Team",
+      "title": "Kind",
+      "type": "string"
+    },
+    "id": {
+      "description": "Stable team id (URL-safe, no whitespace).",
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "maxLength": 2048,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "instructions": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/FileRef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The leader's instructions, inline or `{file: path}`.",
+      "title": "Instructions"
+    },
+    "model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The leader's preferred `provider:model-id`, used only while the instance's catalog has it; otherwise the instance default runs.",
+      "title": "Model"
+    },
+    "mode": {
+      "default": "coordinate",
+      "description": "How the leader works with its members: `coordinate` (delegate and combine the answers), `route` (hand the request to one member and return its answer) or `broadcast` (ask every member).",
+      "enum": [
+        "coordinate",
+        "route",
+        "broadcast"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "members": {
+      "description": "The ids of applied ixora/v3 agents the leader delegates to. Each apply pins every member at its current version.",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 32,
+      "minItems": 1,
+      "title": "Members",
+      "type": "array"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "kind",
+    "id",
+    "name",
+    "members"
+  ],
+  "title": "Ixora team manifest (ixora/v3)",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ixora-ai/ixora/docs/schemas/team-manifest.v3.schema.json"
+}

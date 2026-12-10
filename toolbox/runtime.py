@@ -828,11 +828,25 @@ def runs_agents(component_id: str) -> list[tuple[str, int | None]]:
     return list(dict.fromkeys(_runs_agents(component_id, None, set())))
 
 
+def _manifest_team(team_id: str) -> bool:
+    """Whether a team manifest defines the stored team ``team_id``."""
+    from db.session import get_postgres_db
+    from runtime.agents import is_manifest_managed
+
+    component = get_postgres_db().get_component(team_id)
+    return component is not None and is_manifest_managed(component.get("metadata"))
+
+
 def _changed(kind: str, component_id: str, agent_id: str, pinned: int) -> Any:
     from app.errors import ApiError
 
     if kind == "agents":
         fix = "Run the current version, or apply that version's manifest."
+    elif kind == "teams" and _manifest_team(component_id):
+        fix = (
+            "Apply the team's manifest again (ixora teams apply <manifest>), "
+            "which pins the agent's current version."
+        )
     else:
         noun = _KIND_TYPES[kind]
         fix = (

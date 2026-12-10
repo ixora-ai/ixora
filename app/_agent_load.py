@@ -107,6 +107,13 @@ After the original builds the agent:
 - **Stored team.** A team gets ``dependencies[runtime.agents.STORED_TEAM_KEY]``
   set to ``True``, replacing any value the config carries: its leader's tools
   follow the instance default approval mode (``app._approval_mode``).
+- **Team model.** A team's leader model is built before agno rehydrates the
+  team (:func:`runtime.models.stored_team_model`): a team a manifest defines
+  runs its preference while the catalog holds it, else the instance default;
+  another team with no model runs the instance default; another team's model
+  is built as a stored agent's. Unlike an agent's, a model that cannot be
+  built refuses the load: agno would fill the gap with its own default
+  model on the environment's key.
 
 A failure in the skills, file systems, toolkits, Company, or model step is logged and never
 breaks the load.
@@ -367,6 +374,37 @@ def _with_live_model(data: dict[str, Any]) -> dict[str, Any]:
     return data if model is None else {**data, "model": model}
 
 
+def _with_team_model(data: dict[str, Any]) -> dict[str, Any]:
+    """A stored team's ``data`` with the live model its leader runs with
+    (:func:`runtime.models.stored_team_model`), or ``data`` itself when agno
+    keeps the stored model. Fails closed: a model outside the catalog, or
+    one that cannot be built, refuses the load (agno's
+    ``ComponentRehydrationError``), because a team that reaches agno with no
+    model runs agno's default OpenAI model on the environment's key."""
+    from agno.exceptions import ComponentRehydrationError
+
+    from runtime.models import (
+        ModelNotInCatalog,
+        require_stored_catalog_model,
+        stored_team_model,
+    )
+
+    try:
+        require_stored_catalog_model(data or {})
+    except ModelNotInCatalog as exc:
+        raise _not_in_catalog(exc) from exc
+    try:
+        model = stored_team_model(data or {})
+    except ModelNotInCatalog as exc:
+        raise _not_in_catalog(exc) from exc
+    except Exception as exc:
+        raise ComponentRehydrationError(
+            f"Team {(data or {}).get('id') or (data or {}).get('name')!r} does "
+            f"not load: its leader's model cannot be built ({exc})."
+        ) from exc
+    return data if model is None else {**data, "model": model}
+
+
 def _with_live_roles(data: dict[str, Any]) -> dict[str, Any]:
     """A manifest agent's ``data`` with its model roles as they run now: the
     stored role keys, and a model inside a ``followups`` mapping, are dropped
@@ -452,13 +490,10 @@ def _install_team() -> None:
     @functools.wraps(original)
     def _patched(cls: Any, data: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
         from runtime.agents import STORED_TEAM_KEY
-        from runtime.models import ModelNotInCatalog, require_stored_catalog_model
 
-        try:
-            require_stored_catalog_model(data or {})
-        except ModelNotInCatalog as exc:
-            raise _not_in_catalog(exc) from exc
-        team = original(cls, _without_refused("team", data), *args, **kwargs)
+        team = original(
+            cls, _with_team_model(_without_refused("team", data)), *args, **kwargs
+        )
         dependencies = team.dependencies if isinstance(team.dependencies, dict) else {}
         team.dependencies = {**dependencies, STORED_TEAM_KEY: True}
         return team

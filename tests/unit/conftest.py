@@ -64,3 +64,15 @@ def empty_redaction_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(redact, "_runs", OrderedDict())
     monkeypatch.setattr(redact, "_sensitive", {})
     monkeypatch.setattr(redact, "_sensitive_order", OrderedDict())
+
+
+@pytest.fixture
+def environment_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The instance default model is the environment's, without reading a
+    stored default from the database: a stored team with no model loads with
+    it (``runtime.models.stored_team_model``)."""
+    import runtime.models as models_mod
+
+    monkeypatch.setattr(
+        models_mod, "default_model_id", models_mod.environment_default_model_id
+    )

@@ -143,6 +143,8 @@ Refusals:
 | 409 | `agent_archived` | The id belongs to an archived agent you can see: yours, one with no owner, or (for an admin) anyone's |
 | 409 | `agent_id_taken` (`'<id>' is not available`) | The id belongs to another member's draft or archived component, which you cannot see |
 
+A team of applied agents has its own manifest (`kind: Team`), applied through `POST /teams:apply` and `POST /teams:diff`, which work the same way and pin each member's version: see [Teams](teams.md#team-manifests). An agent apply refuses an id that a team holds, with `409 agent_id_taken`.
+
 ## Ownership, versions, and wiring
 
 The first apply makes the caller the agent's **owner** (agno's `components.user_id`: the person, or `sa:<name>` for a service account). Only the owner or an admin can apply to it, roll it back, set its model, or delete (archive) it; anyone else gets 403 `not_agent_owner`. Only the owner or an admin can restore it. Apply writes published versions, so every member can see and run the agent. These routes read the agent as agno's do: a draft is its owner's, and anyone else gets 404 `agent_not_found` for it. `GET /agents/{id}/versions` lists a published agent's draft versions only to its owner and admins; other callers see its published versions.

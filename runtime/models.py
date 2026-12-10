@@ -748,6 +748,25 @@ def stored_model(config: Mapping[str, Any]) -> Any | None:
     return build_model(model_id) if ixora_builds else None
 
 
+def stored_team_model(config: Mapping[str, Any]) -> Any | None:
+    """The live model a stored team's leader runs with, built before agno
+    rehydrates the team; ``None`` leaves the stored model to agno.
+
+    - A team a manifest defines stores no model: its preference while the
+      catalog holds it, else the instance default, as a manifest agent's
+      (:func:`stored_model`, keyed by the definition's ``id``).
+    - Another team with no model: the instance default. agno would otherwise
+      give the leader its own default, an OpenAI model on the environment's
+      key, outside the catalog.
+    - Another team with a model: as a stored agent's (:func:`stored_model`).
+
+    Raises when the model cannot be built; the caller refuses the load.
+    """
+    if not is_manifest_managed(config.get("metadata")) and config.get("model") is None:
+        return build_model(default_model_id())
+    return stored_model(config)
+
+
 class ModelCatalog:
     """Add and remove the catalog's rows (``POST /models``, ``DELETE /models``)."""
 

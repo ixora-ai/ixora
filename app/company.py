@@ -161,10 +161,17 @@ class _BuilderStudioTools(StudioTools):
         self, component: Any, *args: Any, **fields: Any
     ) -> str | None:
         if is_manifest_managed(getattr(component, "metadata", None)):
+            from agno.team import Team
+
+            command = (
+                "ixora teams apply"
+                if isinstance(component, Team)
+                else "ixora agents apply"
+            )
             return error_result(
                 "invalid_request",
                 f"{getattr(component, 'id', 'This component')} is defined by a "
-                "manifest; it changes only through `ixora agents apply`.",
+                f"manifest; it changes only through `{command}`.",
             )
         refused = _reserved_metadata(fields.get("metadata"))
         if refused is not None:

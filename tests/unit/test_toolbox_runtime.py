@@ -788,3 +788,34 @@ def test_a_stored_component_that_nests_a_built_in_ibmi_team_is_refused(
     monkeypatch.setattr("runtime.guard.code_carries_ibmi", lambda component_id: False)
     monkeypatch.setattr(agents_mod, "code_carries_ibmi", lambda component_id: False)
     assert builtin_refusal(kind, "crew", None) is None
+
+
+@pytest.mark.parametrize(
+    ("metadata", "fix"),
+    [
+        (
+            {"ixora": {"managed_by": "manifest", "kind": "Team"}},
+            "Apply the team's manifest again (ixora teams apply <manifest>)",
+        ),
+        ({}, "save the team again"),
+    ],
+    ids=["team-manifest", "stored-team"],
+)
+def test_a_blocked_member_names_how_its_team_pins_it_again(
+    monkeypatch: pytest.MonkeyPatch, metadata: dict[str, Any], fix: str
+) -> None:
+    import db.session
+
+    store = SimpleNamespace(
+        get_component=lambda component_id: {
+            "component_type": "team",
+            "metadata": metadata,
+        }
+    )
+    monkeypatch.setattr(db.session, "get_postgres_db", lambda: store)
+
+    refusal = runtime._changed("teams", "shop-team", "postgres-sales", 2)
+
+    assert (refusal.status_code, refusal.error_id) == (409, "sources_changed")
+    assert "Team 'shop-team' runs version 2 of 'postgres-sales'" in refusal.detail
+    assert fix in refusal.detail

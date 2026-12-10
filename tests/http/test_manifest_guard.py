@@ -23,6 +23,10 @@ _ROWS: dict[str, dict[str, Any]] = {
     "managed": {"metadata": {"ixora": {"managed_by": "manifest", "digest": "x"}}},
     "managed-v3": {"metadata": {"ixora": {"managed_by": "manifest", "digest": "y"}}},
     "plain": {"metadata": {"studio": {"by": "adam"}}},
+    "shop-team": {
+        "component_type": "team",
+        "metadata": {"ixora": {"managed_by": "manifest", "kind": "Team"}},
+    },
 }
 
 
@@ -42,6 +46,8 @@ _CONFIGS: dict[tuple[str, int | None], dict[str, Any]] = {
     ("managed", 1): _v2(1),
     ("managed-v3", None): _v3(2),
     ("managed-v3", 1): _v3(1),
+    ("shop-team", None): _v3(2),
+    ("shop-team", 1): _v3(1),
 }
 
 
@@ -155,6 +161,27 @@ def test_agnos_rollback_of_a_v3_agent_is_refused(client, path) -> None:
     assert resp.status_code == 409
     assert resp.json()["error_id"] == "definition_managed"
     assert "ixora agents rollback managed-v3 <version>" in resp.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("PATCH", "/components/shop-team"),
+        ("POST", "/components/shop-team/configs"),
+        ("PATCH", "/components/shop-team/configs/2"),
+        ("POST", "/components/shop-team/configs/1/set-current"),
+    ],
+)
+def test_a_manifest_team_changes_only_through_teams_apply(client, method, path) -> None:
+    """A team manifest's team has no rollback route: it is rolled back by
+    applying its earlier file."""
+    resp = client.request(method, path, json={})
+    assert resp.status_code == 409
+    assert resp.json() == {
+        "detail": "'shop-team' is defined by a team manifest; change it with "
+        "ixora teams apply, and roll it back by applying its earlier file.",
+        "error_id": "definition_managed",
+    }
 
 
 def test_agnos_rollback_to_a_v3_version_is_refused(client) -> None:

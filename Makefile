@@ -14,7 +14,7 @@ help:
 	@echo "  make lint               - ruff-format + ruff + mypy (CI validate gate)"
 	@echo "  make manifest           - regenerate app/config/deployments/manifest.json"
 	@echo "  make manifest-check     - regen + fail if manifest.json is stale (CI gate)"
-	@echo "  make manifest-schema    - regenerate docs/schemas/agent-manifest.v3.schema.json"
+	@echo "  make manifest-schema    - regenerate docs/schemas/{agent,team}-manifest.v3.schema.json"
 	@echo "  make manifest-schema-check - regen + fail if the manifest schema is stale (CI gate)"
 	@echo "  make sync-env           - regenerate example.env from config/ schema"
 	@echo "  make sync-env-check     - regen + fail if example.env is stale"
@@ -95,7 +95,7 @@ manifest-schema:
 
 # CI gate: regenerate the manifest schema then fail if it differs from git.
 manifest-schema-check: manifest-schema
-	git diff --exit-code docs/schemas/agent-manifest.v3.schema.json
+	git diff --exit-code docs/schemas/agent-manifest.v3.schema.json docs/schemas/team-manifest.v3.schema.json
 
 # Regenerate example.env from the typed config/ schema. Edit fields in
 # config/*.py, then run this to refresh the committed template.
