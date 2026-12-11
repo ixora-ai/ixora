@@ -40,6 +40,8 @@ When the account is not active, agno refuses every schedule and Routine. The boo
 
 agno calls a schedule's cron expression `cron`. The CLI sends `cron`, and the schedule API returns it under `cron`. The API still accepts `cron_expr` and returns it beside `cron`.
 
+A schedule's retries (`max_retries`) no longer repeat a run the instance already started. When the scheduler cannot read the result of a run it started (a polling timeout or a polling error), the attempt fails without a retry, so an IBM i agent does not run twice. A refused request and a run that ends in an error are still retried.
+
 ### MCP
 
 - **A run outlives its call.** When an MCP client times out or disconnects during `run_agent`, `run_team`, `run_workflow` or `continue_run`, agno keeps the run going to its end and stores it. An abandoned run of an IBM i agent therefore still makes its IBM i tool calls, under the caller's authority, and a write that needs approval still pauses. Read the result with `get_session_runs` and stop the run with `cancel_run`. A client with a short timeout should start the work with `run_agent_async` or `run_team_async`; starting it again after a timeout runs it twice.
