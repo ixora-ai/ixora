@@ -365,7 +365,7 @@ def test_a_goal_archive_takes_its_routines_whoever_owns_them(
             "goal_id": goal,
             "name": "daily",
             "template": "summary",
-            "cron_expr": "0 9 * * *",
+            "cron": "0 9 * * *",
         },
     )["id"]
     on_demand = admin.made(
