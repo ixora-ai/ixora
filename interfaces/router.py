@@ -36,6 +36,10 @@ class SlackBot(BaseModel):
     # The role a Slack member's permissions are checked with. Required for
     # Ixora Assistant, which runs other agents.
     default_role: str | None = None
+    # Also answer an untagged reply in a thread where the bot was mentioned or
+    # has posted. The Slack app needs the message event and history scope for
+    # the conversation type (see interfaces.slack).
+    reply_to_thread_after_mention: bool = False
 
 
 class InterfaceInfo(BaseModel):
@@ -43,6 +47,7 @@ class InterfaceInfo(BaseModel):
     kind: slack.TargetKind
     target_id: str
     default_role: str | None
+    reply_to_thread_after_mention: bool
     # Where the Slack app sends events and interactions: these two paths.
     events_path: str
     interactions_path: str
@@ -64,6 +69,7 @@ def _info(bot: slack.Bot) -> InterfaceInfo:
         kind=bot.kind,
         target_id=bot.target_id,
         default_role=bot.default_role,
+        reply_to_thread_after_mention=bot.reply_to_thread_after_mention,
         events_path=f"{bot.prefix}/events",
         interactions_path=f"{bot.prefix}/interactions",
         status=bot.status,
@@ -112,6 +118,7 @@ def put_slack_bot(
         token=body.token,
         signing_secret=body.signing_secret,
         default_role=body.default_role,
+        reply_to_thread_after_mention=body.reply_to_thread_after_mention,
         actor=principal.name,
     )
     return _info(bot)

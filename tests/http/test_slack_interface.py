@@ -144,6 +144,7 @@ def test_admin_adds_lists_and_removes_a_bot(
         "kind": "agent",
         "target_id": "ibmi-agent",
         "default_role": None,
+        "reply_to_thread_after_mention": False,
         "events_path": "/slack/ibmi-agent/events",
         "interactions_path": "/slack/ibmi-agent/interactions",
         "status": "restart",
@@ -220,6 +221,25 @@ def test_ixora_assistant_needs_a_default_role(
     assert named.json()["default_role"] == "member"
 
 
+def test_a_bot_can_answer_thread_follow_ups(
+    routes: TestClient, vault: FakeVault, callers: Callers
+) -> None:
+    admin = callers.headers(ADMIN)
+    put = routes.put(
+        "/interfaces/slack/agent/ibmi-agent",
+        json={**BOT, "reply_to_thread_after_mention": True},
+        headers=admin,
+    )
+    assert put.status_code == 200, put.text
+    assert put.json()["reply_to_thread_after_mention"] is True
+    listed = routes.get("/interfaces", headers=admin).json()
+    assert [b["reply_to_thread_after_mention"] for b in listed] == [True]
+    # Adding again without the option turns it off.
+    routes.put("/interfaces/slack/agent/ibmi-agent", json=BOT, headers=admin)
+    listed = routes.get("/interfaces", headers=admin).json()
+    assert [b["reply_to_thread_after_mention"] for b in listed] == [False]
+
+
 # ---------------------------------------------------------------------------
 # Boot mount
 # ---------------------------------------------------------------------------
@@ -278,6 +298,44 @@ def test_mount_passes_the_stored_credentials_not_the_environment(
     (interface,) = agent_os.interfaces
     assert interface.ctx.token == BOT["token"]
     assert interface.ctx.signing_secret == SIGNING_SECRET
+
+
+def test_mount_passes_thread_follow_ups_only_when_stored(
+    vault: FakeVault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(slack, "load_stored_agent", lambda agent_os, id: None)
+    _add(vault)
+    slack.add(
+        vault,  # type: ignore[arg-type]
+        kind="agent",
+        target_id="orders",
+        token=SecretStr(BOT["token"]),
+        signing_secret=SecretStr(SIGNING_SECRET),
+        default_role=None,
+        reply_to_thread_after_mention=True,
+        actor="admin",
+    )
+    agent_os = AgentOS(
+        agents=[
+            Agent(id="ibmi-agent", name="IBM i Agent"),
+            Agent(id="orders", name="Orders"),
+        ]
+    )
+    slack.mount(agent_os)
+    by_prefix = {i.prefix: i.ctx for i in agent_os.interfaces}
+    assert by_prefix["/slack/ibmi-agent"].reply_to_thread_after_mention is False
+    assert by_prefix["/slack/orders"].reply_to_thread_after_mention is True
+    # Thread follow-ups apply only in mention-only mode, which stays on.
+    assert all(ctx.reply_to_mentions_only for ctx in by_prefix.values())
+
+
+def test_a_bot_stored_without_the_option_has_it_off(vault: FakeVault) -> None:
+    """A bot stored before the option existed has no key in its bound dict."""
+    _add(vault)
+    for ref, _ in vault.rows.values():
+        ref.bound.pop("reply_to_thread_after_mention")
+    (bot,) = slack.bots(vault)  # type: ignore[arg-type]
+    assert bot.reply_to_thread_after_mention is False
 
 
 def test_only_the_sender_decides_a_paused_call(vault: FakeVault) -> None:
