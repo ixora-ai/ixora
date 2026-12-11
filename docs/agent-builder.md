@@ -123,8 +123,11 @@ The shared `IBMiToolkit` resolves scope, source, and SQL tools from the calling 
 
 ```text
 {agent_id, action, version, previous_version, source, previous_source, changes,
- warnings, findings, checks, suggested_requires, references, toolkits, skills}
+ warnings, owner, findings, checks, suggested_requires, references, toolkits,
+ skills, sources, lends}
 ```
+
+- `owner` is the agent's owner (agno's `components.user_id`), or the caller when the apply creates the agent. An apply never changes it. When an admin's apply or diff changes an agent that someone else owns, `warnings` holds the sentence "Owned by <owner>, not you: this apply changes their agent and the owner stays <owner>."
 
 - `action` is `created`, `updated`, or `unchanged`. A definition with the same digest as the current version is `unchanged` and writes nothing. A new version records its git source in the stamp and its commit as the version notes.
 - `changes` are classed `content` (skills, named with their scope: `+ skill ibmi (builtin) v1`), `surface` (tools, parameters, `confirm`, toolsets, the source of each tool, toolkits, the scope each resolved to, and their filters: `toolkit github (personal: alice) → (instance)`), or `authority` (sources, `requires`).

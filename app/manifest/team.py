@@ -26,7 +26,9 @@ apply (not a diff) needs the applier to hold ``agents:<id>:run`` for every
 member (403 ``member_run_denied``), as the team's runs do
 (:func:`runtime.guard.member_refusal`); the id must be free or a team a
 manifest defines (409 ``team_id_taken`` / ``team_archived``); a team that
-exists changes only by its owner or an admin (403 ``not_agent_owner``);
+exists changes only by its owner or an admin (403 ``not_agent_owner``), and
+the result names its owner, with a warning when an admin changes a team
+someone else owns (:func:`app.manifest.apply.owner_notice`);
 ``expected_version`` must be current, and ``0`` means the team must not
 exist yet (409 ``version_conflict``, before the owner check).
 """
@@ -42,7 +44,13 @@ from typing import Any
 
 from agno.db.base import ComponentType
 
-from app.manifest.apply import ApplyConflict, _Current, _load_current, _write
+from app.manifest.apply import (
+    ApplyConflict,
+    _Current,
+    _load_current,
+    _write,
+    owner_notice,
+)
 from app.manifest.bundle import resolve_instructions
 from app.manifest.compile import DEFINITION_KEY, _refuse_secrets, canonical_json
 from app.manifest.diff import classify_team
@@ -334,6 +342,7 @@ def _decide(
             f"Expected version {expected} of '{team_id}' to be current, but {actual}.",
             current.version,
         )
+    owner = current.owner if current.exists else creator
     members = list(compiled.definition["members"])
     links = _member_links(compiled.config)
     pins = {link["child_component_id"]: link["child_version"] for link in links}
@@ -349,6 +358,7 @@ def _decide(
                 previous_source=current.source,
                 changes=[],
                 warnings=compiled.warnings,
+                owner=owner,
                 members=member_pins(team_id, members, previous, previous),
             )
         action = "repinned"
@@ -374,6 +384,7 @@ def _decide(
         if write
         else None
     )
+    notice = owner_notice("team", owner, creator, scoped_user_id, action)
     return TeamApplyResult(
         team_id=team_id,
         action=action,  # type: ignore[arg-type]
@@ -382,7 +393,8 @@ def _decide(
         source=bundle.source,
         previous_source=current.source,
         changes=changes,
-        warnings=compiled.warnings,
+        warnings=compiled.warnings + ([notice] if notice else []),
+        owner=owner,
         members=member_pins(
             team_id, members, pins, previous if current.exists else None
         ),

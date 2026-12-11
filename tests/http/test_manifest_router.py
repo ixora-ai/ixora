@@ -307,6 +307,48 @@ def test_only_the_owner_or_an_admin_applies_to_an_agent(
     assert client.post("/manifests:diff", json=load_bundle(ORDER_HOLDS_DIR)).is_success
 
 
+NOTICE = (
+    "Owned by adam, not you: this apply changes their agent and the owner stays adam."
+)
+
+
+@pytest.mark.parametrize(
+    ("principal", "notice"),
+    [(ADMIN, True), (ADAM, False), (EVE, False)],
+)
+def test_apply_and_diff_name_the_owner(
+    client, db, wiring, callers: Callers, principal: Principal, notice: bool
+) -> None:
+    """The result names the owner. An admin who changes another person's
+    agent is told the owner stays theirs; the owner is not, and a diff by
+    another member, whose apply is refused, is not either."""
+    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3)
+    _call_as(client, callers, principal)
+    changed = load_bundle(ORDER_HOLDS_DIR)
+    changed["manifest"]["description"] = "Changed."
+    calls = [client.post("/manifests:diff", json=changed)]
+    if principal is not EVE:
+        calls.append(client.post("/manifests:apply", json=changed))
+    for resp in calls:
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["owner"] == "adam"
+        assert (NOTICE in resp.json()["warnings"]) is notice
+
+
+def test_an_unchanged_apply_and_a_create_have_no_owner_notice(
+    client, db, wiring, callers: Callers
+) -> None:
+    _call_as(client, callers, ADMIN)
+    created = client.post("/manifests:diff", json=load_bundle(ORDER_HOLDS_DIR))
+    assert created.json()["owner"] == "admin"
+    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3)
+    unchanged = client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_DIR))
+    assert unchanged.json()["action"] == "unchanged"
+    assert unchanged.json()["owner"] == "adam"
+    assert not any(w.startswith("Owned by") for w in unchanged.json()["warnings"])
+    assert not any(w.startswith("Owned by") for w in created.json()["warnings"])
+
+
 def test_a_refusal_names_the_owner(client, db, callers: Callers) -> None:
     _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3)
     _call_as(client, callers, EVE)

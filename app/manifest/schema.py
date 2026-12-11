@@ -831,6 +831,13 @@ class ApplyResult(BaseModel):
     )
     changes: list[Change]
     warnings: list[str]
+    owner: str | None = Field(
+        default=None,
+        description=(
+            "Who owns the agent (agno's user_id): its owner, or for a create, "
+            "the caller. An apply never changes it."
+        ),
+    )
     findings: list[Finding]
     checks: list[StaticCheck]
     suggested_requires: dict[str, Requires] = Field(
@@ -1054,6 +1061,13 @@ class TeamApplyResult(BaseModel):
     previous_source: SourceInfo | None
     changes: list[Change]
     warnings: list[str]
+    owner: str | None = Field(
+        default=None,
+        description=(
+            "Who owns the team (agno's user_id): its owner, or for a create, "
+            "the caller. An apply never changes it."
+        ),
+    )
     members: list[MemberPin]
 
 

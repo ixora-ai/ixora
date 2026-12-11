@@ -19,7 +19,10 @@ Both run one pipeline; diff stops before the write:
    for a service account. An agent that attaches a shared file store is
    refused (403 ``file_store_private``) when the store is private to another
    owner, a diff included, and the first apply with a store's name makes the
-   agent's owner the store's (:mod:`filesystems.stores`);
+   agent's owner the store's (:mod:`filesystems.stores`). The result names
+   the owner (``owner``), and an admin's apply or diff that changes an agent
+   someone else owns warns that the owner stays theirs
+   (:func:`owner_notice`);
 7. classify the changes against the current definition;
 8. report static checks of each ibmi source's tools with the ``requires``
    they suggest, and — for sources whose ``requires`` or connection changed,
@@ -155,6 +158,30 @@ class _Outcome:
     # connections the apply lends (a diff's would-be lends).
     sources: list[SourceResult] = field(default_factory=list)
     lends: list[Lend] = field(default_factory=list)
+    # Who owns the agent: its owner, or for a create, the creator.
+    owner: str | None = None
+
+
+def owner_notice(
+    noun: str,
+    owner: str | None,
+    creator: str | None,
+    scoped_user_id: str | None,
+    action: str,
+) -> str | None:
+    """The warning an admin's apply or diff gets when it changes an agent or
+    team (``noun``) that someone else owns; the owner stays the same."""
+    if (
+        scoped_user_id is not None
+        or owner is None
+        or owner == creator
+        or action == "unchanged"
+    ):
+        return None
+    return (
+        f"Owned by {owner}, not you: this apply changes their {noun} and the "
+        f"owner stays {owner}."
+    )
 
 
 def _holder(component_type: Any, managed: bool, archived: bool) -> str:
@@ -340,6 +367,7 @@ def _decide(
             outcome,
             sources=diff_results(compiled, current.definition),
             lends=lends,
+            owner=agent_owner,
         )
     # Before prepare, which signs on and creates agent-owned connections.
     refuse_unconfirmed(compiled.agent_id, lends, bundle.confirm_lend)
@@ -354,6 +382,7 @@ def _decide(
         outcome,
         sources=sources.store(compiled, prepared, principal),
         lends=lends,
+        owner=agent_owner,
     )
 
 
@@ -545,6 +574,9 @@ async def run(
             from connections.explore import give_back_after_response
 
             give_back_after_response(state, release)
+    notice = owner_notice(
+        "agent", outcome.owner, creator, scoped_user_id, outcome.action
+    )
     return ApplyResult(
         agent_id=compiled.agent_id,
         action=outcome.action,
@@ -553,7 +585,8 @@ async def run(
         source=outcome.source,
         previous_source=outcome.previous_source,
         changes=outcome.changes,
-        warnings=compiled.warnings,
+        warnings=compiled.warnings + ([notice] if notice else []),
+        owner=outcome.owner,
         findings=findings,
         checks=checks,
         suggested_requires=result.suggested,

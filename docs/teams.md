@@ -32,7 +32,7 @@ The schema is narrow on purpose and refuses any other key. The leader has no `so
 
 ### Apply, diff and pins
 
-`POST /teams:apply` and `POST /teams:diff` take `{manifest, files, source, expected_version}`, the agent bundle without its `secrets`, `pins`, `connections` and `confirm_lend`. `expected_version` is optional. A version number means the apply replaces that version and is refused with `409 version_conflict` when another one is current. `0` means the apply creates the team: it is refused with `409 version_conflict`, whose `current_version` is the team's current version, when the team already exists, before the owner check. A client that only means to create a team, such as `ixora teams create`, can send `0` so that it never changes a team someone else created first. Both need the same scopes as an agent's apply and diff (`components:write`, `components:read`), so a member may create a team. An apply also needs `agents:<id>:run` for every member, because the team's runs need it ([Runs](#runs)); a diff does not. The first apply makes the caller the team's owner, and afterwards only the owner or an admin may apply to it. The answer is:
+`POST /teams:apply` and `POST /teams:diff` take `{manifest, files, source, expected_version}`, the agent bundle without its `secrets`, `pins`, `connections` and `confirm_lend`. `expected_version` is optional. A version number means the apply replaces that version and is refused with `409 version_conflict` when another one is current. `0` means the apply creates the team: it is refused with `409 version_conflict`, whose `current_version` is the team's current version, when the team already exists, before the owner check. A client that only means to create a team, such as `ixora teams create`, can send `0` so that it never changes a team someone else created first. Both need the same scopes as an agent's apply and diff (`components:write`, `components:read`), so a member may create a team. An apply also needs `agents:<id>:run` for every member, because the team's runs need it ([Runs](#runs)); a diff does not. The first apply makes the caller the team's owner, and afterwards only the owner or an admin may apply to it. The answer names the owner in `owner`. When an admin's apply or diff changes a team that someone else owns, `warnings` holds the sentence "Owned by <owner>, not you: this apply changes their team and the owner stays <owner>." The answer is:
 
 ```json
 {
@@ -44,6 +44,7 @@ The schema is narrow on purpose and refuses any other key. The leader has no `so
   "previous_source": null,
   "changes": [],
   "warnings": [],
+  "owner": "alice",
   "members": [
     {"agent_id": "postgres-sales", "name": "Sales Analyst (Postgres)", "pinned_version": 2,
      "previous_pinned_version": null, "current_version": 2, "state": "current"}

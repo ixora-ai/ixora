@@ -553,6 +553,26 @@ def test_only_the_owner_or_an_admin_applies_to_a_team(
     assert client.post("/teams:diff", json=edited).is_success
 
 
+@pytest.mark.parametrize(("principal", "notice"), [(ADMIN, True), (ALICE, False)])
+def test_team_apply_and_diff_name_the_owner(
+    client, store, callers: Callers, principal: Principal, notice: bool
+) -> None:
+    created = _apply(client, _bundle())
+    assert created["owner"] == "alice"
+    _call_as(client, callers, principal)
+    edited = _bundle(mode="broadcast")
+    expected = (
+        "Owned by alice, not you: this apply changes their team and the owner "
+        "stays alice."
+    )
+    for result in (_apply(client, edited, diff=True), _apply(client, edited)):
+        assert result["owner"] == "alice"
+        assert (expected in result["warnings"]) is notice
+    unchanged = _apply(client, edited)
+    assert unchanged["action"] == "unchanged"
+    assert expected not in unchanged["warnings"]
+
+
 def test_an_admin_creates_a_team_it_owns(client, store, callers: Callers) -> None:
     _call_as(client, callers, ADMIN)
     _apply(client, _bundle())
