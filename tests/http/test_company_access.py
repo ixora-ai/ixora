@@ -879,7 +879,7 @@ def _bound(routine: dict[str, Any]) -> dict[str, Any]:
 def test_no_one_binds_a_routine_to_a_service_account(
     company: FastAPI, callers: Callers, principal: Principal
 ) -> None:
-    """agno 3.3.2 lets an admin run a Routine as a workspace service account.
+    """agno 3.3.3 lets an admin run a Routine as a workspace service account.
     Ixora refuses the field for everyone, over REST and through the handler
     Ixora Assistant calls: a Routine runs as its owner."""
     from agno.os.routers.company.heartbeat import RoutineUpdate

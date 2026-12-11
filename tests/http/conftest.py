@@ -15,7 +15,7 @@ behind ``auth.caller.get_principal_service``.
 issues the credential that the caller middleware resolves to exactly that
 principal (an access JWT, a service-account token, or the scheduler's
 internal token). On an app ``build`` made with ``scheduler=True``,
-``callers.scheduled`` sends what agno 3.3.2's scheduler sends instead: the
+``callers.scheduled`` sends what agno 3.3.3's scheduler sends instead: the
 scheduler token of the scheduler's service account.
 """
 

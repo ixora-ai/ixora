@@ -1,4 +1,4 @@
-"""The Company file instructions a manifest agent gets match agno 3.3.2:
+"""The Company file instructions a manifest agent gets match agno 3.3.3:
 agno seeds no brief.md, wiki/ is the only agreed direction, and the Company
 tree has no notes/ folder (``filesystems.attach``)."""
 

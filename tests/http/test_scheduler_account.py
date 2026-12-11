@@ -1,4 +1,4 @@
-"""The scheduler's service account on agno 3.3.2, on the app
+"""The scheduler's service account on agno 3.3.3, on the app
 ``app.factory.create_agent_os`` builds in token mode with the scheduler on,
 with its lifespan run (so agno creates the account), over the ``roles``
 SQLite database.
