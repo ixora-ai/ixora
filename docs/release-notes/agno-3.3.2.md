@@ -2,6 +2,10 @@
 
 Ixora moves from agno 3.3.0 to agno 3.3.2. The upgrade needs no database step: agno 3.3.2 adds no migration, and its one new table (`ai.agno_company_goals_declarations`) holds Goals that are declared in code, which Ixora does not do, so it is never created. Replace `compose.yaml` with the new release's copy and start the instance with `docker compose pull && docker compose up -d`. Install the CLI release that ships with this upgrade at the same time.
 
+## Check before the upgrade
+
+This release reserves the role name `scheduler` for the scheduler's own service account. Run `ixora roles list` on the running instance before you upgrade. If it lists a role named `scheduler` that an admin made, move each person and service account that holds it to another role, then delete it with `ixora roles delete scheduler`. When the role is still there with other scopes than the built-in `scheduler` role, the new release stops at boot with an error that names the role and its holders. In that case, start the previous release again, move the holders, delete the role, and then upgrade.
+
 ## What changed
 
 ### The scheduler runs as a service account
