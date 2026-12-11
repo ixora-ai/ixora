@@ -583,7 +583,7 @@ the role does not hold its shipped scopes
 until that is fixed, and never re-creates a revoked account. With
 `IXORA_SCHEDULER` off the account is still created and unused. Under
 `IXORA_AUTH=none` there is no role store: the scheduler sends agno's internal
-service token, as it did before agno 3.3.2. The caller middleware attributes the run to
+service token. The caller middleware attributes the run to
 the schedule's owner (`X-Schedule-Owner`): a person, who must be active, or a
 service account, whose account and owner must be active and within their
 roles. The owner must still hold the route's scopes, a person through their

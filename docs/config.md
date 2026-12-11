@@ -331,7 +331,7 @@ What the API container receives:
 
 Models, provider keys, IBM i connections and integration secrets are not environment variables here. Add them with the CLI once it is connected: `ixora models providers add`, `ixora models default`, `ixora connections add`, `ixora secrets set`.
 
-Data lives in two volumes: `db-data` (the database) and `ixora-data` (the vault key the API generates on first boot). As Docker volumes they are named `ixora_db-data` and `ixora_ixora-data`. Back them up together. To upgrade, replace `compose.yaml` with the next release's copy, then run `docker compose pull && docker compose up -d`; migrations run at boot. Before an upgrade from a release on agno 3.2, read [the agno 3.3 upgrade notes](release-notes/agno-3.3.md); from a release on agno 3.3.0, read [the agno 3.3.2 upgrade notes](release-notes/agno-3.3.2.md).
+Data lives in two volumes: `db-data` (the database) and `ixora-data` (the vault key the API generates on first boot). As Docker volumes they are named `ixora_db-data` and `ixora_ixora-data`. Back them up together. To upgrade, replace `compose.yaml` with the next release's copy, then run `docker compose pull && docker compose up -d`; migrations run at boot. Before an upgrade from a release on agno 3.2, read [the agno 3.3 upgrade notes](release-notes/agno-3.3.md).
 
 ### Install script
 

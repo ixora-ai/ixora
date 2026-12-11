@@ -22,9 +22,7 @@ other agent opens it. The store is also declared on ``AgentOS`` so a person
 browses their own notebook through agno's ``/filesystem`` routes, as agno's
 prompt tells Ixora Assistant to say. An admin's listing and search there
 show every person's notes, and an admin reads one person's note with
-``GET /filesystem/content`` and that person's ``user_id``. The ``notes/`` folder agno 3.3.0 kept in the Company files for
-everyone is not carried over: agno no longer reads it, and its files stay in
-``fs.agno_fs`` under the ``company`` namespace.
+``GET /filesystem/content`` and that person's ``user_id``.
 
 :func:`wire_company` runs on the constructed ``AgentOS``:
 

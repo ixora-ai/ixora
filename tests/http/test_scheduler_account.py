@@ -284,7 +284,7 @@ def test_the_owners_scopes_decide_an_ixora_route(
     with started() as (app, client):
         scheduled = callers.scheduled(app, ALICE)
         assert client.get("/toolsets", headers=scheduled).status_code == 200
-        # An unowned schedule runs on agno's internal scopes, as before 3.3.2.
+        # An unowned schedule runs on agno's internal scopes.
         unowned = client.get("/toolsets", headers=callers.scheduled(app, None))
         assert unowned.status_code == 200, unowned.text
 
@@ -306,7 +306,7 @@ def test_an_owner_without_the_scope_is_refused(
     """The scheduler's role still reaches the agent, so agno's dispatch check
     passes; the owner's role does not, so agno's owner check refuses. agno
     writes both rows. (In app.main, ``UnreachedRecorder`` adds a third, the
-    owner's denial again, as it did before agno 3.3.2.)"""
+    owner's denial again.)"""
     roles.set_role_scopes(role_slug("reader"), ["agents:read"], name="reader")
     reader = Principal(uuid4(), "bob", "reader", False, credential_id=str(uuid4()))
     with started() as (app, client):
