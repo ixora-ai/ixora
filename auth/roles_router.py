@@ -18,9 +18,9 @@ agno's verifier cache after commit.
 
 Guards: the built-in names (``400 invalid_role_name``); allow-only scopes from
 the catalog, never an admin-only one (``400 invalid_scope``,
-``400 scope_reserved``); the locked admin role (``409 role_locked``); the
-default role (``409 role_default``); a role someone holds
-(``409 role_in_use``); reset for the built-in roles only
+``400 scope_reserved``); the locked roles, admin and scheduler
+(``409 role_locked``); the default role (``409 role_default``); a role someone
+holds (``409 role_in_use``); reset for the built-in roles only
 (``409 role_not_builtin``).
 """
 
@@ -40,6 +40,7 @@ from auth.dependencies import current_principal, require_person
 from auth.principals import Principal, PrincipalService, get_principal_service
 from auth.roles import (
     ROLE_NAME,
+    SCHEDULER_ROLE,
     TEMPLATES,
     lock_roles,
     missing,
@@ -68,7 +69,7 @@ class Role(BaseModel):
     name: str
     description: str | None
     builtin: bool
-    # The admin role: it always holds agent_os:admin.
+    # admin and scheduler: nobody edits or deletes them.
     locked: bool
     # The role an invite without a role gets.
     default: bool
@@ -78,7 +79,8 @@ class Role(BaseModel):
     # Holders; null for a caller who is not an admin.
     users: int | None
     service_accounts: int | None
-    # The caller may give it to their service accounts.
+    # The caller may give it to their service accounts. Never the scheduler
+    # role, which only the scheduler's own account holds.
     grantable: bool
 
 
@@ -117,7 +119,8 @@ def _locked(name: str) -> ApiError | None:
         return ApiError(
             409,
             "role_locked",
-            f"The {name} role is locked: it always holds {ADMIN_SCOPE}.",
+            f"The {name} role is built in and locked: it cannot be edited or "
+            "deleted.",
         )
     return None
 
@@ -161,7 +164,7 @@ def _view(
         scopes=scopes,
         users=None if holders is None else len(holders[0].get(name, [])),
         service_accounts=None if holders is None else len(holders[1].get(name, [])),
-        grantable=not missing(held, scopes),
+        grantable=name != SCHEDULER_ROLE and not missing(held, scopes),
     )
 
 
@@ -186,8 +189,9 @@ def list_roles(
     principal: Principal = Depends(current_principal),
     service: PrincipalService = Depends(get_principal_service),
 ) -> list[Role]:
-    """``admin``, ``member``, then the other roles by name: every role for an
-    admin, else the roles the caller may grant and their own."""
+    """The built-in roles (``admin``, ``member``, ``scheduler``), then the
+    other roles by name: every role for an admin, else the roles the caller
+    may grant and their own."""
     meta = role_meta()
     default = role_name(role_store().default_role())
     holders = _holders() if principal.is_admin else None
@@ -242,8 +246,8 @@ def create_role(
             400,
             "invalid_role_name",
             f"Invalid role name '{name}': 1-32 characters of a-z, 0-9, '_' and '-', "
-            "starting with a letter. admin and member are built in; restore a "
-            "deleted member with `ixora roles reset member`.",
+            "starting with a letter. admin, member and scheduler are built in; "
+            "restore a deleted member with `ixora roles reset member`.",
         )
     grants: list[ScopeInput] = [*validate_scopes(body.scopes)]
     with get_engine().begin() as tx:
@@ -361,7 +365,7 @@ def reset_role(
         raise ApiError(
             409,
             "role_not_builtin",
-            "Only the built-in roles admin and member can be reset.",
+            "Only the built-in roles admin, member and scheduler can be reset.",
         )
     store = role_store()
     with get_engine().begin() as tx:

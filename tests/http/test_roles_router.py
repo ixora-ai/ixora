@@ -106,6 +106,7 @@ def test_an_admin_lists_every_role_with_its_holders(
     assert [(r["name"], r["users"], r["service_accounts"]) for r in listed] == [
         ("admin", 1, 0),
         ("member", 2, 0),
+        ("scheduler", 0, 0),
         ("ops", 0, 1),
         ("reader", 0, 0),
         ("wide", 0, 0),
@@ -117,7 +118,8 @@ def test_an_admin_lists_every_role_with_its_holders(
         True,
     )
     assert admin["scopes"] == TEMPLATES["admin"].scopes
-    assert all(r["grantable"] for r in listed)
+    # Only the scheduler's own account holds the scheduler role.
+    assert [r["name"] for r in listed if not r["grantable"]] == ["scheduler"]
     assert [r["name"] for r in listed if r["default"]] == ["member"]
 
 
@@ -281,5 +283,5 @@ def test_refusal_details_say_what_to_do(callers: Callers, client: TestClient) ->
     )
     assert reserved.json()["detail"].startswith("users:write belong to the admin role")
     assert locked.json()["detail"] == (
-        "The admin role is locked: it always holds agent_os:admin."
+        "The admin role is built in and locked: it cannot be edited or deleted."
     )

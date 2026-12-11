@@ -71,10 +71,9 @@ Roles live in agno's role store (`auth/roles.py`), in the main database
   admin-only to read.
 - **Locked and default.** `admin` and `scheduler` are locked: they cannot be
   edited or deleted (`409 role_locked`), and `admin` always holds
-  `agent_os:admin`. The
-  default role (the one an invite without a role gets) cannot be deleted
-  (`409 role_default`), nor can a role a person or an unrevoked service
-  account holds (`409 role_in_use`, with the holders). `POST
+  `agent_os:admin`. The default role (the one an invite without a role gets)
+  cannot be deleted (`409 role_default`), nor can a role a person or an
+  unrevoked service account holds (`409 role_in_use`, with the holders). `POST
   /auth/roles/{name}:reset` restores a built-in role to its shipped
   template, re-creating a deleted `member`.
 - **Shipped templates** (`TEMPLATES`, with a template version each). The boot
@@ -425,7 +424,7 @@ command.
 | `POST /auth/users/{name}:enable` | `users:write`, people | `200 {user}`; a disabled user's password is cleared and no credential comes back; an enabled user is unchanged. |
 | `POST /auth/users/{name}:reset` `{expires_in_hours?}` | `users:write`, people | `201 {name, purpose, code, expires_at}`: an invite code before activation (72 h), a reset code after (24 h). |
 | `DELETE /auth/users/{name}` `?dry_run=true` | `users:delete`, people | `200 {name, role, status, dry_run, connections, service_accounts, toolkits, agents, bindings, reassigned_toolkits, disabled_schedules, rows}`. Removes the user and all their data for good ([Removing a user](#removing-a-user)). A dry run reports the same and changes nothing. |
-| `GET /auth/roles` | any caller | `200 [Role]`: `admin`, `member`, then the others by name. An admin sees every role; anyone else the roles they may give their service accounts and their own. Role: `{name, description, builtin, locked, default, privileged, scopes, users, service_accounts, grantable}`; `users` and `service_accounts` (holder counts) are `null` for a non-admin. |
+| `GET /auth/roles` | any caller | `200 [Role]`: `admin`, `member`, `scheduler`, then the others by name. An admin sees every role; anyone else the roles they may give their service accounts and their own. `grantable` is never true for `scheduler`. Role: `{name, description, builtin, locked, default, privileged, scopes, users, service_accounts, grantable}`; `users` and `service_accounts` (holder counts) are `null` for a non-admin. |
 | `GET /auth/roles/{name}` | any caller | `200 Role`; `404 role_not_found` also for a role the caller may not see. |
 | `POST /auth/roles` `{name, scopes, description?}` | `agent_os:admin`, people | `201 Role`. |
 | `PATCH /auth/roles/{name}` `{scopes?, description?, default?: true}` | `agent_os:admin`, people | `200 {role, resynced_service_accounts}`. At least one field. `description: ""` clears it. `default: true` makes it the invite default. A scopes edit resyncs the accounts it reaches, also when the scopes are unchanged. |

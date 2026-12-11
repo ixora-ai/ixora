@@ -152,7 +152,8 @@ def role_meta() -> dict[str, dict[str, Any]]:
 
 
 def ordered(names: Iterable[str]) -> list[str]:
-    """``admin``, ``member``, then the other roles by name."""
+    """The built-in roles in template order (``admin``, ``member``,
+    ``scheduler``), then the other roles by name."""
     builtin = {name: i for i, name in enumerate(TEMPLATES)}
     return sorted(names, key=lambda name: (builtin.get(name, len(builtin)), name))
 
