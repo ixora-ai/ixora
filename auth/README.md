@@ -329,14 +329,10 @@ so ixora keeps the stored scopes in sync.
   no role. agno's list and revoke routes stay.
 - **The scheduler's account.** `scheduler-worker` is the system's: agno
   creates it at startup (see Scheduled runs), with no owner. The listing
-  shows it with `system: true` and role `scheduler`. Minting its name and
-  revoking it (agno's `DELETE /service-accounts/{id}`) are
-  `403 system_service_account` for every caller, so `ixora sa rotate` cannot
-  replace it either. Setting its role is `403 system_service_account` for an
-  admin; the check matches the account's id, so an account a member minted
-  under the name before this release can still be given another role. A
-  member, who does not see the scheduler's account, gets
-  `404 service_account_not_found`.
+  shows it with `system: true` and role `scheduler`. Minting its name,
+  setting its role and revoking it (agno's `DELETE /service-accounts/{id}`)
+  are `403 system_service_account` for every caller, so `ixora sa rotate`
+  cannot replace it either.
 - **Role set** (`PATCH /auth/service-accounts/{name}`). The owner, or an
   admin, gives an active account another role, under the same checks against
   the owner's role. An admin, who sees every role, gets `403

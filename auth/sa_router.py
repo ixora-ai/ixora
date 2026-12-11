@@ -319,6 +319,8 @@ def set_role(
     admin) role ``role``. An account minted before roles holds one from now
     on."""
     require_person(principal, "Only people set a service account's role")
+    if name == sa.SCHEDULER_ACCOUNT:
+        raise sa.scheduler_account_refusal()
     with get_engine().begin() as tx:
         lock_roles(tx)
         row = sa.active(tx, name, owner=None if principal.is_admin else principal.name)
@@ -328,8 +330,6 @@ def set_role(
                 "service_account_not_found",
                 f"No active service account '{name}' of yours. Run `ixora sa list`.",
             )
-        if sa.is_scheduler_account(row["id"]):
-            raise sa.scheduler_account_refusal()
         scopes = _grant(
             tx,
             row["user_id"],
