@@ -44,9 +44,10 @@ class ToolSettings(BaseSettings):
     # calls each runs at once (the bound on the sessions or requests a
     # process opens on any source). A source that serves free-form SQL beside
     # other tools opens two pools or clients per process (its own and its
-    # ``__free`` copy), so 12 processes keep one Postgres source under 96
-    # sessions (two pools of 4 each); a login that several sources or
-    # agents use holds that many for each.
+    # ``__free`` copy), so 12 processes keep one Postgres source that sets no
+    # pool size under 96 sessions (two pools of the default 4 each); a
+    # document's own pool_max_conns raises that bound. A login that several
+    # sources or agents use holds that many for each.
     toolbox_idle_seconds: float = Field(default=900, alias="IXORA_TOOLBOX_IDLE_SECONDS")
     toolbox_max_processes: int = Field(
         default=12, ge=1, alias="IXORA_TOOLBOX_MAX_PROCESSES"

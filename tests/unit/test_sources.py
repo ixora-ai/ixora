@@ -1372,10 +1372,6 @@ def test_a_non_owner_sees_no_literal_query_value(env) -> None:
             "queryParams.options: access: read_only sets",
         ),
         (
-            {**PG, "access": "read_write", "queryParams": {"pool_max_conns": "500"}},
-            "queryParams.pool_max_conns: must be 1 to 4",
-        ),
-        (
             {
                 "type": "mysql",
                 "host": "db.example.com",

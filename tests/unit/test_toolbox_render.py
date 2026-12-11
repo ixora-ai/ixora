@@ -154,11 +154,24 @@ def test_a_read_only_source_always_renders_read_only() -> None:
 
 @pytest.mark.parametrize(
     "params",
-    [{"pool_max_conns": "500"}, [["host", "h"]], "host=h"],
+    [[["host", "h"]], "host=h"],
 )
 def test_a_stored_document_out_of_bounds_does_not_render(params: object) -> None:
     with pytest.raises(SourceInvalid):
         render({"pg": {**PG, "access": "read_write", "queryParams": params}}, {}, [])
+
+
+def test_a_postgres_pool_the_document_sets_goes_to_toolbox_as_written() -> None:
+    """Ixora writes a pool of 4 when the document sets none, and refuses no
+    size the document sets: a larger one renders as written."""
+    from app.manifest.v3 import source_document
+
+    params = {"pool_max_conns": "8"}
+    source_document("sources.shop", {**PG, "queryParams": params})
+    (pg,) = _docs(render({"pg": {**PG, "queryParams": params}}, {}, []))
+
+    assert pg["queryParams"]["pool_max_conns"] == "8"
+    assert pg["queryParams"]["pool_max_conn_idle_time"] == "5m"
 
 
 def test_ibmi_sources_and_their_tools_are_left_out() -> None:

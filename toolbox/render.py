@@ -79,9 +79,9 @@ def _param_name(key: str) -> str:
     return name
 
 
-# The largest pool of a Postgres source, and the size Ixora writes when the
-# document sets none (Toolbox's default is max(4, CPU count), which differs
-# by host). A document may lower it, never raise it.
+# The pool size Ixora writes for a Postgres source whose document sets none
+# (Toolbox's default is max(4, CPU count), which differs by host). A value
+# the document sets goes to Toolbox as written.
 POOL_MAX_CONNS = 4
 # A ``mode=`` parameter in the query string of a SQLite file URI.
 _SQLITE_MODE = re.compile(r"(^|&)mode=([^&]*)")
@@ -185,8 +185,7 @@ def source_refusal(type_: str, doc: Mapping[str, Any], read_only: bool) -> str |
     names to strings (another type's go to Toolbox as written); on a
     ``read_only`` source, a parameter
     that sets the read-only session setting to another value, or a SQLite
-    ``mode`` other than ``ro``; a Postgres ``pool_max_conns`` above
-    :data:`POOL_MAX_CONNS`."""
+    ``mode`` other than ``ro``."""
     params = doc.get("queryParams")
     setting = READ_ONLY_PARAMS.get(type_)
     if params is not None and setting is not None:
@@ -208,13 +207,6 @@ def source_refusal(type_: str, doc: Mapping[str, Any], read_only: bool) -> str |
                     f"queryParams.{key}: access: read_only sets {setting[0]}; "
                     "another parameter may not change it"
                 )
-        raw = params.get("pool_max_conns") if type_ == "postgres" else None
-        if raw is not None and not (raw.isdigit() and 1 <= int(raw) <= POOL_MAX_CONNS):
-            return (
-                f"queryParams.pool_max_conns: must be 1 to {POOL_MAX_CONNS}, "
-                "the most sessions Ixora lets one Toolbox process hold per "
-                "source"
-            )
     database = doc.get("database")
     if type_ == "sqlite" and read_only and isinstance(database, str):
         _, query, _ = _uri_parts(database)
