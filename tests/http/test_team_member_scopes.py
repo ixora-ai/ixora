@@ -198,6 +198,40 @@ def test_a_code_defined_team_is_not_judged_by_a_stored_row_with_its_id(
     assert resp.status_code == 200, resp.text
 
 
+def test_a_code_defined_team_is_judged_by_its_own_tools(
+    client, callers, roles, store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The conversion check judges the code-defined team agno serves, not a
+    stored row with its id: a row carrying the IBM i toolkit under the id of
+    a code team without it runs, and a code team whose own tools include
+    IBMiToolkit is refused up front."""
+    from agno.team import Team
+
+    from agents.tools.ibmi import IBMiToolkit
+
+    monkeypatch.setattr(agents_mod, "_code_components", {})
+    agents_mod.register_code_components(
+        [],
+        [
+            Team(id="ops-team", members=[]),
+            Team(id="ibmi-ops", members=[], tools=[IBMiToolkit()]),
+        ],
+        [],
+    )
+    row = {**_team("ops-team", []), "tools": [{"name": "run_sql", "toolkit": "ibmi"}]}
+    store.put("ops-team", "team", row)
+    runner = _runner(roles, ["teams:run"])
+    resp = _post(client, callers, runner, "/teams/ops-team/runs")
+    assert resp.status_code == 200, resp.text
+
+    resp = _post(client, callers, runner, "/teams/ibmi-ops/runs")
+    assert resp.status_code == 409, resp.text
+    assert (resp.json()["error_id"], resp.json()["agent"]) == (
+        "agent_needs_conversion",
+        "ibmi-ops",
+    )
+
+
 def test_a_stored_team_under_a_code_agents_id_is_checked(
     client, callers, roles, store, monkeypatch: pytest.MonkeyPatch
 ) -> None:

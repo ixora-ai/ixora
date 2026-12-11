@@ -18,7 +18,7 @@ Each tool call runs on a stored connection, chosen by `runtime.resolve.resolve_t
 
 1. The tool's source comes from the stored agent definition, never from the run form.
 2. The source runs on the connection a person named for this run (`ixora agents run --connection <source>=<name>`, only when the manifest sets `allow_override: true`), else on the connection the apply stored for it (`ixora.agent_sources`). The call runs at the narrower of the source's access and the connection's.
-3. A code-defined agent or team, and a stored one that no manifest defines, has no source, so its IBM i calls are refused. The run guard refuses its runs up front with 409 `agent_needs_conversion`.
+3. A code-defined agent or team has no source, and neither has a stored one that no manifest defines. When one of them has IBM i tools, its IBM i calls are refused, and the run guard refuses its runs up front with 409 `agent_needs_conversion`.
 4. A source whose connection was removed and a connection whose owner is disabled are refused with `RUNTIME_CONNECTION_UNAVAILABLE`.
 
 The connection's password comes from the vault. Every job checks the connection's pinned TLS certificate before it sends the password. The client fails closed: a TLS server with no pin and no CA is refused before anything is sent (`ignore_unauthorized=True` exists for tests only). The pool identity's credential digest is keyed per process (HMAC), and logs print only `user@host:port`. Full rules: [agent-runtime/README.md](agent-runtime/README.md).

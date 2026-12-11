@@ -410,10 +410,12 @@ def member_refusal(
     which agno serves ahead of a stored row with its id, for a team with no
     stored row (agno's manager team, Ixora Assistant) and for a team the
     caller may not see (agno answers 404)."""
+    from agno.team import Team
+
     from auth.scopes import holds
     from toolbox.runtime import runs_agents
 
-    if _code_team(team_id):
+    if _code(Team, team_id):
         return None
     db = get_postgres_db()
     team = db.get_component(team_id, user_id=user_id)
@@ -445,12 +447,10 @@ def _carries_ibmi(config: Any) -> bool:
     )
 
 
-def _code_team(team_id: str) -> list[Any]:
-    """The code-defined teams with this id, which agno serves ahead of a
-    stored row with it."""
-    from agno.team import Team
-
-    return [c for c in code_components(team_id) if isinstance(c.obj, Team)]
+def _code(kind: type, component_id: str) -> list[Any]:
+    """The code-defined components of ``kind`` (agno's ``Agent`` or ``Team``)
+    with this id, which agno serves ahead of a stored row with it."""
+    return [c for c in code_components(component_id) if isinstance(c.obj, kind)]
 
 
 def _unconverted(kind: str, component_id: str, user_id: str | None) -> str | None:
@@ -459,11 +459,14 @@ def _unconverted(kind: str, component_id: str, user_id: str | None) -> str | Non
     a stored team's or workflow's current version), else None. A code-defined
     agent or team is judged by its own tools, not by a stored row with its
     id."""
+    from agno.agent import Agent
+    from agno.team import Team
+
     from toolbox.runtime import runs_agents
 
-    if kind == "agents" and (code := code_components(component_id)):
+    if kind == "agents" and (code := _code(Agent, component_id)):
         return component_id if any(c.carries_ibmi for c in code) else None
-    if kind == "teams" and (teams := _code_team(component_id)):
+    if kind == "teams" and (teams := _code(Team, component_id)):
         return component_id if any(c.carries_ibmi for c in teams) else None
     if kind == "agents":
         current = stored_agent(component_id, user_id)
