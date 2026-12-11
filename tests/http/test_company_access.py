@@ -6,10 +6,16 @@ bindings a member's Company run uses (``runtime.guard``), on the app
   own; another member's or an admin's are refused ``403 not_owner``, over REST
   and through Ixora Assistant's tools alike. An admin changes any. Only an
   admin writes the company wiki.
-- A Task run starts, and a Task's run is cancelled, only by the Task's owner
-  or an admin.
+- A Task run starts, a Task's run is cancelled, and a Task's question is
+  answered, only by the Task's owner or an admin.
+- Only an admin adds, edits or restores a Source read from the server's
+  disk, or a GitHub or Slack Source; an edit is checked against the stored
+  Source and the reference it sets.
 - A new Routine keeps auto-accept off unless the request that creates it
-  sets it.
+  sets it, and no one binds a Routine to a service account.
+- Every CompanyManager write and every in-process Routine or schedule
+  handler agno publishes is checked by Ixora or listed with the reason it
+  is not.
 - A member's Company run uses the agent's bindings, whoever owns the bound
   connection; an unbound slot is ``409 bindings_required``. An admin's
   Company run, and a plain schedule, use the same bindings.
@@ -179,6 +185,11 @@ def _writes(records: dict[str, dict[str, Any]]) -> list[tuple[str, str, Any]]:
         ("POST", f"/routines/{routine}/pause", None),
         ("POST", f"/routines/{routine}/trigger", None),
         ("POST", f"/routines/{routine}/archive", None),
+        (
+            "PATCH",
+            f"/sources/{records['source']['id']}",
+            {"reference": "https://www.ibm.com/docs/en/i/7.4"},
+        ),
         ("DELETE", f"/sources/{records['source']['id']}", None),
         ("DELETE", f"/tasks/{task}", None),
         ("DELETE", f"/projects/{project}", None),
@@ -458,6 +469,96 @@ def test_only_an_admin_restores_a_source_read_from_the_servers_disk(
     assert restored.status_code == 200, restored.text
 
 
+def test_only_an_admin_edits_a_source_onto_or_off_the_servers_disk(
+    company: FastAPI, callers: Callers, tmp_path: Path
+) -> None:
+    """An edit keeps the Source's type and may change its reference: a
+    member edits their own network Source within the network, but neither
+    moves it onto the server's disk nor edits a disk Source an admin added
+    to their Goal. An admin does both."""
+    member = _Company(company, callers, MEMBER)
+    admin = _Company(company, callers, ADMIN)
+    goal = member.made("/goals", {"name": "Mine"})["id"]
+    git = member.made(
+        "/sources",
+        {
+            "goal_id": goal,
+            "type": "git",
+            "reference": "https://github.com/acmedev/orders",
+        },
+    )["id"]
+    disk = admin.made(
+        "/sources", {"goal_id": goal, "type": "git", "reference": str(tmp_path)}
+    )["id"]
+
+    moved = member.call(
+        "PATCH", f"/sources/{git}", {"reference": "https://github.com/acmedev/billing"}
+    )
+    assert moved.status_code == 200, moved.text
+    for path, body in (
+        (f"/sources/{git}", {"reference": str(tmp_path)}),
+        (f"/sources/{git}", {"reference": "~"}),
+        (f"/sources/{disk}", {"reference": "https://github.com/acmedev/orders"}),
+        (f"/sources/{disk}", {"config": {"paths": ["docs"]}}),
+    ):
+        refused = member.call("PATCH", path, body)
+        assert _not_owner(refused), (path, body, refused.text)
+        assert refused.json()["detail"].startswith(
+            "Only an admin may add, edit or restore a Source read from the server's disk"
+        )
+    db = _os(company)._company_db
+    assert db.get_source(git)["reference"] == "https://github.com/acmedev/billing"
+    assert db.get_source(disk)["reference"] == str(tmp_path)
+
+    for path, body in (
+        (f"/sources/{git}", {"reference": str(tmp_path)}),
+        (f"/sources/{disk}", {"reference": str(tmp_path / "docs")}),
+    ):
+        done = admin.call("PATCH", path, body)
+        assert done.status_code == 200, (path, done.text)
+
+
+_GITHUB = {"type": "github", "reference": "acmedev/orders"}
+_SLACK = {"type": "slack", "reference": "#acmedev-ops"}
+
+
+def test_only_an_admin_adds_edits_or_restores_a_github_or_slack_source(
+    company: FastAPI, callers: Callers
+) -> None:
+    """A GitHub Source can name any environment variable of the API process
+    as its token, and a Slack Source reads any channel an instance's Slack
+    bot is in: both are an admin's, on any Goal."""
+    member = _Company(company, callers, MEMBER)
+    admin = _Company(company, callers, ADMIN)
+    rule = "Only an admin may add, edit or restore a GitHub or Slack Source."
+
+    for source in (_GITHUB, _SLACK):
+        setup = member.call("POST", "/setup", {"name": "Ops", "sources": [source]})
+        assert _not_owner(setup), (source, setup.text)
+        assert setup.json()["detail"] == rule
+    goal = member.made("/goals", {"name": "Mine"})["id"]
+    for source in (_GITHUB, _SLACK):
+        refused = member.call("POST", "/sources", {"goal_id": goal, **source})
+        assert _not_owner(refused), (source, refused.text)
+        assert refused.json()["detail"] == rule
+    assert member.call("GET", "/sources").json()["data"] == []
+
+    github = admin.made("/sources", {"goal_id": goal, **_GITHUB})["id"]
+    edited = member.call(
+        "PATCH", f"/sources/{github}", {"reference": "acmedev/billing"}
+    )
+    assert _not_owner(edited), edited.text
+    assert edited.json()["detail"] == rule
+    assert member.call("DELETE", f"/sources/{github}").status_code == 204
+    restored = member.call("POST", f"/sources/{github}/restore")
+    assert _not_owner(restored), restored.text
+    assert restored.json()["detail"] == rule
+
+    assert admin.call("POST", f"/sources/{github}/restore").status_code == 200
+    done = admin.call("PATCH", f"/sources/{github}", {"reference": "acmedev/billing"})
+    assert done.status_code == 200, done.text
+
+
 def test_an_admin_changes_a_members_records(company: FastAPI, callers: Callers) -> None:
     records = _records(_Company(company, callers, MEMBER), "Order desk")
     admin = _Company(company, callers, ADMIN)
@@ -545,6 +646,79 @@ def test_a_task_run_is_cancelled_only_by_the_tasks_owner(
     assert isinstance(cancel(OTHER), NotOwner)
     assert not isinstance(cancel(MEMBER), NotOwner)
     assert not isinstance(cancel(ADMIN), NotOwner)
+
+
+def _asks_a_question(app: FastAPI, task_id: str) -> None:
+    """Leave the Task as agno does when its first attempt ends with a
+    question for a person: in review, ``needs_input`` in its result."""
+    import time
+
+    from agno.db.schemas.tasks import task_run_id
+
+    db = _os(app)._company_db
+    table = db._get_table(table_type="tasks")
+    stored = db.get_task(task_id)
+    now = int(time.time())
+    transitions = [
+        *stored["transitions"],
+        {
+            "target": "in_progress",
+            "reason": "Run started",
+            "attempt": 1,
+            "created_at": now,
+        },
+        {"target": "in_review", "reason": "Run asked a question", "created_at": now},
+    ]
+    with db.Session() as sess, sess.begin():
+        sess.execute(
+            table.update()
+            .where(table.c.id == task_id)
+            .values(
+                status="in_review",
+                job_id=task_run_id(task_id, 1),
+                transitions=transitions,
+                result={
+                    "status": "completed",
+                    "needs_input": "Which library holds the orders?",
+                },
+            )
+        )
+
+
+def test_only_a_tasks_owner_answers_its_question(
+    company: FastAPI, callers: Callers
+) -> None:
+    """A Task's run can end with a question (agno 3.3.1). A person answers
+    it by moving the Task back to Ready with the attempt that asked; that
+    move is ``transition_task``, held to the Task's owner."""
+    member = _Company(company, callers, MEMBER)
+    other = _Company(company, callers, OTHER)
+    admin = _Company(company, callers, ADMIN)
+    answer = {"target": "ready", "reason": "ACMEDEV", "attempt": 1}
+    tasks = []
+    for caller, name in ((member, "Mine"), (other, "Theirs")):
+        records = _records(caller, name)
+        approved = caller.call(
+            "POST",
+            f"/projects/{records['project']['id']}/transitions",
+            {"target": "active", "reason": "go"},
+        )
+        assert approved.status_code == 200, approved.text
+        _asks_a_question(company, records["task"]["id"])
+        tasks.append(records["task"]["id"])
+    mine, theirs = tasks
+    asked = member.call("GET", f"/tasks/{theirs}").json()
+    assert asked["needs_input"]["attempt"] == 1, asked
+
+    refused = member.call("POST", f"/tasks/{theirs}/transitions", answer)
+    assert _not_owner(refused), refused.text
+    assert other.call("GET", f"/tasks/{theirs}").json()["status"] == "in_review"
+
+    answered = member.call("POST", f"/tasks/{mine}/transitions", answer)
+    assert answered.status_code == 200, answered.text
+    assert answered.json()["status"] == "ready"
+    by_admin = admin.call("POST", f"/tasks/{theirs}/transitions", answer)
+    assert by_admin.status_code == 200, by_admin.text
 
 
 def test_a_member_changes_another_members_routine_on_no_plain_schedule_route(
@@ -655,6 +829,95 @@ def test_a_routine_created_in_chat_keeps_auto_accept_off(
 
     assert note.startswith("Auto-accept is off. "), note
     assert _auto_accept(admin.call("GET", f"/routines/{routine['id']}").json()) is False
+
+
+# --------------------------------------------------------------------------
+# Routine service accounts
+# --------------------------------------------------------------------------
+
+
+def _bound(routine: dict[str, Any]) -> dict[str, Any]:
+    return {**routine, "service_account": "scheduler-worker"}
+
+
+@pytest.mark.parametrize("principal", [MEMBER, ADMIN], ids=["member", "admin"])
+def test_no_one_binds_a_routine_to_a_service_account(
+    company: FastAPI, callers: Callers, principal: Principal
+) -> None:
+    """agno 3.3.2 lets an admin run a Routine as a workspace service account.
+    Ixora refuses the field for everyone, over REST and through the handler
+    Ixora Assistant calls: a Routine runs as its owner."""
+    from agno.os.routers.company.heartbeat import RoutineUpdate
+
+    from app.company_access import RoutineServiceAccount
+
+    caller = _Company(company, callers, principal)
+
+    def refused(response: Any) -> bool:
+        return (
+            response.status_code == 422
+            and response.json().get("error_id") == "routine_service_account"
+        )
+
+    setup = {**_SETUP, "routines": [_bound(_SETUP["routines"][0])]}
+    assert refused(caller.call("POST", "/setup", setup))
+    assert caller.call("GET", "/goals/company-setup").status_code == 404
+
+    goal = caller.made("/goals", {"name": "Order desk"})["id"]
+    assert refused(
+        caller.call("POST", "/routines", _bound({"goal_id": goal, **_ROUTINE}))
+    )
+    routine = caller.made("/routines", {"goal_id": goal, **_ROUTINE})["id"]
+    for account in ("scheduler-worker", None):
+        update = caller.call(
+            "PATCH", f"/routines/{routine}", {"service_account": account}
+        )
+        assert refused(update), (account, update.text)
+    assert (
+        caller.call("PATCH", f"/routines/{routine}", {"name": "daily"}).status_code
+        == 200
+    )
+
+    handler = _os(company)._routine_api_update
+    request = SimpleNamespace(
+        app=company, state=SimpleNamespace(user_id=principal.name), headers={}
+    )
+    token = current_principal.set(principal)
+    try:
+        with pytest.raises(RoutineServiceAccount):
+            asyncio.run(
+                handler(
+                    routine, RoutineUpdate(service_account="scheduler-worker"), request
+                )
+            )
+    finally:
+        current_principal.reset(token)
+    stored = caller.call("GET", f"/routines/{routine}").json()
+    assert "service_account" not in stored["payload"]["metadata"]
+    assert stored["service_account"] is None
+
+
+def test_agno_refuses_a_routine_service_account_from_the_chat_tools(
+    company: FastAPI, callers: Callers
+) -> None:
+    """Ixora Assistant's tools create a Routine through
+    ``CompanyManager.create_routine``, which agno itself refuses a service
+    account (only a deployment's own declarations may name one). Ixora
+    relies on that refusal; this test fails if agno drops it."""
+    from agno.company.manager import CompanyManager
+
+    goal = _Company(company, callers, ADMIN).made("/goals", {"name": "Order desk"})[
+        "id"
+    ]
+    manager = CompanyManager(_os(company)._company_db, schedule_db=_os(company).db)
+    token = current_principal.set(ADMIN)
+    try:
+        with pytest.raises(ValueError, match="service account"):
+            manager.create_routine(
+                goal_id=goal, routine=_bound(_ROUTINE), user_id="admin"
+            )
+    finally:
+        current_principal.reset(token)
 
 
 # devuser's service account, a member's scopes.
@@ -842,9 +1105,9 @@ def test_ixora_assistant_changes_only_the_members_own_routine(
     company: FastAPI, callers: Callers
 ) -> None:
     """Ixora Assistant turns a Routine's auto-accept on or off, and pauses,
-    resumes and deletes a schedule, through the Routine API handlers agno
-    publishes on the AgentOS, not over HTTP: the owner check is on each of
-    them, and stays on them when agno builds the Routine router again."""
+    resumes, runs and deletes a schedule, through the Routine API handlers
+    agno publishes on the AgentOS, not over HTTP: the owner check is on each
+    of them, and stays on them when agno builds the Routine router again."""
     from agno.os.routers.company import heartbeat
 
     mine = _records(_Company(company, callers, MEMBER), "Mine")["routine"]
@@ -867,7 +1130,7 @@ def test_ixora_assistant_changes_only_the_members_own_routine(
         return None
 
     def check() -> None:
-        for name in ("update", "pause", "resume", "delete"):
+        for name in ("update", "pause", "resume", "trigger", "delete"):
             refused = call(name, theirs)
             assert isinstance(refused, NotOwner), (name, refused)
             assert (
@@ -1036,6 +1299,86 @@ def test_an_admins_company_run_and_a_plain_schedule_keep_todays_rules(
     assert len(seen) == 2
 
 
+# --------------------------------------------------------------------------
+# Completeness: a door agno adds is checked or listed here
+# --------------------------------------------------------------------------
+
+# CompanyManager's public methods that only read, by name prefix.
+_READS = ("get", "list", "read_", "browse_", "attention", "auto_accept_")
+# CompanyManager's public writes Ixora leaves unchecked, each with why.
+_UNCHECKED_WRITES = {
+    "create": "anyone creates a Goal",
+    "create_project": "anyone creates a Project, in any Goal or in none",
+    "create_task": "anyone creates a Task, in any Goal or in none",
+    "default_project": "stores the shared Default Project on first use",
+    "discard_goal": "agno's rollback of a Goal its own chat tool just created",
+    "intake": "a Routine run's proposal, under the Routine's authority",
+    "log_decision": "appends the caller's own entry to the decision log",
+    "refresh": "Routine authority only (agno); it writes through checked methods",
+    "summarize": "its Goal wiki page goes through write_wiki, which is checked",
+}
+# The handlers agno publishes on AgentOS for callers that do not go through
+# HTTP and that Ixora leaves unwrapped, each with why.
+_UNCHECKED_HANDLERS = {
+    "_routine_api_read": "reads a Routine",
+    "_routine_api_live_runs": "reads a Routine's live runs",
+}
+
+
+def test_every_company_manager_write_is_checked_or_listed() -> None:
+    """agno 3.3.1 added ``CompanyManager.edit_source``, and no Ixora rule
+    saw it. A public method agno adds now fails here until it is checked
+    (``_CHECKED``) or listed above with the reason it needs no check."""
+    from agno.company.manager import CompanyManager
+
+    import app.company_access as access
+
+    public = {
+        name
+        for name, value in vars(CompanyManager).items()
+        if callable(value) and not name.startswith("_")
+    }
+    unruled = sorted(
+        name
+        for name in public
+        if name not in access._CHECKED
+        and name not in _UNCHECKED_WRITES
+        and not name.startswith(_READS)
+    )
+    assert unruled == [], (
+        f"CompanyManager has writes Ixora neither checks nor lists: {unruled}"
+    )
+    assert sorted({*access._CHECKED, *_UNCHECKED_WRITES} - public) == []
+
+
+def test_every_in_process_routine_and_schedule_handler_is_checked_or_listed(
+    company: FastAPI,
+) -> None:
+    """agno 3.3.1 published ``_routine_api_trigger`` for Ixora Assistant's
+    ``run_routine``, outside Ixora's Routine owner check. A handler agno adds
+    on the AgentOS (``_<area>_api_<name>``) now fails here until it is
+    wrapped or listed above with the reason it needs no check. A Routine
+    handler is owner-checked; each wrapped handler is recorded in the
+    decision log."""
+    import re
+
+    import app.assistant_decisions as decisions
+    import app.company_access as access
+
+    agent_os = _os(company)
+    handlers = {
+        name
+        for name, value in vars(agent_os).items()
+        if re.match(r"_[a-z]+_api_", name) and callable(value)
+    }
+    assert {*access._ROUTINE_HANDLERS, *decisions._SCHEDULE_HANDLERS} <= handlers
+    for name in sorted(handlers - set(_UNCHECKED_HANDLERS)):
+        assert (
+            name in access._ROUTINE_HANDLERS or name in decisions._SCHEDULE_HANDLERS
+        ), f"AgentOS.{name} is neither wrapped by Ixora nor listed as unchecked"
+        assert getattr(getattr(agent_os, name), "_ixora_recorded", False), name
+
+
 def test_the_boot_stops_when_company_records_cannot_be_held_to_owners(
     company: FastAPI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1064,6 +1407,7 @@ def test_the_boot_stops_when_company_records_cannot_be_held_to_owners(
 
     for owner, name, value in (
         (CompanyManager, "transition_task", None),
+        (CompanyManager, "edit_source", None),
         (CompanyManager, "create_source", create_source),
         (CompanyManager, "change_task_context", None),
         (bootstrap, "arehydrate_goal", None),
