@@ -243,6 +243,7 @@ def test_a_role_that_lost_agnos_built_in_components_is_named(
         "admin": ["agent_os:admin"],
         "ops": ["agents:run", "teams:read", "teams:run", "teams:superagent:run"],
         "reader": ["sessions:read"],
+        "scheduler": ["agents:run", "agents:miniagent:run"],
         "whole": [
             "agents:run",
             "agents:miniagent:run",

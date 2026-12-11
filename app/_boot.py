@@ -32,7 +32,7 @@ from sqlalchemy import text
 
 from agents.config import SKILLS_DIR
 from auth.bootstrap import bootstrap_auth
-from auth.roles import missing, ordered, role_meta, role_scopes
+from auth.roles import SCHEDULER_ROLE, missing, ordered, role_meta, role_scopes
 from auth.scopes import holds
 from db import get_postgres_db
 from db.engine import get_engine
@@ -134,6 +134,9 @@ def warn_roles_without_built_ins() -> None:
     the boot names it and the command that adds them.
     """
     for name in ordered(role_meta()):
+        if name == SCHEDULER_ROLE:
+            # Locked, and its template leaves Platform Builder out on purpose.
+            continue
         held = role_scopes(name)
         lost = [
             f"{kind}:{component_id}:{action}"
