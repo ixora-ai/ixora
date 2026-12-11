@@ -1,17 +1,26 @@
-# Toolbox example agents
+# Database example agents
 
-These four agents use the `ixora/v3` manifest, in which an agent declares its database connections under `sources`. A source of `type: ibmi` runs natively over Mapepire, and every other type runs through MCP Toolbox for Databases. Each agent has three to five parameterized SQL tools of its own and attaches Toolbox's ready-made tools for its database under `prebuilt`.
+The agents in this folder use the `ixora/v3` manifest, in which an agent declares its database connections under `sources`. A source of `type: ibmi` runs inside the Ixora API over Mapepire, and every other type runs through MCP Toolbox for Databases. Each agent has parameterized SQL tools of its own, and most attach Toolbox's ready-made tools for their database under `prebuilt`. The folder also holds one team manifest.
 
-| Example | Database | Its own tools | Prebuilt tools |
+| Example | Databases | Its own tools | Prebuilt tools |
 |---|---|---|---|
 | [postgres-sales](postgres-sales) | Postgres `shop` on the demo stack | `top_customers`, `category_revenue`, `sales_by_month`, `order_detail`, `whoami`, and `flag_order`, which writes and pauses for approval | `data`, `monitor` and `health` toolsets |
 | [mysql-support](mysql-support) | MySQL `support` on the demo stack | `waiting_tickets`, `agent_performance`, `customer_tickets`, `ticket_history`, `tickets_by_status`, `whoami` (in `tools/tickets.yaml`) | `data` and `monitor` toolsets, with `execute_sql` pausing for approval |
 | [sqlite-inventory](sqlite-inventory) | SQLite file on the demo stack | `low_stock`, `item_stock`, `recent_movements`, `warehouse_summary` | `list_tables` (`execute_sql` is excluded) |
+| [shop-overview](shop-overview) | Postgres `shop` and MySQL `support` on the demo stack, in one agent | `revenue_by_country`, `top_customers` (Postgres); `tickets_by_country`, `waiting_tickets` (MySQL) | none |
 | [ibmi-employees](ibmi-employees) | Db2 for i `SAMPLE` schema on your IBM i | `department_headcount`, `hired_between`, `project_staffing`, `manager_reports` | `employee_information` toolset |
+| [ibmi-postgres-health](ibmi-postgres-health) | One IBM i and one Postgres database, in one agent | `ibmi_jobs_by_subsystem` (IBM i); `pg_connections_by_state` (Postgres) | IBM i `performance` toolset; Postgres `monitor` and `health` toolsets |
+| [shop-team](shop-team) | A team whose members are `postgres-sales` and `mysql-support` | none (the leader only delegates) | none |
 
-A source either names a stored connection or carries its own document. A named source is `{type, connection: <name>}`: it runs on the connection of that name that `ixora connections add` stored, which is your own personal connection if you have one of that name and the instance connection otherwise. `postgres-sales` and `sqlite-inventory` work this way. An inline source, such as the one in `mysql-support`, holds the whole document, and the agent gets its own connection for it when it is applied.
+`shop-overview` and `shop-team` answer the same kind of question in two ways. `shop-overview` is one agent with a Postgres source and a MySQL source, so one model calls the tools of both databases. `shop-team` is a leader model that delegates to two agents, each with its own database.
+
+## Sources
+
+A source either names a stored connection or carries its own document. A named source is `{type, connection: <name>}`: it runs on the connection of that name that `ixora connections add` stored, which is your own personal connection if you have one of that name and the instance connection otherwise. `postgres-sales` and `sqlite-inventory` work this way. `ixora agents apply <folder> --connection <source>=<name>` maps a source to a different stored connection of the same type when you apply. An inline source, such as the MySQL source in `mysql-support` and `shop-overview`, holds the whole document, and the agent gets its own connection for it when it is applied.
 
 Passwords never sit in a manifest. A stored connection keeps its password in the instance's vault. An inline source names its password as `${NAME}`, and `ixora agents apply` reads the value from your environment (or prompts for it on a terminal) and stores it in the vault.
+
+Each tool names the source it runs on, so an agent with several sources keeps all its tools in one `tools:` map, and each tool name is used once. Apply refuses two tools of the same name, including a tool of its own that has the name of a prebuilt tool.
 
 ## What limits an agent
 
@@ -75,29 +84,94 @@ The password is the demo value from `dev/ixora-tb/tb.env.example`, where it has 
 
 ### sqlite-inventory
 
-`admin` applies it, because only an admin may apply an agent with a SQLite source, inline or named. Its source runs on the instance connection `inventory`. Build the file first with `uv run python dev/ixora-tb/seed/make_sqlite.py`. A member such as `alice` can run the agent but cannot apply it.
+`admin` applies it, because only an admin may apply an agent with a SQLite source, inline or named. Its source runs on the instance connection `inventory`. Build the file first with `uv run python dev/ixora-tb/seed/make_sqlite.py`. A member such as `alice` can run the agent but cannot apply it, and only its owner or an admin can call its tools directly.
 
 ```bash
 dev/ixora-tb/tb admin agents diff examples/toolbox/sqlite-inventory
 dev/ixora-tb/tb admin agents apply examples/toolbox/sqlite-inventory
 dev/ixora-tb/tb admin agents sources sqlite-inventory
-dev/ixora-tb/tb alice agents call sqlite-inventory low_stock -p warehouse_code=WH-DEN
-dev/ixora-tb/tb alice agents call sqlite-inventory item_stock -p sku=ITM-007
+dev/ixora-tb/tb admin agents call sqlite-inventory low_stock -p warehouse_code=WH-DEN
+dev/ixora-tb/tb admin agents call sqlite-inventory item_stock -p sku=ITM-007
 dev/ixora-tb/tb alice agents run sqlite-inventory 'Which items are below their reorder point in WH-DEN?'
 ```
 
-The expected answers to these questions are in [`dev/ixora-tb/README.md`](../../dev/ixora-tb/README.md#expected-answers).
+### shop-overview
+
+`alice` applies it. Its Postgres source `shop` runs on the instance connection `shop_ro`, and its MySQL source `support` is inline, with the same read-only login as `mysql-support`.
+
+```bash
+export SUPPORT_RO_PASSWORD=support-ro-pass
+dev/ixora-tb/tb alice agents diff examples/toolbox/shop-overview
+dev/ixora-tb/tb alice agents apply examples/toolbox/shop-overview
+dev/ixora-tb/tb alice agents sources check shop-overview
+dev/ixora-tb/tb alice agents call shop-overview revenue_by_country
+dev/ixora-tb/tb alice agents call shop-overview tickets_by_country
+dev/ixora-tb/tb alice agents run shop-overview 'For each country, show sales revenue next to the number of waiting support tickets. Which country has the most waiting tickets per unit of revenue?'
+```
+
+The two demo databases keep separate customer records, so the agent combines them by the customer's country code, the one value both hold. The answer to the last question is Canada: 5 waiting tickets against 2195.25 in revenue. Great Britain is second, with 3 waiting tickets against 1482.75.
+
+### shop-team
+
+`alice` applies the team after `postgres-sales` and `mysql-support` are applied, because a team manifest names applied agents by id and pins the version of each one. See [`docs/teams.md`](../../docs/teams.md).
+
+```bash
+dev/ixora-tb/tb alice teams diff examples/toolbox/shop-team
+dev/ixora-tb/tb alice teams apply examples/toolbox/shop-team
+dev/ixora-tb/tb alice teams get shop-team
+```
+
+The expected answers to the demo questions are in [`dev/ixora-tb/README.md`](../../dev/ixora-tb/README.md#expected-answers).
+
+## Run them on your own databases
+
+`postgres-sales`, `mysql-support` and `shop-overview` run on any Postgres or MySQL server that holds the demo data. The scripts in `dev/ixora-tb/seed/postgres` and `dev/ixora-tb/seed/mysql` create it: the demo stack runs them in file order when a database starts on an empty volume. They create the logins first (Postgres `shop` and `shop_ro`, MySQL `support_ro`), then load `01-shop.sql` into the database `shop` and `01-support.sql` into the database `support`. Run them the same way on your server, or create those logins yourself before you load the two SQL files.
+
+For a Postgres agent, store a connection with the name its source uses, or with any name and map it with `--connection`. `connections add` stores a personal connection unless an admin passes `--scope instance`, and an agent that runs on your personal connection lends it to everyone who may run the agent, so `apply` asks you to confirm that lend (`--yes` confirms it without the prompt).
+
+```bash
+ixora connections add shop_ro --type postgres --host db.example.com --port 5432 --database shop --user shop_ro
+ixora agents apply examples/toolbox/postgres-sales --connection shop_rw=shop_ro
+ixora agents run postgres-sales 'Who are our top 3 customers by revenue?'
+```
+
+Here `shop_rw` is mapped to the read-only connection as well, and `flag_order` cannot change data, because the login cannot write. To let it write, store a second connection with a login that owns the tables and `--access read_write`, and map `shop_rw` to it.
+
+For a MySQL agent with an inline source, edit `host`, `port` and `user` in its `agent.yaml`, set the password variable the source names, and apply:
+
+```bash
+export SUPPORT_RO_PASSWORD='…'
+ixora agents apply examples/toolbox/mysql-support
+ixora agents run mysql-support 'How many tickets are open or pending, by priority?'
+```
+
+`shop-overview` needs both: a Postgres connection for its `shop` source and the inline MySQL source edited for your server.
+
+## IBM i agents
+
+These agents need your own IBM i and do not run on the demo stack.
 
 ### ibmi-employees
 
-This agent runs against your own IBM i, not the demo stack. Create the sample schema there with `CALL QSYS.CREATE_SQL_SAMPLE('SAMPLE')`, then set `host` and `user` in `agent.yaml` to your system and a user profile that can read `SAMPLE`. On the first apply the CLI shows the server's certificate fingerprint and asks you to trust it; `--trust hr=sha256:…` pins it without the prompt.
+Create the sample schema on your IBM i with `CALL QSYS.CREATE_SQL_SAMPLE('SAMPLE')`, then set `host` and `user` in `agent.yaml` to your system and a user profile that can read `SAMPLE`. On the first apply the CLI shows the server's certificate fingerprint and asks you to trust it; `--trust hr=sha256:…` pins it without the prompt.
 
 ```bash
 export IBMI_PASSWORD='…'
-ixora --url http://127.0.0.1:48000 agents diff examples/toolbox/ibmi-employees
-ixora --url http://127.0.0.1:48000 agents apply examples/toolbox/ibmi-employees
-ixora --url http://127.0.0.1:48000 agents sources check ibmi-employees
-ixora --url http://127.0.0.1:48000 agents run ibmi-employees 'Which department has the most employees, and who manages it?'
+ixora agents diff examples/toolbox/ibmi-employees
+ixora agents apply examples/toolbox/ibmi-employees
+ixora agents sources check ibmi-employees
+ixora agents call ibmi-employees department_headcount
+ixora agents run ibmi-employees 'Which department has the most employees, and who manages it?'
 ```
 
-Its own tools are `ibmi-sql` tools, which run natively and are not Toolbox tools, so `agents call` does not apply to them.
+### ibmi-postgres-health
+
+This agent has two sources of different types: `system`, an IBM i, and `postgres`, a Postgres database whose login can read the statistics views (the `pg_monitor` role). Both name stored connections, so map each to a connection of yours when you apply:
+
+```bash
+ixora agents diff examples/toolbox/ibmi-postgres-health --connection system=acmedev --connection postgres=<postgres-connection>
+ixora agents apply examples/toolbox/ibmi-postgres-health --connection system=acmedev --connection postgres=<postgres-connection>
+ixora agents run ibmi-postgres-health 'How healthy are the IBM i and the Postgres database right now?'
+```
+
+Its IBM i tools run in the API over Mapepire, and its Postgres tools run through Toolbox. This example has been checked against the manifest schema and compiled by the tests in `tests/yaml`, but it has not been run against an IBM i.

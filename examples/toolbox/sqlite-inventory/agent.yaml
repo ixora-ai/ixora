@@ -84,7 +84,7 @@ tools:
        ORDER BY w.code
 
 # list_tables only. execute_sql is left off: on SQLite it can ATTACH and write
-# any file the API process can write (TOOLBOX.md finding 2).
+# any file the API process can write.
 prebuilt:
   - source: inventory
     exclude: [execute_sql]
