@@ -179,8 +179,10 @@ def _view(
     clamped = role is not None and bool(
         missing(stored, granted) or missing(granted, stored)
     )
-    base = ServiceAccountResponse.from_dict(row)
-    return ServiceAccountView(**base.model_dump(), role=role, clamped=clamped)
+    # agno's own ``role`` field names the managed role of a declared account;
+    # the view reports the Ixora role instead.
+    base = ServiceAccountResponse.from_dict(row).model_dump(exclude={"role"})
+    return ServiceAccountView(**base, role=role, clamped=clamped)
 
 
 def _assigned(principal: Principal, name: str, before: str | None, after: str) -> None:

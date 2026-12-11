@@ -132,3 +132,18 @@ def test_the_routes_need_the_service_account_scopes(
     assert listing.json()["detail"] == (
         "Insufficient permissions. Required scope(s): service_accounts:read"
     )
+
+
+def test_the_view_reports_the_ixora_role() -> None:
+    row = {
+        "id": "sa-1",
+        "name": "ci",
+        "token_prefix": "agno_sa_ab",
+        "scopes": ["agents:read"],
+        "created_at": 1,
+    }
+
+    view = sa_router._view(row, "role:viewer", lambda _role: ["agents:read"])
+
+    assert view.role == "role:viewer"
+    assert view.clamped is False
