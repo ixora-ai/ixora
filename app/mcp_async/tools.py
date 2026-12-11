@@ -54,6 +54,7 @@ from agno.os.mcp import (
 from agno.os.mcp_results import paused_notice, trimmed_structured_content
 from agno.run.agent import RunOutput
 from agno.run.base import RunStatus
+from agno.run.utils import public_run_payload
 from agno.team import Team
 from agno.tools.function import Function, get_entrypoint_docstring
 from agno.utils.serialize import json_serializer
@@ -223,10 +224,14 @@ def build_async_tools() -> Tuple[List[Function], Callable[["AgentOS"], None]]:
                 f"Run {run_id} is {_status_value(run.status)}; call get_run_result "
                 "only after status is COMPLETED, ERROR, CANCELLED, or PAUSED."
             )
-        # Canonical agno serialization; json round-trip clears datetimes/enums.
+        # agno's public run payload, as its run routes send it: the server-only
+        # resume_state of a tool call stays in storage. The json round-trip
+        # clears datetimes and enums.
         import json
 
-        return json.loads(json.dumps(run.to_dict(), default=json_serializer))
+        return json.loads(
+            json.dumps(public_run_payload(run.to_dict()), default=json_serializer)
+        )
 
     def bind(agent_os: "AgentOS") -> None:
         holder["os"] = agent_os

@@ -395,6 +395,33 @@ async def test_get_run_result_returns_full_output_when_terminal():
 
 
 @pytest.mark.asyncio
+async def test_get_run_result_leaves_out_the_server_only_resume_state():
+    """A tool call's resume_state stays in storage, as in agno's run routes."""
+    agent = _make_agent_mock("a")
+    agent.aget_run_output.return_value = RunOutput(
+        run_id="r1",
+        session_id="s1",
+        status=RunStatus.cancelled,
+        tools=[
+            ToolExecution(
+                tool_call_id="c1",
+                tool_name="ask",
+                resume_state={"request_state": "sealed"},
+                pause_source="mcp_elicitation",
+            )
+        ],
+    )
+    server = _build_server(_make_os(agents=[agent]))
+
+    result = _unwrap(await _call(server, "get_run_result", _POLL_ARGS))
+
+    (tool,) = result["tools"]
+    assert tool["tool_name"] == "ask"
+    assert "resume_state" not in tool
+    assert "sealed" not in str(result)
+
+
+@pytest.mark.asyncio
 async def test_get_run_result_refuses_while_still_running():
     agent = _make_agent_mock("a")
     agent.aget_run_output.return_value = RunOutput(
