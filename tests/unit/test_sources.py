@@ -861,6 +861,27 @@ def test_the_gateway_names_addresses_are_the_gateway(monkeypatch, tmp_path) -> N
     assert sources_mod._host_refusal("192.168.127.254", "adam") == _GATEWAY
 
 
+@pytest.mark.parametrize("field", ["tnsAlias", "tnsAdmin", "walletLocation"])
+def test_oracle_fields_that_connect_unchecked_are_for_admins(env, field: str) -> None:
+    """Their presence alone is refused for a member and on an instance
+    connection, whatever they hold."""
+    from sources.service import check_document
+
+    doc = {"type": "oracle", "user": "reader", "password": "${P}", field: "x"}
+    for who, scope in ((ADAM, "personal"), (ROOT, "instance")):
+        with pytest.raises(ApiError) as caught:
+            check_document("oracle", doc, who, scope, where="sources.erp")
+        assert (caught.value.status_code, caught.value.error_id) == (
+            400,
+            "source_host_refused",
+        )
+        assert caught.value.detail.startswith(
+            f"sources.erp.{field}: names where the source connects, or reads a "
+            "file of the instance, which Ixora cannot check"
+        )
+    check_document("oracle", doc, ROOT, "personal", where="sources.erp")
+
+
 @pytest.mark.parametrize(
     "source",
     [

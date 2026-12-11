@@ -411,6 +411,10 @@ _ADDRESS_KEYS = frozenset({"address", "addresses", "hosts"})
 # Connection parameters that name another host than ``host`` (pgx reads a
 # query parameter over the URL's host).
 _TARGET_PARAMS = frozenset({"host", "hostaddr", "service", "servicefile"})
+# Oracle fields that connect where Ixora cannot check (a tnsnames.ora entry,
+# its directory, a wallet's directory), and read the instance's own files:
+# their presence alone is refused.
+_TARGET_FIELDS = frozenset({"tnsAlias", "tnsAdmin", "walletLocation"})
 _STACK_LOOKUP_SECONDS = 2.0
 
 _Address = ipaddress.IPv4Address | ipaddress.IPv6Address
@@ -607,11 +611,12 @@ def check_applier(compiled: Compiled, principal: Principal) -> None:
 
 def _targets(doc: Mapping[str, Any]) -> list[tuple[str, Any]]:
     """The fields of a source document that name where it connects:
-    ``host``, a URL field, each address, and a connection parameter that
-    names a host (whose presence alone is refused)."""
+    ``host``, a URL field, each address, and an Oracle field or a connection
+    parameter that names a host (whose presence alone is refused)."""
     found: list[tuple[str, Any]] = []
     if "host" in doc:
         found.append(("host", doc["host"]))
+    found += [(k, None) for k in doc if k in _TARGET_FIELDS]
     for key, value in doc.items():
         if key in _URL_KEYS or key in _ADDRESS_KEYS:
             values = value if isinstance(value, list) else [value]
@@ -656,6 +661,19 @@ def _refuse_internal(
     )
     for field_name, raw in _targets(doc):
         at = f"{where}.{field_name}"
+        if raw is None and field_name in _TARGET_FIELDS:
+            raise ApiError(
+                400,
+                "source_host_refused",
+                f"{at}: names where the source connects, or reads a file of the "
+                "instance, which Ixora cannot check"
+                + (
+                    "; an instance connection may not set it."
+                    if scope == "instance"
+                    else "; only an admin may set it."
+                )
+                + " Put the host in host.",
+            )
         if raw is None:
             raise ApiError(
                 400,
