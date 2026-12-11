@@ -23,7 +23,9 @@ This workspace builds ixora agents and applies them to **dev sandbox '@NAME@'**
   `agents/system-status.yaml` and `agents/system-triage/` are working examples.
 - Loop: `ixora agents diff agents/<id>` → show the user and get a yes →
   `ixora agents apply agents/<id>` (with `--connection <source>=<name>` when a
-  source should run on another connection than its manifest names) →
+  source should run on another connection than its manifest names; a source on
+  the user's personal connection makes apply ask to lend it, which fails without a
+  terminal: tell the user, and pass `--yes` only after they confirm the lend) →
   `ixora agents run <id> '<question>' --session-id <name>`.
 - Commit the agent before applying (`git add agents/<id> && git commit`) so the
   version is labelled `main@<commit>` instead of dirty.

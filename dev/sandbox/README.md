@@ -29,7 +29,7 @@ The host needs `podman compose` (or `podman-compose`) and Node 22 or later.
    dev/sandbox/sbx ixora connections add acmedev --type ibmi --host <ibmi-host> --user <USER>
    ```
 
-4. Apply and run an example agent:
+4. Apply and run an example agent. Apply asks you to confirm that the agent lends your personal connection `acmedev` to everyone who may run it; `--yes` confirms without the prompt.
 
    ```bash
    dev/sandbox/sbx ixora agents apply dev/sandbox/workspace/agents/system-status.yaml

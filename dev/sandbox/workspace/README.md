@@ -26,7 +26,7 @@ ixora connections add acmedev --type ibmi --host <ibmi-host> --user <USER>
 
 ## Example agents
 
-`agents/system-status.yaml` (one file, one IBM i source) and `agents/system-triage/` (a folder with two IBM i sources) work on any IBM i 7.4 or later. Their sources run on the connection `acmedev`; `--connection <source>=<name>` at apply names another:
+`agents/system-status.yaml` (one file, one IBM i source) and `agents/system-triage/` (a folder with two IBM i sources) work on any IBM i 7.4 or later. Their sources run on the connection `acmedev`; `--connection <source>=<name>` at apply names another. Apply asks you to confirm that the agent lends your personal connection to everyone who may run it:
 
 ```bash
 ixora agents apply agents/system-status.yaml
