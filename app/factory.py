@@ -42,8 +42,10 @@ logger = logging.getLogger(__name__)
 MCP_INSTRUCTIONS = (
     "Ixora runs AI agents and teams that work on databases, IBM i included. "
     "Call get_agentos_config first: it lists the agents, teams and workflows you can run, with their ids. "
-    "run_agent and run_team wait for the reply. If your client times out a call sooner than a run takes, "
-    "start it with run_agent_async or run_team_async, poll get_run_status, then call get_run_result. "
+    "run_agent and run_team wait for the reply. A run whose call times out or disconnects keeps running: "
+    "read its result with get_session_runs, or stop it with cancel_run; do not start it again. "
+    "If your client times out sooner than a run takes, start it with run_agent_async or run_team_async, "
+    "poll get_run_status, then call get_run_result. "
     "A run that returns PAUSED waits for a decision on a tool call: resolve its requirements and call continue_run. "
     "Each tool runs on the connection its source names."
 )
@@ -363,11 +365,19 @@ def authorization() -> Authorization:
     role and assignment changes, and the decision trail of each request
     (:mod:`auth.audit`, :mod:`auth.decisions`). It also has AgentOS serve
     ``GET /authz/audit`` and ``GET /authz/decisions``, which ixora's route
-    policy leaves to admins."""
+    policy leaves to admins.
+
+    ``scheduler_service_account`` is the account agno's scheduler sends its
+    requests as (:func:`auth.service_accounts.scheduler_account`). agno
+    creates its row at startup, once, and refuses startup when its role is
+    missing; the boot creates that role first, from the ``scheduler``
+    template. With ``IXORA_SCHEDULER`` off the row is still created and
+    nothing uses it."""
     from auth import issuer
     from auth.audit import audit_sink
     from auth.roles import role_slug
     from auth.scopes import ADMIN_SCOPE, PUBLIC_PATHS
+    from auth.service_accounts import scheduler_account
 
     authz = Authorization(
         db=get_postgres_db(),
@@ -379,6 +389,7 @@ def authorization() -> Authorization:
         excluded_route_paths=list(PUBLIC_PATHS),
         trust_token_scopes=True,
         audit=audit_sink(),
+        scheduler_service_account=scheduler_account(),
     )
     authz.define_role(role_slug("admin"), [ADMIN_SCOPE], name="admin")
     return authz

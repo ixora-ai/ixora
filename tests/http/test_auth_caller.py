@@ -31,7 +31,7 @@ from auth import issuer
 from auth.bootstrap import bootstrap_auth
 from auth.context import current_principal
 from auth.principals import Principal
-from auth.roles import MEMBER_V1, MEMBER_V4, TEMPLATES, missing
+from auth.roles import MEMBER_V1, MEMBER_V4, TEMPLATES, missing, role_scopes
 from auth.scopes import ADMIN_SCOPE
 from auth.service_accounts import Owner
 from tests.http.conftest import INTERNAL_TOKEN as INTERNAL
@@ -914,17 +914,19 @@ def test_auth_refused_logs_escape_the_path(
     client: TestClient, store: FakeStore, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A percent-decoded newline in the path cannot start a forged log line
-    (the WebSocket refusal needs no credential)."""
+    (the WebSocket refusal needs no credential). Over HTTP, agno answers 404
+    to a path with a control character before it reads the credential, so
+    the caller middleware never sees one."""
     forged = "/x%0AINFO auth.principals: forged"
     with caplog.at_level("WARNING", logger="auth.caller"):
         with pytest.raises(WebSocketDisconnect):
             with client.websocket_connect(forged):
                 pass
-        client.get("/secrets%0Ax", headers=_member(store))
+        assert client.get("/secrets%0Ax", headers=_member(store)).status_code == 404
     refused = [
         r.getMessage() for r in caplog.records if "auth_refused" in r.getMessage()
     ]
-    assert len(refused) == 2, refused
+    assert len(refused) == 1, refused
     assert all("\n" not in line for line in refused)
 
 
@@ -1286,9 +1288,10 @@ def test_a_service_account_refused_by_the_middleware_is_a_denied_row(
     ]
 
 
-def test_a_scheduled_run_is_the_schedulers_row(
+def test_a_scheduled_run_is_the_owners_row(
     trail: tuple[TestClient, RecordingSink], store: FakeStore
 ) -> None:
+    """The row names the schedule's owner, not ``__scheduler__``."""
     client, sink = trail
     store.person("bob")
 
@@ -1304,12 +1307,28 @@ def test_a_scheduled_run_is_the_schedulers_row(
     assert sink.decisions() == [
         (
             "access.allowed",
-            "__scheduler__",
+            "bob",
             "POST /agents/a/runs",
             ["agents:run"],
             None,
         )
     ]
+
+
+def test_a_scheduled_runs_row_holds_the_owners_scopes(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    """The owner's scopes decided the request, so the row records them."""
+    client, sink = trail
+    store.person("bob")
+    headers = {"Authorization": f"Bearer {INTERNAL}", "X-Schedule-Owner": "bob"}
+
+    response = client.post("/agents/a/runs", headers=headers)
+
+    assert response.status_code == 200
+    [row] = [e for e in sink.events if e.action == "access.allowed"]
+    assert row.actor == "bob"
+    assert row.metadata["scopes"] == role_scopes("member")
 
 
 @pytest.mark.parametrize(

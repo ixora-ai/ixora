@@ -10,6 +10,20 @@ first Ixora Assistant or Mini Agent run then fails at the provider. Ixora
 Assistant also gets the tools that approve or reject, from its chat, a run it
 started that paused (:mod:`app.assistant_approvals`).
 
+Ixora Assistant keeps notes for each person apart (:func:`assistant_notes`): an
+agno ``FileSystem`` on the OS database in the namespace
+:data:`NOTES_NAMESPACE`, with ``user_scoped=True``, so a run reads and writes
+only the notebook of its own user (a Slack member, a service account, a
+schedule's owner) and a run with no user has none. The namespace lies outside
+every store a manifest can attach (``agent/...``, ``shared/...``,
+:func:`filesystems.attach.namespace`) and outside agno's Company namespace,
+and agno's ``filesystem`` config key stays refused on stored agents, so no
+other agent opens it. The store is also declared on ``AgentOS`` so a person
+browses their own notebook through agno's ``/filesystem`` routes, as agno's
+prompt tells Ixora Assistant to say. An admin's listing and search there
+show every person's notes, and an admin reads one person's note with
+``GET /filesystem/content`` and that person's ``user_id``.
+
 :func:`wire_company` runs on the constructed ``AgentOS``:
 
 - **Model.** Ixora Assistant, Platform Builder, Mini Agent and the Company config
@@ -43,6 +57,7 @@ from __future__ import annotations
 import functools
 from typing import Any
 
+from agno.fs import FileSystem
 from agno.os import CompanyConfig, OSManager
 from agno.team import Team
 from agno.tools.studio import StudioTools
@@ -64,14 +79,30 @@ from runtime.models import follow_default
 
 MANAGER_NAME = "Ixora Assistant"
 
+# Where Ixora Assistant keeps each person's notes (agno namespace).
+NOTES_NAMESPACE = "assistant/notes"
+
 # Ixora Assistant's background runs (``start_background_run``) run on the
 # connections of the agent's sources, as every run does.
+
+
+def assistant_notes() -> FileSystem:
+    """Ixora Assistant's notebook: one per person (see the module docs)."""
+    from db import get_postgres_db
+
+    return FileSystem(
+        db=get_postgres_db(),
+        namespace=NOTES_NAMESPACE,
+        user_scoped=True,
+        description="Ixora Assistant's notes for the person in this chat.",
+    )
 
 
 def company_options() -> dict[str, Any]:
     """``AgentOS`` keyword arguments that turn on Company and Ixora Assistant."""
     from agents.base import get_model
 
+    notes = assistant_notes()
     # One model each: get_model() tags its result as built from the default,
     # which the model swap checks per holder.
     return {
@@ -83,6 +114,7 @@ def company_options() -> dict[str, Any]:
             model=get_model(),
             access_docs=False,
             tools=list(APPROVAL_TOOLS),
+            notes=notes,
             # agno's manager prompt names itself "Super Agent"; extra
             # instructions are appended after it.
             instructions=(
@@ -91,6 +123,8 @@ def company_options() -> dict[str, Any]:
                 + APPROVAL_INSTRUCTIONS
             ),
         ),
+        # Served on agno's /filesystem routes, each person's own partition.
+        "filesystem": [notes],
     }
 
 

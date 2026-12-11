@@ -11,11 +11,10 @@ turns something on)::
 and appends what it returns to the agent's tools:
 
 - **Company.** agno's ``CompanyFileTools`` on the Company database, as agno's
-  Mini Agent holds it: no notes database, so no ``notes/`` folder and no
-  ``delete_company_file``. ``read_write`` keeps agno's tools and rules
+  Mini Agent holds it. ``read_write`` keeps agno's tools and rules
   (``write_company_file`` where the run may write, ``save_company_page`` for
-  ``wiki/`` and a Goal's ``brief.md``, which pauses for a person); ``read``
-  registers the read tools only. Off while ``IXORA_COMPANY`` is off.
+  ``wiki/``, which pauses for a person); ``read`` registers the read tools
+  only. Off while ``IXORA_COMPANY`` is off.
 - **Store.** agno's ``FileSystem`` on the OS database, its tools from
   ``FileSystem.tools()``: the default surface plus ``check_lines`` for
   ``read_write``, the read tools for ``read``. The namespace comes from the
@@ -49,16 +48,17 @@ COMPANY_READ_TOOLS = ("list_company_files", "read_company_file", "search_company
 
 COMPANY_INSTRUCTIONS = """\
 Company files: one tree shared by everyone on this instance. wiki/ is agreed \
-direction; goals/<goal-id>/ holds a Goal's brief.md, status.md and what agents \
-found; tasks/<task-id>/ holds what a Task was given and produced. Read it with \
+direction, and wiki/rules.md holds the company's standing rules; \
+goals/<goal-id>/ holds a Goal's status.md and what agents found; \
+tasks/<task-id>/ holds what a Task was given and produced. Read it with \
 list_company_files, search_company_files and read_company_file.{write}"""
 
 COMPANY_WRITE = """
 - Write a report or finding with write_company_file, under the Goal or Task it \
 belongs to. In a Task run you write only under the Task's own Goal and folder; \
 a Routine run writes nothing here.
-- wiki/ and a Goal's brief.md change only through save_company_page, which a \
-person confirms. Save a page only when a person asks for it."""
+- wiki/ changes only through save_company_page, which a person confirms in \
+their own chat. Save a page only when a person asks for it."""
 
 STORE_DESCRIPTIONS: dict[str, str] = {
     "agent": "This agent's own store: notes and working state that last across runs.",

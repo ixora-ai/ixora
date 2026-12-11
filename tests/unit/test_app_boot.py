@@ -243,6 +243,7 @@ def test_a_role_that_lost_agnos_built_in_components_is_named(
         "admin": ["agent_os:admin"],
         "ops": ["agents:run", "teams:read", "teams:run", "teams:superagent:run"],
         "reader": ["sessions:read"],
+        "scheduler": ["agents:run", "agents:miniagent:run"],
         "whole": [
             "agents:run",
             "agents:miniagent:run",
@@ -345,3 +346,34 @@ def test_each_entry_point_ungates_the_disabled_paths_after_get_app(
 
     assert calls.count("ungate_filesystem_paths") == 1
     assert calls.index("get_app") < calls.index("ungate_filesystem_paths")
+
+
+def test_the_boot_checks_the_scheduler_account_after_agnos_startup() -> None:
+    """``app.main`` replaces the app's lifespan with ``_lifespan``, which awaits
+    ``check_scheduler_account`` inside agno's lifespan, after agno created the
+    scheduler's account and before the app serves."""
+    tree = ast.parse((APP_DIR / "main.py").read_text())
+    assigned = [
+        (ast.unparse(target), ast.unparse(node.value))
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+    ]
+    assert ("_agno_lifespan", "app.router.lifespan_context") in assigned
+    assert ("app.router.lifespan_context", "_lifespan") in assigned
+    assert assigned.index(("app", "agent_os.get_app()")) < assigned.index(
+        ("_agno_lifespan", "app.router.lifespan_context")
+    )
+
+    [lifespan] = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "_lifespan"
+    ]
+    [inside] = lifespan.body
+    assert isinstance(inside, ast.AsyncWith)
+    assert ast.unparse(inside.items[0].context_expr) == "_agno_lifespan(started)"
+    assert [ast.unparse(statement) for statement in inside.body] == [
+        "await check_scheduler_account(agent_os)",
+        "yield state",
+    ]

@@ -231,6 +231,8 @@ Rules:
 
 Every instance serves MCP over streamable HTTP at `<api-url>/mcp`: agno's eight built-in tools (`get_agentos_config`, `run_agent`, `run_team`, `run_workflow`, `continue_run`, `cancel_run`, `get_sessions`, `get_session_runs`) and four async tools (`run_agent_async`, `run_team_async`, `get_run_status`, `get_run_result`). The server is named `ixora` and sends instructions to the client. A client authenticates with a service-account token, so it holds a role.
 
+A run that `run_agent`, `run_team`, `run_workflow` or `continue_run` starts keeps running when the client times out or disconnects, and its tool calls still run on the connections of the agents' sources. The client reads the result with `get_session_runs` and stops the run with `cancel_run`. A client with a short timeout should use `run_agent_async` or `run_team_async`, because starting the work again after a timeout runs it twice.
+
 1. An admin creates a narrow role once. `member` holds far more than a client needs.
 
    ```bash

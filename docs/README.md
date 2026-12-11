@@ -26,6 +26,7 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 | [Multiple systems and instances](federation.md) | Working across several databases or instances |
 | [RAG pipeline](rag-integration.md) | The optional OpenSearch documentation index (`rag` profile). No deployed agent uses it |
 | [Railway](railway.md) | Internal test deployment only |
+| [Ixora on agno 3.3.3](release-notes/agno-3.3.3.md) | The scheduler's service account, Source editing and the GitHub and Slack Sources, Routine skills, Goal archives that take their Routines, Ixora Assistant's notebook per person, MCP runs that outlive their call, and Slack thread follow-ups and background results |
 | [Upgrade to agno 3.3](release-notes/agno-3.3.md) | The one-way database migration, Product to Goal, the scope changes, and what to check after the upgrade |
 | [Move from the 0.x preview to v1](release-notes/v1.md) | What changed in v1, and how to replace a preview stack with a v1 instance (there is no in-place upgrade) |
 

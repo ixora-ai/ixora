@@ -7,7 +7,7 @@ removed applies on the next restart; ``status`` says what this boot did.
 
 Refusals: ``vault_unavailable`` (503), ``invalid_target`` (422),
 ``target_not_found`` (404), ``default_role_required`` (422),
-``role_not_found``, ``interface_not_found`` (404).
+``role_not_found``, ``interface_not_found`` (404), ``role_reserved`` (409).
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, SecretStr
 from app.errors import ApiError, ApiRoute
 from auth.dependencies import current_principal
 from auth.principals import Principal
-from auth.roles import role_exists, role_not_found
+from auth.roles import refuse_scheduler_role, role_exists, role_not_found
 from interfaces import slack
 from vault import Vault, VaultUnavailable, get_vault
 
@@ -36,6 +36,11 @@ class SlackBot(BaseModel):
     # The role a Slack member's permissions are checked with. Required for
     # Ixora Assistant, which runs other agents.
     default_role: str | None = None
+    # Also follow a thread where the bot was mentioned or has posted: an
+    # untagged reply runs with the recent thread quoted, and the agent may
+    # skip it. The Slack app needs the message event and history scope for
+    # the conversation type (see interfaces.slack).
+    reply_to_thread_after_mention: bool = False
 
 
 class InterfaceInfo(BaseModel):
@@ -43,6 +48,7 @@ class InterfaceInfo(BaseModel):
     kind: slack.TargetKind
     target_id: str
     default_role: str | None
+    reply_to_thread_after_mention: bool
     # Where the Slack app sends events and interactions: these two paths.
     events_path: str
     interactions_path: str
@@ -64,6 +70,7 @@ def _info(bot: slack.Bot) -> InterfaceInfo:
         kind=bot.kind,
         target_id=bot.target_id,
         default_role=bot.default_role,
+        reply_to_thread_after_mention=bot.reply_to_thread_after_mention,
         events_path=f"{bot.prefix}/events",
         interactions_path=f"{bot.prefix}/interactions",
         status=bot.status,
@@ -98,6 +105,7 @@ def put_slack_bot(
     if body.default_role is not None:
         if not role_exists(body.default_role):
             raise role_not_found(body.default_role)
+        refuse_scheduler_role(body.default_role)
     elif slack.is_manager(component):
         raise ApiError(
             422,
@@ -112,6 +120,7 @@ def put_slack_bot(
         token=body.token,
         signing_secret=body.signing_secret,
         default_role=body.default_role,
+        reply_to_thread_after_mention=body.reply_to_thread_after_mention,
         actor=principal.name,
     )
     return _info(bot)

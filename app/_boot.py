@@ -9,6 +9,7 @@ knowledge embedder needs is missing, and one per knowledge base built with
 another embedder (:mod:`knowledge.embedding_guard`). Then one warning naming
 each stored component whose id agno reserves for its built-in managers, and,
 after auth, one per role that lost agno's built-in components with agno 3.3.
+:func:`check_scheduler_account` runs later, once AgentOS has started.
 
 It must precede ``create_agent_os``: AgentOS creates its tables on construction
 and a 3.0 PostgresDb refuses to open a table still in the 2.x shape. The schema
@@ -22,6 +23,7 @@ the boots one at a time: the first does the work, the others find it done.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from agno.knowledge import Knowledge
 from agno.registry._reserved import MANAGER_RESOURCES, RESERVED_MANAGER_IDS
@@ -30,7 +32,7 @@ from sqlalchemy import text
 
 from agents.config import SKILLS_DIR
 from auth.bootstrap import bootstrap_auth
-from auth.roles import ordered, role_meta, role_scopes
+from auth.roles import SCHEDULER_ROLE, missing, ordered, role_meta, role_scopes
 from auth.scopes import holds
 from db import get_postgres_db
 from db.engine import get_engine
@@ -132,6 +134,9 @@ def warn_roles_without_built_ins() -> None:
     the boot names it and the command that adds them.
     """
     for name in ordered(role_meta()):
+        if name == SCHEDULER_ROLE:
+            # Locked, and its template leaves Platform Builder out on purpose.
+            continue
         held = role_scopes(name)
         lost = [
             f"{kind}:{component_id}:{action}"
@@ -185,6 +190,54 @@ def warn_pinned_jobs(deployment_id: str | None) -> None:
             f"does not claim them: they and later runs in their sessions wait "
             f"until an instance with IXORA_SYSTEM_ID={pinned} runs on this "
             "database, or until they are cancelled (GET /queue/jobs lists them)."
+        )
+
+
+async def check_scheduler_account(agent_os: Any) -> None:
+    """Log an error when the scheduler sends its requests as the
+    scheduler's service account (token mode with ``IXORA_SCHEDULER``) and
+    that account is not active, or its ``scheduler`` role no longer holds
+    the shipped scopes. Run it after AgentOS's startup, which creates the
+    account.
+
+    agno refuses every scheduled request while the account is not active,
+    and never re-creates a revoked scheduler account."""
+    from agno.company.execution import _call
+
+    from auth.roles import SCHEDULER_ROLE, TEMPLATES
+    from auth.service_accounts import SCHEDULER_ACCOUNT
+
+    account = getattr(agent_os, "_scheduler_account", None)
+    if account is None:
+        return
+    # Where agno created the account: the main database.
+    db = agent_os._service_account_db
+    status = await account._status(db)
+    if status != "active":
+        row = await _call(db, "get_service_account", account._id)
+        if row is None:
+            fix = "The API did not create it: see the warnings above."
+        else:
+            fix = (
+                f"Delete its row from the {db.service_accounts_table_name} table "
+                "and restart: the API creates it again."
+            )
+        logger.error(
+            "The scheduler's service account %s is %s, so every schedule and "
+            "Routine is refused. %s",
+            SCHEDULER_ACCOUNT,
+            status,
+            fix,
+        )
+    template = TEMPLATES[SCHEDULER_ROLE]
+    if missing(role_scopes(SCHEDULER_ROLE), template.scopes) or missing(
+        template.scopes, role_scopes(SCHEDULER_ROLE)
+    ):
+        logger.error(
+            "Role %s does not hold the scopes it ships with, so scheduled runs "
+            "may be refused. Restore it: ixora roles reset %s",
+            SCHEDULER_ROLE,
+            SCHEDULER_ROLE,
         )
 
 

@@ -14,8 +14,10 @@ next request: agno reads the store fresh, and so does the caller middleware.
 - **Reads** of a person's role join agno's grouping table in SQL
   (:func:`principal_role_slug`); ``local`` reads as admin and is never in the
   store.
-- **Templates.** ``admin`` (``agent_os:admin``, locked) and ``member`` (the
-  default for invites) ship as :data:`TEMPLATES`. The boot creates each once
+- **Templates.** ``admin`` (``agent_os:admin``, locked), ``member`` (the
+  default for invites) and ``scheduler`` (locked, held only by the
+  scheduler's service account and never assigned, :func:`refuse_scheduler_role`)
+  ship as :data:`TEMPLATES`. The boot creates each once
   and later adds only the scopes a newer template version adds
   (:func:`reconcile_templates`): scopes an admin removed stay removed.
 - **Scopes** are allow-only. :data:`ADMIN_ONLY_SCOPES` belong to the admin role
@@ -150,7 +152,8 @@ def role_meta() -> dict[str, dict[str, Any]]:
 
 
 def ordered(names: Iterable[str]) -> list[str]:
-    """``admin``, ``member``, then the other roles by name."""
+    """The built-in roles in template order (``admin``, ``member``,
+    ``scheduler``), then the other roles by name."""
     builtin = {name: i for i, name in enumerate(TEMPLATES)}
     return sorted(names, key=lambda name: (builtin.get(name, len(builtin)), name))
 
@@ -390,6 +393,37 @@ MEMBER_V5: tuple[str, ...] = (
 )
 
 
+# The scheduler role, version 1: agno's SCHEDULER scopes (``agno.os.authz``)
+# plus read and run on Ixora Assistant, so a schedule can run Ixora Assistant.
+# agno refuses a schedule on
+# Platform Builder ("Schedule Super Agent instead"), so the role does not name it.
+# Only the scheduler's own service account holds it (auth.service_accounts);
+# each firing is still limited to what the schedule's owner holds.
+SCHEDULER_V1: tuple[str, ...] = (
+    "agents:read",
+    "agents:run",
+    "teams:read",
+    "teams:run",
+    "workflows:read",
+    "workflows:run",
+    "agents:miniagent:read",
+    "agents:miniagent:run",
+    "teams:superagent:read",
+    "teams:superagent:run",
+    "schedules:read",
+    "schedules:run",
+    "goals:read",
+    "projects:read",
+    "projects:write",
+    "tasks:read",
+    "tasks:write",
+    "wiki:read",
+)
+
+# The role of the scheduler's account. Nobody can be given it.
+SCHEDULER_ROLE = "scheduler"
+
+
 @dataclass(frozen=True)
 class Template:
     """A shipped role. ``added[i]`` holds the scopes template version ``i + 1``
@@ -435,7 +469,27 @@ TEMPLATES: dict[str, Template] = {
         (MEMBER_V1, MEMBER_V2, MEMBER_V3, MEMBER_V4, MEMBER_V5),
         default=True,
     ),
+    SCHEDULER_ROLE: Template(
+        SCHEDULER_ROLE,
+        "Runs schedules and Routines for their owners. Held only by the "
+        "scheduler's service account, scheduler-worker.",
+        (SCHEDULER_V1,),
+        locked=True,
+    ),
 }
+
+
+def refuse_scheduler_role(role: str) -> None:
+    """``409 role_reserved`` for the scheduler role: only the scheduler's own
+    service account holds it, so no person and no minted account is given
+    it."""
+    if role == SCHEDULER_ROLE:
+        raise ApiError(
+            409,
+            "role_reserved",
+            f"The {SCHEDULER_ROLE} role belongs to the scheduler's own service "
+            "account and cannot be given to a user or another service account.",
+        )
 
 
 def reconcile_templates(engine: Engine) -> None:

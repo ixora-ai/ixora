@@ -151,7 +151,7 @@ def test_an_admin_creates_edits_and_deletes_a_role(stack: SimpleNamespace) -> No
         "grantable": True,
     }
     listed = client.get("/auth/roles", headers=admin).json()
-    assert [r["name"] for r in listed] == ["admin", "member", "ops"]
+    assert [r["name"] for r in listed] == ["admin", "member", "scheduler", "ops"]
     admin_role, member = listed[0], listed[1]
     assert (admin_role["locked"], admin_role["builtin"], admin_role["users"]) == (
         True,
@@ -720,3 +720,50 @@ def test_agnos_role_api_refuses_writes_from_admins_too(
 
     assert _refusal(refused) == (403, "authz_read_only")
     assert role_store().get_role_scopes(role_slug("member")) == MEMBER
+
+
+# --------------------------------------------------------------------------
+# The scheduler role: nobody is given it
+# --------------------------------------------------------------------------
+
+
+def test_no_route_gives_the_scheduler_role(stack: SimpleNamespace) -> None:
+    """Each route that assigns a role refuses ``scheduler``: the invite, a
+    person's role change, the mint and an account's role change."""
+    client: TestClient = stack.client
+    admin = _admin(stack)
+    bob = _join(client, admin, "bob")
+    _mint(client, bob, "ci", "member", allow_privileged=True)
+
+    refusals = [
+        client.post(
+            "/auth/users", json={"name": "carol", "role": "scheduler"}, headers=admin
+        ),
+        client.patch("/auth/users/bob", json={"role": "scheduler"}, headers=admin),
+        client.post(
+            "/auth/service-accounts",
+            json={"name": "ops", "role": "scheduler"},
+            headers=admin,
+        ),
+        client.patch(
+            "/auth/service-accounts/ci", json={"role": "scheduler"}, headers=admin
+        ),
+    ]
+
+    assert [_refusal(r) for r in refusals] == [(409, "role_reserved")] * 4
+    with stack.engine.connect() as conn:
+        table = grouping()
+        assert (
+            conn.execute(
+                select(table.c.subject).where(table.c.role == role_slug("scheduler"))
+            ).all()
+            == []
+        )
+        assert (
+            conn.execute(
+                select(service_account_roles.c.role).where(
+                    service_account_roles.c.role == "scheduler"
+                )
+            ).all()
+            == []
+        )

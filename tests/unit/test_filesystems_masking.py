@@ -107,17 +107,15 @@ def test_ordinary_text_is_stored_as_written(store: FileSystem) -> None:
 
 
 def test_company_files_store_the_text_masked(db: SqliteDb) -> None:
-    files = CompanyFiles(db=db, notes_db=db)
+    files = CompanyFiles(db=db)
 
-    files.write("notes/ops.md", SECRET)
-    files.write("wiki/acmedev.md", SECRET, expected_version=0)
-    asyncio.run(files.awrite("notes/async.md", SECRET))
+    files.write("wiki/ops.md", SECRET, expected_version=0)
+    asyncio.run(files.awrite("wiki/async.md", SECRET, expected_version=0))
 
-    assert files.read("notes/ops.md")["content"] == MASKED
-    assert files.read("wiki/acmedev.md")["content"] == MASKED
-    assert files.read("notes/async.md")["content"] == MASKED
-    files.write("notes/plain.md", PLAIN)
-    assert files.read("notes/plain.md")["content"] == PLAIN
+    assert files.read("wiki/ops.md")["content"] == MASKED
+    assert files.read("wiki/async.md")["content"] == MASKED
+    files.write("wiki/plain.md", PLAIN, expected_version=0)
+    assert files.read("wiki/plain.md")["content"] == PLAIN
 
 
 def test_install_runs_once() -> None:

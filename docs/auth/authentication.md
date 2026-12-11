@@ -309,8 +309,11 @@ In token mode `CallerMiddleware` does this for each request:
    `503 auth_unavailable`: the request is refused, not let through. A person
    with two role assignments (only a direct database edit) is refused this
    way. The path depends on the credential agno verified:
-   - **Scheduled run** (agno `user_id` is `__scheduler__`). The
-     `X-Schedule-Owner` header names the owner: a person who is not disabled
+   - **Scheduled run** (agno `user_id` is `__scheduler__`). The scheduler
+     sends the request with the token of its own service account,
+     `scheduler-worker`, and agno's gate checks it against that account's
+     locked role `scheduler`; ixora's route policy then checks the owner's
+     scopes, not the request's. The `X-Schedule-Owner` header names the owner: a person who is not disabled
      (an invited person counts), or a service account that is unrevoked and
      unexpired and whose owner is enabled. Otherwise
      `401 schedule_owner_inactive`. The owner must still hold the route's

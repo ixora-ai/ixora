@@ -413,8 +413,8 @@ def test_answering_a_running_run_is_refused(
 ) -> None:
     """A run stored as RUNNING is refused answers, and the refusal names the
     way out when nothing is executing (the process of a background continue
-    stopped): a continue with no answers finishes it without running the
-    pending call."""
+    stopped): a continue with no answers resumes it and rejects the call
+    still waiting for a confirmation."""
     gate.open()
     member = callers.headers(MEMBER)
     paused = _paused_agent_run(app, member)
@@ -422,7 +422,7 @@ def test_answering_a_running_run_is_refused(
 
     refused = _confirm_agent(app, member, paused)()
     _refused(refused, "run_running")
-    assert "a continue with no answers finishes the run" in refused.json()["detail"]
+    assert "send a continue with no answers" in refused.json()["detail"]
     assert ran == []
 
     finished = TestClient(app).post(
@@ -676,8 +676,11 @@ def test_an_mcp_continue_whose_client_left_keeps_its_claim(
     ran: list[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The tool keeps executing in the MCP session after its POST ends (a
-    client timeout, a dropped connection): a retry is still refused."""
+    """The continue keeps executing after its POST ends (a client timeout, a
+    dropped connection): on agno 3.3.3 the MCP tool awaits it in a task
+    agno shields from the call's cancellation, for a component that stores its
+    runs, as Ixora's do. The claim is held in that task, so a retry is still
+    refused."""
     monkeypatch.setattr(models_mod, "_followers", [])
     monkeypatch.setattr(runtime.guard, "_conversion_refusal", lambda *_: None)
     app = build(agents=[child])

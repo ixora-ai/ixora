@@ -26,6 +26,18 @@ the connections of the agent's sources, as every run's do. A run's ``user_id``
 is the Slack member id. ``default_role`` names the role agno checks a member's
 permissions with; Ixora Assistant, which runs other agents, needs one.
 
+Thread follow-ups. By default a bot answers in a channel only when a message
+mentions it. A bot stored with ``reply_to_thread_after_mention`` also follows
+a thread where it was mentioned or has posted (agno's option of the same
+name): agno quotes the recent thread to the run and gives it a ``skip_reply``
+tool, so the agent may stay silent on a reply not meant for it. agno does so
+only for an ``Agent`` or ``Team`` instance, which :class:`StoredAgent` passes
+as. Each such reply is authorized as its sender, as a mention is. The Slack
+app then needs the bot invited to the conversation and the message event and
+history scope for its type: ``message.channels`` with ``channels:history``,
+``message.groups`` with ``groups:history``, or ``message.mpim`` with
+``mpim:history``.
+
 Which agents. A code-defined agent or team, and Ixora Assistant, are the
 objects the AgentOS holds. A manifest agent (``ixora agents apply``) is a row,
 loaded for each request; :class:`StoredAgent` stands in for it and loads its
@@ -86,6 +98,7 @@ class Bot:
     kind: TargetKind
     target_id: str
     default_role: str | None
+    reply_to_thread_after_mention: bool
     created_at: datetime | None
     updated_at: datetime | None
 
@@ -116,6 +129,7 @@ def bots(vault: Vault) -> list[Bot]:
             kind=s.bound["kind"],
             target_id=s.bound["target_id"],
             default_role=s.bound.get("default_role"),
+            reply_to_thread_after_mention=s.bound["reply_to_thread_after_mention"],
             created_at=s.created_at,
             updated_at=s.updated_at,
         )
@@ -132,11 +146,17 @@ def add(
     token: SecretStr,
     signing_secret: SecretStr,
     default_role: str | None,
+    reply_to_thread_after_mention: bool = False,
     actor: str,
 ) -> Bot:
     """Store the bot of ``kind`` ``target_id``, replacing the one it has."""
     name = f"{kind}:{target_id}"
-    bound = {"kind": kind, "target_id": target_id, "default_role": default_role}
+    bound = {
+        "kind": kind,
+        "target_id": target_id,
+        "default_role": default_role,
+        "reply_to_thread_after_mention": reply_to_thread_after_mention,
+    }
     # The signing secret last: a bot exists once both are stored (bots()).
     vault.put(
         owner_id=None, kind=TOKEN_KIND, name=name, value=token, bound=bound, actor=actor
@@ -149,7 +169,14 @@ def add(
         bound=bound,
         actor=actor,
     )
-    return Bot(kind, target_id, default_role, ref.created_at, ref.updated_at)
+    return Bot(
+        kind,
+        target_id,
+        default_role,
+        reply_to_thread_after_mention,
+        ref.created_at,
+        ref.updated_at,
+    )
 
 
 def remove(vault: Vault, *, kind: TargetKind, target_id: str, actor: str) -> bool:
@@ -191,6 +218,14 @@ class StoredAgent:
             loaded = fresh
             self._loaded = (time.monotonic(), loaded)
         return loaded
+
+    @property  # type: ignore[misc]
+    def __class__(self) -> type:
+        """The loaded agent's class, so agno's ``isinstance(entity, Agent)``
+        checks treat this bot like a code-defined agent's: a thread follow-up
+        reads the thread and may skip, and a redelivered event is not run
+        twice. ``type()`` still answers ``StoredAgent``."""
+        return type(self._loaded[1])
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__"):
@@ -295,6 +330,7 @@ def mount(agent_os: Any) -> None:
                 default_role=(
                     None if bot.default_role is None else role_slug(bot.default_role)
                 ),
+                reply_to_thread_after_mention=bot.reply_to_thread_after_mention,
             )
         except (VaultError, ValueError) as exc:
             _MOUNTED[bot.name] = f"skipped: {exc}"

@@ -20,6 +20,11 @@ own mint (``POST /service-accounts``) is refused; agno's list and revoke stay.
   admin, who sees every role, gets ``403 role_exceeds_owner`` with the scopes
   the owner's role lacks.
 
+The scheduler's own account, ``scheduler-worker``
+(:func:`auth.service_accounts.scheduler_account`), lists with ``system`` set
+and its role ``scheduler``; a mint of its name and a role set on it get
+``403 system_service_account`` (the caller middleware refuses its revoke).
+
 Each write runs in one transaction under the roles lock (:mod:`auth.roles`)
 and reads the owner's role there. A mint also reads the caller's sign-in
 there (:func:`auth.principals.check_session`): one disabled, removed or
@@ -61,10 +66,12 @@ from auth.audit import audit_sink, record
 from auth.dependencies import current_principal, require_person
 from auth.principals import Principal, check_session
 from auth.roles import (
+    SCHEDULER_ROLE,
     assigned_role,
     lock_roles,
     meet,
     missing,
+    refuse_scheduler_role,
     role_exists,
     role_not_found,
     role_scopes,
@@ -88,6 +95,8 @@ class ServiceAccountView(ServiceAccountResponse):
     role: str | None
     # The owner's role narrows the account below its role.
     clamped: bool
+    # The scheduler's own account (scheduler-worker): no route changes it.
+    system: bool = False
 
 
 class CreatedServiceAccount(ServiceAccountView):
@@ -143,9 +152,11 @@ def _grant(
 
     Without ``reveal`` (a caller who is not an admin, so the owner is the
     caller), a role beyond the owner's is one the role routes hide from the
-    caller, and the refusal is theirs: ``404 role_not_found``."""
+    caller, and the refusal is theirs: ``404 role_not_found``. The scheduler
+    role is nobody's to give (``409 role_reserved``)."""
     if not role_exists(role):
         raise role_not_found(role)
+    refuse_scheduler_role(role)
     wanted = role_scopes(role)
     ceiling = role_scopes(None if owner is None else assigned_role(tx, owner))
     if lacking := missing(ceiling, wanted):
@@ -174,13 +185,20 @@ def _grant(
 def _view(
     row: dict[str, Any], role: str | None, scopes_of: Callable[[str], list[str]]
 ) -> ServiceAccountView:
+    # agno's own ``role`` field names the managed role of a declared account;
+    # the view reports the Ixora role instead.
+    base = ServiceAccountResponse.from_dict(row).model_dump(exclude={"role"})
+    if sa.is_scheduler_account(row["id"]):
+        # It stores no scopes: agno decides its requests on the role itself.
+        return ServiceAccountView(
+            **base, role=SCHEDULER_ROLE, clamped=False, system=True
+        )
     stored = list(row.get("scopes") or [])
     granted = [] if role is None else scopes_of(role)
     clamped = role is not None and bool(
         missing(stored, granted) or missing(granted, stored)
     )
-    base = ServiceAccountResponse.from_dict(row)
-    return ServiceAccountView(**base.model_dump(), role=role, clamped=clamped)
+    return ServiceAccountView(**base, role=role, clamped=clamped)
 
 
 def _assigned(principal: Principal, name: str, before: str | None, after: str) -> None:
@@ -219,6 +237,8 @@ def mint(
     """A new account of the caller's holding ``role``; its token is shown
     once."""
     require_person(principal, "Only people mint service accounts")
+    if body.name == sa.SCHEDULER_ACCOUNT:
+        raise sa.scheduler_account_refusal()
     if not principal.is_admin and (
         body.never_expires or body.expires_in_days > MEMBER_SERVICE_ACCOUNT_DAYS
     ):
@@ -299,6 +319,8 @@ def set_role(
     admin) role ``role``. An account minted before roles holds one from now
     on."""
     require_person(principal, "Only people set a service account's role")
+    if name == sa.SCHEDULER_ACCOUNT:
+        raise sa.scheduler_account_refusal()
     with get_engine().begin() as tx:
         lock_roles(tx)
         row = sa.active(tx, name, owner=None if principal.is_admin else principal.name)

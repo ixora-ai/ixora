@@ -33,12 +33,12 @@ Under `IXORA_AUTH=none`, `/auth/login`, `/auth/token`, `/auth/logout`, `/auth/lo
 
 | Route | Scope | Notes |
 |---|---|---|
-| `GET /auth/roles` | any caller | Every role for an admin; for anyone else the roles they may give their service accounts (`grantable`) and their own. Holder counts are `null` for a non-admin. |
+| `GET /auth/roles` | any caller | Every role for an admin; for anyone else the roles they may give their service accounts (`grantable`) and their own. Holder counts are `null` for a non-admin. `scheduler` is never `grantable`. |
 | `GET /auth/roles/{name}` | any caller | `404 role_not_found` also for a role the caller may not see. |
-| `POST /auth/roles` | `agent_os:admin` | Create `{name, scopes, description?}`. Names: 1-32 characters of a-z, 0-9, `_`, `-`, starting with a letter; not `admin` or `member`. |
-| `PATCH /auth/roles/{name}` | `agent_os:admin` | `{scopes?, description?, default?: true}`. A scopes edit resyncs the service accounts it reaches; returns `{role, resynced_service_accounts}`. `409 role_locked` for `admin`. |
+| `POST /auth/roles` | `agent_os:admin` | Create `{name, scopes, description?}`. Names: 1-32 characters of a-z, 0-9, `_`, `-`, starting with a letter; not `admin`, `member` or `scheduler`. |
+| `PATCH /auth/roles/{name}` | `agent_os:admin` | `{scopes?, description?, default?: true}`. A scopes edit resyncs the service accounts it reaches; returns `{role, resynced_service_accounts}`. `409 role_locked` for `admin` and `scheduler`. |
 | `DELETE /auth/roles/{name}` | `agent_os:admin` | `409 role_locked`, `409 role_default`, or `409 role_in_use` (with `users` and `service_accounts`). |
-| `POST /auth/roles/{name}:reset` | `agent_os:admin` | `admin` or `member` back to the shipped template, re-created if deleted; `409 role_not_builtin` otherwise. |
+| `POST /auth/roles/{name}:reset` | `agent_os:admin` | `admin`, `member` or `scheduler` back to the shipped template, re-created if deleted; `409 role_not_builtin` otherwise. |
 
 The four writes refuse a service account (`403 people_only`). A role's scopes are allow-only: cells of the scope matrix or `<agents|teams|workflows>:<id>:<action>` (`400 invalid_scope`), never `agent_os:admin`, `users:write`, `users:delete`, `config:write`, `vault:write` or `vault:delete` (`400 scope_reserved`).
 
@@ -65,12 +65,12 @@ The shared stores have routes of their own: `GET /file-stores` and `GET /file-st
 
 | Route | Scope | Notes |
 |---|---|---|
-| `GET /auth/service-accounts[?include_revoked=true]` | `service_accounts:read` | Accounts with their `role` and `clamped`, by owner then name: an admin's every account, anyone else's their own. |
-| `POST /auth/service-accounts` | `service_accounts:write` | Mint `{name, role, allow_privileged?, expires_in_days?, never_expires?}`, people only. Stored scopes: the meet of the role's scopes and the caller's role's. `404 role_not_found` (also for a role beyond the caller's, which the role routes hide), `400 privileged_scopes`, `403 service_account_lifetime` (a member's account lives at most 90 days), `409 service_account_name_taken`, `409 service_account_exists`. Returns the token once. |
-| `PATCH /auth/service-accounts/{name}` | `service_accounts:write` | Set `{role, allow_privileged?}` on the caller's active account (an admin: anyone's), people only, under the mint's checks against the owner's role. An admin gets `403 role_exceeds_owner` for a role beyond the owner's. |
+| `GET /auth/service-accounts[?include_revoked=true]` | `service_accounts:read` | Accounts with their `role` and `clamped`, by owner then name: an admin's every account, anyone else's their own. The scheduler's account, `scheduler-worker`, has no owner, role `scheduler` and `system: true`. |
+| `POST /auth/service-accounts` | `service_accounts:write` | Mint `{name, role, allow_privileged?, expires_in_days?, never_expires?}`, people only. Stored scopes: the meet of the role's scopes and the caller's role's. `404 role_not_found` (also for a role beyond the caller's, which the role routes hide), `400 privileged_scopes`, `403 service_account_lifetime` (a member's account lives at most 90 days), `409 service_account_name_taken`, `409 service_account_exists`, `409 role_reserved` for the `scheduler` role, `403 system_service_account` for the name `scheduler-worker`. Returns the token once. |
+| `PATCH /auth/service-accounts/{name}` | `service_accounts:write` | Set `{role, allow_privileged?}` on the caller's active account (an admin: anyone's), people only, under the mint's checks against the owner's role. An admin gets `403 role_exceeds_owner` for a role beyond the owner's. `409 role_reserved` for the `scheduler` role, `403 system_service_account` for `scheduler-worker`. |
 | `GET /service-accounts` | `service_accounts:read` | agno's listing. |
 | `POST /service-accounts` | `service_accounts:write` | agno's mint: refused for every caller, `403 service_account_mint_moved`. |
-| `DELETE /service-accounts/{id}` | `service_accounts:delete` | agno's revoke; recorded in the auth audit trail. |
+| `DELETE /service-accounts/{id}` | `service_accounts:delete` | agno's revoke; recorded in the auth audit trail. `403 system_service_account` for `scheduler-worker`. |
 
 Under `IXORA_AUTH=none`, `DELETE /service-accounts*` answers `409 auth_disabled`.
 
@@ -266,7 +266,7 @@ Source: `db/tables.py`, except `ai.agno_service_accounts` and the `ai.agno_authz
 |---|---|
 | `ixora.principals` | `id` PK, `name` unique, `password_hash`, `activated_at`, `disabled_at`, `created_by` FK principals. Status is derived: disabled, invited (no `activated_at`) or active. No role column: the role is in `ai.agno_authz_grouping`. |
 | `ixora.auth_audit` | Identity PK, `at`, `actor` (a name, `container-exec`, `boot`, or NULL), `via` (`sa:<name>` or `__scheduler__`), `action`, `target` (no FK: it outlives the principal), `source_ip`, `credential_id` (a sign-in key or service account id), `detail` JSONB. Sign-ins, code redemptions, user changes and service-account mints and revokes. Kept; agno's two trails are separate (below). |
-| `ixora.role_templates` | `role` PK (`admin`, `member`), `version` (the shipped template version last applied), `applied_at`. |
+| `ixora.role_templates` | `role` PK (`admin`, `member`, `scheduler`), `version` (the shipped template version last applied), `applied_at`. |
 | `ixora.service_account_roles` | `account_id` PK (an `agno_service_accounts` id; no FK), `role` (the role's name), `updated_at`. An account without a row was minted before roles. |
 | `ai.agno_authz_policy`, `ai.agno_authz_grouping`, `ai.agno_authz_roles` | agno-owned role store: each role's scopes as `(resource, action, effect)`, who holds which role (`subject` = principal name, `role` = `role:<name>`), each role's name, description and default flag. |
 | `ai.agno_authz_audit` | agno-owned change trail: `actor`, `action` (`role.set_scopes`, `user.assigned`, …), `target`, `before`, `after`, `created_at` (epoch seconds). Kept. |
@@ -322,7 +322,7 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 | `override_personal_toolkit` | 409 | A run names a connection for an agent that uses a personal toolkit. |
 | `override_connection_gone` | 409 | A connection a run was started with is gone; start the run again. |
 | `run_continue_in_progress` | 409 | Another continue of the same agent or team run is executing. On MCP `continue_run`: a tool error with this text. See [architecture.md → Continuing a paused run](../architecture.md#continuing-a-paused-run). |
-| `run_running` | 409 | A continue answers requirements of a run whose stored status is `PENDING` or `RUNNING`. When nothing is executing (the process of a background continue stopped), a continue with no answers finishes the run without running its pending calls. |
+| `run_running` | 409 | A continue answers requirements of a run whose stored status is `PENDING` or `RUNNING`. When nothing is executing (the process of a background continue stopped), a continue with no answers resumes the run from its stored state: it runs a call stored as confirmed that has no result, and rejects each call still waiting for a confirmation. A run that rode the durable queue resumes on a queue worker, and that continue answers `202` with status `PENDING` when no worker starts it within 30 seconds. |
 | `run_continue_limit` | 429 | The caller (with their service accounts) already has 8 continues in flight in this API process (`CLAIMS_PER_PERSON`); carries `Retry-After`. Nothing of the continue ran. On MCP `continue_run`: a tool error with this text. |
 | `run_continue_busy` | 503 | The API process holds as many continue claims as it can; carries `Retry-After`. Nothing of the continue ran. On MCP `continue_run`: a tool error with this text. |
 | `model_not_in_catalog` | 400 | `PUT /agents/{id}/model` or a run's `model` form field names a model not in the instance catalog. |

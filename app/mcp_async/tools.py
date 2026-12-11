@@ -51,9 +51,10 @@ from agno.os.mcp import (
     _scoped_caller_user_id,
     _session_id_or_new,
 )
-from agno.os.mcp_results import trimmed_structured_content
+from agno.os.mcp_results import paused_notice, trimmed_structured_content
 from agno.run.agent import RunOutput
 from agno.run.base import RunStatus
+from agno.run.utils import public_run_payload
 from agno.team import Team
 from agno.tools.function import Function, get_entrypoint_docstring
 from agno.utils.serialize import json_serializer
@@ -198,26 +199,21 @@ def build_async_tools() -> Tuple[List[Function], Callable[["AgentOS"], None]]:
     ) -> Dict[str, Any]:
         """Return the full RunOutput of a background run once it is terminal
         (COMPLETED, ERROR, or CANCELLED). A PAUSED run returns its unresolved
-        requirements instead — resolve each one (e.g. set "confirmation": true)
-        and pass them to the built-in continue_run tool with this run_id,
-        session_id, and component id. Raises while the run is still executing
+        requirements instead, and its content opens with what it waits for —
+        resolve each one (e.g. set "confirmation": true) and pass them to the
+        built-in continue_run tool with this run_id, session_id, and component
+        id. Raises while the run is still executing
         so the client doesn't fetch a partial payload mid-flight."""
         run = await _load_run(_os(), run_id, session_id, component_type, component_id)
         if getattr(run, "is_paused", False):
-            # Same serialization the built-in run tools use for PAUSED results,
-            # so the requirements round-trip into continue_run unchanged.
+            # Same serialization and wording the built-in run tools use for
+            # PAUSED results: the requirements round-trip into continue_run
+            # unchanged, and agno's notice opens the content, naming each
+            # waiting call and the continue_run call that answers it.
             payload = trimmed_structured_content(run)
+            payload["content"] = f"{paused_notice(run)}\n\n{payload['content']}".strip()
             payload.update(
-                {
-                    "component_type": component_type,
-                    "component_id": component_id,
-                    "hint": (
-                        "Run paused for human-in-the-loop resolution. Resolve "
-                        "each requirement (e.g. set 'confirmation': true or "
-                        "false) and call continue_run with run_id, session_id, "
-                        f"{component_type}_id, and the resolved requirements."
-                    ),
-                }
+                {"component_type": component_type, "component_id": component_id}
             )
             return payload
         status = (
@@ -228,10 +224,14 @@ def build_async_tools() -> Tuple[List[Function], Callable[["AgentOS"], None]]:
                 f"Run {run_id} is {_status_value(run.status)}; call get_run_result "
                 "only after status is COMPLETED, ERROR, CANCELLED, or PAUSED."
             )
-        # Canonical agno serialization; json round-trip clears datetimes/enums.
+        # agno's public run payload, as its run routes send it: the server-only
+        # resume_state of a tool call stays in storage. The json round-trip
+        # clears datetimes and enums.
         import json
 
-        return json.loads(json.dumps(run.to_dict(), default=json_serializer))
+        return json.loads(
+            json.dumps(public_run_payload(run.to_dict()), default=json_serializer)
+        )
 
     def bind(agent_os: "AgentOS") -> None:
         holder["os"] = agent_os

@@ -14,7 +14,7 @@ dependencies = [
   # NOTE: do NOT add `agno-infra` — it ships an empty `agno/__init__.py` that
   # clobbers agno's real one (dropping `agno.__version__`) and breaks imports.
   # Its `agno.{aws,cli,docker,infra,...}` deploy tooling is unused here.
-  "agno[os,mcp,postgres,pgvector,anthropic,openai,google,ollama,a2a,slack]>=3.3.0,<4",
+  "agno[os,mcp,postgres,pgvector,anthropic,openai,google,ollama,a2a,slack]>=3.3.3,<4",
   # API
   "fastapi[standard]",
   # Models
@@ -23,6 +23,8 @@ dependencies = [
   "sqlalchemy",
   # Tools
   "duckduckgo-search",
+  # agno's WebsiteReader: website Sources and page URL uploads
+  "beautifulsoup4",
   "slack-sdk",
   # Tracing
   "opentelemetry-api",

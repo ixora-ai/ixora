@@ -69,15 +69,15 @@ Roles live in agno's role store (`auth/roles.py`), in the main database
   service account gets `403 people_only`, admin-role ones included. agno's
   `/authz` API is read-only here (`403 authz_read_only` for every write) and
   admin-only to read.
-- **Locked and default.** `admin` is locked: it always holds
-  `agent_os:admin`, and cannot be edited or deleted (`409 role_locked`). The
-  default role (the one an invite without a role gets) cannot be deleted
-  (`409 role_default`), nor can a role a person or an unrevoked service
-  account holds (`409 role_in_use`, with the holders). `POST
-  /auth/roles/{name}:reset` restores `admin` or `member` to its shipped
+- **Locked and default.** `admin` and `scheduler` are locked: they cannot be
+  edited or deleted (`409 role_locked`), and `admin` always holds
+  `agent_os:admin`. The default role (the one an invite without a role gets)
+  cannot be deleted (`409 role_default`), nor can a role a person or an
+  unrevoked service account holds (`409 role_in_use`, with the holders). `POST
+  /auth/roles/{name}:reset` restores a built-in role to its shipped
   template, re-creating a deleted `member`.
 - **Shipped templates** (`TEMPLATES`, with a template version each). The boot
-  creates `admin` and `member` once and records the version applied in
+  creates `admin`, `member` and `scheduler` once and records the version applied in
   `ixora.role_templates`. A later template version adds only the scopes that
   version adds: scopes an admin removed stay removed, and a deleted `member`
   stays deleted.
@@ -86,6 +86,15 @@ The shipped roles:
 
 - `admin` holds agno's `agent_os:admin`, which covers every scope. It is
   locked.
+- `scheduler` is the role of the scheduler's own service account,
+  `scheduler-worker` (see Scheduled runs), and of nobody else: giving it to a
+  person (an invite, `PATCH /auth/users/{name}`, `python -m auth invite`) or
+  to a minted account is `409 role_reserved`. It holds agno's `SCHEDULER`
+  scopes (read and run on agents, teams, workflows and Mini Agent,
+  `schedules:read`, `schedules:run`, `goals:read`, `projects:read` and
+  `:write`, `tasks:read` and `:write`, `wiki:read`) plus read and run on Ixora
+  Assistant (`teams:superagent`). It does not name Platform Builder, because
+  agno refuses a schedule on it. It is locked.
 - `member` is the default role for invites. It holds:
   - `config:read`;
   - read and run on agents, teams and workflows;
@@ -318,6 +327,12 @@ so ixora keeps the stored scopes in sync.
   `409 service_account_exists`. agno's own mint, `POST /service-accounts`, is
   refused (`403 service_account_mint_moved`): it would store raw scopes and
   no role. agno's list and revoke routes stay.
+- **The scheduler's account.** `scheduler-worker` is the system's: agno
+  creates it at startup (see Scheduled runs), with no owner. The listing
+  shows it with `system: true` and role `scheduler`. Minting its name,
+  setting its role and revoking it (agno's `DELETE /service-accounts/{id}`)
+  are `403 system_service_account` for every caller, so `ixora sa rotate`
+  cannot replace it either.
 - **Role set** (`PATCH /auth/service-accounts/{name}`). The owner, or an
   admin, gives an active account another role, under the same checks against
   the owner's role. An admin, who sees every role, gets `403
@@ -409,13 +424,13 @@ command.
 | `POST /auth/users/{name}:enable` | `users:write`, people | `200 {user}`; a disabled user's password is cleared and no credential comes back; an enabled user is unchanged. |
 | `POST /auth/users/{name}:reset` `{expires_in_hours?}` | `users:write`, people | `201 {name, purpose, code, expires_at}`: an invite code before activation (72 h), a reset code after (24 h). |
 | `DELETE /auth/users/{name}` `?dry_run=true` | `users:delete`, people | `200 {name, role, status, dry_run, connections, service_accounts, toolkits, agents, reassigned_toolkits, disabled_schedules, rows}`. Removes the user and all their data for good ([Removing a user](#removing-a-user)). A dry run reports the same and changes nothing. |
-| `GET /auth/roles` | any caller | `200 [Role]`: `admin`, `member`, then the others by name. An admin sees every role; anyone else the roles they may give their service accounts and their own. Role: `{name, description, builtin, locked, default, privileged, scopes, users, service_accounts, grantable}`; `users` and `service_accounts` (holder counts) are `null` for a non-admin. |
+| `GET /auth/roles` | any caller | `200 [Role]`: `admin`, `member`, `scheduler`, then the others by name. An admin sees every role; anyone else the roles they may give their service accounts and their own. `grantable` is never true for `scheduler`. Role: `{name, description, builtin, locked, default, privileged, scopes, users, service_accounts, grantable}`; `users` and `service_accounts` (holder counts) are `null` for a non-admin. |
 | `GET /auth/roles/{name}` | any caller | `200 Role`; `404 role_not_found` also for a role the caller may not see. |
 | `POST /auth/roles` `{name, scopes, description?}` | `agent_os:admin`, people | `201 Role`. |
 | `PATCH /auth/roles/{name}` `{scopes?, description?, default?: true}` | `agent_os:admin`, people | `200 {role, resynced_service_accounts}`. At least one field. `description: ""` clears it. `default: true` makes it the invite default. A scopes edit resyncs the accounts it reaches, also when the scopes are unchanged. |
 | `DELETE /auth/roles/{name}` | `agent_os:admin`, people | `204`. |
-| `POST /auth/roles/{name}:reset` | `agent_os:admin`, people | `200 {role, resynced_service_accounts}`: `admin` or `member` back to its shipped template. |
-| `GET /auth/service-accounts?include_revoked=false` | `service_accounts:read` | `200 [View]`, by owner then name: an admin's every account, anyone else's their own, a service account's none. View: agno's account fields (`id, name, principal, user_id, token_prefix, scopes, created_at, expires_at, last_used_at, revoked_at, created_by`) plus `role` (`null`: minted before roles) and `clamped` (the owner's role narrows the account below its role). |
+| `POST /auth/roles/{name}:reset` | `agent_os:admin`, people | `200 {role, resynced_service_accounts}`: a built-in role (`admin`, `member` or `scheduler`) back to its shipped template. |
+| `GET /auth/service-accounts?include_revoked=false` | `service_accounts:read` | `200 [View]`, by owner then name: an admin's every account, anyone else's their own, a service account's none. View: agno's account fields (`id, name, principal, user_id, token_prefix, scopes, created_at, expires_at, last_used_at, revoked_at, created_by`) plus `role` (`null`: minted before roles), `clamped` (the owner's role narrows the account below its role) and `system` (the scheduler's own account). |
 | `POST /auth/service-accounts` `{name, role, allow_privileged?, expires_in_days?, never_expires?}` | `service_accounts:write`, people | `201` View plus `token`, shown once. `expires_in_days` 1 to 3650, default 90; not with `never_expires: true`. A caller disabled, removed or given another role since the request began, or signed out before the mint checks, gets `401 session_revoked` or `session_stale`. |
 | `PATCH /auth/service-accounts/{name}` `{role, allow_privileged?}` | `service_accounts:write`, people | `200` View. The caller's active account, or anyone's for an admin. |
 
@@ -473,6 +488,7 @@ own refusals carry `detail` only, for example
 | 403 | `people_only` | A service account or schedule tried to change a user, a role or an account's role, or to mint an account or a login link. |
 | 403 | `service_account_lifetime` | A member asked for an account that never expires or lives more than 90 days. |
 | 403 | `role_exceeds_owner` | An admin set a role that grants scopes the account owner's role does not. Carries `missing`. A person who is not an admin gets `404 role_not_found` for such a role. |
+| 403 | `system_service_account` | The scheduler's account, `scheduler-worker`, cannot be minted, given another role, rotated or revoked. |
 | 403 | `service_account_mint_moved` | agno's `POST /service-accounts`: mint at `POST /auth/service-accounts` with a role. |
 | 403 | `schedule_owner_denied` | A schedule fired for an owner whose role (or account) no longer holds the route's scopes. |
 | 403 | `loopback_only` | `IXORA_AUTH=none`: the request's `Host` or `Origin` is not on this machine. |
@@ -491,10 +507,11 @@ own refusals carry `detail` only, for example
 | 409 | `service_account_name_taken` | Another user's account holds or held the name. |
 | 409 | `service_account_exists` | An active account has the name: rotate it, or revoke it first. |
 | 409 | `role_exists` | A role of that name exists. |
-| 409 | `role_locked` | The admin role cannot be edited or deleted. |
+| 409 | `role_locked` | The admin and scheduler roles cannot be edited or deleted. |
+| 409 | `role_reserved` | The scheduler role cannot be given to a person or a minted account. |
 | 409 | `role_default` | The default role cannot be deleted: make another the default first. |
 | 409 | `role_in_use` | People or unrevoked accounts (expired ones included) hold the role. Carries `users` and `service_accounts`. Move them, or revoke the accounts; an expired account can only be revoked. |
-| 409 | `role_not_builtin` | Only `admin` and `member` can be reset. |
+| 409 | `role_not_builtin` | Only the built-in roles (`admin`, `member`, `scheduler`) can be reset. |
 | 409 | `auth_disabled` | `IXORA_AUTH=none` has no credentials to issue or check. |
 | 422 | `invalid_request` | The body failed validation. |
 | 429 | `rate_limited` | Too many requests, failed sign-ins, or sign-ins at once. |
@@ -551,21 +568,36 @@ owner with `via="sa:<name>"`.
 
 ## Scheduled runs
 
-agno's scheduler fires a schedule by calling the server's own run endpoint
-with the internal service token. The caller middleware attributes the run to
+agno's scheduler fires a schedule by calling the server's own run endpoint. In
+token mode it sends the scheduler token, which authenticates as the
+scheduler's own service account, `scheduler-worker`: `app.factory.authorization()`
+declares it to agno (`Authorization(scheduler_service_account=...)`) holding
+the locked `scheduler` role, and agno creates its row at startup, once, after
+the boot has created the role. agno decides each scheduled request on that
+role as it is stored, per resource, so the role names Ixora Assistant, and
+then leaves no scopes on the request. After startup the
+API logs an error when the account is not active (for example revoked) or
+the role does not hold its shipped scopes
+(`app._boot.check_scheduler_account`); agno refuses every scheduled request
+until that is fixed, and never re-creates a revoked account. With
+`IXORA_SCHEDULER` off the account is still created and unused. Under
+`IXORA_AUTH=none` there is no role store: the scheduler sends agno's internal
+service token. The caller middleware attributes the run to
 the schedule's owner (`X-Schedule-Owner`): a person, who must be active, or a
 service account, whose account and owner must be active and within their
 roles. The owner must still hold the route's scopes, a person through their
 role and an account through its stored scopes (`403 schedule_owner_denied`):
 agno re-checks only an owner who holds a stored role, on a schedule that saved
 no authority, so this check is the one for service-account owners, ixora's
-routes and the owner's active state. The principal is then
-that person with `via="__scheduler__"` and no admin reach; an unowned schedule
-runs as `__scheduler__`, and may not run or continue a stored agent or team
-(`403 run_owner_required`). A schedule created before its owner (person or
-service account) was never fires: the attempt fails before agno calls the
-endpoint (`app/_schedule_owner.py`), because the owner is only a name and a
-removed user's name can be given again. Under `IXORA_AUTH=none` the loopback also runs as
+routes and the owner's active state. Ixora's route policy then checks the
+owner's scopes, not the request's. The principal is then that person with
+`via="__scheduler__"` and no admin reach; an unowned schedule runs as
+`__scheduler__`, on agno's internal scopes, and may not run or continue a
+stored agent or team (`403 run_owner_required`). A schedule created before
+its owner (person or service account) was never fires: the attempt fails
+before agno calls the endpoint (`app/_schedule_owner.py`), because the owner
+is only a name and a removed user's name can be given again. Under
+`IXORA_AUTH=none` the loopback also runs as
 `__scheduler__`. A request carrying the internal token is exempt there from the
 loopback `Host` check: agno sends a Company Task's run to itself through an
 in-process ASGI transport whose `Host` is `company`.
@@ -623,15 +655,21 @@ caller middleware checks a schedule owner against them. `DELETE
   | Action | A member may when |
   |---|---|
   | Create a Goal; create a Project or Task in any Goal or in none | always |
-  | Update, archive or restore a Goal; write its wiki; add, archive or restore its Sources; create a Routine in it | they own the Goal |
+  | Update, archive or restore a Goal; write its wiki; add, edit (`PATCH /company/sources/{id}`), archive or restore its Sources; create a Routine in it | they own the Goal |
   | Archive a Goal or Project | they own it and every live Project and Task in it (archiving takes those down too) |
   | Restore a Goal or Project | they own it and every Project and Task its archive took down (restoring brings those back too); otherwise `409 not_owner`, and an admin restores it |
   | Apply company setup (`POST /company/setup`, `ixora company apply`) | no Goal exists yet, or they own the `company-setup` Goal |
-  | Update, pause, resume, cancel, trigger, archive or restore a Routine | they own the Routine |
+  | Update, pause, resume, cancel, trigger, archive or restore a Routine, also from Ixora Assistant (`run_routine` triggers it) | they own the Routine |
   | Update, archive, restore or transition (approve, complete, cancel) a Project | they own the Project |
   | Update, archive, restore or transition (accept, review, cancel) a Task; attach or remove its context; start or cancel its run; write a file in its folder (`tasks/<task-id>/`) | they own the Task |
   | Write the company wiki; `DELETE /company/routines/{id}` | never (admin) |
-  | Add or restore a Source read from the API server's disk (any markdown Source, or a git Source that is not an `https://` URL), also through `POST /company/setup` | never (admin) |
+  | Add, edit or restore a Source read from the API server's disk (any markdown Source, or a git Source that is not an `https://` URL), also through `POST /company/setup`; edit a Source so that it reads from the disk | never (admin) |
+  | Add, edit or restore a GitHub or Slack Source, also through `POST /company/setup` | never (admin): `403 not_owner`, "Only an admin may add, edit or restore a GitHub or Slack Source." |
+
+  No one, an admin included, binds a Routine to a service account: a
+  Routine create or update, or a `POST /company/setup` Routine, that sets
+  `service_account` is refused with `422 routine_service_account`. A Routine
+  runs as its owner.
 
   An admin's local Source is readable in full by every caller with
   `sources:read`, which every member holds: the Company tools read the
@@ -643,15 +681,21 @@ caller middleware checks a schedule owner against them. `DELETE
     and what its owner owns; its owner owns what it created, whichever
     credential they call with. A revoked account's records are left to
     admins.
-  - Archiving a Goal pauses its Routines, whoever owns them. Restoring
-    the Goal leaves them paused: each Routine's owner, or an admin, resumes
-    it.
+  - Archiving a Goal archives its Routines, whoever owns them, and
+    restoring the Goal brings them back: the Goal's owner check is the only
+    check. A scheduled Routine comes back paused, and its owner, or an
+    admin, resumes it. An on-demand Routine comes back as it was. A Routine
+    someone archived before the Goal stays archived.
   - A Routine's run writes its own Goal's wiki whoever owns the Goal.
     A Task's run writes its own folder whoever it acts for.
   - A member's Sources are the ones agno fetches over the network: a website,
-    or a git `https://` URL (sandbox checkout only). agno reads every other
-    Source from the API server's own disk, and Ixora Assistant's
-    `read_goal_source` would read any file the API can.
+    or a git `https://` URL (sandbox checkout only). agno reads a markdown or
+    other git Source from the API server's own disk, and Ixora Assistant's
+    `read_goal_source` would read any file the API can. A GitHub Source can
+    name any environment variable of the API process as its token, and a
+    Slack Source reads any channel one of the instance's Slack bots is in, so
+    both are an admin's. An edit is checked against the stored Source and
+    against the reference it sets.
   - A Project or Task an agent proposes is owned by the run's person (the
     chatting caller, or the Routine's owner), never by the agent, so that
     person approves or accepts it.
@@ -702,12 +746,13 @@ caller middleware checks a schedule owner against them. `DELETE
   approved here: agno refuses to continue a run the durable queue ran from
   inside a chat turn, so the person continues it through its continue route
   with `background=true`.
-- **`notes/` is shared and writable by every caller.** Ixora Assistant keeps
-  one `notes/` folder for everyone who chats with it. Anyone who can run it,
-  members included, can read, write and delete files there (`wiki/` and
-  `goals/` need `wiki:write`). Ixora Assistant reads `notes/` in every
-  caller's chat, an admin's included, so a member's note reaches a run that
-  holds the admin's scopes. Treat `notes/` as untrusted input.
+- **Ixora Assistant keeps a notebook per person.** Its notes are an agno
+  `FileSystem` with `user_scoped=True` in the namespace `assistant/notes`
+  (`app/company.py`). A run reads and writes only the notebook of the person
+  it runs for, and a member browses only their own on `/filesystem`. An
+  admin's file listing and search there show every person's notes; reading
+  one person's note needs `GET /filesystem/content` with that person's
+  `user_id`. Treat notes as untrusted input.
 
 ## Audit trail
 
@@ -749,7 +794,8 @@ slugs held. An assignment that changes nothing writes no row. Rows are kept.
 
 **Decision trail** (`ai.agno_authz_decisions`): one `access.allowed` or
 `access.denied` row for each authenticated request, with `actor` (the agno
-`user_id`: the name, `sa:<name>` or `__scheduler__`), `target` (`METHOD /path`, with a reason after it
+`user_id`: the name, `sa:<name>`, or for a scheduled request the schedule's
+owner, `__scheduler__` when it has none), `target` (`METHOD /path`, with a reason after it
 on a denial: `GET /connections (session_stale)`), `required` (the scopes the
 route needs), `scopes` (what the caller held; NULL on an allowed row, to keep
 the table small) and `token_ref`: a JWT's `jti`, or for a service-account token
@@ -769,6 +815,7 @@ row for a route agno maps to no scope, which ixora's own row replaces:
 | A person's request to an ixora, any-caller or unmapped route; any request of a service account or the scheduler that reaches the caller middleware | `CallerMiddleware`, when the response starts: denied when it is `401` or `403` (the reason is the refusal's `error_id`), else allowed |
 | A person's request to an agno route that the caller middleware or the route then refuses | agno's allowed row, and the caller middleware's denied row |
 | A `401` or `403` agno answers itself for a service-account token it verified or the scheduler (a scope the account lacks) | `UnreachedRecorder` (`auth/decisions.py`), outside agno's `AuthMiddleware` |
+| A request with the scheduler token | agno's row for the scheduler account's dispatch (actor `sa:scheduler-worker`, reason `scheduler_account_allowed` or `scheduler_account_denied`), and, when agno lets it through, the caller middleware's row for the owner |
 
 Not recorded: a request with no credential, a JWT that does not verify (expired
 or forged), a service-account token agno does not verify (unknown, revoked or

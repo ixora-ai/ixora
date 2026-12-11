@@ -193,6 +193,9 @@ _TRUNCATE_TABLES = (
     "ai.agno_authz_users",
     "ai.agno_authz_audit",
     "ai.agno_authz_decisions",
+    # agno's service accounts: a served app's lifespan provisions the
+    # scheduler's account, which a later test's listing would show.
+    "ai.agno_service_accounts",
 )
 
 

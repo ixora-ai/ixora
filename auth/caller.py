@@ -1,8 +1,10 @@
 """The caller middleware: who each request acts for, and ixora's route policy.
 
 It runs inside agno's ``AuthMiddleware``, which has already verified the
-credential (an access JWT, a service-account ``agno_pat_`` token, or agno's
-internal scheduler token) and enforced agno's own route scopes. This
+credential (an access JWT, a service-account ``agno_pat_`` token, the
+scheduler token of the scheduler's own service account, or agno's internal
+token, which agno's in-process callers send) and enforced agno's own route
+scopes. This
 middleware then:
 
 - resolves the ixora :class:`~auth.principals.Principal`, with one indexed
@@ -12,8 +14,10 @@ middleware then:
   role, and the owner's role and the account's own role must still grant
   every scope the account stores (``401 service_account_exceeds_role``); a
   scheduled run's owner must be active and still hold the route's scopes
-  (``403 schedule_owner_denied``), and a scheduled request with no owner may
-  not run or continue a stored agent or team (``403 run_owner_required``);
+  (``403 schedule_owner_denied``), and those scopes, not the request's,
+  decide ixora's route policy (agno's scheduler token leaves none on the
+  request); a scheduled request with no owner may not run or continue a
+  stored agent or team (``403 run_owner_required``);
 - puts a person's role scopes on ``request.state.scopes`` (an admin's token
   scope stays as it is): a non-admin's access JWT carries no scopes, while
   agno's schedule and approval gates read them from there;
@@ -32,9 +36,11 @@ middleware then:
   :data:`auth.scopes.FILESYSTEM_PATHS`), where agno's own gate asks no scope
   (:data:`auth.scopes.AGNO_SCOPE_OVERRIDES`);
 - refuses every write to agno's ``/authz`` role API (``403
-  authz_read_only``): ixora's own routes change roles; and agno's mint,
+  authz_read_only``): ixora's own routes change roles; agno's mint,
   ``POST /service-accounts`` (``403 service_account_mint_moved``): an account
-  holds a role, minted through ``POST /auth/service-accounts``;
+  holds a role, minted through ``POST /auth/service-accounts``; and agno's
+  revoke of the scheduler's own account, ``scheduler-worker``
+  (``403 system_service_account``), in either auth mode;
 - records each revoke agno accepts (``DELETE /service-accounts/{id}``) in the
   auth audit trail (:mod:`auth.audit`);
 - writes one row of agno's decision trail for each authenticated request, when
@@ -88,6 +94,7 @@ from app.cors import LOOPBACK_ORIGIN
 from app.errors import ApiError
 from auth.context import CALLER_SCOPES, acting_scopes, client_ip, current_principal
 from auth.decisions import (
+    DECISION_SCOPES,
     RECORDED,
     bearer_token,
     record_decision,
@@ -101,7 +108,11 @@ from auth.principals import (
 )
 from auth.roles import missing, no_role, role_scopes
 from auth.scopes import ADMIN_SCOPE, Policy, missing_scopes, readable, route_policy
-from auth.service_accounts import Owner
+from auth.service_accounts import (
+    Owner,
+    is_scheduler_account,
+    scheduler_account_refusal,
+)
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -174,6 +185,14 @@ def _authz_write(method: str, path: str) -> bool:
 def _agno_mint(method: str, path: str) -> bool:
     """agno's own mint, ``POST /service-accounts``."""
     return method == "POST" and path.rstrip("/") == "/service-accounts"
+
+
+def _scheduler_account_revoke(method: str, path: str) -> bool:
+    """agno's revoke, ``DELETE /service-accounts/{id}``, of the scheduler's
+    own account."""
+    return method == "DELETE" and is_scheduler_account(
+        path.rstrip("/").removeprefix("/service-accounts/")
+    )
 
 
 def _disabled_in_none_mode(method: str, path: str) -> bool:
@@ -330,6 +349,8 @@ class CallerMiddleware:
                     "agno's /authz API is read-only here. Change roles with "
                     "`ixora roles` and a person's role with `ixora users role`.",
                 )
+            if _scheduler_account_revoke(method, path):
+                raise scheduler_account_refusal()
             if _agno_mint(method, path):
                 raise ApiError(
                     403,
@@ -500,11 +521,19 @@ class CallerMiddleware:
     ) -> tuple[Principal, list[str]]:
         """The caller, and the scopes ixora's route policy checks: the token's,
         or for a person who is not an admin their role's, which also go on
-        ``state["scopes"]`` for agno's gates downstream."""
+        ``state["scopes"]`` for agno's gates downstream. A schedule owner's
+        go on the decision row only (``DECISION_SCOPES``)."""
         if state.get("user_id") == INTERNAL_SCHEDULER_USER_ID:
-            return self._scheduled(
-                headers.get(SCHEDULE_OWNER_HEADER), policy, route, scopes
+            owner, owner_scopes = self._scheduled(
+                headers.get(SCHEDULE_OWNER_HEADER), policy, route
             )
+            if owner_scopes is not None:
+                state[DECISION_SCOPES] = owner_scopes
+                return owner, owner_scopes
+            # agno's scheduler token leaves no scopes on the request (its
+            # account's role decided agno's gate); its internal token leaves
+            # the internal set.
+            return owner, scopes or list(INTERNAL_SERVICE_SCOPES)
         account = state.get("service_account_name")
         if account is not None:
             return (
@@ -537,18 +566,18 @@ class CallerMiddleware:
         return principal, scopes
 
     def _scheduled(
-        self, raw_owner: str | None, policy: Policy, route: str, token: list[str]
-    ) -> tuple[Principal, list[str]]:
+        self, raw_owner: str | None, policy: Policy, route: str
+    ) -> tuple[Principal, list[str] | None]:
         """agno's scheduler firing a schedule: the owner (``X-Schedule-Owner``)
         must still be active and hold the route's scopes (a person through
-        their role, an account through its stored scopes, within its roles);
-        an unowned schedule runs as ``__scheduler__``, with the scheduler
-        token's scopes (``token``). agno re-checks only
-        an owner who holds a stored role, on a schedule that saved no
-        authority; this is the check for service-account owners, ixora's
-        routes and the owner's active state.
-        ``route`` is ``"METHOD /path"``. Returns the principal and the scopes
-        it acts with: the owner's, never the scheduler token's."""
+        their role, an account through its stored scopes, within its roles),
+        and those scopes are the ones returned, for ixora's route policy; an
+        unowned schedule runs as ``__scheduler__``, with no scopes of its
+        own (``None``), and may not run or continue a stored agent, team or
+        workflow (``403 run_owner_required``). agno re-checks only an owner
+        who holds a stored role, on a schedule that saved no authority; this
+        is the check for service-account owners, ixora's routes and the
+        owner's active state. ``route`` is ``"METHOD /path"``."""
         if raw_owner is None:
             if _runs_stored(route):
                 raise ApiError(
@@ -557,7 +586,7 @@ class CallerMiddleware:
                     "This run has no owner: a schedule or task must belong to a "
                     "user or service account to run an agent, team or workflow.",
                 )
-            return SCHEDULER_PRINCIPAL, token
+            return SCHEDULER_PRINCIPAL, None
         owner = unquote(raw_owner)
         via = INTERNAL_SCHEDULER_USER_ID
         acting = _acting(self._principals, owner)

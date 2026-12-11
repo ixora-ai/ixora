@@ -6,12 +6,15 @@ changes any record; anyone else only their own:
 
 - creating a Goal, and a Project or Task in any Goal or in none: always;
 - updating, archiving or restoring a Goal, writing its wiki, adding,
-  archiving or restoring its Sources, creating a Routine in it: the Goal's
-  owner (``goal.user_id``). Archiving a Goal or Project archives the
+  editing, archiving or restoring its Sources, creating a Routine in it: the
+  Goal's owner (``goal.user_id``). Archiving a Goal or Project archives the
   live Projects and Tasks in it, so a non-admin archives one only when each
   of those is theirs too; restoring one restores what its archive took down,
   so a non-admin restores one only when each of those is theirs (``409
-  not_owner`` otherwise);
+  not_owner`` otherwise). agno also archives a Goal's Routines with it and
+  restores them with it, whoever owns them, and Ixora checks only the Goal's
+  owner for that: a scheduled Routine comes back paused, so a restore starts
+  nothing on its own;
 - updating, pausing, resuming, cancelling, triggering, archiving, restoring
   or deleting a Routine: the Routine's owner (its schedule's ``user_id``);
 - updating, archiving, restoring or transitioning a Project: its owner;
@@ -19,10 +22,20 @@ changes any record; anyone else only their own:
   removing its context, starting or cancelling its run, and writing a file in
   its folder (``tasks/<task-id>/``): the Task's owner (``task.user_id``);
 - writing the company wiki (no Goal): admins only;
-- adding or restoring a Source agno reads from the API server's own disk
-  (every markdown Source, and every git Source that is not an ``https://``
-  URL), in any Goal or through ``POST /company/setup``: admins only. agno
-  fetches a website and a git ``https://`` URL over the network.
+- adding, editing or restoring a Source agno reads from the API server's
+  own disk (every markdown Source, and every git Source that is not an
+  ``https://`` URL), in any Goal or through ``POST /company/setup``: admins
+  only. agno fetches a website and a git ``https://`` URL over the network.
+  An edit is checked against the stored Source and against the reference it
+  sets, so a non-admin neither edits a disk Source nor moves a Source onto
+  the disk;
+- adding, editing or restoring a GitHub or Slack Source: admins only. A
+  GitHub Source can name any environment variable of the API process as its
+  token, and a Slack Source reads any channel an instance's Slack bot is in.
+
+No one binds a Routine to a service account (agno's ``service_account``
+field on a Routine create or update, and on a ``POST /company/setup``
+Routine): ``422 routine_service_account``. A Routine runs as its owner.
 
 A Routine's run may write its own Goal's wiki whoever owns the Goal
 (Mini Agent's status page): creating the Routine there was the owner's or an
@@ -66,16 +79,19 @@ is an admin's (the Default Project is one). Reads are not checked.
   Task's sessions the run is in (a Task has one session per executor);
 - the Routine API handlers agno publishes on ``AgentOS`` for callers that do
   not go through HTTP (``_routine_api_update``, ``_routine_api_pause``,
-  ``_routine_api_resume``, ``_routine_api_delete``): Ixora Assistant turning a
-  Routine's auto-accept on or off and its ``pause_schedule``,
-  ``resume_schedule`` and ``delete_schedule`` tools. They are wrapped each
+  ``_routine_api_resume``, ``_routine_api_trigger``, ``_routine_api_delete``):
+  Ixora Assistant turning a Routine's auto-accept on or off and its
+  ``pause_schedule``, ``resume_schedule``, ``run_routine`` and
+  ``delete_schedule`` tools. ``_routine_api_read`` and
+  ``_routine_api_live_runs`` only read. They are wrapped each
   time agno builds the Routine router
   (``agno.os.routers.company.heartbeat.get_heartbeat_router``), which is when
   it publishes them. The decision log records these calls
   (:mod:`app.assistant_decisions`);
 - ``agno.db.sql.company._archive_children`` and ``_restore_children``: the
   Projects and Tasks a Goal's or Project's archive takes down or restore
-  brings back, in its own transaction;
+  brings back, in its own transaction (a Goal's Routines are archived and
+  restored outside these, and are not checked);
 - ``agno.company.bootstrap.arehydrate_goal``: the Sources of
   ``POST /company/setup``, which it writes outside the manager (the boot's
   own declarations have no actor, and pass);
@@ -85,6 +101,11 @@ is an admin's (the Default Project is one). Reads are not checked.
   Sources and Routines outside it: once that Goal exists, only its owner
   or an admin applies again. Plain ``/schedules`` routes show a caller only
   their own schedules and change a Company Routine only for an admin.
+
+A Task's question (a run that ended with ``needs_input``) is answered by
+moving the Task back to Ready, over REST or with Ixora Assistant's
+``message_company_task``. Both go through ``transition_task``, so only the
+Task's owner or an admin answers it.
 
 A refusal is :class:`NotOwner`: ``403 not_owner`` over REST, and a
 ``PermissionError`` agno's tools return to the model as the tool's error. A
@@ -233,6 +254,7 @@ _CHECKED: dict[str, tuple[str, str]] = {
     "write_wiki": ("Goal", "goal_id"),
     "create_source": ("Goal", "goal_id"),
     "add_source": ("Goal", "goal_id"),
+    "edit_source": ("Source", "source_id"),
     "delete_source": ("Source", "source_id"),
     "restore_source": ("Source", "source_id"),
     "update_project": ("Project", "project_id"),
@@ -261,39 +283,52 @@ def _record(db: Any, kind: str, record_id: str) -> dict[str, Any] | None:
     return found
 
 
+# The Source types only an admin adds, edits or restores (see the module docs).
+_ADMIN_SOURCE_TYPES = ("github", "slack")
+
+
 def _require_remote_source(source_type: Any, reference: Any) -> None:
     """Raise :class:`NotOwner` unless the actor may set a Source of
-    ``source_type`` reading ``reference``: one agno reads from the API
-    server's own disk is an admin's (see the module docs)."""
+    ``source_type`` reading ``reference``: a GitHub or Slack Source, and one
+    agno reads from the API server's own disk, is an admin's (see the module
+    docs)."""
     from agno.company.sources import is_remote_git
 
-    if source_type == "website" or (
+    if source_type in _ADMIN_SOURCE_TYPES:
+        detail = "Only an admin may add, edit or restore a GitHub or Slack Source."
+    elif source_type == "website" or (
         isinstance(reference, str)
         and is_remote_git({"type": source_type, "reference": reference})
     ):
         return
+    else:
+        detail = (
+            "Only an admin may add, edit or restore a Source read from the "
+            "server's disk: a markdown Source, or a git Source that is not an "
+            "https:// URL."
+        )
     actor = company_actor()
     if actor is not None and not actor.admin:
-        raise NotOwner(
-            "Source",
-            "Only an admin may add or restore a Source read from the server's "
-            "disk: a markdown Source, or a git Source that is not an https:// URL.",
-        )
+        raise NotOwner("Source", detail)
 
 
-# The writes that set what a Source reads: the call's own type and reference,
-# or, on a restore, the stored Source's.
-_SETS_SOURCE = ("create_source", "add_source", "restore_source")
+# The writes that set what a Source reads: the call's own type and reference;
+# on a restore, the stored Source's; on an edit, the stored Source's and the
+# reference the edit sets (the type does not change).
+_SETS_SOURCE = ("create_source", "add_source", "edit_source", "restore_source")
 
 
 def _check_source(db: Any, method: str, arguments: dict[str, Any]) -> None:
-    source = (
-        _record(db, "Source", arguments["source_id"])
-        if method == "restore_source"
-        else arguments
-    )
-    if source is not None:  # a Source not found: agno answers
-        _require_remote_source(source.get("type"), source.get("reference"))
+    if method == "create_source" or method == "add_source":
+        _require_remote_source(arguments.get("type"), arguments.get("reference"))
+        return
+    stored = _record(db, "Source", arguments["source_id"])
+    if stored is None:  # agno answers that it is not found
+        return
+    _require_remote_source(stored.get("type"), stored.get("reference"))
+    changes = arguments.get("changes") or {}
+    if method == "edit_source" and "reference" in changes:
+        _require_remote_source(stored.get("type"), changes["reference"])
 
 
 def _checked_archive_children(function: Callable[..., Any]) -> Callable[..., Any]:
@@ -455,19 +490,43 @@ def _check_routine(schedule_db: Any, routine_id: str) -> None:
 
 # The Routine API handlers agno publishes on AgentOS for callers that do not
 # go through HTTP: Ixora Assistant's tools, and agno's own /schedules routes
-# when an admin resumes a Routine there.
+# when an admin resumes a Routine there. agno also publishes
+# _routine_api_read and _routine_api_live_runs, which only read.
 _ROUTINE_HANDLERS = (
     "_routine_api_update",
     "_routine_api_pause",
     "_routine_api_resume",
+    "_routine_api_trigger",
     "_routine_api_delete",
 )
+
+
+class RoutineServiceAccount(ApiError, ValueError):
+    """A request that binds a Routine to a service account, which Ixora
+    refuses for everyone. A ``ValueError`` for agno's tools."""
+
+    def __init__(self) -> None:
+        ApiError.__init__(
+            self,
+            422,
+            "routine_service_account",
+            "Ixora does not run a Routine as a service account: a Routine runs "
+            "as its owner. Leave out service_account.",
+        )
+
+    def __str__(self) -> str:
+        return str(self.detail)
 
 
 def _checked_routine_handler(agent_os: Any, function: Any) -> Any:
     @functools.wraps(function)
     async def handler(routine_id: str, *rest: Any, **kwargs: Any) -> Any:
         await asyncio.to_thread(_check_routine, agent_os.db, routine_id)
+        # _routine_api_update's body (agno's RoutineUpdate).
+        for argument in (*rest, *kwargs.values()):
+            fields = getattr(argument, "model_fields_set", None)
+            if isinstance(fields, set) and "service_account" in fields:
+                raise RoutineServiceAccount()
         return await function(routine_id, *rest, **kwargs)
 
     return handler
@@ -578,6 +637,14 @@ _SETUP = re.compile(r"/company/setup/?$")
 _SETUP_GOAL = "company-setup"
 
 
+def _refuse_service_account(routine: Any) -> None:
+    """Raise :class:`RoutineServiceAccount` when the JSON Routine ``routine``
+    (a create, an update, or a ``POST /company/setup`` Routine) names a
+    service account."""
+    if isinstance(routine, dict) and "service_account" in routine:
+        raise RoutineServiceAccount()
+
+
 class CompanyAccessMiddleware:
     """The owner check for the ``/company/routines`` writes: creating one
     (the body's Goal), and updating, deleting, pausing, resuming,
@@ -585,7 +652,9 @@ class CompanyAccessMiddleware:
     ``POST /company/setup`` into an existing ``company-setup`` Goal. A
     Routine or Goal not found passes, and agno answers. A Routine either
     request creates keeps auto-accept off unless the request sets it
-    (:func:`leave_auto_accept_off`)."""
+    (:func:`leave_auto_accept_off`), and a Routine that a create, update or
+    setup binds to a service account is refused
+    (:class:`RoutineServiceAccount`)."""
 
     def __init__(self, app: ASGIApp, schedule_db: Any, company_db: Any) -> None:
         self.app = app
@@ -593,7 +662,7 @@ class CompanyAccessMiddleware:
         self.company_db = company_db
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        refusal: NotOwner | None = None
+        refusal: ApiError | None = None
         http = scope["type"] == "http"
         match = _ROUTINES.search(scope["path"]) if http else None
         if http and scope["method"] == "POST" and _SETUP.search(scope["path"]):
@@ -604,19 +673,23 @@ class CompanyAccessMiddleware:
                     "create_routine",
                     _SETUP_GOAL,
                 )
-            except NotOwner as exc:
-                refusal = exc
-            else:
                 body, receive = await buffered(receive)
+                routines = (json_object(body) or {}).get("routines")
+                if isinstance(routines, list):
+                    for routine in routines:
+                        _refuse_service_account(routine)
                 scope, receive = _without_default_auto_accept(
                     scope, body, receive, setup=True
                 )
+            except ApiError as exc:
+                refusal = exc
         if match is not None:
             method, routine_id, action = scope["method"], match["id"], match["action"]
             try:
                 if method == "POST" and routine_id is None:
                     body, receive = await buffered(receive)
-                    goal_id = (json_object(body) or {}).get("goal_id")
+                    sent = json_object(body) or {}
+                    goal_id = sent.get("goal_id")
                     if isinstance(goal_id, str):
                         await asyncio.to_thread(
                             _check_manager_call,
@@ -624,6 +697,7 @@ class CompanyAccessMiddleware:
                             "create_routine",
                             goal_id,
                         )
+                    _refuse_service_account(sent)
                     scope, receive = _without_default_auto_accept(
                         scope, body, receive, setup=False
                     )
@@ -634,7 +708,10 @@ class CompanyAccessMiddleware:
                     await asyncio.to_thread(
                         _check_routine, self.schedule_db, routine_id
                     )
-            except NotOwner as exc:
+                    if method == "PATCH":
+                        body, receive = await buffered(receive)
+                        _refuse_service_account(json_object(body))
+            except ApiError as exc:
                 refusal = exc
         if refusal is not None:
             scope.setdefault("state", {})["error_id"] = refusal.error_id

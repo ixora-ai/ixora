@@ -23,7 +23,9 @@ suffix). The row fails on a port other than 443, a compressed response, a
 file over 32 MiB or a page over 4 MiB, or after 30 seconds. This module sets
 that reader on a member's URL load (``Knowledge._aload_from_url``, called
 with the caller in :data:`auth.context.current_principal`); the boot stops
-if an agno symbol it uses moved.
+if an agno symbol it uses moved. When an upload names a chunker, agno sets
+its own reader for the URL before the load; the load keeps it only when it
+is a parser, and otherwise keeps only its chunker.
 
 For a URL, a member may name only a parser as ``reader_id``
 (:data:`MEMBER_URL_READERS`): a crawl, sitemap, ``llms.txt`` or search reader
@@ -49,6 +51,7 @@ passes: agno answers 404. Paths may carry a mount prefix.
 
 from __future__ import annotations
 
+import copy
 import functools
 import inspect
 import json
@@ -59,6 +62,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from agno.knowledge import Knowledge
+from agno.knowledge.chunking.strategy import ChunkingStrategy
 from agno.knowledge.document.base import Document
 from agno.knowledge.reader.base import Reader
 from agno.knowledge.reader.reader_factory import ReaderFactory
@@ -315,12 +319,23 @@ class _PublicUrlReader(Reader):
     with agno's single-page public website reader; a file, or any URL with a
     ``parser`` (the member's ``reader_id``), as bytes for that parser or agno's
     reader for the URL's suffix. Declaring URL content makes agno leave the
-    fetch to this reader: no download of its own, no sitemap or crawl."""
+    fetch to this reader: no download of its own, no sitemap or crawl.
 
-    def __init__(self, knowledge: Knowledge, parser: Reader | None) -> None:
+    ``chunking`` is the chunker of an upload that named one when agno's
+    preset reader reads URLs itself (its website or sitemap reader). It
+    applies to the page reader, and to agno's reader for the suffix of a file
+    URL such as a sitemap; a parser carries its own."""
+
+    def __init__(
+        self,
+        knowledge: Knowledge,
+        parser: Reader | None,
+        chunking: ChunkingStrategy | None = None,
+    ) -> None:
         super().__init__()
         self.knowledge = knowledge
         self.parser = parser
+        self.chunking = chunking
 
     @classmethod
     def get_supported_content_types(cls) -> list[ContentType]:
@@ -333,6 +348,8 @@ class _PublicUrlReader(Reader):
         suffix = path.suffix.lower()
         if self.parser is None and not suffix:
             page = ReaderFactory.create_reader("website", public_only=True)
+            if self.chunking is not None:
+                page.chunking_strategy = self.chunking
             return list(await page.async_read(obj, name=name))
         _, body = await public_fetch.afetch_public_page(obj, max_bytes=_MAX_FILE_BYTES)
         parser, default_name = self.knowledge._select_reader_by_extension(
@@ -340,6 +357,11 @@ class _PublicUrlReader(Reader):
         )
         if parser is None:
             return []
+        if self.parser is None and self.chunking is not None:
+            # A copy, as agno's ``_reader_with_chunker`` makes: the knowledge
+            # base's own reader stays untouched.
+            parser = copy.copy(parser)
+            parser.chunking_strategy = self.chunking
         if default_name:  # as agno names a CSV it downloads
             name = path.name or default_name
         return list(await parser.async_read(BytesIO(body), name=name))
@@ -351,7 +373,18 @@ def _members_read_public(load: Any) -> Any:
         self: Knowledge, content: Any, *args: Any, **kwargs: Any
     ) -> Any:
         if _restricted(current_principal.get()):
-            content.reader = _PublicUrlReader(self, content.reader)
+            # With a chunker, agno sets the reader it would pick for the URL
+            # before the load: a parser for a file suffix, else its website
+            # or sitemap reader. Only a parser is kept; a reader that reads
+            # URLs itself fetches, so only its chunker is kept, for the page
+            # or the file the public fetch reads.
+            preset = content.reader
+            if preset is not None and ContentType.URL in (
+                preset.get_supported_content_types()
+            ):
+                content.reader = _PublicUrlReader(self, None, preset.chunking_strategy)
+            else:
+                content.reader = _PublicUrlReader(self, preset)
         return await load(self, content, *args, **kwargs)
 
     return _aload_from_url

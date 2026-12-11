@@ -395,6 +395,33 @@ async def test_get_run_result_returns_full_output_when_terminal():
 
 
 @pytest.mark.asyncio
+async def test_get_run_result_leaves_out_the_server_only_resume_state():
+    """A tool call's resume_state stays in storage, as in agno's run routes."""
+    agent = _make_agent_mock("a")
+    agent.aget_run_output.return_value = RunOutput(
+        run_id="r1",
+        session_id="s1",
+        status=RunStatus.cancelled,
+        tools=[
+            ToolExecution(
+                tool_call_id="c1",
+                tool_name="ask",
+                resume_state={"request_state": "sealed"},
+                pause_source="mcp_elicitation",
+            )
+        ],
+    )
+    server = _build_server(_make_os(agents=[agent]))
+
+    result = _unwrap(await _call(server, "get_run_result", _POLL_ARGS))
+
+    (tool,) = result["tools"]
+    assert tool["tool_name"] == "ask"
+    assert "resume_state" not in tool
+    assert "sealed" not in str(result)
+
+
+@pytest.mark.asyncio
 async def test_get_run_result_refuses_while_still_running():
     agent = _make_agent_mock("a")
     agent.aget_run_output.return_value = RunOutput(
@@ -443,14 +470,21 @@ async def test_get_run_result_paused_returns_requirements_for_continue_run():
     assert result["session_id"] == "s1"
     assert result["component_type"] == "agent"
     assert result["component_id"] == "a"
-    assert "continue_run" in result["hint"]
+    assert "hint" not in result
     (req,) = result["requirements"]
     exec_ = req["tool_execution"]
     assert exec_["tool_name"] == "validate_and_run_sql"
     assert exec_["requires_confirmation"] is True
     assert exec_["confirmed"] is None
-    # agno's serializer mirrors the answer under "content"; a paused run has none yet.
-    assert result["content"] == ""
+    # agno's paused notice opens the content (a paused run has no words of
+    # its own yet): the waiting call, that it has not run, and the
+    # continue_run call that answers it.
+    assert result["content"].startswith(
+        "This run is paused and waits for a yes or a no to: "
+    )
+    assert "validate_and_run_sql" in result["content"]
+    assert "not been made yet" in result["content"]
+    assert 'continue_run with run_id "r1", session_id "s1"' in result["content"]
 
 
 # ---------------------------------------------------------------------------
