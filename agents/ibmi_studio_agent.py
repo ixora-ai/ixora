@@ -9,6 +9,8 @@ free-text (``UserControlFlowTools``), and confirmation gates on create, edit,
 SQL-tool authoring, archive, and draft-version deletion. Local-only — introspects the target system through
 ``IBMiToolkit``, which runs in-process over Mapepire.
 
+Kept for a later Studio design and registered in no pack.
+
 Test: uv run python -m agents.ibmi_studio_agent
 """
 

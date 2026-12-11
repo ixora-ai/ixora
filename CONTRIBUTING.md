@@ -108,9 +108,9 @@ Work from the code, not from a description of it. Before you add a component, re
 
 ### Add an agent
 
-A new agent is an `ixora/v3` manifest, not code: write an `agent.yaml` and apply it ([docs/agent-builder.md](docs/agent-builder.md); complete examples in `examples/`). Add a code-defined agent only for a new built-in component without IBM i tools, because a code-defined agent has no connection to run IBM i calls on:
+A new agent is an `ixora/v3` manifest, not code: write an `agent.yaml` and apply it ([docs/agent-builder.md](docs/agent-builder.md); complete examples in `examples/`). An IBM i agent is always a manifest, and `examples/ibmi-agents/` holds the IBM i examples. A code-defined agent is an agno `Agent` module for a new built-in component, and it must not carry `IBMiToolkit`: a code-defined agent has no connection to run IBM i calls on, so the run guard refuses its runs with 409 `agent_needs_conversion`. Do not copy `agents/ibmi_studio_agent.py`, which carries `IBMiToolkit` and is kept in no pack for a later Studio design.
 
-1. Copy `agents/ibmi_studio_agent.py` to `agents/<your_agent>.py`. Keep `AGENT_ID` a plain module-level string: it names the agent and selects its instruction file.
+1. Write `agents/<your_agent>.py` with an agno `Agent`. Keep `AGENT_ID` a plain module-level string: it names the agent and selects its instruction file.
 2. Write the mission in `agents/instructions/<agent-id>.md`. See [docs/writing-agent-instructions.md](docs/writing-agent-instructions.md).
 3. Declare the agent in a pack under `app/packs/catalog/`, copying the `agent(...)` entry in `app/packs/catalog/template.py`. A new pack goes in `ALL_PACKS` in `app/packs/catalog/__init__.py`; `app/packs/catalog/template.py` is a worked example. The pack must be selected in `app/config/deployments/full.yaml` (the default, `packs: all`, selects every pack).
 4. Run `make manifest` to regenerate `app/config/deployments/manifest.json`.

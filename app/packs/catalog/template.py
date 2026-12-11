@@ -6,8 +6,11 @@ It is intentionally NOT in ``ALL_PACKS``: the modules it references
 IBM i Work Management pack, to copy and edit. To ship a pack for real:
 
 1. Copy this file to ``app/packs/catalog/<your_pack>.py`` and replace the ids,
-   labels, and ``"module:attr"`` targets with your own (write the agent/team/
-   workflow modules first — see ``agents/ibmi_studio_agent.py``).
+   labels, and ``"module:attr"`` targets with your own. Write the agent, team
+   and workflow modules first: a code-defined agent is an agno ``Agent``
+   module that must not carry ``IBMiToolkit`` (the run guard answers 409
+   ``agent_needs_conversion``); an IBM i agent is a manifest, as in
+   ``examples/ibmi-agents``.
 2. Add your pack to ``app/packs/catalog/__init__.py``'s ``ALL_PACKS``.
 3. Run ``make manifest``.
 
