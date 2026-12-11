@@ -245,12 +245,10 @@ def agents(monkeypatch: pytest.MonkeyPatch, drafts: set[str]) -> dict[str, Any]:
         found = registry.get(agent_id)
         return found if isinstance(found, list) else []
 
-    def served_components(kind: str, agent_id: str) -> list[Any]:
-        return [c for c in code_components(agent_id) if c.served == kind]
-
-    monkeypatch.setattr(router_mod, "code_components", code_components)
-    for module in (router_mod, guard_mod, agents_mod):
-        monkeypatch.setattr(module, "served_components", served_components)
+    # The view, the guard and the Toolbox refusal judge what agno serves
+    # through the real served_components, on these code components.
+    for module in (router_mod, agents_mod):
+        monkeypatch.setattr(module, "code_components", code_components)
     monkeypatch.setattr(router_mod, "stored_agent", stored_agent)
     # The guard and the Toolbox refusal read the agent that runs too.
     monkeypatch.setattr(guard_mod, "stored_agent", stored_agent)
