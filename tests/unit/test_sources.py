@@ -754,6 +754,49 @@ def test_sqlite_sources_are_for_admins(env) -> None:
     check_applier(compiled, ROOT)
 
 
+def test_cloud_identity_types_are_known_source_types() -> None:
+    from toolbox.render import CLOUD_IDENTITY_TYPES, SOURCE_TYPES
+
+    assert CLOUD_IDENTITY_TYPES <= SOURCE_TYPES
+    assert not CLOUD_IDENTITY_TYPES & {"sqlite", "postgres", "mysql", "snowflake"}
+
+
+@pytest.mark.parametrize(
+    "type_", sorted(__import__("toolbox.render").render.CLOUD_IDENTITY_TYPES)
+)
+def test_cloud_identity_sources_are_for_admins(env, type_: str) -> None:
+    """A member may not declare a type that signs in as the instance's own
+    cloud identity, whatever login the document names; an admin may, on a
+    personal or an instance connection."""
+    from sources.service import check_document
+
+    doc = {"type": type_, "project": "acmedev-project", "user": "${U}"}
+    with pytest.raises(ApiError) as caught:
+        check_document(type_, doc, ADAM, "personal", where="sources.gcp")
+    assert (caught.value.status_code, caught.value.error_id) == (
+        403,
+        "source_admin_only",
+    )
+    assert caught.value.detail == (
+        f"sources.gcp: only an admin may declare a {type_} source. This type "
+        "signs in as the instance's own cloud identity, not as a login the "
+        "source names."
+    )
+    check_document(type_, doc, ROOT, "personal", where="sources.gcp")
+    check_document(type_, doc, ROOT, "instance", where="sources.gcp")
+
+
+def test_an_inline_cloud_identity_source_is_for_admins(env) -> None:
+    from sources.service import check_applier
+
+    bundle = _bundle({"gcp": {"type": "bigquery", "project": "acmedev-project"}})
+    compiled = compile_bundle(bundle)
+    with pytest.raises(ApiError) as caught:
+        check_applier(compiled, ADAM)
+    assert caught.value.error_id == "source_admin_only"
+    check_applier(compiled, ROOT)
+
+
 @pytest.mark.parametrize(
     "source",
     [

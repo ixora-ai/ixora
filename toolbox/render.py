@@ -159,6 +159,41 @@ SOURCE_TYPES = frozenset(
     }
 )
 
+# The source types that sign in as the instance's own cloud identity: their
+# Toolbox v1.19.0 driver (internal/sources/<dir>) builds its Google client
+# with Application Default Credentials, whatever login the document names
+# (the Cloud SQL and AlloyDB connectors fetch their certificates with it).
+# Only an admin may declare one. A type is listed only once its driver has
+# been read; AWS and Azure types are not in it.
+CLOUD_IDENTITY_TYPES = frozenset(
+    {
+        "alloydb-admin",
+        "alloydb-postgres",
+        "bigquery",
+        "bigtable",
+        "cloud-gemini-data-analytics",
+        "cloud-healthcare",
+        "cloud-logging-admin",
+        "cloud-monitoring",
+        "cloud-sql-admin",
+        "cloud-sql-mssql",
+        "cloud-sql-mysql",
+        "cloud-sql-postgres",
+        "cloud-storage",
+        "databaseinsights",
+        "datalineage",
+        "dataplex",
+        "dataproc",
+        "firestore",
+        # Signs in to Looker with client_id and client_secret, and its
+        # conversational analytics tool calls Google with the default
+        # credentials.
+        "looker",
+        "serverless-spark",
+        "spanner",
+    }
+)
+
 
 class PrebuiltInvalid(ValueError):
     """A ``prebuilt`` entry or a tool name the manifest cannot have."""

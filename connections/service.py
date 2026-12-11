@@ -657,14 +657,31 @@ def _admin_required(what: str) -> ApiError:
     return ApiError(403, "admin_required", f"Only an admin {what}")
 
 
-def _sqlite_admin_only(name: str) -> ApiError:
-    return ApiError(
-        403,
-        "sqlite_admin_only",
-        f"Connection '{name}' is a SQLite file: only an admin adds, changes, "
-        "checks or explores one. A SQLite file has no login, so a statement "
-        "can create and write any file the instance can write.",
-    )
+def _refuse_admin_only(principal: Principal, type_: str, name: str) -> None:
+    """Refuse a non-admin a connection only an admin adds, changes, checks,
+    explores or names: a SQLite file (403 ``sqlite_admin_only``), or a type
+    that signs in as the instance's own cloud identity
+    (``toolbox.render.CLOUD_IDENTITY_TYPES``; 403 ``source_admin_only``)."""
+    from toolbox.render import CLOUD_IDENTITY_TYPES
+
+    if principal.is_admin:
+        return
+    if type_ == SQLITE:
+        raise ApiError(
+            403,
+            "sqlite_admin_only",
+            f"Connection '{name}' is a SQLite file: only an admin adds, changes, "
+            "checks or explores one. A SQLite file has no login, so a statement "
+            "can create and write any file the instance can write.",
+        )
+    if type_ in CLOUD_IDENTITY_TYPES:
+        raise ApiError(
+            403,
+            "source_admin_only",
+            f"Connection '{name}' is a {type_} source: only an admin adds, "
+            "changes, checks or explores one, because it signs in as the "
+            "instance's own cloud identity.",
+        )
 
 
 _ROWS = select(
@@ -1254,20 +1271,18 @@ class ConnectionsService:
             raise ConnectionNotOwned(
                 f"Connection '{ref}' belongs to {row.owner}; only its owner changes it"
             )
-        if row.type == SQLITE and not principal.is_admin:
-            raise _sqlite_admin_only(row.name)
+        _refuse_admin_only(principal, row.type, row.name)
 
     @staticmethod
     def _may_use(principal: Principal, row: Row[Any], ref: str, verb: str) -> None:
         """Check and explore: a personal or agent-owned connection by its
         owner only (admins included), an instance one by every member; a
-        SQLite one by admins only."""
+        SQLite one or one of a cloud-identity type by admins only."""
         if row.scope != "instance" and row.owner_id != principal.id:
             raise ConnectionNotOwned(
                 f"Connection '{ref}' belongs to {row.owner}; only its owner {verb}s it"
             )
-        if row.type == SQLITE and not principal.is_admin:
-            raise _sqlite_admin_only(row.name)
+        _refuse_admin_only(principal, row.type, row.name)
 
     # -- public API ----------------------------------------------------------
 
@@ -1310,7 +1325,8 @@ class ConnectionsService:
         """Check the document, sign on with it, then store the connection.
 
         ``scope: instance`` is for admins (403 ``admin_required``), a SQLite
-        document too (403 ``sqlite_admin_only``). Every reference needs its
+        document too (403 ``sqlite_admin_only``), and a document of a
+        cloud-identity type (403 ``source_admin_only``). Every reference needs its
         value in ``secrets``.
         """
         validate_name(name)
@@ -1320,8 +1336,7 @@ class ConnectionsService:
             raise _admin_required("adds an instance connection")
         doc, warnings = self._normalized(document)
         type_ = str(doc["type"])
-        if type_ == SQLITE and not owner.is_admin:
-            raise _sqlite_admin_only(name)
+        _refuse_admin_only(owner, type_, name)
         values = self._values(type_, _references(doc), secrets or {}, {})
         self._check_document(owner, scope, doc, values)
         if type_ == IBMI:
@@ -1504,7 +1519,8 @@ class ConnectionsService:
         connection and never an agent-owned one (admins included), and only a
         plain name: no id, no ``<owner>/<name>``. 400
         ``source_connection_not_found`` otherwise; 403 ``sqlite_admin_only``
-        for a SQLite connection named by a member."""
+        for a SQLite connection named by a member, 403 ``source_admin_only``
+        for one of a cloud-identity type."""
         rows: Sequence[Row[Any]] = []
         if _NAME.fullmatch(name) and not _is_uuid(name):
             with self._db().connect() as db:
@@ -1518,8 +1534,7 @@ class ConnectionsService:
                 connection=name,
             )
         row = next((r for r in rows if r.scope == "personal"), rows[0])
-        if row.type == SQLITE and not principal.is_admin:
-            raise _sqlite_admin_only(row.name)
+        _refuse_admin_only(principal, row.type, row.name)
         return _to_connection(row)
 
     def source_values(

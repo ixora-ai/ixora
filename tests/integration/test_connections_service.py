@@ -1468,6 +1468,61 @@ def test_sqlite_and_instance_scope_are_for_admins(
     assert toolbox.loads == []
 
 
+@pytest.mark.parametrize("type_", ["bigquery", "cloud-sql-postgres", "spanner"])
+def test_cloud_identity_types_are_for_admins(
+    service: ConnectionsService,
+    toolbox: FakeToolbox,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+    type_: str,
+) -> None:
+    """A type that signs in as the instance's own cloud identity is refused
+    to a member at each of the four sites (add, change, check and explore,
+    and a manifest naming it), and an admin's is accepted."""
+    member, admin = people["adam"], people["root"]
+    document = {"type": type_, "project": "acmedev-project"}
+    said = (
+        f"Connection 'gcp' is a {type_} source: only an admin adds, changes, "
+        "checks or explores one, because it signs in as the instance's own "
+        "cloud identity."
+    )
+
+    def refused(call: Callable[[], Any]) -> None:
+        with pytest.raises(service_mod.ApiError) as caught:
+            call()
+        assert (caught.value.status_code, caught.value.error_id) == (
+            403,
+            "source_admin_only",
+        )
+        assert caught.value.detail == said
+
+    refused(lambda: service.add(member, name="gcp", document=document))
+    assert toolbox.loads == []
+
+    # An admin's instance connection: every member may name it, but not
+    # check, explore or name it in a manifest.
+    service.add(admin, name="gcp", scope="instance", document=document)
+    assert len(toolbox.loads) == 1
+    refused(lambda: service.check(member, "gcp"))
+    refused(lambda: service.explore_connection(member, "gcp"))
+    refused(lambda: service.resolve(member, "gcp"))
+    service.check(admin, "gcp")
+    assert service.resolve(admin, "gcp").type == type_
+
+    # A member's own row of the type (stored before the rule): changing,
+    # removing and checking it are refused too.
+    own = service.add(admin, name="gcp", document=document)
+    with bound_engine.begin() as db:
+        db.execute(
+            update(connections)
+            .where(connections.c.id == own.id)
+            .values(owner_id=member.id)
+        )
+    refused(lambda: service.update(member, "gcp", scope="personal", document=document))
+    refused(lambda: service.remove(member, "gcp", scope="personal"))
+    refused(lambda: service.check(member, "gcp", scope="personal"))
+
+
 def test_every_reference_needs_a_value(
     service: ConnectionsService,
     toolbox: FakeToolbox,
@@ -1819,17 +1874,18 @@ def test_add_and_update_carry_the_documents_warnings(
     toolbox: FakeToolbox,
     people: dict[str, Principal],
 ) -> None:
+    # bigquery is admin only (it signs in as the instance's cloud identity).
     conn = service.add(
-        people["adam"],
+        people["root"],
         name="warehouse",
         document={"type": "bigquery", "project": "acme-data"},
     )
     assert any("not enforced for type bigquery" in w for w in conn.warnings)
     done = service.update(
-        people["adam"],
+        people["root"],
         "warehouse",
         document={"type": "bigquery", "project": "acme-data2", "access": "read_write"},
     )
     assert any("write switch of their own" in w for w in done.connection.warnings)
     # Stored nothing of them: a read has none.
-    assert service.get(people["adam"], "warehouse").warnings == []
+    assert service.get(people["root"], "warehouse").warnings == []

@@ -79,6 +79,7 @@ from connections.service import (
 )
 from db.engine import get_engine
 from db.tables import agent_sources, connections, principals
+from toolbox.render import CLOUD_IDENTITY_TYPES
 from vault import Vault, VaultError, get_vault
 from vault.errors import SecretNotFound
 
@@ -540,8 +541,11 @@ def check_document(
 ) -> None:
     """Refuse a source document ``principal`` may not store (module docs): a
     ``type: sqlite`` one unless they are an admin (403 ``sqlite_admin_only``),
-    and, for a non-admin or on an instance connection, one that would connect
-    to this stack itself (400 ``source_host_refused``). An ``ibmi`` document
+    one of a type that signs in as the instance's own cloud identity
+    (``toolbox.render.CLOUD_IDENTITY_TYPES``) unless they are an admin (403
+    ``source_admin_only``), and, for a non-admin or on an instance
+    connection, one that would connect to this stack itself (400
+    ``source_host_refused``). An ``ibmi`` document
     is not checked here: its sign-on goes through a pinned certificate. A
     host written as a reference is checked once ``values`` holds its value."""
     if type_ == IBMI:
@@ -553,6 +557,14 @@ def check_document(
             f"{where}: only an admin may declare a SQLite source. A SQLite file "
             "has no login, so the API process's own files are its boundary: a "
             "statement can create and write any file the instance can write.",
+        )
+    if type_ in CLOUD_IDENTITY_TYPES and not principal.is_admin:
+        raise ApiError(
+            403,
+            "source_admin_only",
+            f"{where}: only an admin may declare a {type_} source. This type "
+            "signs in as the instance's own cloud identity, not as a login the "
+            "source names.",
         )
     if principal.is_admin and scope != "instance":
         return
