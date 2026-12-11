@@ -53,7 +53,7 @@ When upgrading agno, re-check each patch imported by `app/_startup.py` against i
 
 ```bash
 rg -U -n --type py 'from agno[\w.]* import (\([^)]*|[^\n(]*)\b_[a-z]|agno[\w.]*\._[a-z]' \
-  app agents auth runtime registry skills connections vault knowledge learning db workflows
+  app agents auth runtime registry skills connections vault knowledge learning db
 ```
 
 `-U` matters: `app/mcp_async/tools.py` imports five private `agno.os.mcp` helpers inside one parenthesized import. An import alias such as `as _agno_get_model` also matches; skip it.

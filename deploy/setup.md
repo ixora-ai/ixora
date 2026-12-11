@@ -88,14 +88,14 @@ docker compose exec api python -m auth invite admin --role admin
 ixora instances add --id local --agentos-url http://127.0.0.1:18000 --invite
 ```
 
-Add a model provider and an IBM i connection. Each command asks for its key or password:
+Add a model provider and a database connection. Each command asks for its key or password. `--type` is `ibmi`, `postgres`, `mysql`, `sqlite` or another Toolbox type, and `ixora connections add --help` lists the other options:
 
 ```bash
 ixora models providers add anthropic
-ixora connections add
+ixora connections add <name> --type <type> --host <host> --user <user>
 ```
 
-Recommend this command too. It installs the Ixora skills for coding agents (`use-ixora` and `build-ibmi-agent`), so a coding agent can run and build Ixora agents. Run it in the project folder where the user works with their coding agent, or add `--global` for every project:
+Recommend this command too. It installs the Ixora skills for coding agents (`use-ixora` and `build-ixora-agent`), so a coding agent can run and build Ixora agents. Run it in the project folder where the user works with their coding agent, or add `--global` for every project:
 
 ```bash
 ixora skills install
