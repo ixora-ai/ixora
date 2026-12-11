@@ -195,6 +195,8 @@ Choices made while building phase 4 that the developer has not ruled on:
 - An ownerless run of a team reached other than through the gated HTTP routes fails with `member_run_denied` (no scopes), not `run_owner_required`. A stored workflow's ownerless run is refused with `run_owner_required` since 2026-12-11.
 - `looker` and `spanner` are in the cloud-identity list, so a member cannot add a Looker source (which signs in to Looker with a client id and secret) or a Spanner Omni source (user and password).
 - An admin's `unchanged` apply over a member's agent can store rotated source secrets, and carries no owner notice.
+- The host, gateway and Oracle field rules check a connection's document on every update, a change of its values alone included, because a value can be the host (`${HOST}`). A connection stored before a rule existed, such as an instance connection on the host gateway or one with Oracle's `tnsAlias`, still runs for its agents, but its values cannot change until it passes the rule: an admin removes it and adds it again. Skipping the check when only values change was not chosen, since that would let a `${HOST}` value move the target past the rule.
+- The cloud-identity rule (the Google types, and `redis` or `valkey` with `useGCPIAM`) refuses a member at add, change, check, explore and naming, not at run time. A member's personal connection or an agent-owned one stored before the rule still runs for the agents that name it. No released build stored such a row (typed connections are not on `main`), so no run-time refusal or boot check was added for it.
 
 ## Phase 4 verdicts (2026-12-10)
 
@@ -290,5 +292,5 @@ Duplicates, each folded into its canonical item: S6-9 into sweep-studio-pointers
   leaves a pending Toolbox start that refuses the instance's next run; fastmcp logs a
   traceback for every `/mcp` run refused with `member_run_denied`; the gateway rule reads
   only the IPv4 route table and does not cover other host-side private addresses; a
-  cloud-identity connection an agent owned before the rule is not refused at run time.
+  cloud-identity connection a member or an agent owned before the rule is not refused at run time.
 
