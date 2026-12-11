@@ -446,14 +446,13 @@ def _nothing() -> Any:
     ("method", "path", "body"),
     [
         ("DELETE", "/service-accounts/{id}", None),
-        ("PATCH", "/auth/service-accounts/scheduler-worker", {"role": "member"}),
         (
             "POST",
             "/auth/service-accounts",
             {"name": "scheduler-worker", "role": "member"},
         ),
     ],
-    ids=["revoke", "set-role", "mint"],
+    ids=["revoke", "mint"],
 )
 def test_no_route_changes_the_account(
     started: Callable[..., Any],
@@ -462,8 +461,8 @@ def test_no_route_changes_the_account(
     path: str,
     body: dict[str, str] | None,
 ) -> None:
-    """Not even an admin revokes, re-roles or re-mints it; a rotation, a
-    revoke and a mint, is refused at its first step."""
+    """Not even an admin revokes or re-mints it; a rotation, a revoke and a
+    mint, is refused at its first step."""
     with started() as (_, client):
         refused = client.request(
             method,
@@ -478,6 +477,61 @@ def test_no_route_changes_the_account(
         "system_service_account",
     )
     assert row["revoked_at"] is None
+
+
+def _set_role(
+    started: Callable[..., Any],
+    callers: Callers,
+    monkeypatch: pytest.MonkeyPatch,
+    account_id: str,
+) -> Any:
+    """An admin's ``PATCH /auth/service-accounts/scheduler-worker`` when the
+    active account of that name has id ``account_id``. The role grant that
+    follows the check answers ``418 reached`` (its SQL needs Postgres)."""
+    import auth.sa_router
+    from app.errors import ApiError
+
+    def _reached(*_: Any, **__: Any) -> None:
+        raise ApiError(418, "reached", "The role grant was reached.")
+
+    monkeypatch.setattr(
+        auth.sa_router, "get_engine", lambda: SimpleNamespace(begin=_nothing)
+    )
+    monkeypatch.setattr(auth.sa_router, "lock_roles", lambda tx: None)
+    monkeypatch.setattr(
+        auth.sa_router.sa,
+        "active",
+        lambda tx, name, owner=None: {"id": account_id, "user_id": None},
+    )
+    monkeypatch.setattr(auth.sa_router, "_grant", _reached)
+    with started() as (_, client):
+        return client.patch(
+            f"/auth/service-accounts/{SCHEDULER_ACCOUNT}",
+            json={"role": "member"},
+            headers=callers.headers(ADMIN),
+        )
+
+
+def test_nobody_gives_the_account_another_role(
+    started: Callable[..., Any], callers: Callers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refused = _set_role(started, callers, monkeypatch, scheduler_account()._id)
+
+    assert (refused.status_code, refused.json()["error_id"]) == (
+        403,
+        "system_service_account",
+    )
+
+
+def test_an_account_minted_earlier_under_the_name_is_not_the_schedulers(
+    started: Callable[..., Any], callers: Callers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A member minted ``scheduler-worker`` before the name was reserved: the
+    refusal matches the scheduler account's id, so that account's role can
+    still be set."""
+    reached = _set_role(started, callers, monkeypatch, "minted-earlier")
+
+    assert (reached.status_code, reached.json()["error_id"]) == (418, "reached")
 
 
 # --------------------------------------------------------------------------
