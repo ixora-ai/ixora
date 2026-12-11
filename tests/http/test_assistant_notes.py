@@ -5,8 +5,11 @@
   Assistant's team holds the ``notes_`` tools.
 - No manifest store can name that namespace, and agno's ``filesystem`` config
   key stays refused on stored agents.
+- A member's chat writes and reads that member's notebook only.
 - On agno's ``/filesystem`` routes a member lists and reads only their own
   notes, and is refused another person's; an admin reads every person's.
+- A member reads Company's attention counts (``GET /company/attention/*``
+  asks ``tasks:read``).
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from auth.principals import Principal
 from filesystems.attach import namespace
 from runtime.agents import REFUSED_CONFIG_KEYS
 from tests.http.conftest import INTERNAL_TOKEN, Callers
+from tests.http.test_company import _chat, _Scripted
 
 DEVUSER = Principal(uuid4(), "devuser", "member", False, credential_id=str(uuid4()))
 ALICE = Principal(uuid4(), "alice", "member", False, credential_id=str(uuid4()))
@@ -162,3 +166,34 @@ def test_a_member_browses_only_their_own_notes(
     theirs = read(ADMIN, "plans.md", user_id="alice")
     assert theirs.status_code == 200, theirs.text
     assert "alice's note" in theirs.text
+
+
+def test_a_members_chat_keeps_notes_in_their_own_notebook(
+    company: FastAPI, callers: Callers
+) -> None:
+    agent_os: AgentOS = company.state.test_agent_os
+    team = agent_os._manager.team  # type: ignore[union-attr]
+    notes = _notes(company)
+
+    team.model = _Scripted(
+        [[("notes_write_file", {"path": "prefs.md", "content": "CSV please"})]]
+    )
+    _chat(company, callers.headers(DEVUSER))
+
+    assert notes.partition("devuser").read("prefs.md") == "CSV please"
+    assert notes.partition("alice").read("prefs.md") is None
+    assert notes.partition(None).read("prefs.md") is None
+
+    team.model = model = _Scripted([[("notes_read_file", {"path": "prefs.md"})]])
+    _chat(company, callers.headers(ALICE))
+    [(tool, result)] = model.results
+    assert "CSV please" not in result, result
+
+
+def test_a_member_reads_the_attention_counts(
+    company: FastAPI, callers: Callers
+) -> None:
+    client = TestClient(company)
+    for path in ("/company/attention/counts", "/company/attention/items"):
+        response = client.get(path, headers=callers.headers(DEVUSER))
+        assert response.status_code == 200, (path, response.text)

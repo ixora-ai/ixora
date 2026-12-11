@@ -699,8 +699,10 @@ def test_a_task_dispatch_needs_the_accepters_task_scopes(
     with pytest.raises(ApiError) as refused:
         middleware._scheduled("viewuser", policy, route)
     assert refused.value.error_id == "schedule_owner_denied"
-    accepted = middleware._scheduled("devuser", policy, route)
+    accepted, scopes = middleware._scheduled("devuser", policy, route)
     assert (accepted.name, accepted.is_admin) == ("devuser", False)
+    # The accepter's own scopes decide ixora's route policy.
+    assert scopes is not None and {"tasks:write", "wiki:read"} <= set(scopes)
 
 
 # --------------------------------------------------------------------------
