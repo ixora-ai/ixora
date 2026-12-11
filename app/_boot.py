@@ -200,11 +200,8 @@ async def check_scheduler_account(agent_os: Any) -> None:
     the shipped scopes. Run it after AgentOS's startup, which creates the
     account.
 
-    agno refuses every scheduled request while the account is not active.
-    It creates the account only where no row has its name: a service account
-    minted under ``scheduler-worker`` before this release, revoked or not,
-    keeps it from being created. A revoked scheduler account is never
-    re-created."""
+    agno refuses every scheduled request while the account is not active,
+    and never re-creates a revoked scheduler account."""
     from agno.company.execution import _call
 
     from auth.roles import SCHEDULER_ROLE, TEMPLATES
@@ -217,19 +214,14 @@ async def check_scheduler_account(agent_os: Any) -> None:
     db = agent_os._service_account_db
     status = await account._status(db)
     if status != "active":
-        row = await _call(
-            db, "get_service_account_by_name", SCHEDULER_ACCOUNT, include_revoked=True
-        )
-        table = f"the {db.service_accounts_table_name} table"
+        row = await _call(db, "get_service_account", account._id)
         if row is None:
             fix = "The API did not create it: see the warnings above."
-        elif row["id"] != account._id:
-            fix = (
-                f"Another service account holds its name: delete that row from "
-                f"{table} and restart."
-            )
         else:
-            fix = f"Delete its row from {table} and restart: the API creates it again."
+            fix = (
+                f"Delete its row from the {db.service_accounts_table_name} table "
+                "and restart: the API creates it again."
+            )
         logger.error(
             "The scheduler's service account %s is %s, so every schedule and "
             "Routine is refused. %s",

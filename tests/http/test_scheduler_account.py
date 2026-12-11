@@ -163,35 +163,6 @@ def test_the_boot_check_logs_an_account_that_cannot_dispatch(
     assert "scheduler-worker is revoked" in error
 
 
-def test_an_account_minted_under_the_name_keeps_the_scheduler_out(
-    started: Callable[..., Any],
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """A member's account named ``scheduler-worker``, minted before this
-    release: agno does not create the scheduler's, and the boot check says
-    which row to remove."""
-    from agno.db.schemas.service_accounts import ServiceAccount
-
-    _db().create_service_account(
-        ServiceAccount(
-            id=str(uuid4()),
-            name=SCHEDULER_ACCOUNT,
-            token_hash="hash-old",
-            token_prefix="agno_pat_old",
-            scopes=["agents:run"],
-            user_id="alice",
-            created_by="alice",
-        ).to_dict()
-    )
-    with started() as (app, _):
-        with caplog.at_level(logging.ERROR, logger="app._boot"):
-            asyncio.run(check_scheduler_account(app.state.test_agent_os))
-
-    [error] = _errors(caplog)
-    assert "is unavailable" in error
-    assert "Another service account holds its name" in error
-
-
 def test_the_boot_check_is_quiet_without_the_scheduler(
     build: Callable[..., FastAPI],
     callers: Callers,

@@ -577,8 +577,8 @@ the locked `scheduler` role, and agno creates its row at startup, once, after
 the boot has created the role. agno decides each scheduled request on that
 role as it is stored, per resource, so the role names Ixora Assistant, and
 then leaves no scopes on the request. After startup the
-API logs an error when the account is not active (revoked, or its name held
-by an account minted earlier) or the role does not hold its shipped scopes
+API logs an error when the account is not active (for example revoked) or
+the role does not hold its shipped scopes
 (`app._boot.check_scheduler_account`); agno refuses every scheduled request
 until that is fixed, and never re-creates a revoked account. With
 `IXORA_SCHEDULER` off the account is still created and unused. Under
