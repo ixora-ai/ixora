@@ -94,11 +94,11 @@ The `core` pack declares the three knowledge bases and no agent, team or workflo
 
 ### Agents
 
-None. The four IBM i agents are example manifests in [`examples/ibmi-agents`](../examples/ibmi-agents) ([agents.md](agents.md#ibm-i-example-agents)).
+None. The four IBM i agents are example manifests in [`ibmi-examples/ibmi-agents`](https://github.com/ixora-ai/ibmi-examples/tree/main/ibmi-agents) ([agents.md](agents.md#ibm-i-example-agents)).
 
 ### Teams
 
-None. The IBM i team is the example team manifest [`examples/ibmi-agents/ibmi-team`](../examples/ibmi-agents/ibmi-team) ([teams.md](teams.md#the-ibm-i-team)).
+None. The IBM i team is the example team manifest [`ibmi-examples/ibmi-agents/ibmi-team`](https://github.com/ixora-ai/ibmi-examples/tree/main/ibmi-agents/ibmi-team) ([teams.md](teams.md#the-ibm-i-team)).
 
 ### Workflows
 

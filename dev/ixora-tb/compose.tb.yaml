@@ -73,7 +73,9 @@ services:
       retries: 30
       start_period: 30s
     networks:
-      - agentos
+      agentos:
+        # The cookbook's manifests name this host.
+        aliases: [cookbook-pg]
 
   # MySQL "support": read-only logins support_ro and support_member.
   tb-demo-mysql:
@@ -99,7 +101,8 @@ services:
       retries: 40
       start_period: 60s
     networks:
-      - agentos
+      agentos:
+        aliases: [cookbook-mysql]
 
 volumes:
   ixora-tb-pgdata:

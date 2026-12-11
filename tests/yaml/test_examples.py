@@ -1,5 +1,5 @@
-"""Every example manifest under ``examples/`` validates against the committed
-ixora/v3 schema: an agent's ``agent.yaml`` against the agent schema, a team's
+"""Every example manifest in the example repositories validates against the
+committed ixora/v3 schema: an agent's ``agent.yaml`` against the agent schema, a team's
 ``team.yaml`` against the team schema."""
 
 from __future__ import annotations
@@ -11,13 +11,17 @@ import pytest
 import yaml
 from jsonschema import Draft202012Validator
 
+from tests.fixtures.examples import EXAMPLES_DIR, manifests, requires_examples
+
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = json.loads((ROOT / "docs/schemas/agent-manifest.v3.schema.json").read_text())
-EXAMPLES = sorted((ROOT / "examples").rglob("agent.yaml"))
+EXAMPLES = manifests("agent.yaml")
 TEAM_SCHEMA = json.loads(
     (ROOT / "docs/schemas/team-manifest.v3.schema.json").read_text()
 )
-TEAMS = sorted((ROOT / "examples").rglob("team.yaml"))
+TEAMS = manifests("team.yaml")
+
+pytestmark = requires_examples
 
 
 def test_there_are_examples() -> None:
@@ -25,7 +29,7 @@ def test_there_are_examples() -> None:
 
 
 @pytest.mark.parametrize(
-    "path", EXAMPLES, ids=[str(p.parent.relative_to(ROOT)) for p in EXAMPLES]
+    "path", EXAMPLES, ids=[str(p.parent.relative_to(EXAMPLES_DIR)) for p in EXAMPLES]
 )
 def test_an_example_validates_against_the_v3_schema(path: Path) -> None:
     manifest = yaml.safe_load(path.read_text())
@@ -42,7 +46,7 @@ def test_there_are_team_examples() -> None:
 
 
 @pytest.mark.parametrize(
-    "path", TEAMS, ids=[str(p.parent.relative_to(ROOT)) for p in TEAMS]
+    "path", TEAMS, ids=[str(p.parent.relative_to(EXAMPLES_DIR)) for p in TEAMS]
 )
 def test_a_team_example_validates_against_the_team_schema(path: Path) -> None:
     manifest = yaml.safe_load(path.read_text())
@@ -52,6 +56,6 @@ def test_a_team_example_validates_against_the_team_schema(path: Path) -> None:
         for e in Draft202012Validator(TEAM_SCHEMA).iter_errors(manifest)
     ]
     assert errors == []
-    # Its members are example agents in the same examples folder.
+    # Its members are example agents in the example repositories.
     examples = {p.parent.name for p in EXAMPLES}
     assert set(manifest["members"]) <= examples

@@ -1,6 +1,6 @@
 # ixora-tb demo stack
 
-This stack runs the Ixora API built from this checkout next to two seeded demo databases, so the agents in [`examples/toolbox`](../../examples/toolbox) have something real to query. It is a separate compose project named `ixora-tb`, with its own container names, ports and volumes, so it runs beside any other local Ixora stack. It has no UI. Sign-in is on (`IXORA_AUTH: token` in `compose.tb.yaml`, which wins over the line in `tb.env`), so every CLI call runs as one of the demo identities described below.
+This stack runs the Ixora API built from this checkout next to two seeded demo databases, so the agents in [the Ixora cookbook](https://github.com/ixora-ai/cookbook) have something real to query. It is a separate compose project named `ixora-tb`, with its own container names, ports and volumes, so it runs beside any other local Ixora stack. It has no UI. Sign-in is on (`IXORA_AUTH: token` in `compose.tb.yaml`, which wins over the line in `tb.env`), so every CLI call runs as one of the demo identities described below.
 
 | Service | Container | Host address | What it holds |
 |---|---|---|---|
@@ -96,7 +96,7 @@ dev/ixora-tb/seed/connections.sh
 dev/ixora-tb/tb admin connections list --all
 ```
 
-A manifest source names a connection with `connection: <name>`, which resolves to the applier's own personal connection of that name, else to the instance one. Nobody can name another person's personal connection, so `bob` maps a source of `postgres-sales` to his own with `agents apply --connection shop_rw=my_shop`. [`examples/toolbox/README.md`](../../examples/toolbox/README.md) applies each example agent as its identity.
+A manifest source names a connection with `connection: <name>`, which resolves to the applier's own personal connection of that name, else to the instance one. Nobody can name another person's personal connection, so `bob` maps a source of `postgres-sales` to his own with `agents apply --connection shop_rw=my_shop`. The [cookbook README](https://github.com/ixora-ai/cookbook#readme) applies each example agent.
 
 ## Seed data
 
@@ -133,4 +133,4 @@ A verifier can check an agent's answer against these values, which the tests com
 | Which items are below their reorder point in WH-DEN? | ITM-020, ITM-011, ITM-001, ITM-036 (Spirit level, Wall socket, Hex bolt M8, Flexible hose 30cm) |
 | How many units of ITM-007 do we hold in total? | 174 units in 3 warehouses |
 
-The direct tool calls that return these values are listed in [`examples/toolbox/README.md`](../../examples/toolbox/README.md).
+The direct tool calls that return these values are listed in [the cookbook README](https://github.com/ixora-ai/cookbook#readme).

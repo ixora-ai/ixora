@@ -218,9 +218,9 @@ Minimal, unambiguous tool sets work better than large, overlapping ones. In Ixor
 
 Read a shipped mission end to end:
 
-- [`examples/ibmi-agents/ibmi-sysadmin-agent/instructions.md`](../examples/ibmi-agents/ibmi-sysadmin-agent/instructions.md)
-- [`examples/ibmi-agents/ibmi-agent/instructions.md`](../examples/ibmi-agents/ibmi-agent/instructions.md)
-- [`examples/ibmi-agents/ibmi-security-agent/instructions.md`](../examples/ibmi-agents/ibmi-security-agent/instructions.md)
+- [`ibmi-examples/ibmi-agents/ibmi-sysadmin-agent/instructions.md`](https://github.com/ixora-ai/ibmi-examples/blob/main/ibmi-agents/ibmi-sysadmin-agent/instructions.md)
+- [`ibmi-examples/ibmi-agents/ibmi-agent/instructions.md`](https://github.com/ixora-ai/ibmi-examples/blob/main/ibmi-agents/ibmi-agent/instructions.md)
+- [`ibmi-examples/ibmi-agents/ibmi-security-agent/instructions.md`](https://github.com/ixora-ai/ibmi-examples/blob/main/ibmi-agents/ibmi-security-agent/instructions.md)
 
 ## Further reading
 

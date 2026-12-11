@@ -1,4 +1,4 @@
-"""Every example agent outside ``examples/ibmi-agents`` (which
+"""Every example agent outside ``ibmi-examples/ibmi-agents`` (which
 ``test_ibmi_agent_examples.py`` covers) compiles: its tool files, its
 toolsets, its sources and the names of its tools across sources. Each named
 source resolves to a fake stored connection of the source's type, so nothing
@@ -13,15 +13,13 @@ import pytest
 
 from app.manifest import Bundle, compile_bundle
 from tests.fixtures.dns import fake_source_dns
+from tests.fixtures.examples import EXAMPLES_DIR, example, manifests, requires_examples
 from tests.fixtures.manifests import fake_connection, load_bundle, stub_platform
 from tests.yaml.test_ibmi_agent_examples import ADMIN, _BuiltinSkills
 
-ROOT = Path(__file__).resolve().parents[2]
-EXAMPLES = sorted(
-    p.parent
-    for p in (ROOT / "examples").rglob("agent.yaml")
-    if "ibmi-agents" not in p.parts
-)
+EXAMPLES = [p.parent for p in manifests("agent.yaml") if "ibmi-agents" not in p.parts]
+
+pytestmark = requires_examples
 
 
 @pytest.fixture(autouse=True)
@@ -51,7 +49,7 @@ def test_there_are_examples() -> None:
 
 
 @pytest.mark.parametrize(
-    "folder", EXAMPLES, ids=[str(p.relative_to(ROOT)) for p in EXAMPLES]
+    "folder", EXAMPLES, ids=[str(p.relative_to(EXAMPLES_DIR)) for p in EXAMPLES]
 )
 def test_an_example_compiles(folder: Path) -> None:
     body = load_bundle(folder)
@@ -61,7 +59,7 @@ def test_an_example_compiles(folder: Path) -> None:
 
 
 def _compile(name: str) -> Any:
-    body = load_bundle(ROOT / "examples" / "toolbox" / name)
+    body = load_bundle(example(name))
     return compile_bundle(Bundle.model_validate(body), principal=ADMIN)
 
 

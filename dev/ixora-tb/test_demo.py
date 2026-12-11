@@ -1,4 +1,4 @@
-"""Checks for the ixora-tb demo stack seeds and the examples/toolbox agents.
+"""Checks for the ixora-tb demo stack seeds and the cookbook example agents.
 
     uv run pytest dev/ixora-tb/test_demo.py
 
@@ -21,7 +21,24 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-EXAMPLES = ROOT / "examples" / "toolbox"
+# The cookbook and ibmi-examples repositories, cloned by `make examples`.
+EXAMPLES_DIR = ROOT / ".examples"
+requires_examples = pytest.mark.skipif(
+    not (EXAMPLES_DIR / "cookbook").is_dir()
+    or not (EXAMPLES_DIR / "ibmi-examples").is_dir(),
+    reason="the example repositories are not cloned; run `make examples`",
+)
+
+
+def example(name: str) -> Path:
+    """The folder of the example agent named ``name``."""
+    found = [
+        p.parent for p in EXAMPLES_DIR.glob("*/**/agent.yaml") if p.parent.name == name
+    ]
+    assert len(found) == 1, f"example {name!r}: found {found}"
+    return found[0]
+
+
 AGENTS = ["postgres-sales", "mysql-support", "sqlite-inventory", "ibmi-employees"]
 
 SOURCE_RE = re.compile(r"^[a-z][a-z0-9_]{0,29}$")
@@ -112,7 +129,7 @@ COLLECTIONS = {
 
 
 def _load(agent: str) -> tuple[dict, dict]:
-    folder = EXAMPLES / agent
+    folder = example(agent)
     manifest = yaml.safe_load((folder / "agent.yaml").read_text())
     tools = dict(manifest.get("tools") or {})
     for rel in manifest.get("tool_files") or []:
@@ -135,10 +152,11 @@ def _module(name: str) -> Any:
 # ---------------------------------------------------------------------------
 
 
+@requires_examples
 @pytest.mark.parametrize("agent", AGENTS)
 def test_manifest_shape(agent: str) -> None:
     manifest, tools = _load(agent)
-    folder = EXAMPLES / agent
+    folder = example(agent)
     assert manifest["apiVersion"] == "ixora/v3"
     assert manifest["kind"] == "Agent"
     assert manifest["id"] == agent
@@ -171,6 +189,7 @@ def test_manifest_shape(agent: str) -> None:
         assert "${" not in yaml.safe_dump(tool), f"{name}: no references in tools"
 
 
+@requires_examples
 @pytest.mark.parametrize("agent", AGENTS)
 def test_placeholders_match_parameters(agent: str) -> None:
     _, tools = _load(agent)
@@ -191,6 +210,7 @@ def test_placeholders_match_parameters(agent: str) -> None:
             assert p["type"] in ("string", "integer", "float", "boolean"), name
 
 
+@requires_examples
 @pytest.mark.parametrize("agent", AGENTS)
 def test_prebuilt_entries(agent: str) -> None:
     manifest, tools = _load(agent)
@@ -207,6 +227,7 @@ def test_prebuilt_entries(agent: str) -> None:
             assert named <= PREBUILT_NAMES[stype]
 
 
+@requires_examples
 def test_postgres_sales_write_path() -> None:
     manifest, tools = _load("postgres-sales")
     assert manifest["sources"]["shop"].get("access", "read_only") == "read_only"
@@ -226,7 +247,7 @@ def test_postgres_sales_write_path() -> None:
 
 def test_no_real_names_or_secrets() -> None:
     text = (
-        "\n".join(p.read_text() for p in EXAMPLES.rglob("*") if p.is_file())
+        "\n".join(p.read_text() for p in EXAMPLES_DIR.rglob("*.y*ml") if p.is_file())
         + (HERE / "tb.env.example").read_text()
     )
     for banned in ("adam", "ashedivy", "common1", "rzkh", "oss75dev"):
@@ -251,6 +272,7 @@ def test_seed_sizes() -> None:
             assert 12 <= len(rows) <= 200, table
 
 
+@requires_examples
 def test_readme_answers_match_seed(tmp_path: Path) -> None:
     readme = (HERE / "README.md").read_text()
     for answer in _module("generate").expected_answers().values():
@@ -338,6 +360,7 @@ def _invoke(config: Path, tool: str, params: str, env: dict | None = None):
     )
 
 
+@requires_examples
 @needs_toolbox
 @pytest.mark.parametrize(
     ("tool", "params", "expect"),
@@ -360,6 +383,7 @@ def test_sqlite_tools_run_in_toolbox(tmp_path, tool, params, expect) -> None:
     assert expect in out.stdout
 
 
+@requires_examples
 @needs_toolbox
 @pytest.mark.parametrize("agent", ["postgres-sales", "mysql-support"])
 def test_config_parses_in_toolbox(tmp_path, agent) -> None:

@@ -10,7 +10,7 @@ IBM i Work Management pack, to copy and edit. To ship a pack for real:
    and workflow modules first: a code-defined agent is an agno ``Agent``
    module that must not carry ``IBMiToolkit`` (the run guard answers 409
    ``agent_needs_conversion``); an IBM i agent is a manifest, as in
-   ``examples/ibmi-agents``.
+   the ``ixora-ai/ibmi-examples`` repository.
 2. Add your pack to ``app/packs/catalog/__init__.py``'s ``ALL_PACKS``.
 3. Run ``make manifest``.
 

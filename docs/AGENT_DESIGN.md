@@ -35,7 +35,7 @@ Why:
 
 Instructions are the agent's mission file plus shared blocks, composed by `build_instructions()`:
 
-A manifest agent's instructions are its `instructions` text, usually `{file: instructions.md}`; the IBM i examples in [`examples/ibmi-agents`](../examples/ibmi-agents) show the shape. A code-defined agent composes a mission file with shared blocks:
+A manifest agent's instructions are its `instructions` text, usually `{file: instructions.md}`; the IBM i examples in [`ibmi-examples/ibmi-agents`](https://github.com/ixora-ai/ibmi-examples/tree/main/ibmi-agents) show the shape. A code-defined agent composes a mission file with shared blocks:
 
 ```python
 from agents.utils.common import FORMATTING, GUARDRAILS, WEB, build_instructions
@@ -219,13 +219,13 @@ If an agent's job does not fit in one sentence, it covers too much. An earlier g
 1. Define a toolset in `tools/*.yaml` with self-contained descriptions, then run `uv run python parse_mcp_tools.py`.
 2. Add it to the toolsets of the manifest agent whose domain it belongs to, or write a focused manifest agent ([agent-builder.md](agent-builder.md)).
 3. Write the procedure as a skill, or as a reference in the agent's existing skill.
-4. For a new agent, add it to the members of [`examples/ibmi-agents/ibmi-team`](../examples/ibmi-agents/ibmi-team) and its routing rules to the team's `instructions.md`.
+4. For a new agent, add it to the members of [`ibmi-examples/ibmi-agents/ibmi-team`](https://github.com/ixora-ai/ibmi-examples/tree/main/ibmi-agents/ibmi-team) and its routing rules to the team's `instructions.md`.
 
 Split an agent when it covers two distinct domains or its mission keeps growing. Use a team when one question needs several agents' answers, instead of widening one agent.
 
 ### The IBM i Team
 
-The IBM i team example ([`examples/ibmi-agents/ibmi-team`](../examples/ibmi-agents/ibmi-team)) gives users one chat entry point:
+The IBM i team example ([`ibmi-examples/ibmi-agents/ibmi-team`](https://github.com/ixora-ai/ibmi-examples/tree/main/ibmi-agents/ibmi-team)) gives users one chat entry point:
 
 ```text
 User → ibmi-team (leader) → one or more of:

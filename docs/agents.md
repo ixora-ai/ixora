@@ -20,13 +20,13 @@ A Routine or Task run of a manifest agent runs on the connections its sources na
 
 ## IBM i example agents
 
-The four IBM i agents are example `ixora/v3` manifests in [`examples/ibmi-agents/<id>/`](../examples/ibmi-agents), not built-in agents. Anyone with `components:write` applies one on a stored IBM i connection:
+The four IBM i agents are example `ixora/v3` manifests in [`ibmi-examples/ibmi-agents/<id>/`](https://github.com/ixora-ai/ibmi-examples/tree/main/ibmi-agents), not built-in agents. Anyone with `components:write` applies one on a stored IBM i connection, from a clone of that repository:
 
 ```bash
-ixora agents apply examples/ibmi-agents/ibmi-agent --connection system=acmedev
+ixora agents apply ibmi-agents/ibmi-agent --connection system=acmedev
 ```
 
-`ibmi-knowledge-agent` has no IBM i source and is applied without `--connection`. The folder's [README](../examples/ibmi-agents/README.md) lists what each agent needs from the instance. The IBM i team, [`examples/ibmi-agents/ibmi-team`](../examples/ibmi-agents/ibmi-team), is a team manifest over the four agents, applied with `ixora teams apply` after them ([teams.md](teams.md#the-ibm-i-team)).
+`ibmi-knowledge-agent` has no IBM i source and is applied without `--connection`. The folder's [README](https://github.com/ixora-ai/ibmi-examples/blob/main/ibmi-agents/README.md) lists what each agent needs from the instance. The IBM i team, [`ibmi-examples/ibmi-agents/ibmi-team`](https://github.com/ixora-ai/ibmi-examples/tree/main/ibmi-agents/ibmi-team), is a team manifest over the four agents, applied with `ixora teams apply` after them ([teams.md](teams.md#the-ibm-i-team)).
 
 | Agent ID | Name | Toolsets | Skills | Knowledge base |
 |---|---|---|---|---|
@@ -94,7 +94,7 @@ Tool calls run in-process over Mapepire. A manifest agent's call runs on the sto
 
 ## Agent details
 
-Each section describes an IBM i example manifest in [`examples/ibmi-agents`](../examples/ibmi-agents).
+Each section describes an IBM i example manifest in [`ibmi-examples/ibmi-agents`](https://github.com/ixora-ai/ibmi-examples/tree/main/ibmi-agents).
 
 ### IBM i Agent
 
@@ -225,7 +225,7 @@ Users build agents from a manifest (`agent.yaml`) with `ixora agents apply`. The
 
 ## Add a code-defined agent
 
-A new agent is usually a manifest ([Custom agents](#custom-agents)), and an IBM i agent is always one: the example manifests in [`examples/ibmi-agents`](../examples/ibmi-agents) show the shape. A code-defined agent is an agno `Agent` module for a built-in agent that must not carry `IBMiToolkit`, because a code-defined agent has no connection to run on and the run guard refuses its runs with 409 `agent_needs_conversion`. Do not copy `agents/ibmi_studio_agent.py`: it carries `IBMiToolkit` and is kept, in no pack, for a later Studio design.
+A new agent is usually a manifest ([Custom agents](#custom-agents)), and an IBM i agent is always one: the example manifests in [`ibmi-examples/ibmi-agents`](https://github.com/ixora-ai/ibmi-examples/tree/main/ibmi-agents) show the shape. A code-defined agent is an agno `Agent` module for a built-in agent that must not carry `IBMiToolkit`, because a code-defined agent has no connection to run on and the run guard refuses its runs with 409 `agent_needs_conversion`. Do not copy `agents/ibmi_studio_agent.py`: it carries `IBMiToolkit` and is kept, in no pack, for a later Studio design.
 
 1. Create `agents/<name>.py` with `AGENT_ID`, `NAME`, `DESCRIPTION` and an agno `Agent`.
 2. Write the mission in `agents/instructions/<agent-id>.md` ([writing-agent-instructions.md](writing-agent-instructions.md)).

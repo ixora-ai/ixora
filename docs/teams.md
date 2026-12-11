@@ -1,10 +1,10 @@
 # Teams
 
-A team is a leader model plus member agents. The leader reads the request, delegates to one or more members, and combines their answers. A team manifest (`kind: Team`) defines a stored team whose members are agents applied from `ixora/v3` manifests, and it is applied like an agent manifest. The instance ships no team of its own apart from Ixora Assistant (`superagent`), the manager team that agno builds. The IBM i team is an example manifest, [`examples/ibmi-agents/ibmi-team`](../examples/ibmi-agents/ibmi-team), which you apply after its four member agents ([The IBM i team](#the-ibm-i-team)).
+A team is a leader model plus member agents. The leader reads the request, delegates to one or more members, and combines their answers. A team manifest (`kind: Team`) defines a stored team whose members are agents applied from `ixora/v3` manifests, and it is applied like an agent manifest. The instance ships no team of its own apart from Ixora Assistant (`superagent`), the manager team that agno builds. The IBM i team is an example manifest, [`ibmi-examples/ibmi-agents/ibmi-team`](https://github.com/ixora-ai/ibmi-examples/tree/main/ibmi-agents/ibmi-team), which you apply after its four member agents ([The IBM i team](#the-ibm-i-team)).
 
 ## Team manifests
 
-A team manifest names applied agents by id and gives the leader its instructions, a model preference and a mode. [`examples/toolbox/shop-team`](../examples/toolbox/shop-team) puts the two demo agents `postgres-sales` and `mysql-support` behind one leader:
+A team manifest names applied agents by id and gives the leader its instructions, a model preference and a mode. [`cookbook/teams/shop-team`](https://github.com/ixora-ai/cookbook/tree/main/teams/shop-team) puts the two demo agents `postgres-sales` and `mysql-support` behind one leader:
 
 ```yaml
 apiVersion: ixora/v3
@@ -101,7 +101,7 @@ The run guard checks this when agno starts or continues the run, so every way of
 
 ## The IBM i team
 
-[`examples/ibmi-agents/ibmi-team`](../examples/ibmi-agents/ibmi-team) is a team manifest whose leader routes IBM i requests to the four IBM i example agents and combines their answers:
+[`ibmi-examples/ibmi-agents/ibmi-team`](https://github.com/ixora-ai/ibmi-examples/tree/main/ibmi-agents/ibmi-team) is a team manifest whose leader routes IBM i requests to the four IBM i example agents and combines their answers:
 
 ```text
                   ibmi-team (leader, no tools)
@@ -111,17 +111,17 @@ The run guard checks this when agno starts or continues the run, so every way of
 
 The leader sends security, authority and compliance questions to `ibmi-security-agent`; jobs, performance, PTFs and CVEs to `ibmi-sysadmin-agent`; documentation lookups to `ibmi-knowledge-agent`; and every other IBM i request, such as SQL, CL or schema exploration, to `ibmi-agent`. A request that spans domains goes to several members, and the leader combines their answers. The routing rules are in the example's `instructions.md`.
 
-Apply the four agents first, each agent with an IBM i source with `--connection system=<name>`, and then the team:
+Apply the four agents first, each agent with an IBM i source with `--connection system=<name>`, and then the team. Run these commands from a clone of [ixora-ai/ibmi-examples](https://github.com/ixora-ai/ibmi-examples):
 
 ```bash
-ixora agents apply examples/ibmi-agents/ibmi-agent --connection system=acmedev
-ixora agents apply examples/ibmi-agents/ibmi-security-agent --connection system=acmedev
-ixora agents apply examples/ibmi-agents/ibmi-sysadmin-agent --connection system=acmedev
-ixora agents apply examples/ibmi-agents/ibmi-knowledge-agent
-ixora teams apply examples/ibmi-agents/ibmi-team
+ixora agents apply ibmi-agents/ibmi-agent --connection system=acmedev
+ixora agents apply ibmi-agents/ibmi-security-agent --connection system=acmedev
+ixora agents apply ibmi-agents/ibmi-sysadmin-agent --connection system=acmedev
+ixora agents apply ibmi-agents/ibmi-knowledge-agent
+ixora teams apply ibmi-agents/ibmi-team
 ```
 
-Like every team manifest, its leader has no tools, so every IBM i call in a run is a member's call, on that member's own `system` source and under that member's approval mode. The example's [README](../examples/ibmi-agents/README.md) says what each agent needs from the instance.
+Like every team manifest, its leader has no tools, so every IBM i call in a run is a member's call, on that member's own `system` source and under that member's approval mode. The example's [README](https://github.com/ixora-ai/ibmi-examples/blob/main/ibmi-agents/README.md) says what each agent needs from the instance.
 
 ## Code-defined teams
 

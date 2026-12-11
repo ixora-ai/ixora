@@ -1,4 +1,4 @@
-"""Every IBM i example manifest (``examples/ibmi-agents/<id>/agent.yaml``)
+"""Every IBM i example manifest (``ibmi-examples/ibmi-agents/<id>/agent.yaml``)
 validates and compiles, its IBM i source taking the built-in tools its
 prebuilt entry names."""
 
@@ -18,10 +18,11 @@ from app.manifest.schema import API_VERSION_V3
 from auth.principals import Principal
 from connections.service import Connection
 from skills.store import SkillRecord
+from tests.fixtures.examples import IBMI_EXAMPLES, requires_examples
 from tests.fixtures.manifests import load_bundle, stub_platform
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLES_DIR = ROOT / "examples" / "ibmi-agents"
+EXAMPLES_DIR = IBMI_EXAMPLES / "ibmi-agents"
 SKILLS_DIR = ROOT / ".skills"
 ADMIN = Principal(uuid4(), "admin", "admin", True)
 
@@ -91,6 +92,7 @@ def _compile(agent_id: str) -> Any:
     return compile_bundle(Bundle.model_validate(body), principal=ADMIN)
 
 
+@requires_examples
 def test_the_examples_are_the_agents_the_team_names() -> None:
     """The folder of each example holds an ``agent.yaml``, and the team
     example names exactly these agents."""
@@ -102,6 +104,7 @@ def test_the_examples_are_the_agents_the_team_names() -> None:
     assert sorted(team["members"]) == list(EXAMPLES)
 
 
+@requires_examples
 @pytest.mark.parametrize("agent_id", EXAMPLES)
 def test_an_example_manifest_compiles(agent_id: str) -> None:
     folder: Path = EXAMPLES_DIR / agent_id
@@ -130,6 +133,7 @@ def test_an_example_manifest_compiles(agent_id: str) -> None:
     )
 
 
+@requires_examples
 def test_only_the_security_agent_has_write_tools() -> None:
     writes = {
         agent_id: "run_write_tool"

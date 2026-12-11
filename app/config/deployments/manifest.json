@@ -5,7 +5,7 @@
       "id": "core",
       "name": "Core",
       "version": "b8fd5f6a1ba9",
-      "description": "The shared knowledge bases; the IBM i agents and the IBM i team are example manifests in examples/ibmi-agents.",
+      "description": "The shared knowledge bases; the IBM i agents and the IBM i team are example manifests in the ixora-ai/ibmi-examples repository.",
       "depends_on": [],
       "gated_by": null,
       "components": [

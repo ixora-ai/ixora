@@ -6,8 +6,8 @@ on:
       - main
     # Markdown, docs and the web UI need no test run. The folders listed
     # last stay in, Markdown included: the agent prompts under
-    # agents/instructions/, the shipped skills, the test fixtures and the
-    # example manifests with their instructions files are read by the tests.
+    # agents/instructions/, the shipped skills and the test fixtures are read
+    # by the tests.
     paths:
       - "**"
       - "!docs/**"
@@ -15,14 +15,13 @@ on:
       - "!carbon-ui/**"
       - "agents/**"
       - "tests/**"
-      - "examples/**"
       - ".skills/**"
       - ".agents/**"
   pull_request:
     # Markdown, docs and the web UI need no test run. The folders listed
     # last stay in, Markdown included: the agent prompts under
-    # agents/instructions/, the shipped skills, the test fixtures and the
-    # example manifests with their instructions files are read by the tests.
+    # agents/instructions/, the shipped skills and the test fixtures are read
+    # by the tests.
     paths:
       - "**"
       - "!docs/**"
@@ -30,7 +29,6 @@ on:
       - "!carbon-ui/**"
       - "agents/**"
       - "tests/**"
-      - "examples/**"
       - ".skills/**"
       - ".agents/**"
 
@@ -80,6 +78,9 @@ jobs:
             --include='vault/keyring.py,vault/redact.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/registry.py,agents/utils/web_context.py,mapepire/pool.py,mapepire/connection.py,agents/tools/ibmi/preflight.py' \
             --fail-under=85 \
             --show-missing
+
+      - name: Clone the example repositories
+        run: make examples
 
       - name: Run YAML schema tier
         run: uv run pytest tests/yaml

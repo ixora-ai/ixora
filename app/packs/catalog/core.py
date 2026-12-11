@@ -1,7 +1,7 @@
 """Core pack — the knowledge bases every deployment ships.
 
 The IBM i agents and the IBM i team are example manifests
-(``examples/ibmi-agents/``).
+(the ``ixora-ai/ibmi-examples`` repository).
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ CORE = Pack(
     name="Core",
     description=(
         "The shared knowledge bases; the IBM i agents and the IBM i team are "
-        "example manifests in examples/ibmi-agents."
+        "example manifests in the ixora-ai/ibmi-examples repository."
     ),
     knowledge=(
         knowledge(

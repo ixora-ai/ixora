@@ -49,10 +49,10 @@ A Slack run starts inside the API process, not through the run routes. `interfac
 
 1. Create a Slack app in your workspace. Turn on **Agents & AI Apps**. In **App Home**, turn on the Messages Tab and allow users to send messages. Give it the bot scopes `app_mentions:read`, `assistant:write`, `channels:read`, `chat:write` and `im:history`. Add `channels:history` for thread context in public channels and `users:read` for member names.
 2. Install it, then copy the Bot User OAuth Token and the Signing Secret.
-3. Apply the agent on a read-only connection, add the bot, and restart the API:
+3. Apply the agent on a read-only connection from a clone of [ixora-ai/ibmi-examples](https://github.com/ixora-ai/ibmi-examples), add the bot, and restart the API:
 
    ```bash
-   ixora agents apply examples/ibmi-agents/ibmi-agent --connection system=acmedev
+   ixora agents apply ibmi-agents/ibmi-agent --connection system=acmedev
    ixora interfaces add slack --agent ibmi-agent    # asks for the bot token and the signing secret
    ```
 

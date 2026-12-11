@@ -117,10 +117,10 @@ A connection is a stored sign-on to one database. An agent runs each of its sour
    ixora connections check acmedev
    ```
 
-4. Use the connection in an agent. Either the manifest's source names it (`sources: {system: {type: ibmi, connection: acmedev}}`), or the apply maps the source to it:
+4. Use the connection in an agent. Either the manifest's source names it (`sources: {system: {type: ibmi, connection: acmedev}}`), or the apply maps the source to it (here from a clone of [ixora-ai/ibmi-examples](https://github.com/ixora-ai/ibmi-examples)):
 
    ```bash
-   ixora agents apply examples/ibmi-agents/ibmi-agent --connection system=acmedev
+   ixora agents apply ibmi-agents/ibmi-agent --connection system=acmedev
    ```
 
    A name resolves to your personal connection of that name, else the instance one. An apply that puts your personal connection on an agent lends it: everyone who runs the agent, and every schedule, runs on it. The CLI asks you to confirm each lend, and `--yes` confirms without a prompt; the server refuses an unconfirmed lend with `409 lend_confirmation_required`.

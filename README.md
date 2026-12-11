@@ -152,7 +152,7 @@ After any of the three installs:
 
    The UI is at <http://localhost:13000>.
 
-To write your own agent, edit the starter's `agent.yaml` and apply it again ([docs/agent-builder.md](docs/agent-builder.md)). Complete example agents are in [`examples/toolbox`](examples/toolbox) (Postgres, MySQL, SQLite and a team) and [`examples/ibmi-agents`](examples/ibmi-agents) (four IBM i agents).
+To write your own agent, edit the starter's `agent.yaml` and apply it again ([docs/agent-builder.md](docs/agent-builder.md)). Complete example agents are in the [Ixora cookbook](https://github.com/ixora-ai/cookbook) (Postgres, MySQL, SQLite and a team) and in [ixora-ai/ibmi-examples](https://github.com/ixora-ai/ibmi-examples) (IBM i agents and a team).
 
 ### Manual setup
 

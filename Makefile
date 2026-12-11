@@ -4,7 +4,7 @@
 # The test DB is auto-created by tests/integration/conftest.py;
 # `make reset-test-db` drops and re-creates it (escape hatch for schema drift).
 
-.PHONY: help ruff-format ruff mypy lint test test-unit test-integration test-http test-yaml test-live test-cov test-cov-html reset-test-db manifest manifest-check manifest-schema manifest-schema-check sync-env sync-env-check
+.PHONY: help ruff-format ruff mypy lint test test-unit test-integration test-http test-yaml examples test-live test-cov test-cov-html reset-test-db manifest manifest-check manifest-schema manifest-schema-check sync-env sync-env-check
 
 help:
 	@echo "Quality targets:"
@@ -52,6 +52,14 @@ test-http:
 
 test-yaml:
 	uv run pytest tests/yaml
+
+# The example manifests live in their own repositories. The YAML tier and the
+# ixora-tb demo test read them from .examples/ and skip when it is missing.
+examples:
+	@for repo in ibmi-examples cookbook; do \
+	  if [ -d .examples/$$repo ]; then git -C .examples/$$repo pull --ff-only -q; \
+	  else git clone -q --depth 1 https://github.com/ixora-ai/$$repo.git .examples/$$repo; fi; \
+	done
 
 # At most 4 workers: each one opens its own database and connection pools, and
 # one per core on a large machine runs Postgres out of connections.
