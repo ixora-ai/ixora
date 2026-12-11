@@ -348,9 +348,10 @@ def test_ixora_assistant_acts_under_a_members_company_scopes(
 
 
 def test_platform_builder_writes_no_ixora_metadata(company: FastAPI) -> None:
-    """metadata.ixora names who applied a definition, which decides whose
-    default connection and personal toolkits an agent may use: only
-    ``ixora agents apply`` writes it."""
+    """metadata.ixora marks a definition a manifest defines and names who
+    applied it, which decides whose personal toolkits an agent may use: only
+    ``ixora agents apply`` and ``ixora teams apply`` write it, and Platform
+    Builder edits neither a manifest agent nor a manifest team."""
     manager = _os(company)._manager
     assert manager is not None
     [studio] = [t for t in manager.builder.tools or [] if hasattr(t, "create_agent")]
@@ -371,7 +372,23 @@ def test_platform_builder_writes_no_ixora_metadata(company: FastAPI) -> None:
             managed, is_edit=True, replaced_keys=set(), instructions="x"
         )
     )
-    assert "ixora agents apply" in edit["error"]["message"]
+    assert edit["error"]["code"] == "invalid_request"
+    assert edit["error"]["message"] == (
+        "order-holds is defined by a manifest; it changes only "
+        "through `ixora agents apply`."
+    )
+
+    team = Team(id="shop-team", members=[], metadata=forged)
+    team_edit = json.loads(
+        studio._apply_component_fields(
+            team, is_edit=True, replaced_keys=set(), instructions="x"
+        )
+    )
+    assert team_edit["error"]["code"] == "invalid_request"
+    assert team_edit["error"]["message"] == (
+        "shop-team is defined by a manifest; it changes only "
+        "through `ixora teams apply`."
+    )
 
     plain = Agent(id="y")
     assert (
@@ -622,8 +639,8 @@ def test_a_routine_fires_as_its_owner(
 ) -> None:
     """The scheduler fires a Routine at its executor's run route with agno's
     internal token and the owner's name; the caller middleware runs it as
-    the owner, never as an admin, and the run guard lets Mini Agent (no
-    profile slots) through. agno 3.3 fires a built-in component only with
+    the owner, never as an admin, and the run guard lets Mini Agent (a
+    built-in agent with no sources) through. agno 3.3 fires a built-in component only with
     the Routine's saved authority."""
     seen = _reached(company, "/agents/{agent_id}/runs")
     client = TestClient(company)

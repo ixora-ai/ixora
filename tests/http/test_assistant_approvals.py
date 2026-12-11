@@ -785,9 +785,8 @@ def test_a_background_run_uses_bindings_only_and_is_approved_in_the_chat(
     confirmed: bool,
 ) -> None:
     """Ixora Assistant starts a team in the background (``start_background_run``)
-    and agno's worker runs it with the person's own authority. Its member has
-    no caller whose default connection it could use, before and after the
-    pause. ``check_background_run`` shows the pause; ``continue_paused_run``
+    and agno's worker runs it with the person's own authority. Its member's
+    tool calls act for the person, before and after the pause. ``check_background_run`` shows the pause; ``continue_paused_run``
     hands the person's answer to the run's queue ticket, returns ``PENDING``,
     and the worker continues the run with the same authority."""
     import time

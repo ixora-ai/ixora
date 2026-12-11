@@ -242,7 +242,8 @@ _STAMP = {"ixora": {"managed_by": "manifest", "applied_by": "victim"}}
     ],
 )
 def test_only_manifest_apply_writes_the_stamp(client, method, path, body) -> None:
-    """The stamp decides whose default connection may run an agent."""
+    """The stamp marks an agent a manifest defines and names who applied it,
+    which decides whose personal toolkits the agent may use."""
     resp = client.request(method, path, json=body)
     assert resp.status_code == 400
     assert resp.json() == {
