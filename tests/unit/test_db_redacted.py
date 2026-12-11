@@ -146,6 +146,13 @@ def test_an_ended_run_masks_its_offloaded_results_again(
     db.update_run_in_session("s1", "r1", {"status": "CANCELLED"}, user_id="u")
     assert masked == [("s1", {"r1"}, "u")] * 3
 
+    # A status-only patch with no user: the stored run names its user and the
+    # member runs it embeds.
+    masked.clear()
+    monkeypatch.setattr(db, "_mask_stored_run", lambda _: ("u", {"r1", "m1"}))
+    db.update_run_in_session("s1", "r1", {"status": "CANCELLED"})
+    assert masked == [("s1", {"r1", "m1"}, "u")]
+
 
 def test_sessions_are_masked(db: RedactingPostgresDb, calls: Calls) -> None:
     session = AgentSession(

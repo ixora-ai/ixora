@@ -197,8 +197,8 @@ def mask_results(
             payload = fs.read(str(row["path"]))
             if payload is not None and (masked := text(payload)) != payload:
                 fs.write(str(row["path"]), masked)
-            if text(row["preview"]) != row["preview"]:
-                db.upsert_tool_result(row)
+            if (preview := text(row["preview"])) != row["preview"]:
+                db.upsert_tool_result({**row, "preview": preview})
     except Exception as exc:
         log_warning(f"Could not mask the stored tool results again: {exc}")
 
@@ -286,17 +286,25 @@ class RedactingPostgresDb(PostgresDb):
             **kwargs,
         )
         if fields.get("status") is not None and not _live(fields["status"]):
-            self._mask_stored_run(run_id)
-            mask_results(self, session_id, _run_ids(fields) | {run_id}, user_id)
+            stored_user, stored_ids = self._mask_stored_run(run_id)
+            # The patch may name no user and none of the runs it embeds: the
+            # stored run does.
+            mask_results(
+                self,
+                session_id,
+                _run_ids(fields) | stored_ids | {run_id},
+                user_id if user_id is not None else stored_user,
+            )
         return outcome
 
-    def _mask_stored_run(self, run_id: str) -> None:
+    def _mask_stored_run(self, run_id: str) -> tuple[str | None, set[str]]:
         """A terminal patch can carry only its status (the job queue's cancel
         of a paused run, a cancel or error transition): mask what the run
-        stored while it was live, with its own values."""
+        stored while it was live, with its own values. Returns the stored
+        run's ``user_id`` and the ids of the runs it embeds."""
         table = self._get_table(table_type="runs")
         if table is None:
-            return
+            return None, set()
         with self.Session() as sess, sess.begin():
             stored = sess.execute(
                 select(table.c.run_data, table.c.user_id)
@@ -304,9 +312,10 @@ class RedactingPostgresDb(PostgresDb):
                 .with_for_update()
             ).first()
             if stored is None or stored.run_data is None:
-                return
+                return None, set()
+            found = stored.user_id, _run_ids(stored.run_data)
             if _live(stored.run_data.get("status")):
-                return
+                return found
             masked = _finished(dict(stored.run_data), stored.user_id)
             if masked != stored.run_data:
                 sess.execute(
@@ -314,6 +323,7 @@ class RedactingPostgresDb(PostgresDb):
                     .where(table.c.run_id == run_id)
                     .values(run_data=masked)
                 )
+        return found
 
     def upsert_tool_result(self, row: dict[str, Any]) -> None:
         super().upsert_tool_result(tool_result_row(row))
