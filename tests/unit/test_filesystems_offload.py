@@ -7,7 +7,7 @@ store."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,11 +17,13 @@ from agno.db.sqlite import SqliteDb
 from agno.fs import FileSystem
 from agno.models.base import Model
 from agno.offload.store import ResultStore
+from agno.offload.tools import get_read_result_function
 from agno.run.base import RunContext
 from agno.team import Team
 from agno.tools.function import Function, FunctionCall
 
 from filesystems import masking
+from db.redacted import mask_results, tool_result_row
 from filesystems.offload import ManifestResultStore, store_for
 from vault import redact
 
@@ -47,18 +49,24 @@ def db(tmp_path: Path) -> SqliteDb:
     return SqliteDb(db_file=str(tmp_path / "os.db"))
 
 
-def _store(db: SqliteDb, default: bool, tools: list[str]) -> ManifestResultStore:
-    return ManifestResultStore(default=default, tools=tools, threshold_chars=100).bound(
-        db
-    )
+def _store(
+    db: SqliteDb, default: bool, tools: list[str], yaml_tools: Sequence[str] = ()
+) -> ManifestResultStore:
+    return ManifestResultStore(
+        default=default, tools=tools, yaml_tools=yaml_tools, threshold_chars=100
+    ).bound(db)
 
 
 def _result(
-    store: ResultStore, name: str, output: str, args: dict[str, Any] | None = None
+    store: ResultStore,
+    name: str,
+    output: str,
+    args: dict[str, Any] | None = None,
+    run: RunContext = RUN,
 ) -> str:
     """What agno's model layer puts in the transcript for one tool call."""
     function = Function(name=name)
-    function._run_context = RUN
+    function._run_context = run
     call = FunctionCall(function=function, arguments=args or {}, call_id=f"c-{name}")
     return Model._substitute_tool_result(Model, store, call, True, output)  # type: ignore[arg-type]
 
@@ -124,11 +132,76 @@ def test_the_manifest_store_masks_the_runs_own_sensitive_values(db: SqliteDb) ->
     assert value in plain.payload(plain_ref.result_id)
 
 
+class MaskingDb(SqliteDb):
+    """A SQLite database that writes an index row as ``RedactingPostgresDb``
+    does (:func:`db.redacted.tool_result_row`)."""
+
+    def upsert_tool_result(self, row: dict[str, Any]) -> None:
+        super().upsert_tool_result(tool_result_row(row))
+
+
+@pytest.mark.usefixtures("empty_redaction_registry")
+def test_a_value_inside_an_identifier_leaves_the_row_readable(
+    tmp_path: Path,
+) -> None:
+    """Only the preview of an index row is masked: a sensitive value that is
+    part of the session id, the user id or the payload path keeps them."""
+    run = RunContext(
+        run_id="run-1", session_id="orders-review-2026", user_id="devuser@acmedev"
+    )
+    for value in ("devuser", "review", "results"):
+        redact.register_sensitive(value, principal=run.user_id, run_id=run.run_id)
+    db = MaskingDb(db_file=str(tmp_path / "os.db"))
+    store = _store(db, True, [])
+
+    envelope = _result(store, "list_orders", "payload\n" + BIG, run=run)
+
+    result_id = envelope.split('id="')[1].split('"')[0]
+    row = db.get_tool_result(result_id)
+    assert row is not None
+    assert (row["session_id"], row["user_id"]) == (run.session_id, run.user_id)
+    assert "orders-review-2026" in row["namespace"]
+    assert row["path"].startswith("results/")
+
+    class Owner:
+        _result_store = store
+
+    page = get_read_result_function(Owner(), run).entrypoint(result_id)  # type: ignore[misc]
+    assert "payload" in page
+
+    db._cascade_tool_results([run.session_id])
+    assert db.get_tool_result(result_id) is None
+    assert store._fs_for_row(row).read(row["path"]) is None
+
+
+@pytest.mark.usefixtures("empty_redaction_registry")
+def test_a_value_passed_after_a_result_is_stored_is_masked_when_the_run_ends(
+    tmp_path: Path,
+) -> None:
+    db = MaskingDb(db_file=str(tmp_path / "os.db"))
+    store = _store(db, True, [])
+    early, late = "Early-Value-91c2", "Late-Value-4be7"
+    redact.register_sensitive(early, principal=RUN.user_id, run_id=RUN.run_id)
+
+    _result(store, "list_orders", f"{early} {late}\n" + BIG)
+    [ref] = store.live_ids(RUN.session_id)
+    assert late in store.payload(ref.result_id)
+
+    redact.register_sensitive(late, principal=RUN.user_id, run_id=RUN.run_id)
+    mask_results(db, RUN.session_id, {RUN.run_id}, RUN.user_id)
+
+    payload = store.payload(ref.result_id)
+    row = db.get_tool_result(ref.result_id)
+    assert row is not None
+    assert early not in payload and late not in payload
+    assert late not in row["preview"]
+
+
 # -- which tools offload -----------------------------------------------------
 
 
 def test_named_tools_only_offload_by_their_agno_names(db: SqliteDb) -> None:
-    store = _store(db, False, ["list_orders", "execute_sql", "open_holds"])
+    store = _store(db, False, ["list_orders", "execute_sql"], ["open_holds"])
 
     assert _stored(_result(store, "list_orders", BIG))
     assert _stored(_result(store, "execute_sql", BIG))
@@ -140,12 +213,42 @@ def test_named_tools_only_offload_by_their_agno_names(db: SqliteDb) -> None:
 
 
 def test_every_tool_but_the_opted_out_ones_offloads(db: SqliteDb) -> None:
-    store = _store(db, True, ["list_tables", "open_holds"])
+    store = _store(db, True, ["list_tables"], ["open_holds"])
 
     assert _stored(_result(store, "list_orders", BIG))
     assert _result(store, "list_tables", BIG) == BIG
     assert _result(store, "run_tool", BIG, {"tool_name": "open_holds"}) == BIG
     assert _stored(_result(store, "run_write_tool", BIG, {"tool_name": "release"}))
+
+
+def test_a_yaml_tool_and_a_built_in_tool_of_one_name_are_apart(
+    db: SqliteDb,
+) -> None:
+    """An IBM i YAML tool may share a built-in IBM i tool's name."""
+    opted_out = _store(db, True, [], ["list_tables"])
+    named = _store(db, False, [], ["list_tables"])
+
+    assert _stored(_result(opted_out, "list_tables", BIG))
+    assert _result(opted_out, "run_tool", BIG, {"tool_name": "list_tables"}) == BIG
+    assert _result(named, "list_tables", BIG) == BIG
+    assert _stored(_result(named, "run_tool", BIG, {"tool_name": "list_tables"}))
+
+
+def test_a_result_past_agnos_size_limit_is_refused_before_it_is_masked(
+    db: SqliteDb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from filesystems import offload
+
+    monkeypatch.setattr(offload, "MAX_RESULT_BYTES", 150)
+    monkeypatch.setattr(
+        offload, "_masked", lambda *_: pytest.fail("masked an oversized result")
+    )
+    store = _store(db, True, [])
+
+    envelope = _result(store, "list_orders", BIG)
+
+    assert 'stored="false"' in envelope and "too large" in envelope
+    assert store.live_ids(RUN.session_id) == []
 
 
 def test_a_short_result_and_the_read_back_tools_stay_inline(db: SqliteDb) -> None:
@@ -156,7 +259,7 @@ def test_a_short_result_and_the_read_back_tools_stay_inline(db: SqliteDb) -> Non
 
 
 def test_the_async_path_keeps_an_unnamed_runner_inline(db: SqliteDb) -> None:
-    store = _store(db, False, ["open_holds"])
+    store = _store(db, False, [], ["open_holds"])
     kwargs: dict[str, Any] = {
         "session_id": "s",
         "run_id": "r",
@@ -184,6 +287,7 @@ def test_the_marker_builds_the_store_with_its_settings() -> None:
         {
             "default": True,
             "tools": ["list_tables"],
+            "yaml_tools": ["open_holds"],
             "threshold_chars": 4000,
             "ttl_seconds": 3600,
         }
@@ -191,6 +295,7 @@ def test_the_marker_builds_the_store_with_its_settings() -> None:
 
     assert store is not None
     assert (store.default, store.tools) == (True, frozenset({"list_tables"}))
+    assert store.yaml_tools == frozenset({"open_holds"})
     assert (store.threshold_chars, store.ttl_seconds) == (4000, 3600)
     assert store_for(None) is None
 
@@ -231,10 +336,10 @@ def test_the_names_the_store_reads_are_the_ones_the_toolkits_give() -> None:
     import inspect
 
     from agents.tools.ibmi import IBMiToolkit
-    from filesystems.offload import RUNNERS
+    from agents.tools.ibmi.toolkit import YAML_TOOL_RUNNERS
     from toolbox.runtime import ToolboxMCPTools
 
     functions = IBMiToolkit(name="ibmi").functions
-    for name in RUNNERS:
+    for name in YAML_TOOL_RUNNERS:
         assert "tool_name" in inspect.signature(functions[name].entrypoint).parameters
     assert ToolboxMCPTools("sales", confirm=[]).tool_name_prefix is None

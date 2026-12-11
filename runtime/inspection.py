@@ -18,8 +18,8 @@ A value is shown as JSON: a model as agno stores it (``Model.to_dict``: id,
 provider and settings, never a key or a URL), a class by its name, any other
 object (toolkit, knowledge, database, manager) by its ``name`` or ``id``, else
 by its class name. A manifest agent's ``offload_tool_results`` is shown as the
-tools it offloads (``default``, the ``tools`` that differ from it) and the
-store's settings; its source is ``manifest``. ``id`` and ``name`` head the view; ``dependencies`` is left
+tools it offloads (``default``, and the agent functions ``tools`` and IBM i
+YAML tools ``yaml_tools`` that differ from it) and the store's settings; its source is ``manifest``. ``id`` and ``name`` head the view; ``dependencies`` is left
 out, as it holds ixora's wiring (the IBM i tool bundle, the surface and
 author stamps), not settings.
 

@@ -69,6 +69,8 @@ Rules:
 
 With offloading on for a tool, a result longer than the threshold (16,000 characters by default) is stored, and the model gets a preview with the result's size and id. The agent also gets agno's `read_result` and `search_result` tools, which read the stored result a page at a time or search it. A failed call, a short result, and a result that ends the run stay inline. This is agno's result offloading (`offload_tool_results`); the manifest chooses which tools use it.
 
+Offloading on for every tool, with one tool kept inline:
+
 ```yaml
 offload:                 # every tool; or `true` for the defaults
   threshold_chars: 4000
@@ -77,20 +79,36 @@ tools:
   list_orders:
     type: postgres-sql
     source: shop
+    description: Orders of one customer.
+    statement: SELECT * FROM orders WHERE customer_id = $1
+    parameters:
+      - { name: customer_id, type: integer, description: The customer. }
     offload: false       # this tool opts out
+```
+
+Offloading on for named tools only (no agent-level `offload`):
+
+```yaml
+tools:
+  order_history:
+    type: postgres-sql
+    source: shop
+    description: Every order line.
+    statement: SELECT * FROM order_lines
+    offload: true
 prebuilt:
   - source: shop
     toolsets: [data]
     offload: [execute_sql]
 ```
 
-- **Agent level.** `offload: true`, or a mapping with `threshold_chars` and `ttl`, turns offloading on for every tool, and a tool opts out with `offload: false`. `offload: false` turns it off for every tool, and apply warns about a tool that sets `offload: true` beside it.
+- **Agent level.** `offload: true`, or a mapping with `threshold_chars` and `ttl`, turns offloading on for every tool, and a tool under `tools` opts out with `offload: false`. A prebuilt tool cannot opt out: with offloading on for the agent, every prebuilt tool offloads, and a prebuilt entry's `offload` list adds nothing. `offload: false` turns it off for every tool, and apply warns about a tool that sets `offload: true` beside it.
 - **Tool level.** With no agent-level `offload`, only the tools that set `offload: true` and the prebuilt tools that an entry's `offload` list names are offloaded, at the default threshold. This works for Toolbox tools, `ibmi-sql` tools, the tools of an IBM i YAML toolset, and the built-in IBM i tools of a reserved toolset (`sql`, `discovery`, `cl`). A prebuilt `offload` name must be a tool the entry attaches.
-- **IBM i YAML tools** run through `run_tool` or `run_write_tool`. The store reads the YAML tool's name from the call's `tool_name` argument, so `offload` on one YAML tool never offloads another.
-- **Storage.** The payload is a file in `fs.agno_fs`, in a namespace per session, and its index row is in `ai.agno_tool_results`. Both are masked on write ([architecture.md](architecture.md#redaction)). Deleting the session deletes its stored results. A model reads a stored result only from the session that stored it.
+- **IBM i YAML tools** run through `run_tool` or `run_write_tool`. The store reads the YAML tool's name from the call's `tool_name` argument, so `offload` on one YAML tool never offloads another, nor a built-in IBM i tool of the same name.
+- **Storage.** The payload is a file in `fs.agno_fs`, in a namespace per session, and its index row is in `ai.agno_tool_results`. Both are masked on write, and again when the run ends ([architecture.md](architecture.md#redaction)). Deleting the session deletes its stored results. A `ttl` is not a hard lifetime: agno deletes expired results the next time an agent with a `ttl` stores a result, and until then an expired result can still be read. A model reads a stored result only from the session that stored it.
 - **Teams.** A team leader never offloads: a team manifest has no `offload`, and a stored team cannot set it. A member agent with offloading keeps its own store inside the team, so its large tool results are stored and it reads them back itself. The leader has no `read_result` tool and gets only the member's answer.
 - **Refused.** `offload` beside `options.compress_tool_results` (agno cannot run both), a `ttl` without a unit, and a prebuilt `offload` name the entry does not attach.
-- **`agents diff`** shows a change to any `offload` key as a content change. `GET /agents/{id}/inspect` shows `offload_tool_results` with the manifest as its source: `default` (on for every tool or not), the `tools` that differ from it, and the threshold and lifetime when set.
+- **`agents diff`** shows a change to any `offload` key as a content change. `GET /agents/{id}/inspect` shows `offload_tool_results` with the manifest as its source: `default` (on for every tool or not), the agent functions (`tools`) and IBM i YAML tools (`yaml_tools`) that differ from it, and the threshold and lifetime when set.
 
 ### Limits
 

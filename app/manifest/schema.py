@@ -35,9 +35,11 @@ from pydantic_core import PydanticCustomError
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Discriminator,
     Field,
     SecretStr,
     StringConstraints,
+    Tag,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -603,7 +605,15 @@ class AgentManifestV3(_Strict):
         ),
     )
     filesystem: FileSystemSpec = Field(default_factory=FileSystemSpec)
-    offload: bool | OffloadSpec | None = Field(
+    # Validated by input type, so a bad mapping reports the mapping's error
+    # only, not a "valid boolean" one as well.
+    offload: (
+        Annotated[
+            Annotated[bool, Tag("bool")] | Annotated[OffloadSpec, Tag("settings")],
+            Discriminator(lambda v: "settings" if isinstance(v, dict) else "bool"),
+        ]
+        | None
+    ) = Field(
         default=None,
         description=(
             "Result offloading: a tool result longer than the threshold is "

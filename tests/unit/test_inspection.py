@@ -86,7 +86,10 @@ def test_a_manifest_agents_offloading_is_shown_with_its_tools() -> None:
     agent = Agent(
         id="t",
         offload_tool_results=ManifestResultStore(
-            default=False, tools=["list_orders"], threshold_chars=4000
+            default=False,
+            tools=["list_orders"],
+            yaml_tools=["open_holds"],
+            threshold_chars=4000,
         ),
     )
 
@@ -101,5 +104,6 @@ def test_a_manifest_agents_offloading_is_shown_with_its_tools() -> None:
     assert offload.value == {
         "default": False,
         "tools": ["list_orders"],
+        "yaml_tools": ["open_holds"],
         "threshold_chars": 4000,
     }

@@ -414,15 +414,15 @@ def _filesystem(manifest: AgentManifestV3) -> tuple[dict[str, Any], list[str]]:
 
 
 def _offload(
-    manifest: AgentManifestV3, tools: dict[str, bool]
+    manifest: AgentManifestV3, tools: dict[str, bool], yaml_tools: dict[str, bool]
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """``(dependencies.offload, warnings)``: the tools whose large results are
     stored, as :func:`filesystems.offload.store_for` reads it, or None when
-    no tool offloads. ``tools`` holds each tool's own setting
-    (:attr:`app.manifest.v3.Checked.offload`)."""
+    no tool offloads. ``tools`` and ``yaml_tools`` hold each tool's own
+    setting (:attr:`app.manifest.v3.Checked.offload` and ``yaml_offload``)."""
     agent = manifest.offload
     if agent is False:
-        named = sorted(n for n, on in tools.items() if on)
+        named = sorted({n for n, on in [*tools.items(), *yaml_tools.items()] if on})
         warnings = (
             [
                 f"offload: false turns offloading off for every tool, "
@@ -434,14 +434,19 @@ def _offload(
         return None, warnings
     default = agent is not None
     differ = sorted(n for n, on in tools.items() if on != default)
-    if not default and not differ:
+    yaml_differ = sorted(n for n, on in yaml_tools.items() if on != default)
+    if not default and not differ and not yaml_differ:
         return None, []
     if manifest.options.get("compress_tool_results"):
         raise ManifestError(
             "offload and options.compress_tool_results cannot be on together: "
             "compression rewrites the tool results that point to stored ones."
         )
-    marker: dict[str, Any] = {"default": default, "tools": differ}
+    marker: dict[str, Any] = {
+        "default": default,
+        "tools": differ,
+        "yaml_tools": yaml_differ,
+    }
     if isinstance(agent, OffloadSpec):
         if agent.threshold_chars is not None:
             marker["threshold_chars"] = agent.threshold_chars
@@ -646,7 +651,9 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
     )
     learning = _learning_mode(manifest.id, learning_value)
     file_marker, file_warnings = _filesystem(manifest)
-    offload_marker, offload_warnings = _offload(manifest, checked.offload)
+    offload_marker, offload_warnings = _offload(
+        manifest, checked.offload, checked.yaml_offload
+    )
     if "ixora" in manifest.metadata:
         raise ManifestError("metadata: the key `ixora` is reserved.")
 

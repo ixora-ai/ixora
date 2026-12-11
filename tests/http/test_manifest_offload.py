@@ -52,7 +52,8 @@ def test_named_tools_of_every_kind_offload_alone() -> None:
 
     assert deps["offload"] == {
         "default": False,
-        "tools": ["execute_sql", "open_holds", "top_customers", "validate_and_run_sql"],
+        "tools": ["execute_sql", "top_customers", "validate_and_run_sql"],
+        "yaml_tools": ["open_holds"],
     }
     # Neither the IBM i tools YAML nor the Toolbox marker carries it.
     assert "offload" not in deps["ibmi_tools"]
@@ -74,6 +75,7 @@ def test_agent_level_offload_covers_every_tool_but_the_opted_out() -> None:
     assert compiled.config["dependencies"]["offload"] == {
         "default": True,
         "tools": ["top_customers"],
+        "yaml_tools": [],
         "threshold_chars": 4000,
         "ttl_seconds": 43200,
     }
@@ -81,6 +83,23 @@ def test_agent_level_offload_covers_every_tool_but_the_opted_out() -> None:
     assert _mixed(offload=True).config["dependencies"]["offload"] == {
         "default": True,
         "tools": [],
+        "yaml_tools": [],
+    }
+
+
+def test_a_yaml_tool_named_as_a_built_in_tool_keeps_its_own_setting() -> None:
+    """An ibmi-sql tool may share a built-in IBM i tool's name: each keeps its
+    own offload setting (the YAML tool runs through run_tool)."""
+    compiled = _mixed(
+        offload=True,
+        tools={"list_tables": {**HOLDS, "offload": False}},
+        prebuilt=[{"source": "prod", "toolsets": ["discovery"]}],
+    )
+
+    assert compiled.config["dependencies"]["offload"] == {
+        "default": True,
+        "tools": [],
+        "yaml_tools": ["list_tables"],
     }
 
 
@@ -121,7 +140,19 @@ def test_agent_level_false_turns_every_tool_off() -> None:
                     {"source": "prod", "toolsets": ["sql"], "offload": ["run_cl"]}
                 ]
             },
-            r"prebuilt\[prod\].offload: run_cl is not a tool of its toolsets",
+            "prebuilt offload for 'prod' names run_cl, which is not attached",
+        ),
+        (
+            {
+                "prebuilt": [
+                    {
+                        "source": "prod",
+                        "toolsets": ["sql"],
+                        "offload": ["open_holds"],
+                    }
+                ]
+            },
+            "prebuilt offload for 'prod' names open_holds, which is not attached",
         ),
         (
             {"offload": True, "options": {"compress_tool_results": True}},
@@ -141,6 +172,29 @@ def test_offload_refusals(fields: dict[str, Any], message: str) -> None:
 def test_a_ttl_without_a_unit_is_refused() -> None:
     with pytest.raises(Exception, match="ttl is a number and a unit"):
         _mixed(offload={"ttl": "12"})
+
+
+@pytest.mark.parametrize(
+    ("offload", "where"),
+    [
+        ({"ttl": "12"}, "offload.settings.ttl"),
+        ({"threshold_chars": 0}, "offload.settings.threshold_chars"),
+        ({"tll": "12h"}, "offload.settings.tll"),
+        (5, "offload.bool"),
+    ],
+)
+def test_a_bad_offload_reports_one_error(offload: Any, where: str) -> None:
+    """The mapping and the boolean are told apart by input type, so a bad
+    mapping is not also reported as an invalid boolean."""
+    from pydantic import ValidationError
+
+    from app.manifest.schema import AgentManifestV3
+
+    manifest = {"apiVersion": "ixora/v3", "kind": "Agent", "id": "a", "name": "A"}
+    with pytest.raises(ValidationError) as caught:
+        AgentManifestV3.model_validate({**manifest, "offload": offload})
+
+    assert [".".join(map(str, e["loc"])) for e in caught.value.errors()] == [where]
 
 
 def test_offload_changes_are_content() -> None:

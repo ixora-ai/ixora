@@ -584,10 +584,14 @@
     "offload": {
       "anyOf": [
         {
-          "type": "boolean"
-        },
-        {
-          "$ref": "#/$defs/OffloadSpec"
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/OffloadSpec"
+            }
+          ]
         },
         {
           "type": "null"

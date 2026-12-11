@@ -27,8 +27,9 @@ cannot express and splits the manifest for the compiler
   definition and, when there is a Toolbox source, ``dependencies.toolbox``;
 - each tool's ``offload`` (a tool's ``offload: true|false``, the names a
   prebuilt entry's ``offload`` lists) stays in the definition and is
-  collected in :attr:`Checked.offload` for the compiler; neither the IBM i
-  tools YAML nor ``dependencies.toolbox`` carries it.
+  collected in :attr:`Checked.offload` and :attr:`Checked.yaml_offload` for
+  the compiler; neither the IBM i tools YAML nor ``dependencies.toolbox``
+  carries it.
 
 Secrets never reach the manifest: a source names each one as ``${NAME}`` and
 the bundle carries the values (:mod:`sources.service` stores them).
@@ -143,10 +144,12 @@ class Checked:
     toolsets: list[str]
     ibmi_tool_sources: dict[str, str]
     ibmi_default_source: str | None
-    # Each tool's own ``offload`` setting, by the name the manifest gives it:
-    # a tool's ``offload: true|false`` and the names a prebuilt entry's
-    # ``offload`` lists (true).
+    # Each tool's own ``offload`` setting (a tool's ``offload: true|false``,
+    # true for the names a prebuilt entry's ``offload`` lists): ``offload`` by
+    # agent function name (Toolbox and built-in IBM i tools), ``yaml_offload``
+    # by IBM i YAML tool name (ibmi-sql tools and YAML toolsets' tools).
     offload: dict[str, bool]
+    yaml_offload: dict[str, bool]
 
     @property
     def ibmi(self) -> bool:
@@ -787,20 +790,25 @@ def check(
 
     # The reserved toolsets' built-in tools run on the prebuilt ibmi source.
     on_prebuilt = [t for r in reserved for t in RESERVED_TOOLSETS[r]]
-    # An ibmi prebuilt entry's ``offload`` names a built-in tool of its
-    # reserved toolsets or a tool of its YAML toolsets.
-    unknown = [
-        n for n in ibmi_offload if n not in on_prebuilt and n not in tool_sources
-    ]
+    # An ibmi prebuilt entry's ``offload`` names a tool the entry attaches: a
+    # built-in tool of its reserved toolsets or a tool of its YAML toolsets.
+    on_toolsets = _toolset_tools(toolsets)
+    unknown = [n for n in ibmi_offload if n not in on_prebuilt and n not in on_toolsets]
     if unknown:
         raise ManifestError(
-            f"prebuilt[{ibmi_source}].offload: {', '.join(unknown)} is not a tool "
-            "of its toolsets."
+            f"prebuilt: prebuilt offload for {ibmi_source!r} names "
+            f"{', '.join(unknown)}, which is not attached"
         )
+    # Agent functions (Toolbox and built-in IBM i tools) and IBM i YAML tools
+    # are two name spaces: a YAML tool may share a built-in tool's name.
     offload = {
         **{name: True for a in attached.values() for name in a.offload},
-        **dict.fromkeys(ibmi_offload, True),
-        **{n: t["offload"] for n, t in tools.items() if "offload" in t},
+        **{n: True for n in ibmi_offload if n in on_prebuilt},
+        **{n: t["offload"] for n, t in toolbox_tools.items() if "offload" in t},
+    }
+    yaml_offload = {
+        **{n: True for n in ibmi_offload if n in on_toolsets},
+        **{n: t["offload"] for n, t in ibmi_tools.items() if "offload" in t},
     }
     specs: dict[str, SourceSpec] = {}
     for name, doc in sources.items():
@@ -863,4 +871,5 @@ def check(
         ibmi_tool_sources=tool_sources if ibmi_sources else {},
         ibmi_default_source=ibmi_source,
         offload=offload,
+        yaml_offload=yaml_offload,
     )
