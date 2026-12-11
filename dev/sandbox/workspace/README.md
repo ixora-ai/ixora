@@ -1,7 +1,7 @@
 <!-- Rendered by `sbx workspace` from dev/sandbox/workspace/ in the ixora repo. -->
 # Ixora agent workbench: sandbox '@NAME@'
 
-A git workspace for building ixora agents with a coding assistant, the `build-ibmi-agent` skill, manifest v2, and the in-development CLI. Everything here applies to dev sandbox '@NAME@' (@API_URL@), never to your real ixora instance.
+A git workspace for building ixora agents with a coding assistant, the `build-ixora-agent` skill, `ixora/v3` manifests, and the in-development CLI. Everything here applies to dev sandbox '@NAME@' (@API_URL@), never to your real ixora instance.
 
 ## Start
 
@@ -21,12 +21,12 @@ The sandbox needs a model key and your IBM i sign-on once. Type the secrets at t
 
 ```bash
 ixora models providers add anthropic
-ixora connections add --host <ibmi-host> --user <USER>
+ixora connections add acmedev --type ibmi --host <ibmi-host> --user <USER>
 ```
 
 ## Example agents
 
-`agents/system-status.yaml` (one file, one implicit profile) and `agents/system-triage/` (a folder with two profile slots) work on any IBM i 7.4 or later:
+`agents/system-status.yaml` (one file, one IBM i source) and `agents/system-triage/` (a folder with two IBM i sources) work on any IBM i 7.4 or later. Their sources run on the connection `acmedev`; `--connection <source>=<name>` at apply names another:
 
 ```bash
 ixora agents apply agents/system-status.yaml

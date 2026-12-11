@@ -1,6 +1,7 @@
 tools:
   system_status:
-    profile: inspect
+    type: ibmi-sql
+    source: inspect
     description: "System-wide CPU utilization, job counts, main storage, system ASP and temporary storage."
     statement: |
       SELECT S.HOST_NAME, A.AVERAGE_CPU_UTILIZATION, A.MAXIMUM_CPU_UTILIZATION,
@@ -9,11 +10,10 @@ tools:
              S.CURRENT_TEMPORARY_STORAGE, S.MAXIMUM_TEMPORARY_STORAGE_USED
         FROM QSYS2.SYSTEM_STATUS_INFO S
        CROSS JOIN TABLE(QSYS2.SYSTEM_ACTIVITY_INFO()) A
-    security: { readOnly: true }
-    annotations: { readOnlyHint: true }
 
   memory_pools:
-    profile: inspect
+    type: ibmi-sql
+    source: inspect
     description: "Shared and private memory pools with size, active threads, and page faults since the last reset."
     statement: |
       SELECT POOL_NAME, SYSTEM_POOL_ID, CURRENT_SIZE, RESERVED_SIZE,
@@ -21,11 +21,10 @@ tools:
              ELAPSED_DATABASE_FAULTS, ELAPSED_NON_DATABASE_FAULTS, PAGING_OPTION
         FROM QSYS2.MEMORY_POOL_INFO
        ORDER BY SYSTEM_POOL_ID
-    security: { readOnly: true }
-    annotations: { readOnlyHint: true }
 
   subsystems:
-    profile: inspect
+    type: ibmi-sql
+    source: inspect
     description: "Active subsystems, busiest first, with current and maximum active jobs."
     statement: |
       SELECT SUBSYSTEM_DESCRIPTION_LIBRARY, SUBSYSTEM_DESCRIPTION,
@@ -33,5 +32,3 @@ tools:
         FROM QSYS2.SUBSYSTEM_INFO
        WHERE STATUS = 'ACTIVE'
        ORDER BY CURRENT_ACTIVE_JOBS DESC
-    security: { readOnly: true }
-    annotations: { readOnlyHint: true }
