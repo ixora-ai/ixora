@@ -875,9 +875,14 @@ def test_oracle_fields_that_connect_unchecked_are_for_admins(env, field: str) ->
             400,
             "source_host_refused",
         )
-        assert caught.value.detail.startswith(
+        assert caught.value.detail == (
             f"sources.erp.{field}: names where the source connects, or reads a "
             "file of the instance, which Ixora cannot check"
+            + (
+                "; an instance connection may not set it."
+                if scope == "instance"
+                else "; only an admin may set it."
+            )
         )
     check_document("oracle", doc, ROOT, "personal", where="sources.erp")
 

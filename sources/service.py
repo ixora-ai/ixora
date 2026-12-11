@@ -671,8 +671,7 @@ def _refuse_internal(
                     "; an instance connection may not set it."
                     if scope == "instance"
                     else "; only an admin may set it."
-                )
-                + " Put the host in host.",
+                ),
             )
         if raw is None:
             raise ApiError(
