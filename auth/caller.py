@@ -201,18 +201,18 @@ def _within_roles(name: str, row: Owner, scopes: list[str]) -> None:
         )
 
 
-# The paths that run or continue an agent or team, and a Company Task's run
-# (a mount prefix may come first). agno's Company tick starts an accepted
-# Task's run on that route with its internal token, naming the person who
-# accepted the Task as the owner (none when nobody did).
-_RUN_PATH = re.compile(r"/(agents|teams)/([^/]+)/runs(?:/[^/]+/continue)?/?$")
+# The paths that run or continue an agent, team or workflow, and a Company
+# Task's run (a mount prefix may come first). agno's Company tick starts an
+# accepted Task's run on that route with its internal token, naming the
+# person who accepted the Task as the owner (none when nobody did).
+_RUN_PATH = re.compile(r"/(agents|teams|workflows)/([^/]+)/runs(?:/[^/]+/continue)?/?$")
 _TASK_RUN_PATH = re.compile(r"/company/tasks/[^/]+/runs/?$")
 
 
 def _runs_stored(route: str) -> bool:
     """Whether ``route`` (``"METHOD /path"``) runs or continues a stored
-    agent or team (not one a top-level code component with its id serves),
-    or runs a Company Task, which always runs an agent or team."""
+    agent, team or workflow (not one a top-level code component with its id
+    serves), or runs a Company Task, which always runs an agent or team."""
     method, _, path = route.partition(" ")
     if method != "POST":
         return False
@@ -363,7 +363,16 @@ class CallerMiddleware:
 
         state["principal"] = principal
         reset = current_principal.set(principal)
-        reset_scopes = acting_scopes.set(list(state[CALLER_SCOPES]))
+        # An ownerless internal request acts for nobody, so a run it starts
+        # holds no scope for the per-member check (its token's scopes stay
+        # on the request for agno's gate). Without sign-in it is the local
+        # admin's, as every request there is.
+        acting = (
+            []
+            if principal is SCHEDULER_PRINCIPAL and self._mode != "none"
+            else list(state[CALLER_SCOPES])
+        )
+        reset_scopes = acting_scopes.set(acting)
         try:
             await self.app(scope, receive, send)
         except Exception:
@@ -546,7 +555,7 @@ class CallerMiddleware:
                     403,
                     "run_owner_required",
                     "This run has no owner: a schedule or task must belong to a "
-                    "user or service account to run an agent or team.",
+                    "user or service account to run an agent, team or workflow.",
                 )
             return SCHEDULER_PRINCIPAL, token
         owner = unquote(raw_owner)

@@ -28,6 +28,7 @@ from tests.http.conftest import Callers
 from tests.http.test_team_manifest import _Store
 
 TEAM = "shop-team"
+FLOW = "shop-flow"
 SALES, SUPPORT = "postgres-sales", "mysql-support"
 
 
@@ -69,6 +70,7 @@ def store(monkeypatch: pytest.MonkeyPatch) -> _Store:
         owner="alice",
         links=_links([SALES, SUPPORT]),
     )
+    found.put(FLOW, "workflow", {"id": FLOW, "name": FLOW, "steps": []}, owner="alice")
     for module in (guard_mod, agents_mod, db.session):
         monkeypatch.setattr(module, "get_postgres_db", lambda: found)
     return found
@@ -89,6 +91,12 @@ def client(store: _Store, callers: Callers) -> TestClient:
     @app.post("/agents/{agent_id}/runs")
     def run_agent(agent_id: str) -> dict[str, str]:
         return {"ran": agent_id}
+
+    @app.post("/workflows/{workflow_id}/runs")
+    def run_workflow(workflow_id: str) -> dict[str, Any]:
+        from auth.caller import run_scopes
+
+        return {"ran": workflow_id, "scopes": run_scopes()}
 
     @app.post("/company/tasks/{task_id}/runs")
     def run_task(task_id: str) -> dict[str, str]:
@@ -181,7 +189,7 @@ def test_a_scheduled_run_is_checked_against_its_owner(client, callers, roles) ->
 
 OWNER_REQUIRED = (
     "This run has no owner: a schedule or task must belong to a user or service "
-    "account to run an agent or team."
+    "account to run an agent, team or workflow."
 )
 
 
@@ -189,12 +197,14 @@ def test_an_unowned_request_may_not_run_a_stored_agent_team_or_task(
     client, callers
 ) -> None:
     """agno's internal token with no owner (a schedule that belongs to
-    nobody) runs or continues no stored agent or team, and starts no Company
-    Task run."""
+    nobody) runs or continues no stored agent, team or workflow, and starts
+    no Company Task run."""
     for path in (
         f"/teams/{TEAM}/runs",
         f"/teams/{TEAM}/runs/r1/continue",
         f"/agents/{SALES}/runs",
+        f"/workflows/{FLOW}/runs",
+        f"/workflows/{FLOW}/runs/r1/continue",
     ):
         resp = _post(client, callers, SCHEDULER_PRINCIPAL, path)
         assert resp.status_code == 403, path
@@ -239,6 +249,16 @@ def test_an_unowned_request_that_runs_nothing_stored_passes(client, callers) -> 
     assert client.get("/schedules", headers=headers).status_code == 200
     resp = _post(client, callers, SCHEDULER_PRINCIPAL, "/teams/no-such-team/runs")
     assert resp.status_code == 200, resp.text
+
+
+def test_an_unowned_request_acts_with_no_scopes(client, callers) -> None:
+    """Its token's scopes pass agno's gate, but a run it starts acts for
+    nobody: the per-member check sees no scopes, so a stored agent reached
+    through something not stored (agno's background fallback copies the
+    request's context into the run) is refused."""
+    resp = _post(client, callers, SCHEDULER_PRINCIPAL, "/workflows/no-such-flow/runs")
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"ran": "no-such-flow", "scopes": []}
 
 
 def test_the_manager_team_is_not_checked(client, callers, roles) -> None:
