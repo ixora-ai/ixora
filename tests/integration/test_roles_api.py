@@ -733,7 +733,7 @@ def test_no_route_gives_the_scheduler_role(stack: SimpleNamespace) -> None:
     client: TestClient = stack.client
     admin = _admin(stack)
     bob = _join(client, admin, "bob")
-    _mint(client, bob, "ci", "member")
+    _mint(client, bob, "ci", "member", allow_privileged=True)
 
     refusals = [
         client.post(
