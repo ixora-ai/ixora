@@ -479,20 +479,6 @@ def _stack_addresses() -> set[_Address]:
     return _looked_up({*_stack_hosts(), socket.gethostname()}) | _gateway_addresses()
 
 
-def _carried(address: _Address) -> list[_Address]:
-    """``address``, and the IPv4 address an IPv6 one carries (mapped,
-    translated, compatible, NAT64, 6to4, Teredo)."""
-    from toolkits.ssrf import _embedded_ipv4
-
-    if isinstance(address, ipaddress.IPv4Address):
-        return [address]
-    carried: list[_Address] = [address]
-    if address.ipv4_mapped is not None:
-        carried.append(address.ipv4_mapped)
-    carried += _embedded_ipv4(address)
-    return carried
-
-
 _NOT_ONE_HOST = "is not a single host name or IP address"
 _GATEWAY = "is the container host's gateway, which reaches this instance's own services"
 
@@ -512,7 +498,7 @@ def _host_refusal(host: str, person: str) -> str | None:
         if bracketed or not _HOST_NAME.fullmatch(name):
             return _NOT_ONE_HOST
     name = name.lower().rstrip(".")
-    from toolkits.ssrf import GATEWAY_HOSTS, _stack_hosts
+    from toolkits.ssrf import GATEWAY_HOSTS, _carried, _stack_hosts
 
     if name in GATEWAY_HOSTS:
         return _GATEWAY

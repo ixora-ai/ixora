@@ -529,9 +529,14 @@ def test_an_address_of_the_container_hosts_gateway_is_refused(
 
     monkeypatch.setattr(ssrf, "ROUTE_FILE", _route_file(tmp_path, "22D8B85D"))
     assert str(ssrf.gateway_address()) == _PUBLIC_V4
-    dns["mcp.example.com"] = [_PUBLIC_V4]
-    with pytest.raises(UrlRefused, match="resolves to the container host's gateway"):
-        check_url("https://mcp.example.com/mcp", person="alice", allow_private=False)
+    for address in (_PUBLIC_V4, f"::ffff:{_PUBLIC_V4}"):
+        dns["mcp.example.com"] = [address]
+        with pytest.raises(
+            UrlRefused, match="resolves to the container host's gateway"
+        ):
+            check_url(
+                "https://mcp.example.com/mcp", person="alice", allow_private=False
+            )
 
 
 @pytest.mark.parametrize(

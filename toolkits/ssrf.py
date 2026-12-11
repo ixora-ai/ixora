@@ -121,6 +121,16 @@ def _embedded_ipv4(ip: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
     return []
 
 
+def _carried(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """``ip``, and the IPv4 addresses an IPv6 one carries."""
+    if isinstance(ip, ipaddress.IPv4Address):
+        return [ip]
+    mapped = [ip.ipv4_mapped] if ip.ipv4_mapped is not None else []
+    return [ip, *mapped, *_embedded_ipv4(ip)]
+
+
 def _global(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return ip.is_global and not ip.is_multicast
 
@@ -227,6 +237,8 @@ def public_addresses(host: str, port: int, person: str) -> list[str]:
     if not all(_public(address) for address in addresses):
         raise UrlRefused(f"{host} resolves to a private address")
     gateway = gateway_address()
-    if any(ipaddress.ip_address(a.split("%", 1)[0]) == gateway for a in addresses):
+    if gateway is not None and any(
+        gateway in _carried(ipaddress.ip_address(a.split("%", 1)[0])) for a in addresses
+    ):
         raise UrlRefused(f"{host} resolves to the container host's gateway")
     return list(dict.fromkeys(addresses))
