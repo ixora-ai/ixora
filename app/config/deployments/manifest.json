@@ -2,17 +2,17 @@
   "version": 2,
   "packs": [
     {
-      "id": "ibmi-core",
-      "name": "IBM i Core",
-      "version": "56ad85671d35",
+      "id": "core",
+      "name": "Core",
+      "version": "b8fd5f6a1ba9",
       "description": "The shared knowledge bases; the IBM i agents and the IBM i team are example manifests in examples/ibmi-agents.",
       "depends_on": [],
       "gated_by": null,
       "components": [
         {
-          "id": "ibmi-knowledge",
+          "id": "learned-knowledge",
           "kind": "knowledge",
-          "label": "IBM i Learned Knowledge",
+          "label": "Learned Knowledge",
           "description": "Accumulated agent learnings (learned-knowledge store).",
           "needs": [],
           "gated_by": null

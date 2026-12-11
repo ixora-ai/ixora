@@ -902,7 +902,7 @@ def _base(name: str, table: str) -> Any:
 
 @pytest.fixture
 def two_bases() -> Callable[[Principal], tuple[TestClient, str, str]]:
-    learned = _base("IBM i Learned Knowledge", guard_mod.LEARNED_TABLE)
+    learned = _base("Learned Knowledge", guard_mod.LEARNED_TABLE)
     user = _base("User Documents", "user_knowledge")
     learned_id = _generate_knowledge_id(learned.name, "os-db", "knowledge")
     user_id = _generate_knowledge_id(user.name, "os-db", "knowledge")

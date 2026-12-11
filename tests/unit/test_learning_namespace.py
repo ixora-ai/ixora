@@ -54,7 +54,7 @@ def _stub_factory_infra(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(factory, "_default_learning_model", lambda: None)
     # setitem, not setattr: setattr's save-the-old-value getattr would trip
     # the module's lazy __getattr__ and build the real PgVector.
-    monkeypatch.setitem(knowledge_mod.__dict__, "ibmi_knowledge", None)
+    monkeypatch.setitem(knowledge_mod.__dict__, "learned_knowledge", None)
     monkeypatch.setattr(
         factory,
         "_shared_learning",

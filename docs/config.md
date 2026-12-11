@@ -103,7 +103,7 @@ IXORA_AGENT_MODEL=vllm:llama-3.1-8b
 
 ### Embedding model
 
-`IXORA_EMBEDDING_MODEL` sets the embedder of every built-in knowledge base (User Documents, IBM i Security Knowledge, IBM i Learned Knowledge), and the default embedder of a knowledge base created with `ixora knowledge create`. A created knowledge base keeps its own embedder: changing this setting leaves it alone. See [knowledge.md](knowledge.md#created-knowledge-bases). It takes `provider:model`, like a chat model. The provider is the text before the first colon, so `ollama:nomic-embed-text:latest` keeps its tag.
+`IXORA_EMBEDDING_MODEL` sets the embedder of every built-in knowledge base (User Documents, IBM i Security Knowledge, Learned Knowledge), and the default embedder of a knowledge base created with `ixora knowledge create`. A created knowledge base keeps its own embedder: changing this setting leaves it alone. See [knowledge.md](knowledge.md#created-knowledge-bases). It takes `provider:model`, like a chat model. The provider is the text before the first colon, so `ollama:nomic-embed-text:latest` keeps its tag.
 
 | Provider | Example | Credentials |
 |---|---|---|

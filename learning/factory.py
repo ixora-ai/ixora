@@ -311,9 +311,9 @@ def _build_learning(
         # Deferred import: ``learning.knowledge`` constructs a PgVector on
         # first access (PEP 562 ``__getattr__``), which touches Postgres.
         # Importing inside the function keeps tier-1 unit tests infra-free.
-        from learning.knowledge import ibmi_knowledge
+        from learning.knowledge import learned_knowledge as base
 
-        knowledge_obj = ibmi_knowledge
+        knowledge_obj = base
         learned_knowledge = LearnedKnowledgeConfig(
             mode=config.learned_knowledge_mode or config.mode,
             schema=RedactedLearnedKnowledge,

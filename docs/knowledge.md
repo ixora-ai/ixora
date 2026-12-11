@@ -4,11 +4,11 @@ Ixora serves three built-in knowledge bases, plus the ones people create at run 
 
 | Display name | Pack id | Vector table | Contents | Searched by |
 |---|---|---|---|---|
-| IBM i Learned Knowledge | `ibmi-knowledge` | `ibmi_learned_knowledge` | Insights agents save | every agent, through `search_learnings` |
+| Learned Knowledge | `learned-knowledge` | `learned_knowledge` | Insights agents save | every agent, through `search_learnings` |
 | IBM i Security Knowledge | `security-knowledge` | `security_knowledge` | Curated security JSON once loaded | Security Agent |
 | User Documents | `user-knowledge` | `user_knowledge` | Uploaded documents; ships empty | Knowledge Agent |
 
-All three are declared in the `ibmi-core` pack and built by `knowledge/factory.py:create_knowledge()`:
+All three are declared in the `core` pack and built by `knowledge/factory.py:create_knowledge()`:
 
 - PgVector with hybrid search (semantic plus keyword).
 - A contents table named `<vector table>_contents`.

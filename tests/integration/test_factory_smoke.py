@@ -23,11 +23,11 @@ class TestPackResolution:
     def test_default_selection_resolves(self) -> None:
         ids, source_path = read_selection(None)
         plan = resolve_selection(ids)
-        assert "ibmi-core" in plan.selected_packs
+        assert "core" in plan.selected_packs
         # The IBM i agents and team are example manifests, not pack components.
         assert plan.selected_keys["agents"] == []
         assert plan.selected_keys["teams"] == []
-        assert "ibmi-knowledge" in plan.selected_keys["knowledge"]
+        assert "learned-knowledge" in plan.selected_keys["knowledge"]
         assert source_path is None
 
     def test_full_yaml_matches_all_packs(self) -> None:
@@ -43,7 +43,7 @@ class TestComponentLoading:
         if not os.environ.get("OPENAI_API_KEY"):
             pytest.skip("OPENAI_API_KEY required: agents construct an embedder")
         config = tmp_path / "deploy.yaml"
-        config.write_text("packs:\n  - ibmi-core\n")
+        config.write_text("packs:\n  - core\n")
         dep = load_deployment(config)
         assert isinstance(dep, Deployment)
         assert len(dep.agents) == 0

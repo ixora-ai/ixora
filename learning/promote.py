@@ -2,7 +2,7 @@
 
 agno's ``/learnings`` routes read ``agno_learnings``, where entity memory
 lives; learned knowledge lives only in the knowledge base
-(``ibmi_learned_knowledge`` and its ``_contents`` table), which no agno route
+(``learned_knowledge`` and its ``_contents`` table), which no agno route
 lists by namespace. :func:`list_knowledge` lists it, one entry per content.
 
 Promotion copies one learning from an agent's namespace into ``shared``
@@ -33,7 +33,7 @@ from learning.namespaces import SHARED_NAMESPACE
 
 ENTITY_MEMORY = "entity_memory"
 # The learned-knowledge tables (learning.knowledge), in the database's schema.
-VECTOR_TABLE = "ibmi_learned_knowledge"
+VECTOR_TABLE = "learned_knowledge"
 CONTENTS_TABLE = f"{VECTOR_TABLE}_contents"
 
 

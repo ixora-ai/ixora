@@ -1,4 +1,4 @@
-"""IBM i Core pack — the knowledge bases the IBM i agents use.
+"""Core pack — the knowledge bases every deployment ships.
 
 The IBM i agents and the IBM i team are example manifests
 (``examples/ibmi-agents/``).
@@ -8,18 +8,18 @@ from __future__ import annotations
 
 from app.packs import Pack, knowledge
 
-IBMI_CORE = Pack(
-    id="ibmi-core",
-    name="IBM i Core",
+CORE = Pack(
+    id="core",
+    name="Core",
     description=(
         "The shared knowledge bases; the IBM i agents and the IBM i team are "
         "example manifests in examples/ibmi-agents."
     ),
     knowledge=(
         knowledge(
-            "ibmi-knowledge",
-            "learning:ibmi_knowledge",
-            label="IBM i Learned Knowledge",
+            "learned-knowledge",
+            "learning:learned_knowledge",
+            label="Learned Knowledge",
             description="Accumulated agent learnings (learned-knowledge store).",
         ),
         knowledge(

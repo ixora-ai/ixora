@@ -92,7 +92,7 @@ _ROWS = re.compile(
 )
 _SEARCH = re.compile(r"/knowledge/search/?$")
 # The vector table of the learned-knowledge base (``learning.knowledge``).
-LEARNED_TABLE = "ibmi_learned_knowledge"
+LEARNED_TABLE = "learned_knowledge"
 
 # The readers a member may name for a URL (agno's ReaderFactory keys): each
 # parses the bytes fetched for it and fetches nothing itself.

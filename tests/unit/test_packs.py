@@ -234,9 +234,9 @@ class TestReadSelection:
 
     def test_explicit_list(self, tmp_path) -> None:
         config = tmp_path / "c.yaml"
-        config.write_text("packs:\n  - ibmi-core\n  - ibmi-core\n")
+        config.write_text("packs:\n  - core\n  - core\n")
         ids, _ = read_selection(config)
-        assert ids == ["ibmi-core"]  # de-duplicated
+        assert ids == ["core"]  # de-duplicated
 
     def test_invalid_string_raises(self, tmp_path) -> None:
         config = tmp_path / "c.yaml"
@@ -282,13 +282,13 @@ class TestManifest:
         manifest = emit_manifest()
         assert manifest["version"] == 2
         pack_ids = {p["id"] for p in manifest["packs"]}
-        assert "ibmi-core" in pack_ids
+        assert "core" in pack_ids
 
     def test_core_components(self) -> None:
         manifest = emit_manifest()
-        core = next(p for p in manifest["packs"] if p["id"] == "ibmi-core")
+        core = next(p for p in manifest["packs"] if p["id"] == "core")
         ids = {c["id"] for c in core["components"]}
-        assert ids == {"ibmi-knowledge", "security-knowledge", "user-knowledge"}
+        assert ids == {"learned-knowledge", "security-knowledge", "user-knowledge"}
 
     def test_default_true_gate_emits_null(self) -> None:
         # enable_builder defaults True -> opt-out -> gated_by null, not "requires".
@@ -330,7 +330,7 @@ class TestPackFingerprint:
         return emit_manifest(packs=[pack])["packs"][0]["version"]
 
     def test_pack_version_is_short_hex_digest(self) -> None:
-        core = next(p for p in emit_manifest()["packs"] if p["id"] == "ibmi-core")
+        core = next(p for p in emit_manifest()["packs"] if p["id"] == "core")
         assert core["version"] != "1.0"
         assert len(core["version"]) == 12
         int(core["version"], 16)  # a hex digest, not a semver literal

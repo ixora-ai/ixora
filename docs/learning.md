@@ -70,12 +70,12 @@ The four IBM i example agents use `shared`. Apply refuses a written `true` or `i
 
 | Table | Holds |
 |---|---|
-| `ibmi_learned_knowledge`, `ibmi_learned_knowledge_contents` | `LearnedKnowledge` (PgVector, hybrid search) |
+| `learned_knowledge`, `learned_knowledge_contents` | `LearnedKnowledge` (PgVector, hybrid search) |
 | `ai.agno_learnings` | `user_profile`, `user_memory`, `session_context`, `entity_memory`, `decision_log` |
 
 Learnings are shared across users, so a secret an agent saves into one is masked before it is stored: `skills.secret_scan.redact` replaces credential shapes and CL or SQL password parameters with `********` ([skills.md](skills.md#secret-scan)). `ai.agno_learnings` is masked by the database's writes (`db/redacted.py`), learned knowledge by its schema (`RedactedLearnedKnowledge` in `learning/factory.py`). The vault's values are not compared: a masked guess would tell a member it is another user's secret.
 
-agno creates the tables on first use. `ibmi_learned_knowledge` has agno 3.0's `user_id` column, added at boot by the migration in `db/migrate.py` ([architecture.md](architecture.md#boot-migration)). `LearnedKnowledgeStore` writes and searches without a user id, so learned knowledge stays shared when user isolation is on.
+agno creates the tables on first use. `learned_knowledge` has agno 3.0's `user_id` column, added at boot by the migration in `db/migrate.py` ([architecture.md](architecture.md#boot-migration)). `LearnedKnowledgeStore` writes and searches without a user id, so learned knowledge stays shared when user isolation is on.
 
 ## Inspect and manage learnings
 

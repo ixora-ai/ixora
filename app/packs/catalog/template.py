@@ -15,7 +15,7 @@ IBM i Work Management pack, to copy and edit. To ship a pack for real:
 3. Run ``make manifest``.
 
 That is the entire "add a pack" operation — one pack file plus one import line.
-Note ``depends_on=("ibmi-core",)``: selecting this pack pulls ibmi-core in
+Note ``depends_on=("core",)``: selecting this pack pulls core in
 wholesale, and the ``needs=`` edges below are cross-pack sanity checks, not a
 second dependency graph.
 """
@@ -28,7 +28,7 @@ TEMPLATE_PACK = Pack(
     id="work-management",
     name="IBM i Work Management",
     description="Jobs, subsystems, job queues, and lock-contention monitoring.",
-    depends_on=("ibmi-core",),
+    depends_on=("core",),
     knowledge=(
         knowledge(
             "work-management-knowledge",
@@ -43,7 +43,7 @@ TEMPLATE_PACK = Pack(
             "agents.ibmi_work_management:work_management_agent",
             label="IBM i Work Management Agent",
             description="Monitors jobs, subsystems, and job queues; replaces WRKACTJOB.",
-            needs=("ibmi-knowledge", "work-management-knowledge"),
+            needs=("learned-knowledge", "work-management-knowledge"),
         ),
     ),
     teams=(

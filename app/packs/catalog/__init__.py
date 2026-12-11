@@ -10,6 +10,6 @@ listed until its modules exist — copy it to start a new pack.
 from __future__ import annotations
 
 from app.packs import Pack
-from app.packs.catalog.ibmi_core import IBMI_CORE
+from app.packs.catalog.core import CORE
 
-ALL_PACKS: tuple[Pack, ...] = (IBMI_CORE,)
+ALL_PACKS: tuple[Pack, ...] = (CORE,)

@@ -267,7 +267,7 @@ def migrate_vector_user_id(vector_db: PgVector) -> None:
 OLD_LEARNING_NAMESPACE = "ibmi"
 SHARED_LEARNING_NAMESPACE = "shared"
 # The learned-knowledge tables (learning.knowledge), in the database's schema.
-LEARNED_KNOWLEDGE_TABLE = "ibmi_learned_knowledge"
+LEARNED_KNOWLEDGE_TABLE = "learned_knowledge"
 
 
 def rename_learning_namespace(db: PostgresDb | None = None) -> dict[str, int]:
@@ -278,9 +278,9 @@ def rename_learning_namespace(db: PostgresDb | None = None) -> dict[str, int]:
       the ``learning_id``, which for an entity embeds the namespace
       (``build_learning_id``). A row whose new id is already taken stays and is
       logged as a conflict.
-    - ``ibmi_learned_knowledge``: ``meta_data``, ``filters``, and the JSON text
+    - ``learned_knowledge``: ``meta_data``, ``filters``, and the JSON text
       in ``content`` when it is valid JSON (a long learning's chunks are not).
-    - ``ibmi_learned_knowledge_contents``: ``metadata``.
+    - ``learned_knowledge_contents``: ``metadata``.
 
     ``content_hash`` and the contents id stay as they were, so a learning
     saved again after the rename can be stored a second time. Idempotent, and

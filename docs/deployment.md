@@ -41,7 +41,7 @@ packs: all
 
   ```yaml
   packs:
-    - ibmi-core
+    - core
   ```
 
 ## Company OS and Ixora Assistant
@@ -90,7 +90,7 @@ Access is in [auth/README.md](../auth/README.md#company-os-and-ixora-assistant).
 
 <!-- When you add a component, update these tables and its pack in app/packs/catalog/. -->
 
-The `ibmi-core` pack declares the three knowledge bases and no agent, team or workflow that the instance serves.
+The `core` pack declares the three knowledge bases and no agent, team or workflow that the instance serves.
 
 ### Agents
 
@@ -118,7 +118,7 @@ Served with `IXORA_COMPANY` on, by `app/company.py`. Not in a pack.
 
 | ID | Object |
 |---|---|
-| `ibmi-knowledge` | `learning:ibmi_knowledge` |
+| `learned-knowledge` | `learning:learned_knowledge` |
 | `security-knowledge` | `knowledge.security.knowledge_base:security_knowledge` |
 | `user-knowledge` | `knowledge.user.knowledge_base:user_knowledge` |
 

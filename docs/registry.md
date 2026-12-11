@@ -17,7 +17,7 @@ The agno `Registry` holds the live objects that stored components reference by n
 | Slack toolkit | `agents.utils.toolsets.slack_tools()` | Only when `SLACK_TOKEN` is set. |
 | Models | `registry/models.py:create_model_entries()` | The default, team, and leader models, plus every `IXORA_MODELS` entry, deduplicated. A malformed `IXORA_MODELS` entry is logged and skipped. Models admins add through the API (`ixora.model_catalog`) are not registered: stored agents do not need them here (see below). |
 | Database | `registry/databases.py:create_db_entries()` | The shared Postgres database. |
-| Knowledge bases | `registry/databases.py:knowledge_entries()` | IBM i Learned Knowledge, IBM i Security Knowledge, User Documents (`create_knowledge_entries()`), plus the created ones (`knowledge/bases.py`). A stored `knowledge: {"name": ...}` resolves by agno's name: the display name of a built-in base, the id of a created one. |
+| Knowledge bases | `registry/databases.py:knowledge_entries()` | Learned Knowledge, IBM i Security Knowledge, User Documents (`create_knowledge_entries()`), plus the created ones (`knowledge/bases.py`). A stored `knowledge: {"name": ...}` resolves by agno's name: the display name of a built-in base, the id of a created one. |
 | Vector databases | `registry/databases.py:create_vector_db_entries()` | Each knowledge base's own `PgVector`, not a copy (see below). |
 | Learning machine | `learning.get_learning()` | The shared machine named `ixora`; a stored `learning: {"name": "ixora"}` resolves to it. See [learning.md](learning.md). |
 

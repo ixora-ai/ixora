@@ -35,7 +35,7 @@ class TestStorageBuilders:
         from learning._storage import _vector_db
 
         v = _vector_db()
-        assert v.table_name == "ibmi_learned_knowledge"
+        assert v.table_name == "learned_knowledge"
 
 
 class TestQueries:
@@ -144,8 +144,8 @@ def _empty_learning_tables(engine: Engine) -> None:
     have built it with another embedder's dimensions; agno's memoized contents
     database remembers its table, so that one is only emptied."""
     with engine.begin() as conn:
-        conn.execute(text("DROP TABLE IF EXISTS ai.ibmi_learned_knowledge"))
-        for table in ("ai.agno_learnings", "ai.ibmi_learned_knowledge_contents"):
+        conn.execute(text("DROP TABLE IF EXISTS ai.learned_knowledge"))
+        for table in ("ai.agno_learnings", "ai.learned_knowledge_contents"):
             if conn.execute(text("SELECT to_regclass(:t)"), {"t": table}).scalar():
                 conn.execute(text(f"DELETE FROM {table}"))
 
@@ -163,19 +163,19 @@ def machines(bound_engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[
 
     _empty_learning_tables(bound_engine)
     vector_db = PgVector(
-        table_name="ibmi_learned_knowledge",
+        table_name="learned_knowledge",
         db_engine=bound_engine,
         embedder=_StubEmbedder(),
         search_type=SearchType.hybrid,
     )
     vector_db.create()
     knowledge = Knowledge(
-        name="IBM i Learned Knowledge",
+        name="Learned Knowledge",
         vector_db=vector_db,
-        contents_db=get_postgres_db(contents_table="ibmi_learned_knowledge_contents"),
+        contents_db=get_postgres_db(contents_table="learned_knowledge_contents"),
         max_results=10,
     )
-    monkeypatch.setattr(knowledge_mod, "_ibmi_knowledge", knowledge)
+    monkeypatch.setattr(knowledge_mod, "_learned_knowledge", knowledge)
     monkeypatch.setattr(factory, "_default_learning_model", lambda: None)
     monkeypatch.setattr(factory, "_on_default", [])
     monkeypatch.setattr(
@@ -240,7 +240,7 @@ def test_each_mode_saves_and_searches_where_it_should(
         for r in _rows(
             bound_engine,
             "SELECT meta_data->>'namespace' AS ns, count(*) AS n "
-            "FROM ai.ibmi_learned_knowledge GROUP BY 1",
+            "FROM ai.learned_knowledge GROUP BY 1",
         )
     }
     assert namespaces == {"shared": 1, "agent:revenue.analyst": 1, "agent:audit-bot": 1}
@@ -406,20 +406,20 @@ def _namespace_counts(engine: Engine) -> dict[str, Any]:
             "WHERE learning_id LIKE 'entity\\_ibmi\\_%'"
         ),
         "vector_meta": count(
-            "SELECT count(*) FROM ai.ibmi_learned_knowledge "
+            "SELECT count(*) FROM ai.learned_knowledge "
             "WHERE meta_data->>'namespace' = 'ibmi'"
         ),
         "vector_filters": count(
-            "SELECT count(*) FROM ai.ibmi_learned_knowledge "
+            "SELECT count(*) FROM ai.learned_knowledge "
             "WHERE filters->>'namespace' = 'ibmi'"
         ),
         "vector_content": count(
-            "SELECT count(*) FROM ai.ibmi_learned_knowledge "
+            "SELECT count(*) FROM ai.learned_knowledge "
             "WHERE pg_input_is_valid(content, 'jsonb') "
             "AND content::jsonb->>'namespace' = 'ibmi'"
         ),
         "contents_meta": count(
-            "SELECT count(*) FROM ai.ibmi_learned_knowledge_contents "
+            "SELECT count(*) FROM ai.learned_knowledge_contents "
             "WHERE metadata->>'namespace' = 'ibmi'"
         ),
     }
@@ -559,7 +559,7 @@ def test_promote_copies_learned_knowledge_with_its_embedding(
     vectors = _rows(
         bound_engine,
         "SELECT meta_data->>'namespace' AS ns, filters->>'namespace' AS f, "
-        "content::jsonb->>'namespace' AS c FROM ai.ibmi_learned_knowledge "
+        "content::jsonb->>'namespace' AS c FROM ai.learned_knowledge "
         "WHERE content_id = :id",
         id=result["content_id"],
     )
