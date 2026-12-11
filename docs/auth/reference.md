@@ -33,7 +33,7 @@ Under `IXORA_AUTH=none`, `/auth/login`, `/auth/token`, `/auth/logout`, `/auth/lo
 
 | Route | Scope | Notes |
 |---|---|---|
-| `GET /auth/roles` | any caller | Every role for an admin; for anyone else the roles they may give their service accounts (`grantable`) and their own. Holder counts are `null` for a non-admin. |
+| `GET /auth/roles` | any caller | Every role for an admin; for anyone else the roles they may give their service accounts (`grantable`) and their own. Holder counts are `null` for a non-admin. `scheduler` is never `grantable`. |
 | `GET /auth/roles/{name}` | any caller | `404 role_not_found` also for a role the caller may not see. |
 | `POST /auth/roles` | `agent_os:admin` | Create `{name, scopes, description?}`. Names: 1-32 characters of a-z, 0-9, `_`, `-`, starting with a letter; not `admin`, `member` or `scheduler`. |
 | `PATCH /auth/roles/{name}` | `agent_os:admin` | `{scopes?, description?, default?: true}`. A scopes edit resyncs the service accounts it reaches; returns `{role, resynced_service_accounts}`. `409 role_locked` for `admin` and `scheduler`. |
