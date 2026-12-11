@@ -338,6 +338,28 @@ def test_a_bot_stored_without_the_option_has_it_off(vault: FakeVault) -> None:
     assert bot.reply_to_thread_after_mention is False
 
 
+def test_ixora_assistant_has_no_proactive_threads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """agno gives a Slack reply under a proactive post the post as a run
+    dependency only when OSManager has a Proactive setting. Ixora Assistant has
+    none, so no Slack reply carries that dependency."""
+    from types import SimpleNamespace
+
+    import agents.base
+    from agno.models.openai import OpenAIChat
+    from agno.os.manager.proactive import _setting
+
+    from app.company import company_options
+
+    monkeypatch.setattr(agents.base, "get_model", lambda: OpenAIChat(id="test"))
+    config = company_options()["manager"]
+    assert config.proactive is None
+    # AgentOS keeps the setting on its manager as ``_manager.config``.
+    agent_os = SimpleNamespace(_manager=SimpleNamespace(config=config))
+    assert _setting(agent_os) is None
+
+
 def test_only_the_sender_decides_a_paused_call(vault: FakeVault) -> None:
     """A mounted bot names no approvers and maps no users, so agno lets only
     the member who started a run approve, deny or stop it."""
