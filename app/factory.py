@@ -580,6 +580,10 @@ def create_agent_os(
     # continued run has a root span as a run does.
     install_trace_fields()
     trace_continues()
+    # Every file agno writes (stores, Company files) is masked like a session.
+    from filesystems.masking import install as install_file_masking
+
+    install_file_masking()
     if company:
         from app.company import wire_company
 
