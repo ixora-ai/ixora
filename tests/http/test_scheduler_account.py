@@ -36,8 +36,6 @@ from tests.unit.test_approval_mode import _Scripted
 
 ALICE = Principal(uuid4(), "alice", "member", False, credential_id=str(uuid4()))
 ADMIN = Principal(uuid4(), "admin", "admin", True, credential_id=str(uuid4()))
-# alice's schedule, as the caller middleware resolves it.
-ALICE_SCHEDULED = Principal(ALICE.id, "alice", "member", False, via="__scheduler__")
 
 
 @pytest.fixture(autouse=True)
@@ -418,3 +416,42 @@ def test_no_route_changes_the_account(
         "system_service_account",
     )
     assert row["revoked_at"] is None
+
+
+# --------------------------------------------------------------------------
+# The role
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("method", "body"),
+    [("PATCH", {"scopes": ["agents:read"]}), ("DELETE", None)],
+    ids=["edit", "delete"],
+)
+def test_nobody_edits_or_deletes_the_role(
+    build: Callable[..., FastAPI],
+    callers: Callers,
+    method: str,
+    body: dict[str, Any] | None,
+) -> None:
+    refused = TestClient(build()).request(
+        method, "/auth/roles/scheduler", json=body, headers=callers.headers(ADMIN)
+    )
+
+    assert (refused.status_code, refused.json()["error_id"]) == (409, "role_locked")
+
+
+def test_nobody_is_given_the_role() -> None:
+    """The check the invite, the role set, ``python -m auth invite`` and the
+    mint run once the role exists (their SQL runs against Postgres in the
+    integration tier)."""
+    from app.errors import ApiError
+    from auth.roles import refuse_scheduler_role
+
+    refuse_scheduler_role("member")
+    with pytest.raises(ApiError) as refused:
+        refuse_scheduler_role(SCHEDULER_ROLE)
+    assert (refused.value.status_code, refused.value.error_id) == (
+        409,
+        "role_reserved",
+    )
