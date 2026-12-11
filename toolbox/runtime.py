@@ -32,7 +32,8 @@ guard's lease, or takes its own. ``close`` (agno calls it in the run's
 **Each call.** agno's MCP entry point asks the toolkit for a session on every
 call (:meth:`ToolboxMCPTools.get_temporary_session_for_run`). The toolkit
 refuses the call when an owner of one of the process's connections is
-disabled (read at most every :data:`OWNER_SECONDS` per connection) or when
+disabled, or is not an admin while the connection signs in as the instance's
+own cloud identity (read at most every :data:`OWNER_SECONDS` per connection), or when
 the process disagrees with the run's override pin (:mod:`runtime.override`),
 counts the call in flight (waiting on the event loop, up to the call timeout,
 while every call slot of the process is taken), stamps the audit fields (:mod:`runtime.audit`) and
@@ -85,7 +86,7 @@ from uuid import UUID
 from agno.guardrails.base import BaseGuardrail
 from agno.tools.mcp import MCPTools
 
-from toolbox.render import IBMI, resolve_prebuilt
+from toolbox.render import IBMI, cloud_identity, resolve_prebuilt
 from toolbox.service import (
     Lease,
     ProcessKey,
@@ -588,10 +589,16 @@ _owners_lock = threading.Lock()
 
 def owner_refusal(agent_id: str, key: ProcessKey) -> str | None:
     """The ``connection_owner_disabled`` text when the owner of a personal
-    or agent-owned connection of ``key`` is disabled, or a refusal when the
-    connection is gone; else None. What it reads about a connection is
-    trusted for :data:`OWNER_SECONDS`."""
-    from connections.service import get_connections_service
+    or agent-owned connection of ``key`` is disabled, the
+    :class:`~connections.service.OwnerNotAdmin` text when such a connection
+    signs in as the instance's own cloud identity and its owner is not an
+    admin, or a refusal when the connection is gone; else None. What it
+    reads about a connection is trusted for :data:`OWNER_SECONDS`."""
+    from connections.service import (
+        OwnerNotAdmin,
+        get_connections_service,
+        owner_is_admin,
+    )
     from runtime.resolve import ConnectionOwnerDisabled, SourceConnectionGone
 
     now = time.monotonic()
@@ -607,19 +614,32 @@ def owner_refusal(agent_id: str, key: ProcessKey) -> str | None:
     if not wanted:
         return None
     found = get_connections_service().by_ids(UUID(c) for c in wanted)
+    texts: dict[str, str | None] = {}
+    for connection_id in wanted:
+        connection = found.get(UUID(connection_id))
+        text = None
+        if connection is None:
+            text = str(SourceConnectionGone(agent_id, "<source>"))
+        elif connection.scope != "instance" and connection.owner_disabled:
+            text = str(
+                ConnectionOwnerDisabled(
+                    agent_id, "<source>", connection.owner, connection.name
+                )
+            )
+        elif (
+            connection.scope != "instance"
+            and cloud_identity(connection.type, connection.config) is not None
+            and not owner_is_admin(connection.owner)
+        ):
+            text = (
+                f"{agent_id}: source '<source>': "
+                f"{OwnerNotAdmin(connection.owner, connection.name)}"
+            )
+        texts[connection_id] = text
     refusal: str | None = None
     with _owners_lock:
         for connection_id, source in wanted.items():
-            connection = found.get(UUID(connection_id))
-            text = None
-            if connection is None:
-                text = str(SourceConnectionGone(agent_id, "<source>"))
-            elif connection.scope != "instance" and connection.owner_disabled:
-                text = str(
-                    ConnectionOwnerDisabled(
-                        agent_id, "<source>", connection.owner, connection.name
-                    )
-                )
+            text = texts[connection_id]
             _owners[connection_id] = (now, text)
             if text is not None and refusal is None:
                 refusal = text.replace("<source>", source)

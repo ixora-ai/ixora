@@ -514,6 +514,8 @@ def test_a_call_is_refused_while_an_owner_is_disabled(
                 owner_disabled=owner["disabled"],
                 owner="devuser",
                 name="shop_ro",
+                type="postgres",
+                config={},
             )
             for i in ids
         }
@@ -542,6 +544,73 @@ def test_a_call_is_refused_while_an_owner_is_disabled(
     runtime._owners.clear()
     refusal = runtime.owner_refusal("sales", key)
     assert refusal is not None and "has no connection" in refusal
+    runtime._owners.clear()
+
+
+def test_a_call_is_refused_while_a_cloud_identity_owner_is_not_an_admin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A personal or agent-owned connection that signs in as the instance's
+    own cloud identity stops serving once its owner is not an admin, as
+    ``SourcesService.load`` refuses to start a process on it."""
+    import connections.service
+
+    admins = {"devuser"}
+    admin_reads: list[str] = []
+    rows: dict[str, Any] = {}
+
+    def is_admin(owner: str) -> bool:
+        admin_reads.append(owner)
+        return owner in admins
+
+    monkeypatch.setattr(connections.service, "owner_is_admin", is_admin)
+    monkeypatch.setattr(
+        connections.service,
+        "get_connections_service",
+        lambda: SimpleNamespace(by_ids=lambda ids: {i: rows[str(i)] for i in ids}),
+    )
+
+    def row(scope: str, type_: str, config: dict[str, Any]) -> Any:
+        return SimpleNamespace(
+            scope=scope,
+            owner_disabled=False,
+            owner="devuser",
+            name="lake",
+            type=type_,
+            config=config,
+        )
+
+    def key_for(connection: Any) -> ProcessKey:
+        connection_id = str(uuid4())
+        rows[connection_id] = connection
+        return ProcessKey("agent", "sales", 1, (("lake", connection_id, 1),))
+
+    runtime._owners.clear()
+    bigquery = key_for(row("personal", "bigquery", {"project": "acmedev"}))
+    assert runtime.owner_refusal("sales", bigquery) is None
+    admins.clear()
+    assert runtime.owner_refusal("sales", bigquery) is None  # read within 5 s
+    assert admin_reads == ["devuser"]
+    runtime._owners.clear()
+    refusal = runtime.owner_refusal("sales", bigquery)
+    assert refusal is not None
+    assert "source 'lake'" in refusal and "devuser is not an admin" in refusal
+    # An agent-owned redis connection with useGCPIAM is refused the same way.
+    redis = key_for(row("agent", "redis", {"useGCPIAM": True}))
+    assert runtime.owner_refusal("sales", redis) is not None
+    # An instance connection, and a type that uses its own login, are not.
+    assert (
+        runtime.owner_refusal("sales", key_for(row("instance", "bigquery", {}))) is None
+    )
+    assert (
+        runtime.owner_refusal("sales", key_for(row("personal", "postgres", {}))) is None
+    )
+    assert (
+        runtime.owner_refusal(
+            "sales", key_for(row("personal", "redis", {"useGCPIAM": False}))
+        )
+        is None
+    )
     runtime._owners.clear()
 
 
