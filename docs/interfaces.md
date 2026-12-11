@@ -82,4 +82,6 @@ When a message to a bot links to, or forwards, messages from the same conversati
 
 When Ixora Assistant starts a background run from a Slack thread, its bot posts the outcome in that thread when the run ends, as agno ships it. A completed run's post holds up to about 700 characters of its answer and says that the full result is in the run. A run that failed or paused gets a fixed sentence instead of its content. Before it posts, agno checks that the Slack message that asked for the run was sent by the person the run is for, and checks again with the bot's `default_role` that they may still run the agent or team; a person who lost that access gets nothing. The bot posts outside a run, so Ixora writes no `slack.run` line for it, and the run itself is stored as any run is.
 
+A Company Task that Ixora Assistant started from a Slack thread is reported the same way, with the same checks: when an attempt ends, the bot posts its outcome (ready for review, needs your input, failed, stopped, done or cancelled) in that thread, once per attempt.
+
 The Slack *toolkit* (`SLACK_TOKEN`, [toolkits.md](toolkits.md)) is separate: it lets an agent post to Slack. A bot's token is never read from the environment.
