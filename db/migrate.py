@@ -158,9 +158,11 @@ def ensure_company_tables(db: PostgresDb | None = None) -> None:
     """Create the tables agno's Company OS, its durable run queue and its
     file store use in ``db`` (default: the main database) when they are
     missing: the Company details, Goals, Sources, Projects and Tasks
-    (``ai.agno_company_*``), the job queue (``ai.agno_jobs``), and the files
-    of the wiki, each Task and Ixora Assistant's ``notes/`` (``fs.agno_fs``, in a
-    schema of its own, which the database role must be able to create).
+    (``ai.agno_company_*``), the job queue (``ai.agno_jobs``), and the file
+    store (``fs.agno_fs``, in a schema of its own, which the database role
+    must be able to create): the Company files of the wiki, each Goal and
+    each Task, each person's Ixora Assistant notes, and the manifest agents'
+    stores.
 
     agno creates each on first use, or the jobs table when the queue worker
     starts (a failure there is only a warning), and no ``MigrationManager``
