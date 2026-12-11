@@ -60,4 +60,14 @@ A Slack run starts inside the API process, not through the run routes. `interfac
 
 Slack must reach the API over public HTTPS. In a channel, the bot answers messages that mention it; it always answers direct messages.
 
+### Thread follow-ups
+
+By default a bot in a channel answers only a message that mentions it. A bot added with `--thread-follow-ups` (`reply_to_thread_after_mention` on `PUT /interfaces/slack/{kind}/{target_id}`) also answers an untagged reply in a thread where it was mentioned or has posted. Each such reply runs as its sender, as a mention does. The option is off unless it is given, and a change takes effect after a restart.
+
+The Slack app then needs the bot invited to the conversation, and the message event and history scope for the conversation's type: `message.channels` with `channels:history` for a public channel, `message.groups` with `groups:history` for a private channel, or `message.mpim` with `mpim:history` for a group DM.
+
+```bash
+ixora interfaces add slack --agent ibmi-agent --thread-follow-ups
+```
+
 The Slack *toolkit* (`SLACK_TOKEN`, [toolkits.md](toolkits.md)) is separate: it lets an agent post to Slack. A bot's token is never read from the environment.

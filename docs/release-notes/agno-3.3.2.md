@@ -45,7 +45,7 @@ agno calls a schedule's cron expression `cron`. The CLI sends `cron`, and the sc
 
 ### Slack
 
-A Slack bot can answer follow-up messages in a channel thread once it was mentioned there. The option is off by default; see [interfaces.md](../interfaces.md).
+A Slack bot can answer follow-up messages in a channel thread once it was mentioned there. The option is off by default; `ixora interfaces add slack --thread-follow-ups` turns it on, and the Slack app then needs a message event and history scope ([interfaces.md](../interfaces.md#thread-follow-ups)).
 
 ## Checks after the upgrade
 
