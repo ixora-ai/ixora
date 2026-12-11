@@ -1929,3 +1929,14 @@ def test_add_and_update_carry_the_documents_warnings(
     assert any("write switch of their own" in w for w in done.connection.warnings)
     # Stored nothing of them: a read has none.
     assert service.get(people["root"], "warehouse").warnings == []
+
+
+def test_owner_is_admin_reads_the_owners_role_now(
+    people: dict[str, Principal],
+) -> None:
+    """What a cloud-identity connection's process start asks of its owner."""
+    from connections.service import owner_is_admin
+
+    assert owner_is_admin(people["root"].name)
+    assert not owner_is_admin(people["adam"].name)
+    assert not owner_is_admin("nobody-by-this-name")

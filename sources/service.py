@@ -74,7 +74,9 @@ from connections.service import (
     SignOnThrottled,
     InvalidConnection,
     OwnerDisabled,
+    OwnerNotAdmin,
     get_connections_service,
+    owner_is_admin,
     normalize_host,
 )
 from db.engine import get_engine
@@ -1737,7 +1739,9 @@ class SourcesService:
         ``toolbox.start``, ``via`` the key's kind and ``actor``, who started
         it. Raises :class:`OwnerDisabled` for a personal or agent-owned
         connection whose owner is disabled, so no process starts on that
-        owner's secrets. ``tools`` are the tools of a ``tool`` process (an
+        owner's secrets, and :class:`OwnerNotAdmin` for one that signs in as
+        the instance's own cloud identity whose owner is not an admin (one
+        stored before that rule, or by an admin since made a member). ``tools`` are the tools of a ``tool`` process (an
         explore ``tool`` call)."""
         service = _toolbox()
         documents: dict[str, dict[str, Any]] = {}
@@ -1766,6 +1770,12 @@ class SourcesService:
                 raise LookupError(f"The connection of source {source} is gone")
             if row.scope != "instance" and row.owner_disabled:
                 raise OwnerDisabled(row.owner, row.name)
+            if (
+                row.scope != "instance"
+                and cloud_identity(row.type, row.config) is not None
+                and not owner_is_admin(row.owner)
+            ):
+                raise OwnerNotAdmin(row.owner, row.name)
             if row.credential_version != version:
                 raise LookupError(
                     f"Connection {row.name} changed while the process started; "

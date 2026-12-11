@@ -549,6 +549,38 @@ def test_load_checks_every_row_before_it_reveals(env, monkeypatch) -> None:
     assert env.connections.revealed == []
 
 
+@pytest.mark.parametrize(
+    "cloud",
+    [
+        {"type": "bigquery", "config": {"project": "acmedev-project"}},
+        {
+            "type": "redis",
+            "config": {"address": ["203.0.113.10:6379"], "useGCPIAM": True},
+        },
+    ],
+)
+def test_load_refuses_a_cloud_identity_row_whose_owner_is_not_an_admin(
+    env, monkeypatch, cloud: dict[str, Any]
+) -> None:
+    """A personal or agent-owned connection that signs in as the instance's
+    cloud identity runs only while its owner is an admin: one stored before
+    the rule, or by an admin since made a member, starts no process."""
+    from connections.service import OwnerNotAdmin
+
+    admins: set[str] = set()
+    monkeypatch.setattr(sources_mod, "owner_is_admin", lambda owner: owner in admins)
+    shop, key = _load_env(env, monkeypatch)
+    shop.type, shop.config = cloud["type"], cloud["config"]
+    with pytest.raises(OwnerNotAdmin, match="adam is not an admin"):
+        env.service.load(key, ADAM)
+    assert env.connections.revealed == []
+    admins.add("adam")
+    env.service.load(key, ADAM)
+    admins.clear()
+    shop.scope = "instance"
+    env.service.load(key, ADAM)
+
+
 def test_load_refuses_a_version_without_toolbox_sources(env, monkeypatch) -> None:
     import db.session
 

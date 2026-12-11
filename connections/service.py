@@ -225,6 +225,32 @@ class OwnerDisabled(ConnectionsError):
         super().__init__(f"Connection {owner}/{name} is unusable: {owner} is disabled")
 
 
+class OwnerNotAdmin(ConnectionsError):
+    """The connection signs in as the instance's own cloud identity
+    (``toolbox.render.cloud_identity``) and its owner is no longer an admin:
+    nothing runs on it (a Toolbox process does not start)."""
+
+    def __init__(self, owner: str, name: str) -> None:
+        self.owner = owner
+        self.name = name
+        super().__init__(
+            f"Connection {owner}/{name} signs in as the instance's own cloud "
+            f"identity, which only an admin's connection may: {owner} is not an "
+            "admin"
+        )
+
+
+def owner_is_admin(owner: str) -> bool:
+    """Whether the active principal ``owner`` holds the admin scope through
+    their role; False when they are disabled, hold no role or are gone."""
+    from auth.principals import get_principal_service
+    from auth.roles import role_scopes
+    from auth.scopes import ADMIN_SCOPE
+
+    person = get_principal_service().get(owner)
+    return person is not None and ADMIN_SCOPE in role_scopes(person.role)
+
+
 class CertificateMismatch(ConnectionsError):
     """The daemon's certificate is not the pinned one (HTTP 400)."""
 
