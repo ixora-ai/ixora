@@ -12,7 +12,7 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
                    Postgres + pgvector
 ```
 
-- Agents are `ixora/v3` manifests stored on the instance. Each one names its database sources and the stored connection each source runs on. `agentos-api` also loads the code-defined IBM i team and the knowledge bases from the packs in `app/packs/`.
+- Agents are `ixora/v3` manifests stored on the instance. Each one names its database sources and the stored connection each source runs on. `agentos-api` also loads the knowledge bases from the packs in `app/packs/`.
 - An IBM i tool call runs inside the API process (`IBMiToolkit`, Mapepire client in `mapepire/`). Every other source type runs in an MCP Toolbox child process that the API starts for the agent (`toolbox/`). Each call runs on the connection of the agent's source.
 
 ## Run and operate
@@ -47,7 +47,7 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 | [Agent design](AGENT_DESIGN.md) | Where knowledge goes, tool allocation, when to add an agent or team |
 | [Building agents](agent-builder.md) | Manifest agents: format, database sources, apply, versions, SQL tool YAML |
 | [SQL services](sql-services.md) | Snapshot of IBM i SQL services and which tools use them |
-| [Teams](teams.md) | Team manifests and the code-defined IBM i team |
+| [Teams](teams.md) | Team manifests and the IBM i team example |
 | [Workflows](workflows.md) | Multi-step workflow pipelines |
 | [Registry](registry.md) | The Agno registry for DB-backed components |
 | [Platform skills](skills.md) | SKILL.md bundles stored on the instance: scopes (builtin, instance, personal), name resolution, secret scan |

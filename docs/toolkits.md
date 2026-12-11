@@ -138,8 +138,6 @@ ixora secrets set SLACK_TOKEN     # a Slack bot token, xoxb-…
 - `POST /toolkits/slack/test` calls nothing. It returns the tools above.
 - Adding a toolkit named `slack` is 409 `toolkit_name_reserved`, whether or not `SLACK_TOKEN` is set. Changing or removing it is 409 `toolkit_builtin`.
 
-The `ibmi-team` leader uses the same token through its own `SlackTools` ([teams.md](teams.md)).
-
 ## Routes
 
 Every route that takes a name resolves it for the caller. `?scope=personal|instance|builtin` picks a scope; `?owner=<person>` (admin only, implies `scope=personal`) addresses another person's personal toolkit. A member sending `owner` or `all` gets 403 `admin_required`.

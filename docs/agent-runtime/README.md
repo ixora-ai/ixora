@@ -66,7 +66,6 @@ The read-only rule protects against a building assistant's mistakes. It is not a
 
 - A run (`POST /agents/{id}/runs`, pinned to a version or not), a continue, and a schedule's creation, change of endpoint or method, and run are refused before the agent loads when the version that would run cannot: an ixora/v2 version (`409 agent_needs_conversion`), a v3 version applied before its sources were stored (`409 agent_needs_apply`), a source whose connection was removed (`409 source_connection_gone`), or a disabled owner's connection (`409 connection_owner_disabled`). The guard reads the agent and the stored schedule as agno's routes do: another caller's draft or schedule gets no `409`, and agno answers.
 - A scheduled run, a background run (`start_background_run`) and a Company run use the same connections as a direct run.
-- A code-defined team or workflow runs on source `system` of the applied `ibmi-agent`; until it is applied, a run is refused (`409 connection_required`).
 
 **Runtime view** (`runtime/router.py`):
 

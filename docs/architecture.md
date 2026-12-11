@@ -220,7 +220,7 @@ UnreachedRecorder → CORS → MCPRouting → TrailingSlash → agno RunAuthoriz
 
 agno's audit trail is on in token mode: the change trail of role and assignment changes and the decision trail of each authenticated request, both in `ai.agno_authz_*` and readable by admins only (`ixora audit`). The decision trail is pruned past `IXORA_AUDIT_RETENTION_DAYS`. See [auth/README.md → Audit trail](../auth/README.md#audit-trail).
 
-Database credentials are not part of authentication. A principal stores connections (`ixora connections add`: a typed source document, with its secrets in the vault and, for an IBM i, a pinned TLS certificate). An agent's manifest names the connection each of its sources runs on, or the apply maps one (`ixora agents apply <dir> --connection <source>=<name>`), and every caller and schedule runs on it. The run guard refuses a run or a schedule whose sources cannot run, before the agent loads (`409 source_connection_gone`, `409 connection_owner_disabled`, `409 connection_required`): [auth/connections.md → Run guard](auth/connections.md#run-guard).
+Database credentials are not part of authentication. A principal stores connections (`ixora connections add`: a typed source document, with its secrets in the vault and, for an IBM i, a pinned TLS certificate). An agent's manifest names the connection each of its sources runs on, or the apply maps one (`ixora agents apply <dir> --connection <source>=<name>`), and every caller and schedule runs on it. The run guard refuses a run or a schedule whose sources cannot run, before the agent loads (`409 source_connection_gone`, `409 connection_owner_disabled`): [auth/connections.md → Run guard](auth/connections.md#run-guard).
 
 ixora's routes refuse with `{"detail": "<message>", "error_id": "<code>"}`. Full reference: [auth/README.md](../auth/README.md).
 
@@ -304,7 +304,6 @@ agno continues a paused run without claiming it, so two continues of one run tha
 | `app/main.py` | The AgentOS API. Loads `app/config/deployments/full.yaml` (or `IAASSIST_DEPLOYMENT_CONFIG`) through `app/factory.py`. Starts the Mapepire pool sweeper, in token mode the daily prune of the decision trail, and by default the schedule poller (`IXORA_SCHEDULER`), the durable queue worker (`IXORA_DURABLE_QUEUE`) and Company OS with Ixora Assistant (`IXORA_COMPANY`, [deployment.md](deployment.md#company-os-and-ixora-assistant)) |
 | `app/packs/` | The component registry: packs of agents, teams, workflows and knowledge. See [deployment.md](deployment.md) |
 | `app/config/app.yaml` | Quick-prompt suggestions shown in the UI |
-| `cli.py` | Local REPL or one-shot run of a code agent: `uv run python cli.py --list`, `--agent security`, `--prompt '…'`. It runs the IBM i team's members, so its IBM i calls run on source `system` of the applied `ibmi-agent`. It needs the stack's database and vault key file |
 
 ## Directory structure
 
@@ -313,7 +312,6 @@ ixora/
 ├── agents/                 Code agents, instructions/, model helpers (base.py, config.py)
 │   ├── tools/ibmi/         IBMiToolkit and the Mapepire backend (see its README)
 │   └── utils/              Shared instruction blocks, ixora_tools(), web context
-├── teams/                  ibmi_team.py: the coordinating team
 ├── workflows/              security_assessment.py (not deployed by default)
 ├── knowledge/              Curated knowledge bases
 ├── learning/               The shared learning machine
@@ -338,7 +336,6 @@ ixora/
 ├── config/                 Typed settings (source of example.env)
 ├── dev/sandbox/            Isolated API + CLI sandbox on Podman
 ├── _archive/               Experimental code, excluded from lint and coverage
-├── agent_models.yaml       Model defaults and per-agent overrides
-├── cli.py                  Local agent runner
+├── agent_models.yaml       Model defaults
 └── carbon-ui/              Next.js 16 UI
 ```

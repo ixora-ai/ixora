@@ -84,7 +84,7 @@ agno checks more than a route's own scope on three routes. Give an account a rol
 - Continuing a workflow run that has a pending admin-required approval needs `approvals:write` as well as `workflows:run`.
 - `GET /config` lists only the code-defined agents, teams and workflows the account can read. Stored ones are on `GET /agents`, `GET /teams` and `GET /workflows` (`ixora agents list`) and in the `/mcp` tool `get_agentos_config`, filtered the same way.
 
-Ixora's run guard adds one check of its own. A run or a continue of a stored team over REST needs `agents:<id>:run` for every stored agent the team runs, nested teams' members included, as well as `teams:<id>:run`; otherwise `403 member_run_denied`, naming the team and the member. A scheduled run is checked against the schedule owner's scopes. The built-in IBM i team and Ixora Assistant are not checked this way, and a team run over `/mcp` or A2A does not pass the guard. Applying a team manifest needs the same member scopes ([teams.md](../teams.md#runs)).
+Ixora's run guard adds one check of its own. A run or a continue of a stored team over REST needs `agents:<id>:run` for every stored agent the team runs, nested teams' members included, as well as `teams:<id>:run`; otherwise `403 member_run_denied`, naming the team and the member. A scheduled run is checked against the schedule owner's scopes. Ixora Assistant, which has no stored row, is not checked this way, and a team run over `/mcp` or A2A does not pass the guard. Applying a team manifest needs the same member scopes ([teams.md](../teams.md#runs)).
 
 ### Connections (`connections/router.py`)
 
@@ -114,7 +114,7 @@ A connection is `personal` (its owner's) or `instance` (every member reads, chec
 | `PUT /agents/{agent_id}/model` | `components:write` | Set or clear the agent's model. Agent owner or admin only. `409 model_not_overridable` for an agent built in Studio. |
 | `PUT /agents/{agent_id}/approval-mode` | `components:write` | Set or clear the agent's approval mode ([agents.md](../agents.md#approval-mode)). |
 
-The run guard's refusals on runs and schedules (`409 source_connection_gone`, `409 connection_owner_disabled`, `409 connection_required` and the others): [connections.md → Run guard](connections.md#run-guard).
+The run guard's refusals on runs and schedules (`409 source_connection_gone`, `409 connection_owner_disabled` and the others): [connections.md → Run guard](connections.md#run-guard).
 
 ### Vault (`vault/router.py`)
 
@@ -316,7 +316,6 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 | `lend_confirmation_required` | 409 | An apply or rollback would put the caller's personal connection on the agent, and the request did not confirm the lend (`--yes`, or the CLI's prompt). |
 | `source_connection_gone` | 409 | Run guard: a source's connection was removed. Apply the agent again with another connection. |
 | `connection_owner_disabled` | 409 | Run guard: a source runs on a personal or agent-owned connection whose owner is disabled. |
-| `connection_required` | 409 | Run guard: a code-defined team or workflow runs while no `ibmi-agent` is applied. |
 | `override_not_allowed` | 403 | A run names `--connection` for an agent whose manifest does not set `allow_override: true`. |
 | `override_people_only` | 403 | A service account or a schedule names a connection for a run. |
 | `override_not_supported` | 400 | A background run, a team or workflow run, or a continue names a connection. |

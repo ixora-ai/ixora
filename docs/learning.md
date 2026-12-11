@@ -27,13 +27,13 @@ from learning import get_learning
 agent = Agent(..., learning=get_learning())
 ```
 
-Every core agent and the IBM i Team call `get_learning()` with no arguments. The Sys Admin Agent is the one exception (see [Specialize one agent](#specialize-one-agent)).
+Every code-defined agent calls `get_learning()` with no arguments.
 
 A manifest agent opts in with `learning: true`, `shared` or `isolated` (see [Namespaces](#namespaces)). Apply refuses `learning` together with `options.enable_agentic_memory` or `options.update_memory_on_run`: the legacy keys register a second `update_user_memory` tool that shadows the store's.
 
 ## One named machine
 
-`get_learning()` with no arguments returns one process-wide `LearningMachine` named `ixora` (`LEARNING_MACHINE_NAME`). It is memoized, so every core agent, the team, and the registry hold the same instance.
+`get_learning()` with no arguments returns one process-wide `LearningMachine` named `ixora` (`LEARNING_MACHINE_NAME`). It is memoized, so every code-defined agent and the registry hold the same instance.
 
 This matters for stored agents. agno 3.0 stores a named machine on a component as a reference, `learning: {"name": "ixora"}`, and resolves it from the registry on load. A strict load, which AgentOS uses, refuses a name that is undeclared or that two different instances claim. `create_registry()` therefore declares `learning=[get_learning()]`. `GET /registry` lists it as a `learning` resource.
 
@@ -43,17 +43,11 @@ The machine's extraction model is `IXORA_LEARNING_MODEL` (or `defaults.learning_
 
 `get_learning(config)` with a custom `LearningConfig` builds a separate, unnamed machine owned by the agent that made it. agno stores its config inline in that agent.
 
-The Sys Admin Agent uses `HEALTH_LEARNING_CONFIG` (`learning/schemas/health.py`):
-
-- `user_profile` and `session_context` off, so no ALWAYS store runs.
-- `user_memory` and `decision_log` AGENTIC.
-- Extraction on the model named by `HEALTH_LEARNING_MODEL_ID` in that file.
-
 Other extension points, all in `learning/factory.py`, need no agent changes:
 
 | Change | Where |
 |---|---|
-| A custom schema for a store (for example an IBM i user profile dataclass) | Add it under `learning/schemas/` and set `user_profile_schema` (or another `*_schema` field) on `DEFAULT_CONFIG` |
+| A custom schema for a store (for example an IBM i user profile dataclass) | Define the dataclass and set `user_profile_schema` (or another `*_schema` field) on `DEFAULT_CONFIG` |
 | A store's mode | `*_mode` fields on `DEFAULT_CONFIG` |
 | Extra extraction instructions | `extra_instructions` on `DEFAULT_CONFIG`, keyed by store name |
 | Turn a store off | `enable_*` fields on `DEFAULT_CONFIG` |

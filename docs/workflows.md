@@ -38,7 +38,7 @@ The researcher's instructions embed `SECURITY_MODEL_STR`, the attack-vector mode
 - API: `POST /workflows/{workflow_id}/runs`.
 - Python: `from workflows.security_assessment import security_assessment`.
 
-Each step agent that carries IBM i tools (the researcher and the re-scanner) runs its calls on source `system` of the applied `ibmi-agent`, like a member of the code-defined team; see [teams.md](teams.md#ibm-i-connections-in-a-team-run).
+The step agents that carry IBM i tools (the researcher and the re-scanner) are code-defined agents. A code-defined agent has no connection to run on, because only a manifest agent's sources name one, so each of their IBM i tool calls returns a runtime error ("uses IBM i tools without a sources: block") instead of running, until the step agents are rewritten as manifest agents.
 
 ## Archived workflows
 

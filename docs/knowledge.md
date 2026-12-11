@@ -5,7 +5,7 @@ Ixora serves three built-in knowledge bases, plus the ones people create at run 
 | Display name | Pack id | Vector table | Contents | Searched by |
 |---|---|---|---|---|
 | IBM i Learned Knowledge | `ibmi-knowledge` | `ibmi_learned_knowledge` | Insights agents save | every agent, through `search_learnings` |
-| IBM i Security Knowledge | `security-knowledge` | `security_knowledge` | Curated security JSON once loaded, plus findings from `save_finding` | Security Agent |
+| IBM i Security Knowledge | `security-knowledge` | `security_knowledge` | Curated security JSON once loaded | Security Agent |
 | User Documents | `user-knowledge` | `user_knowledge` | Uploaded documents; ships empty | Knowledge Agent |
 
 All three are declared in the `ibmi-core` pack and built by `knowledge/factory.py:create_knowledge()`:
@@ -67,7 +67,7 @@ For a created knowledge base, run `ixora knowledge set-embedder <id> <provider:m
 
 `search_knowledge=True` gives an agent a `search_knowledge_base` tool. The model calls it during a run; nothing is added to the prompt automatically.
 
-With `IXORA_AUTH=token`, user isolation is on. A search carries the caller's user id and matches the caller's own rows plus shared rows (`user_id IS NULL`). Content from the security loader and uploads by an admin are shared. A finding from `save_finding` is stored under the id of the user whose run saved it, so only that user's searches find it.
+With `IXORA_AUTH=token`, user isolation is on. A search carries the caller's user id and matches the caller's own rows plus shared rows (`user_id IS NULL`). Content from the security loader and uploads by an admin are shared.
 
 ## IBM i Security Knowledge
 
@@ -83,13 +83,12 @@ knowledge/security/
 │   ├── attack_vectors/   # 12 files, one per attack vector
 │   ├── rules/            # compliance, IBM i security concepts, severity
 │   └── services/         # audit journal, security, and supporting SQL services
-├── context/              # the same JSON as prompt strings (not loaded)
-└── tools/                # introspect_security, save_finding
+└── context/              # the same JSON as prompt strings (not loaded)
 ```
 
 The source JSON reaches agents two ways:
 
-1. **Vector search.** After the loader runs, the Security Agent retrieves entries with `search_knowledge_base`. Without the loader, the base holds only saved findings. The agent still works: its severity criteria are in its mission file and skills.
+1. **Vector search.** After the loader runs, the Security Agent retrieves entries with `search_knowledge_base`. Without the loader, the base is empty. The agent still works: its severity criteria are in its mission file and skills.
 2. **Prompt string.** `context/security_model.py` builds `SECURITY_MODEL_STR`. Only the undeployed Security Assessment workflow uses it.
 
 ## User Documents
@@ -141,7 +140,7 @@ Reload after:
 
 You do not need to reload after restarting the API or changing agent instructions.
 
-`--recreate` drops `security_knowledge` and with it every finding `save_finding` stored.
+`--recreate` drops `security_knowledge` and loads it again.
 
 ### How the loader works
 

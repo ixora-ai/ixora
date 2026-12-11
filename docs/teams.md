@@ -1,6 +1,6 @@
 # Teams
 
-A team is a leader model plus member agents. The leader reads the request, delegates to one or more members, and combines their answers. An instance has two kinds of team. A team manifest (`kind: Team`) defines a stored team whose members are agents applied from `ixora/v3` manifests, and it is applied like an agent manifest. The built-in `ibmi-team` is defined in code and ships in the `ibmi-core` pack.
+A team is a leader model plus member agents. The leader reads the request, delegates to one or more members, and combines their answers. A team manifest (`kind: Team`) defines a stored team whose members are agents applied from `ixora/v3` manifests, and it is applied like an agent manifest. The instance ships no team of its own apart from Ixora Assistant (`superagent`), the manager team that agno builds. The IBM i team is an example manifest, [`examples/ibmi-agents/ibmi-team`](../examples/ibmi-agents/ibmi-team), which you apply after its four member agents ([The IBM i team](#the-ibm-i-team)).
 
 ## Team manifests
 
@@ -78,7 +78,6 @@ Every version an apply writes pins each member at the member's current version, 
 | 400 `manifest_invalid` | A member is not an applied `ixora/v3` agent the applier may see, the instructions file is missing, or the text holds a credential. |
 | 403 `not_agent_owner` | Someone other than the owner or an admin applies to the team. |
 | 403 `member_run_denied` | The applier does not hold `agents:<id>:run` for a member. The sentence names the member. |
-| 409 `team_id_reserved` | The id is one of the four agent ids the built-in IBM i team depends on (`ibmi-agent`, `ibmi-knowledge-agent`, `ibmi-security-agent`, `ibmi-sysadmin-agent`). No caller, an admin included, may give a team one of them. |
 | 409 `team_id_taken` | The id belongs to an agent (archived or not), a code-defined agent or team, or a live stored team no team manifest defines. The sentence says which. |
 | 409 `team_archived` | The id belongs to an archived team, which you may restore. |
 | 409 `version_conflict` | `expected_version` is not the current version, or it is `0` and the team exists. |
@@ -95,80 +94,32 @@ A team manifest stores no model. Each time the team loads, ixora builds the lead
 
 ### Runs
 
-A run or a continue of a stored team through the REST run routes (`POST /teams/{id}/runs` and its continue) needs `teams:<id>:run` and, for every stored agent the team runs (nested teams' members included), `agents:<id>:run`, so a role limited to named agents cannot run another agent through a team over REST. The check is in the REST run guard only: a team run started over `/mcp`, A2A or by Ixora Assistant does not pass it, and stored workflows are not checked. A caller who lacks a member's scope gets `403 member_run_denied`, which names the team and the member. The check reads the team version the run loads (a pinned `version`, or the version a continued run is stamped with). A scheduled run is checked against the schedule owner's scopes, not the scheduler's; a schedule with no owner runs with the scheduler's `agents:run`. A Slack bot cannot answer for a stored team, so no Slack run reaches the check. The built-in `ibmi-team` and Ixora Assistant (`superagent`) are not checked per member. A team run takes no connection override (`400 override_not_supported`). Each member runs on its own sources: its tool calls use the member's connections, and the audit line names the caller. A member tool that needs approval pauses the whole team run, and the paused run's requirement names the member (`member_agent_id`); continuing the team run with the requirement confirmed runs the tool on the member's connection. The leader has no tools, so it has nothing of its own to approve.
+A run or a continue of a stored team through the REST run routes (`POST /teams/{id}/runs` and its continue) needs `teams:<id>:run` and, for every stored agent the team runs (nested teams' members included), `agents:<id>:run`, so a role limited to named agents cannot run another agent through a team over REST. The check is in the REST run guard only: a team run started over `/mcp`, A2A or by Ixora Assistant does not pass it, and stored workflows are not checked. A caller who lacks a member's scope gets `403 member_run_denied`, which names the team and the member. The check reads the team version the run loads (a pinned `version`, or the version a continued run is stamped with). A scheduled run is checked against the schedule owner's scopes, not the scheduler's; a schedule with no owner runs with the scheduler's `agents:run`. A Slack bot cannot answer for a stored team, so no Slack run reaches the check. Ixora Assistant (`superagent`) has no stored row, so it is not checked per member. A team run takes no connection override (`400 override_not_supported`). Each member runs on its own sources: its tool calls use the member's connections, and the audit line names the caller. A member tool that needs approval pauses the whole team run, and the paused run's requirement names the member (`member_agent_id`); continuing the team run with the requirement confirmed runs the tool on the member's connection. The leader has no tools, so it has nothing of its own to approve.
 
-## Inventory
+## The IBM i team
 
-<!-- When adding a code-defined team, add a row here and a section below. -->
-
-The code-defined teams:
-
-| Team ID | Name | Object | Members | Pack |
-|---|---|---|---|---|
-| `ibmi-team` | IBM i Team | `teams.ibmi_team:ibmi_team` | IBM i Agent, Security, Sys Admin, Knowledge | `ibmi-core` |
-
-With `IXORA_SYSTEM_ID` set, the id gets the suffix `--<id>` (for example `ibmi-team--prod`), as agent ids do.
-
-## IBM i Team
+[`examples/ibmi-agents/ibmi-team`](../examples/ibmi-agents/ibmi-team) is a team manifest whose leader routes IBM i requests to the four IBM i example agents and combines their answers:
 
 ```text
-                 IBM i Team (leader)
-       /           |            |            \
- IBM i Agent   Security     Sys Admin     Knowledge
-               Agent        Agent         Agent
+                  ibmi-team (leader, no tools)
+       /              |                 |                  \
+ ibmi-agent   ibmi-security-agent   ibmi-sysadmin-agent   ibmi-knowledge-agent
 ```
 
-| Setting | Value |
-|---|---|
-| File | `teams/ibmi_team.py` |
-| Mode | `TeamMode.coordinate` |
-| Leader model | `get_model(agent_id=TEAM_ID, leader=True)`: `agents.ibmi-team.leader_model` in `agent_models.yaml`, else `IXORA_LEADER_MODEL` or `defaults.leader_model`, else the default model |
-| Member model | The member's own `team_model` in `agent_models.yaml`, else `IXORA_TEAM_MODEL` or `defaults.team_model`, else the default model |
-| Leader tools | An unscoped `IBMiToolkit`, plus Slack tools when `SLACK_TOKEN` is set |
-| Storage | Postgres (`agent_db`) |
-| Learning | The shared learning machine, `get_learning()` |
-| `show_members_responses` | `True` |
+The leader sends security, authority and compliance questions to `ibmi-security-agent`; jobs, performance, PTFs and CVEs to `ibmi-sysadmin-agent`; documentation lookups to `ibmi-knowledge-agent`; and every other IBM i request, such as SQL, CL or schema exploration, to `ibmi-agent`. A request that spans domains goes to several members, and the leader combines their answers. The routing rules are in the example's `instructions.md`.
 
-`ixora teams set-model <team_id> <provider:model-id>` switches the leader's model, and `--member <member_id>` one member's. The change lasts until the instance restarts. It needs `teams:write`, which only admins hold.
+Apply the four agents first, each agent with an IBM i source with `--connection system=<name>`, and then the team:
 
-### Routing
-
-The leader's instructions in `teams/ibmi_team.py` route by domain:
-
-- Security posture, authorities, compliance, attack vectors → Security Agent
-- Jobs, job logs, performance, PTFs, CVE assessment → Sys Admin Agent
-- Documentation lookups with no SQL, and questions about uploaded documents → Knowledge Agent
-- Other IBM i work (SQL, CL, schema exploration) → IBM i Agent
-- Cross-domain requests → several members, one combined answer
-
-The leader has IBM i tools of its own but uses them only for trivial single-step lookups. Its instructions also include `GUARDRAILS` and `SQL_POLICY`.
-
-### IBM i connections in a team run
-
-Every IBM i tool call in a team run, the leader's and each member's, runs on source `system` of the applied `ibmi-agent` manifest agent ([`examples/ibmi-agents/ibmi-agent`](../examples/ibmi-agents/ibmi-agent)), whoever makes the call. Until `ibmi-agent` is applied, a run of the team is refused with `409 connection_required`.
-
-## Team members are deep copies
-
-Each agent module builds its team-member variant from the main agent (see [agents.md](agents.md#how-an-agent-module-is-built)):
-
-```python
-sysadmin_team_member = sysadmin_agent.deep_copy(
-    update={
-        "model": team_model,  # the team-member model
-        "role": DESCRIPTION,  # what the leader routes on
-        "id": None,           # not registered as a separate agent
-    }
-)
+```bash
+ixora agents apply examples/ibmi-agents/ibmi-agent --connection system=acmedev
+ixora agents apply examples/ibmi-agents/ibmi-security-agent --connection system=acmedev
+ixora agents apply examples/ibmi-agents/ibmi-sysadmin-agent --connection system=acmedev
+ixora agents apply examples/ibmi-agents/ibmi-knowledge-agent
+ixora teams apply examples/ibmi-agents/ibmi-team
 ```
 
-The copy keeps the main agent's tools, instructions, skills, and knowledge. Confirmation gates live in the IBM i toolkit, so members pause for the same tool calls as the main agents.
+Like every team manifest, its leader has no tools, so every IBM i call in a run is a member's call, on that member's own `system` source and under that member's approval mode. The example's [README](../examples/ibmi-agents/README.md) says what each agent needs from the instance.
 
-## Add a code-defined team
+## Code-defined teams
 
-A new team is usually a team manifest (above). A code-defined team is for a built-in one:
-
-1. Create `teams/<name>.py` with `TEAM_ID`, `NAME`, `DESCRIPTION`, and a `Team` whose members are team-member copies of existing agents.
-2. Add a `team(...)` entry to a pack in `app/packs/catalog/`, copying the `ibmi-team` entry.
-3. Run `make manifest`.
-4. Add a row to the inventory above and to the artifact index in [deployment.md](deployment.md).
-5. Restart the API (`docker compose restart agentos-api`) and verify with `ixora teams list` and `ixora teams run <team_id> '<message>'`.
+The instance ships none. A pack can still declare one (`team(...)` in a pack under `app/packs/catalog/`; [`template.py`](../app/packs/catalog/template.py) shows the shape), and AgentOS then serves it from code. A code-defined team's id is taken, so no team manifest may use it, and `GET /teams/{id}/members` answers 404 `team_not_found` for it. `ixora teams set-model <team_id> <provider:model-id>` switches the leader model of a team that AgentOS serves from memory, and `--member <member_id>` one member's, until the instance restarts. Today that is only Ixora Assistant (`superagent`, member `platform-builder`). It needs `teams:write`, which only admins hold, and answers 404 for a stored team, whose leader model comes from its manifest ([The leader's model](#the-leaders-model)). A code-defined agent with IBM i tools has no connection to run on, because only a manifest agent's sources name one, so a new IBM i capability is a manifest agent.

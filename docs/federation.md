@@ -45,12 +45,12 @@ Two optional variables, set in an instance's `.env`, are added by code-defined a
 
 | Variable | Value | Effect |
 |---|---|---|
-| `IXORA_SYSTEM_ID` | The instance id | Appended to the component id: `ibmi-team--prod` |
-| `IXORA_SYSTEM_NAME` | The instance display name | Appended to the display name: `IBM i Team (Production)` |
+| `IXORA_SYSTEM_ID` | The instance id | Appended to the component id: `ibmi-agent-builder--prod` |
+| `IXORA_SYSTEM_NAME` | The instance display name | Appended to the display name: `IBM i Studio Agent (Production)` |
 
 The helpers are `system_agent_id()` and `system_agent_name()` in `agents/config.py`. Without the variables components keep their base ids. Agents applied from a manifest keep the id their manifest names.
 
-The `ibmi-core` pack ships the team `ibmi-team` and three knowledge bases. The four IBM i agents are example manifests ([agents.md](agents.md#ibm-i-example-agents)), so they keep the ids their manifests name.
+The `ibmi-core` pack ships three knowledge bases and no agent or team. The four IBM i agents and the IBM i team are example manifests ([agents.md](agents.md#ibm-i-example-agents)), so they keep the ids their manifests name.
 
 ## A2A interface
 

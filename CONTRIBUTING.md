@@ -108,21 +108,19 @@ Work from the code, not from a description of it. Before you add a component, re
 
 ### Add an agent
 
-A new agent is an `ixora/v3` manifest, not code: write an `agent.yaml` and apply it ([docs/agent-builder.md](docs/agent-builder.md); complete examples in `examples/`). Add a code-defined agent only for a new built-in component:
+A new agent is an `ixora/v3` manifest, not code: write an `agent.yaml` and apply it ([docs/agent-builder.md](docs/agent-builder.md); complete examples in `examples/`). Add a code-defined agent only for a new built-in component without IBM i tools, because a code-defined agent has no connection to run IBM i calls on:
 
-1. Copy `agents/ibmi_sysadmin_agent.py` (the canonical agent) to `agents/<your_agent>.py`. Keep `AGENT_ID` a plain module-level string: it names the agent and selects its instruction file.
+1. Copy `agents/ibmi_studio_agent.py` to `agents/<your_agent>.py`. Keep `AGENT_ID` a plain module-level string: it names the agent and selects its instruction file.
 2. Write the mission in `agents/instructions/<agent-id>.md`. See [docs/writing-agent-instructions.md](docs/writing-agent-instructions.md).
 3. Declare the agent in a pack under `app/packs/catalog/`, copying the `agent(...)` entry in `app/packs/catalog/template.py`. A new pack goes in `ALL_PACKS` in `app/packs/catalog/__init__.py`; `app/packs/catalog/template.py` is a worked example. The pack must be selected in `app/config/deployments/full.yaml` (the default, `packs: all`, selects every pack).
 4. Run `make manifest` to regenerate `app/config/deployments/manifest.json`.
 5. Add it to [docs/agents.md](docs/agents.md) and to the artifact index in [docs/deployment.md](docs/deployment.md).
 
-Patterns the canonical agent shows:
+Patterns to follow:
 
-- `ixora_tools(["performance", "job_management"])` returns one scoped `IBMiToolkit`. The toolset names set the scope that `list_tools`, `describe_tool` and `run_tool` reach. Individual YAML tools are not registered as agent functions.
 - `collect_tools()` drops `None` entries, so optional tools such as `web_tools()` are safe to include unconditionally.
 - `build_instructions(GUARDRAILS, FORMATTING, ..., agent_id=AGENT_ID)` loads the mission file and appends the shared blocks. The blocks live in `agents/utils/common.py`; [docs/agents.md](docs/agents.md) describes them.
-- The team-member variant is a `deep_copy()` with `"id": None`, which prevents an AgentOS registration conflict.
-- Model IDs come from `get_model(agent_id=AGENT_ID)`. Never inline a model ID; the resolution order is in [docs/config.md](docs/config.md#model-selection).
+- Model IDs come from `get_model()`. Never inline a model ID; the resolution order is in [docs/config.md](docs/config.md#model-selection).
 
 ### Add tools
 
@@ -137,7 +135,7 @@ Patterns the canonical agent shows:
 
 ### Add a team
 
-A new team is a team manifest (`kind: Team`) that names applied agents, applied with `ixora teams apply`. A code-defined team uses `deep_copy()` variants of code-defined agents as members; declare it in a pack, copying the `ibmi-team` entry. Both kinds: [docs/teams.md](docs/teams.md).
+A new team is a team manifest (`kind: Team`) that names applied agents, applied with `ixora teams apply`. The instance ships no code-defined team; a pack can declare one with a `team(...)` entry, as `app/packs/catalog/template.py` shows. Both kinds: [docs/teams.md](docs/teams.md).
 
 ## Tests and checks
 

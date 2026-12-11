@@ -24,12 +24,11 @@ A model ID is `provider:model-id` (for example `anthropic:claude-sonnet-4-6`), o
 
 ### Resolution order
 
-A code-defined agent (the members and the leader of `ibmi-team`):
+A code-defined agent (the instance serves none; the agents in the tree that are not deployed):
 
 1. The override set with `ixora agents set-model` (stored in `ixora.agent_wiring`; survives restarts).
-2. The agent's entry in `agent_models.yaml` (`agents.<id>.model`, `team_model`, or `leader_model`).
-3. For a team member or team leader: `IXORA_TEAM_MODEL` or `IXORA_LEADER_MODEL`, then `defaults.team_model` or `defaults.leader_model` in `agent_models.yaml`.
-4. The [default model](#default-model).
+2. For an agent built with `get_model(team=True)`, such as the Security Assessment workflow agents: `IXORA_TEAM_MODEL`, then `defaults.team_model` in `agent_models.yaml`.
+3. The [default model](#default-model).
 
 A manifest agent (applied with `ixora agents apply`), resolved each time it loads:
 
@@ -76,8 +75,7 @@ Read by `config/models.py`, merged with `agent_models.yaml` in `agents/config.py
 | Variable | Default | Description |
 |---|---|---|
 | `IXORA_AGENT_MODEL` | `defaults.model`, else `anthropic:claude-sonnet-4-6` | The environment default model. A [default model](#default-model) stored with `ixora models default` wins over it |
-| `IXORA_TEAM_MODEL` | the default model | Pins the team-member model. Unset, team members follow the default model |
-| `IXORA_LEADER_MODEL` | the default model | Pins the team-leader model. Unset, team leaders follow the default model |
+| `IXORA_TEAM_MODEL` | the default model | Pins the model of code-defined agents built with `get_model(team=True)` (the Security Assessment workflow agents). Unset, they follow the default model |
 | `IXORA_MODELS` | unset | Comma-separated catalog entries, for example `openai:gpt-4o,anthropic:claude-opus-4-6`. Listed by ixora's `GET /models` and usable by manifest agents and `--model`. Read at startup; the API cannot change them. `ixora models add` adds a model to a running instance instead. A malformed entry is logged and skipped |
 | `IXORA_ENDPOINTS` | unset | JSON map of named OpenAI-compatible endpoints. See [OpenAI-compatible endpoints](#openai-compatible-endpoints) |
 | `IXORA_EP_<NAME>_API_KEY` | unset | Conventional name for an endpoint's bearer token, referenced by that endpoint's `api_key_var`. Not a typed setting |
@@ -276,7 +274,7 @@ Read by `config/system.py`.
 
 | Variable | Default | Description |
 |---|---|---|
-| `IXORA_SYSTEM_ID` | unset | Instance ID. When set, the ids of code-defined components get the suffix `--<id>` (for example `ibmi-team--prod`), the JWT audience becomes `ixora:<id>` (otherwise `ixora:default`), and background runs are stamped with it ([background runs](#background-runs)) |
+| `IXORA_SYSTEM_ID` | unset | Instance ID. When set, the ids of code-defined components get the suffix `--<id>` (for example `ibmi-agent-builder--prod`), the JWT audience becomes `ixora:<id>` (otherwise `ixora:default`), and background runs are stamped with it ([background runs](#background-runs)) |
 | `IXORA_SYSTEM_NAME` | unset | Display name. When set, the names of code-defined components get the suffix ` (<name>)` |
 
 ## Runtime and server
@@ -305,7 +303,7 @@ Read by `config/tools.py`.
 | Variable | Default | Description |
 |---|---|---|
 | `PARALLEL_API_KEY` | unset | Bearer token for the Parallel.ai search used by every agent's `query_web` sub-agent. Without it, the keyless rate-limited endpoint is used |
-| `SLACK_TOKEN` | unset | Slack bot token (`xoxb-…`). Enables the `ibmi-team` leader's Slack tools and the built-in `slack` toolkit that manifest agents list. An instance credential: every agent that uses `slack` posts as this bot. Store it with `ixora secrets set SLACK_TOKEN` (applies at restart). See [toolkits.md](toolkits.md#built-in-slack) |
+| `SLACK_TOKEN` | unset | Slack bot token (`xoxb-…`). Enables the built-in `slack` toolkit that manifest agents list. An instance credential: every agent that uses `slack` posts as this bot. Store it with `ixora secrets set SLACK_TOKEN` (applies at restart). See [toolkits.md](toolkits.md#built-in-slack) |
 | `RAG_API_URL` | `http://rag-api:8000` | Base URL of the RAG retrieval API (compose `rag` profile). From the host, use `http://localhost:8003`. No built-in agent calls it today |
 | `RAG_API_TIMEOUT` | `30` | RAG request timeout in seconds. Compose sets `120` |
 

@@ -188,17 +188,6 @@ The `carbon-ui` service builds from `carbon-ui/Dockerfile`. For faster iteration
 cd carbon-ui && pnpm install && IXORA_API_PORT=8000 pnpm dev   # dev server on :3001
 ```
 
-### Local agent runner
-
-`cli.py` runs a code agent in a terminal, without the UI:
-
-```bash
-uv run python cli.py --list
-uv run python cli.py --agent security
-uv run python cli.py --agent assistant --prompt 'What tables are in ACMEDEV?'
-```
-
-It runs the IBM i team's members on the host, so its IBM i calls run on source `system` of the applied `ibmi-agent`, as every code component's do. It needs the stack's database (`DB_HOST=localhost`) and the vault key file (`IXORA_VAULT_KEY_FILE`).
 
 ## Platform setup
 

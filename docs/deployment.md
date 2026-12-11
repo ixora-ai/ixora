@@ -90,17 +90,15 @@ Access is in [auth/README.md](../auth/README.md#company-os-and-ixora-assistant).
 
 <!-- When you add a component, update these tables and its pack in app/packs/catalog/. -->
 
-The code-defined components are in the `ibmi-core` pack.
+The `ibmi-core` pack declares the three knowledge bases and no agent, team or workflow that the instance serves.
 
 ### Agents
 
-None. The four IBM i agents are example manifests in [`examples/ibmi-agents`](../examples/ibmi-agents) that an admin applies ([agents.md](agents.md#ibm-i-example-agents)). Their code modules are used only as the members of `ibmi-team`.
+None. The four IBM i agents are example manifests in [`examples/ibmi-agents`](../examples/ibmi-agents) ([agents.md](agents.md#ibm-i-example-agents)).
 
 ### Teams
 
-| ID | Object |
-|---|---|
-| `ibmi-team` | `teams.ibmi_team:ibmi_team` |
+None. The IBM i team is the example team manifest [`examples/ibmi-agents/ibmi-team`](../examples/ibmi-agents/ibmi-team) ([teams.md](teams.md#the-ibm-i-team)).
 
 ### Workflows
 

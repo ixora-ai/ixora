@@ -136,7 +136,7 @@ Members do not hold:
   `/components`, which members hold; agno serves no create, edit or delete
   route under `/agents`, `/teams` or `/workflows`. `teams:write` guards only
   `PATCH /teams/{id}/model`, which switches a code-defined team's model for
-  every caller;
+  every caller (the instance ships no code-defined team);
 - `company:write` and `decisions:write`. These Company records have no
   owner to check
   ([auth/README.md](../../auth/README.md#company-os-and-ixora-assistant)).

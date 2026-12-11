@@ -6,7 +6,7 @@ An interface lets people message an agent or team from a chat application. Slack
 
 A bot is one Slack app that answers for one agent or team:
 
-- a code-defined team, such as `ibmi-team`,
+- a code-defined team, when a pack declares one (the instance ships none),
 - a manifest agent (`ixora agents apply`), which runs its current published version,
 - Ixora Assistant (team `superagent`), which needs a role for Slack members (`--default-role`).
 
