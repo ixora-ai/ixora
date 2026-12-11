@@ -51,6 +51,41 @@
       "title": "FileSystemSpec",
       "type": "object"
     },
+    "OffloadSpec": {
+      "additionalProperties": false,
+      "description": "Offloading on for every tool, with settings of its own.",
+      "properties": {
+        "threshold_chars": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A tool result longer than this many characters is stored and the model gets a preview. Default 16000 (agno's).",
+          "title": "Threshold Chars"
+        },
+        "ttl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How long a stored result is kept, such as `30m`, `12h` or `7d`. Default: until its session is deleted.",
+          "title": "Ttl"
+        }
+      },
+      "title": "OffloadSpec",
+      "type": "object"
+    },
     "PrebuiltRef": {
       "additionalProperties": false,
       "description": "Ready-made tools for one source: Toolbox's prebuilt collections for its\ntype, or, for ``type: ibmi``, the built-in IBM i tools and curated toolsets.",
@@ -97,6 +132,24 @@
           "maxItems": 1024,
           "title": "Confirm",
           "type": "array"
+        },
+        "offload": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$",
+                "type": "string"
+              },
+              "maxItems": 1024,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Prebuilt tools whose large results are stored, not sent to the model whole (see the agent's `offload`).",
+          "title": "Offload"
         }
       },
       "required": [
@@ -409,7 +462,7 @@
       "type": "object"
     },
     "tools": {
-      "description": "Tool documents keyed by name: each needs `type`, `source` and `description`. `type: ibmi-sql` is an IBM i SQL tool on an ibmi source; `confirm: true` pauses the tool for approval (an ibmi-sql tool then runs through run_write_tool).",
+      "description": "Tool documents keyed by name: each needs `type`, `source` and `description`. `type: ibmi-sql` is an IBM i SQL tool on an ibmi source; `confirm: true` pauses the tool for approval (an ibmi-sql tool then runs through run_write_tool); `offload: true|false` turns result offloading on or off for the tool.",
       "maxProperties": 1000,
       "patternProperties": {
         "^[a-zA-Z][a-zA-Z0-9_]{0,63}$": {
@@ -527,6 +580,22 @@
     },
     "filesystem": {
       "$ref": "#/$defs/FileSystemSpec"
+    },
+    "offload": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/OffloadSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Result offloading: a tool result longer than the threshold is stored, and the model gets a preview and tools to read or search the rest. `true` or a mapping: every tool (a tool opts out with `offload: false`). Left out: only the tools that set `offload: true` and the prebuilt tools an entry's `offload` names. `false`: off for every tool.",
+      "title": "Offload"
     },
     "options": {
       "additionalProperties": true,

@@ -52,8 +52,10 @@ STORED_TEAM_KEY = "ixora_stored_team"
 # ``filesystem`` roots the agent's files at any host path or database schema
 # the config names, and ``save_response_to_file`` writes each response to any
 # host path: either lets a run write a file the API runs at its next start.
-# ``offload_tool_results`` writes tool output through the database engine,
-# past the masking of ``db.redacted``. The definition guard refuses them on
+# ``offload_tool_results`` would build agno's plain ``ResultStore``, whose
+# payloads miss the run's own sensitive values: a manifest's ``offload`` turns
+# offloading on instead (``filesystems.offload``, through
+# ``dependencies.offload``). The definition guard refuses them on
 # write, the manifest compiler in ``options``, and agno's load drops them
 # (``app._agent_load``). A stored ``db`` may only name the OS database
 # (:func:`db_divergence`).

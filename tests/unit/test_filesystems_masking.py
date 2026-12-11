@@ -129,7 +129,9 @@ def test_install_runs_once() -> None:
 def test_install_fails_loudly_when_a_wrapped_method_is_gone(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delattr(FileSystem, masking._PATCHED)
+    # Not through monkeypatch: its undo would set the flag back after the
+    # fixture took the masking off, and a later test would find it installed.
+    delattr(FileSystem, masking._PATCHED)
     monkeypatch.delattr(FileSystem, name)
 
     with pytest.raises(RuntimeError, match=f"FileSystem.{name}"):
@@ -139,7 +141,9 @@ def test_install_fails_loudly_when_a_wrapped_method_is_gone(
 def test_install_fails_loudly_when_a_signature_changed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delattr(FileSystem, masking._PATCHED)
+    # Not through monkeypatch: its undo would set the flag back after the
+    # fixture took the masking off, and a later test would find it installed.
+    delattr(FileSystem, masking._PATCHED)
     monkeypatch.setattr(FileSystem, "write", lambda self, content, path: None)
 
     with pytest.raises(RuntimeError, match="FileSystem.write"):

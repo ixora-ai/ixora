@@ -49,7 +49,7 @@ DEFAULT = "data"
 # Ixora keys stripped from the documents Toolbox gets.
 _SOURCE_KEYS = ("access",)
 _TOOL_KEYS = ("confirm",)
-_PREBUILT_KEYS = {"source", "toolsets", "exclude", "confirm"}
+_PREBUILT_KEYS = {"source", "toolsets", "exclude", "confirm", "offload"}
 
 # Source types on which ``access: read_only`` writes a session setting.
 SESSION_READ_ONLY = frozenset({"postgres", "mysql", "sqlite"})
@@ -529,11 +529,13 @@ def prebuilt_catalog(*, descriptions: bool = False) -> list[dict[str, Any]]:
 
 @dataclass
 class Attached:
-    """The prebuilt tools one source attaches, and those that pause."""
+    """The prebuilt tools one source attaches, those that pause, and those
+    whose large results are stored (``offload``)."""
 
     type: str
     tools: list[str]
     confirm: list[str]
+    offload: list[str]
 
 
 def _entries(prebuilt: list[Any]) -> list[dict[str, Any]]:
@@ -544,7 +546,7 @@ def _entries(prebuilt: list[Any]) -> list[dict[str, Any]]:
         if not isinstance(raw, dict) or not isinstance(raw.get("source"), str):
             raise PrebuiltInvalid(
                 "A prebuilt entry is a source name or {source, toolsets, exclude, "
-                "confirm}"
+                "confirm, offload}"
             )
         extra = set(raw) - _PREBUILT_KEYS
         if extra:
@@ -552,7 +554,7 @@ def _entries(prebuilt: list[Any]) -> list[dict[str, Any]]:
                 f"Unknown key(s) {', '.join(sorted(extra))} in the prebuilt entry "
                 f"for {raw['source']!r}"
             )
-        for key in ("toolsets", "exclude", "confirm"):
+        for key in ("toolsets", "exclude", "confirm", "offload"):
             value = raw.get(key, [])
             if not isinstance(value, list) or not all(
                 isinstance(v, str) for v in value
@@ -572,8 +574,8 @@ def resolve_prebuilt(
     Several entries for one source add up: the union of their collections,
     less the union of their ``exclude`` lists. ``ibmi`` entries are left out
     (they run natively). Raises :class:`PrebuiltInvalid` for an undeclared
-    source, an unknown collection or tool name, a ``confirm`` name that is not
-    attached, or a tool name two sources would both attach.
+    source, an unknown collection or tool name, a ``confirm`` or ``offload``
+    name that is not attached, or a tool name two sources would both attach.
     """
     wanted: dict[str, dict[str, list[str]]] = {}
     for entry in _entries(prebuilt):
@@ -585,9 +587,11 @@ def resolve_prebuilt(
         if type_ == IBMI:
             continue
         found = _require_prebuilt(type_)
-        acc = wanted.setdefault(name, {"toolsets": [], "exclude": [], "confirm": []})
+        acc = wanted.setdefault(
+            name, {"toolsets": [], "exclude": [], "confirm": [], "offload": []}
+        )
         acc["toolsets"] += entry.get("toolsets") or ["default"]
-        for key in ("exclude", "confirm"):
+        for key in ("exclude", "confirm", "offload"):
             _known("tool", entry.get(key, []), list(found.tools), type_)
             acc[key] += entry.get(key, [])
 
@@ -600,12 +604,13 @@ def resolve_prebuilt(
             for t in prebuilt_tool_names(type_, acc["toolsets"])
             if t not in acc["exclude"]
         ]
-        missing = [t for t in acc["confirm"] if t not in tools]
-        if missing:
-            raise PrebuiltInvalid(
-                f"prebuilt confirm for {name!r} names {', '.join(missing)}, which "
-                "is not attached"
-            )
+        for key in ("confirm", "offload"):
+            missing = [t for t in acc[key] if t not in tools]
+            if missing:
+                raise PrebuiltInvalid(
+                    f"prebuilt {key} for {name!r} names {', '.join(missing)}, "
+                    "which is not attached"
+                )
         for tool in tools:
             if tool in owner:
                 raise PrebuiltInvalid(
@@ -615,7 +620,10 @@ def resolve_prebuilt(
                 )
             owner[tool] = name
         attached[name] = Attached(
-            type=type_, tools=tools, confirm=list(dict.fromkeys(acc["confirm"]))
+            type=type_,
+            tools=tools,
+            confirm=list(dict.fromkeys(acc["confirm"])),
+            offload=list(dict.fromkeys(acc["offload"])),
         )
     return attached
 

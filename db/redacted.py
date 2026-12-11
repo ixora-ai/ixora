@@ -35,10 +35,10 @@ tool call runs from its stored arguments once the user confirms it. Its final
 save masks it; a terminal write that carries only a status (the job queue's
 cancel of a paused run) masks the run it stored. Sessions (state, summary, metadata) and trace spans are masked
 on every write, and so is the index row of an offloaded **tool result** (its
-preview). The offloaded payload itself, like every agno filesystem write, goes
-through the database engine directly and is never masked: Ixora refuses
-``offload_tool_results`` and ``filesystem`` on stored agents and teams
-(:data:`runtime.agents.REFUSED_CONFIG_KEYS`). **Learnings** are masked with
+preview), with the values of the run that stored it. The offloaded payload
+itself goes through agno's ``FileSystem``, past this class:
+:mod:`filesystems.offload` masks it as this class masks the index row, and
+:mod:`filesystems.masking` masks it as every file. **Learnings** are masked with
 :func:`skills.secret_scan.redact` alone.
 """
 

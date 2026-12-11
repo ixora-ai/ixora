@@ -459,6 +459,34 @@ def test_stored_offloading_never_reaches_an_agent_or_a_team(offload: Any) -> Non
     assert (agent_config, team_config) == stored
 
 
+def test_a_manifest_agent_offloads_the_tools_its_marker_names(
+    monkeypatch: pytest.MonkeyPatch, built: list[str]
+) -> None:
+    from filesystems.offload import ManifestResultStore
+
+    monkeypatch.setattr(
+        models_mod.ModelWiring,
+        "candidates",
+        lambda self, agent_id, hint: [("vllm-lab:llama", "override")],
+    )
+    marker = {"default": False, "tools": ["list_orders"], "threshold_chars": 4000}
+    config = {
+        **_manifest_config(),
+        "dependencies": {"offload": marker},
+        # The raw key is still refused: only the marker turns offloading on.
+        "offload_tool_results": True,
+    }
+
+    agent = Agent.from_dict(config)
+    other = Agent.from_dict({"id": "notes", "dependencies": {"offload": marker}})
+
+    assert isinstance(agent.offload_tool_results, ManifestResultStore)
+    assert agent.offload_tool_results.tools == frozenset({"list_orders"})
+    assert agent.offload_tool_results.threshold_chars == 4000
+    # A config no manifest defines never gets it from a forged marker.
+    assert other.offload_tool_results is None
+
+
 def test_a_stored_response_file_never_reaches_the_agent() -> None:
     config = {"id": "notes", "save_response_to_file": "/app/sitecustomize.py"}
 

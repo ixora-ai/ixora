@@ -173,8 +173,9 @@ def ensure_company_tables(db: PostgresDb | None = None) -> None:
     (``ai.agno_company_*``), the job queue (``ai.agno_jobs``), and the file
     store (``fs.agno_fs``, in a schema of its own, which the database role
     must be able to create): the Company files of the wiki, each Goal and
-    each Task, each person's Ixora Assistant notes, and the manifest agents'
-    stores.
+    each Task, each person's Ixora Assistant notes, the manifest agents'
+    stores and their offloaded tool results, whose index is
+    ``ai.agno_tool_results`` (:mod:`filesystems.offload`).
 
     agno creates each on first use, or the jobs table when the queue worker
     starts (a failure there is only a warning), and no ``MigrationManager``
@@ -195,7 +196,14 @@ def ensure_company_tables(db: PostgresDb | None = None) -> None:
     db = db or get_postgres_db()
     with db.db_engine.begin() as conn:
         conn.execute(select(func.pg_advisory_xact_lock(SYNC_LOCK_KEY)))
-        for table_type in ("company", "goals", "sources", "projects", "tasks"):
+        for table_type in (
+            "company",
+            "goals",
+            "sources",
+            "projects",
+            "tasks",
+            "tool_results",
+        ):
             db._get_table(table_type=table_type, create_table_if_not_found=True)
         db.ensure_jobs_table()
         DbFileSystem(db=db)._ensure_table()

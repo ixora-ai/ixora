@@ -14,7 +14,9 @@ catalogs (toolsets, knowledge bases, skills, toolkits), and returns:
   (``skills``, ``toolkits``), the Company opt-out it reads (``company:
   false``, stored only then), the file systems it attaches (``filesystem``,
   :mod:`filesystems.attach`, always written: by default the Company files
-  read_write and the shared ``notes`` store), and ``metadata.ixora`` stamps the version
+  read_write and the shared ``notes`` store), the tools whose large results
+  are stored (``offload``, :mod:`filesystems.offload`, only when one is), and
+  ``metadata.ixora`` stamps the version
   (manifest, digest, git source, model preference). agno projects that
   metadata onto the component row, which is where the definition guard reads
   ``managed_by``. ``id`` is the agent's id, so the load hook knows it before
@@ -57,6 +59,7 @@ from app.manifest.schema import (
     AgentManifestV3,
     Bundle,
     ManifestError,
+    OffloadSpec,
     SkillRef,
     SkillUse,
     StoreSpec,
@@ -410,6 +413,43 @@ def _filesystem(manifest: AgentManifestV3) -> tuple[dict[str, Any], list[str]]:
     return marker, warnings
 
 
+def _offload(
+    manifest: AgentManifestV3, tools: dict[str, bool]
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """``(dependencies.offload, warnings)``: the tools whose large results are
+    stored, as :func:`filesystems.offload.store_for` reads it, or None when
+    no tool offloads. ``tools`` holds each tool's own setting
+    (:attr:`app.manifest.v3.Checked.offload`)."""
+    agent = manifest.offload
+    if agent is False:
+        named = sorted(n for n, on in tools.items() if on)
+        warnings = (
+            [
+                f"offload: false turns offloading off for every tool, "
+                f"{', '.join(named)} included."
+            ]
+            if named
+            else []
+        )
+        return None, warnings
+    default = agent is not None
+    differ = sorted(n for n, on in tools.items() if on != default)
+    if not default and not differ:
+        return None, []
+    if manifest.options.get("compress_tool_results"):
+        raise ManifestError(
+            "offload and options.compress_tool_results cannot be on together: "
+            "compression rewrites the tool results that point to stored ones."
+        )
+    marker: dict[str, Any] = {"default": default, "tools": differ}
+    if isinstance(agent, OffloadSpec):
+        if agent.threshold_chars is not None:
+            marker["threshold_chars"] = agent.threshold_chars
+        if agent.ttl_seconds is not None:
+            marker["ttl_seconds"] = agent.ttl_seconds
+    return marker, []
+
+
 def _learning(manifest: AgentManifestV3) -> bool | str:
     """The manifest's ``learning``, or its default when left out: ``true``,
     except ``false`` beside the legacy memory options and ``shared`` for an id
@@ -606,6 +646,7 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
     )
     learning = _learning_mode(manifest.id, learning_value)
     file_marker, file_warnings = _filesystem(manifest)
+    offload_marker, offload_warnings = _offload(manifest, checked.offload)
     if "ixora" in manifest.metadata:
         raise ManifestError("metadata: the key `ixora` is reserved.")
 
@@ -659,6 +700,18 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
                 # Only when on: an agent without it keeps its digest.
                 **({"allow_override": True} if manifest.allow_override else {}),
                 "filesystem": file_marker,
+                # Only when written: an agent without it keeps its digest.
+                **(
+                    {}
+                    if manifest.offload is None
+                    else {
+                        "offload": (
+                            manifest.offload
+                            if isinstance(manifest.offload, bool)
+                            else manifest.offload.model_dump(exclude_none=True)
+                        )
+                    }
+                ),
                 # The sources, the Toolbox tools and, with an ibmi source,
                 # its requires and its IBM i tools.
                 **checked.definition,
@@ -670,6 +723,7 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
     model_dict, warnings = _model(manifest.model)
     warnings += checked.warnings
     warnings += file_warnings
+    warnings += offload_warnings
     warnings += _roles(manifest)
     warnings += _not_queries(tools)
     extra_tools, extra_inventory = _derive_scope_from_yaml({"tools": tools})
@@ -698,6 +752,9 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
     dependencies["filesystem"] = file_marker
     if checked.toolbox is not None:
         dependencies["toolbox"] = checked.toolbox
+    if offload_marker is not None:
+        # Which tools' large results are stored (filesystems.offload).
+        dependencies["offload"] = offload_marker
     if learning is not None:
         # Which learning machine the agent runs (app._agent_load).
         dependencies["learning"] = learning

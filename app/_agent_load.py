@@ -97,6 +97,11 @@ After the original builds the agent:
   marker, keeps the shared one. An unknown marker turns learning off, and a
   machine that cannot be built breaks the load: such an agent never reads or
   writes the instance base by mistake.
+- **Offloading.** A manifest agent whose ``dependencies.offload`` names the
+  tools it offloads (the manifest's ``offload`` keys) runs with
+  ``offload_tool_results`` set to a fresh
+  :class:`filesystems.offload.ManifestResultStore` built from it. The stored
+  config's own ``offload_tool_results`` is refused and dropped (above).
 - **Run check.** A manifest agent gets one ``pre_hooks`` entry
   (:func:`runtime.override.pre_hook`): at the start of every new run, on
   every surface, it refuses a run whose sources cannot run and records the
@@ -256,6 +261,14 @@ def _attach_learning(agent: Any, data: dict[str, Any]) -> None:
         agent.learning = None
         return
     agent.learning = learning_for(mode, agent_id)
+
+
+def _attach_offload(agent: Any, data: dict[str, Any]) -> None:
+    from filesystems.offload import store_for
+
+    store = store_for(((data or {}).get("dependencies") or {}).get("offload"))
+    if store is not None:
+        agent.offload_tool_results = store
 
 
 def _attach_run_check(agent: Any, data: dict[str, Any]) -> None:
@@ -470,6 +483,7 @@ def _install() -> None:
         if is_manifest_managed((data or {}).get("metadata")):
             dependencies[MANIFEST_KEY] = True
             _attach_learning(agent, data)
+            _attach_offload(agent, data)
             _attach_run_check(agent, data)
         agent.dependencies = dependencies
         return agent
