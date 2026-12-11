@@ -211,6 +211,43 @@ def test_a_members_schedule_runs_and_polls_as_the_member(
     assert polled.json()["user_id"] == "alice"
 
 
+def test_a_schedule_on_a_stored_agent_needs_an_owner(
+    started: Callable[..., Any], callers: Callers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stored agent (a manifest agent's row) runs from a schedule only as
+    the schedule's owner: the scheduler's account with no owner is refused
+    ``run_owner_required`` before agno runs anything, and with an owner the
+    caller middleware lets the request through to the run guard."""
+    import db.session
+
+    monkeypatch.setattr(db.session, "get_postgres_db", _db)
+    with started() as (app, client):
+        _db().upsert_component(
+            component_id="stored-agent",
+            component_type="agent",
+            name="stored-agent",
+            user_id="alice",
+        )
+        unowned = client.post(
+            "/agents/stored-agent/runs",
+            data={"message": "go", "stream": "false"},
+            headers=callers.scheduled(app, None),
+        )
+        owned = client.post(
+            "/agents/stored-agent/runs",
+            data={"message": "go", "stream": "false"},
+            headers=callers.scheduled(app, ALICE),
+        )
+
+    assert unowned.status_code == 403, unowned.text
+    assert unowned.json()["error_id"] == "run_owner_required"
+    assert owned.json().get("error_id") not in (
+        "run_owner_required",
+        "schedule_owner_denied",
+        "schedule_owner_inactive",
+    ), owned.text
+
+
 def test_a_schedule_on_ixora_assistant_runs_and_polls(
     started: Callable[..., Any], callers: Callers
 ) -> None:
