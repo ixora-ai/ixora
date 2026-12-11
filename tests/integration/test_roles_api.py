@@ -151,7 +151,7 @@ def test_an_admin_creates_edits_and_deletes_a_role(stack: SimpleNamespace) -> No
         "grantable": True,
     }
     listed = client.get("/auth/roles", headers=admin).json()
-    assert [r["name"] for r in listed] == ["admin", "member", "ops"]
+    assert [r["name"] for r in listed] == ["admin", "member", "scheduler", "ops"]
     admin_role, member = listed[0], listed[1]
     assert (admin_role["locked"], admin_role["builtin"], admin_role["users"]) == (
         True,

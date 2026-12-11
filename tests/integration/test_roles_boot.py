@@ -186,6 +186,7 @@ def test_a_pre_roles_database_boots_into_the_same_roles(
         ) == {
             "admin": 1,
             "member": TEMPLATES["member"].version,
+            "scheduler": TEMPLATES["scheduler"].version,
         }
 
     service = PrincipalService(pre_roles)
@@ -493,7 +494,9 @@ def test_a_boot_that_stopped_between_its_writes_records_the_version(
 
     assert store.get_role_scopes(role_slug("member")) == ["agents:read"]
     with bound_engine.connect() as conn:
-        assert conn.scalar(select(func.count()).select_from(role_templates)) == 2
+        assert conn.scalar(select(func.count()).select_from(role_templates)) == len(
+            roles.TEMPLATES
+        )
 
 
 def _role_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -511,6 +514,8 @@ def test_the_first_boot_logs_each_role_it_creates(
         "Role admin: applied template version 1, added agent_os:admin",
         "Role member: applied template version 5, added "
         + ", ".join(TEMPLATES["member"].scopes),
+        "Role scheduler: applied template version 1, added "
+        + ", ".join(TEMPLATES["scheduler"].scopes),
     ]
     assert all(r.levelname == "INFO" for r in caplog.records if r.name == "auth.roles")
 
