@@ -379,8 +379,9 @@ def test_a_revoked_account_cannot_dispatch(
 def test_a_scheduled_request_has_the_owners_row_and_agnos(
     started: Callable[..., Any], callers: Callers
 ) -> None:
-    """agno records the scheduler account's dispatch; the caller middleware
-    records the owner's request."""
+    """agno records the scheduler account's dispatch, with no scopes; the
+    caller middleware records the owner's request, with the owner's scopes,
+    which decided it."""
     with started() as (app, client):
         sink = RecordingSink()
         app.state.authz_audit = sink
@@ -398,6 +399,10 @@ def test_a_scheduled_request_has_the_owners_row_and_agnos(
             "scheduler_account_allowed",
         ),
         ("access.allowed", "alice", "GET /toolsets", ["agents:read"], None),
+    ]
+    assert [e.metadata["scopes"] for e in sink.events] == [
+        [],
+        TEMPLATES["member"].scopes,
     ]
 
 
