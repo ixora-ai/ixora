@@ -33,7 +33,7 @@ A mounted bot has two routes, which are the Request URLs of the Slack app:
 - **The caller.** A Slack run has no caller. Its tool calls run only on the connections the agent is bound to (`ixora agents bind`), as a scheduled run's do. Nobody's default connection is used, and a call on an unbound profile slot is refused. So the IBM i user profile of the bound connection decides what anyone who can message the bot can do. Bind a bot's agent to a read-only service profile.
 - **The user.** The run's `user_id` is the Slack member id (`U…`), so each member has their own sessions and memories.
 - **Writes.** A confirmation-required tool pauses the run and shows Approve and Deny in the thread. The member who sent the message decides. The bound connection's access (`read call` by default) and the profile's authority still apply. This holds for an agent in approval mode `bypass` too.
-- **Ixora Assistant.** `default_role` is the role agno checks a Slack member's permissions with. Ixora Assistant runs other agents and reads the Company, so its bot is refused without one (`422 default_role_required`).
+- **Ixora Assistant.** `default_role` is the role agno checks a Slack member's permissions with. Ixora Assistant runs other agents and reads the Company, so its bot is refused without one (`422 default_role_required`). The role `scheduler` belongs to the scheduler's own service account and is refused as a default role (`409 role_reserved`).
 - **`IXORA_AUTH=none`.** No bot is mounted. A run with no caller is `local`'s in that mode, so every Slack member would run on `local`'s default connection.
 
 ## What a Slack run skips

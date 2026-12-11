@@ -7,7 +7,7 @@ removed applies on the next restart; ``status`` says what this boot did.
 
 Refusals: ``vault_unavailable`` (503), ``invalid_target`` (422),
 ``target_not_found`` (404), ``default_role_required`` (422),
-``role_not_found``, ``interface_not_found`` (404).
+``role_not_found``, ``interface_not_found`` (404), ``role_reserved`` (409).
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, SecretStr
 from app.errors import ApiError, ApiRoute
 from auth.dependencies import current_principal
 from auth.principals import Principal
-from auth.roles import role_exists, role_not_found
+from auth.roles import refuse_scheduler_role, role_exists, role_not_found
 from interfaces import slack
 from vault import Vault, VaultUnavailable, get_vault
 
@@ -104,6 +104,7 @@ def put_slack_bot(
     if body.default_role is not None:
         if not role_exists(body.default_role):
             raise role_not_found(body.default_role)
+        refuse_scheduler_role(body.default_role)
     elif slack.is_manager(component):
         raise ApiError(
             422,

@@ -198,6 +198,15 @@ def test_refusals(routes: TestClient, vault: FakeVault, callers: Callers) -> Non
         headers=admin,
     )
     assert (no_role.status_code, no_role.json()["error_id"]) == (404, "role_not_found")
+    reserved = routes.put(
+        "/interfaces/slack/agent/ibmi-agent",
+        json={**BOT, "default_role": "scheduler"},
+        headers=admin,
+    )
+    assert (reserved.status_code, reserved.json()["error_id"]) == (
+        409,
+        "role_reserved",
+    )
     assert vault.rows == {}
 
 
