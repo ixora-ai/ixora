@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ixora-ai/ixora/main/docs/schemas/agent-manifest.v3.schema.json
 #
-# Investigates jobs, job logs, performance, PTFs, CVEs and configuration. Only
-# an admin applies it under this id:
+# Investigates jobs, job logs, performance, PTFs, CVEs and configuration.
+# Apply it with:
 #   ixora agents apply examples/ibmi-agents/ibmi-sysadmin-agent --connection system=<connection>
 apiVersion: ixora/v3
 kind: Agent

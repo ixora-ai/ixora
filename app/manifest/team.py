@@ -21,12 +21,10 @@ again. The pins are not part of the digest, so the same file applied again
 is ``unchanged`` when every pin is current, and ``repinned`` (a new version
 with the same definition) when a member has moved on.
 
-Steps, as for an agent (:mod:`app.manifest.apply`): an id reserved for an
-agent the built-in IBM i team needs is refused first, to everyone (409
-``team_id_reserved``); then the bundle compiles; an apply (not a diff) needs the
-applier to hold ``agents:<id>:run`` for every member (403
-``member_run_denied``), as the team's runs do (:func:`runtime.guard.
-member_refusal`); the id must be free or a team a
+Steps, as for an agent (:mod:`app.manifest.apply`): the bundle compiles; an
+apply (not a diff) needs the applier to hold ``agents:<id>:run`` for every
+member (403 ``member_run_denied``), as the team's runs do
+(:func:`runtime.guard.member_refusal`); the id must be free or a team a
 manifest defines (409 ``team_id_taken`` / ``team_archived``); a team that
 exists changes only by its owner or an admin (403 ``not_agent_owner``);
 ``expected_version`` must be current, and ``0`` means the team must not
@@ -391,22 +389,6 @@ def _decide(
     )
 
 
-def refuse_reserved_team(team_id: str) -> None:
-    """409 ``team_id_reserved`` for an id of :data:`runtime.agents.
-    BUILTIN_IDS`, for every caller, an admin included: those ids name the
-    agents the built-in IBM i team needs, never a team."""
-    from app.errors import ApiError
-    from runtime.agents import BUILTIN_IDS
-
-    if team_id in BUILTIN_IDS:
-        raise ApiError(
-            409,
-            "team_id_reserved",
-            f"{team_id} is reserved for an agent the built-in IBM i team needs, "
-            "so no team may take it. Choose another id.",
-        )
-
-
 class MemberRunDenied(PermissionError):
     """The applier may not run a member (HTTP 403 ``member_run_denied``)."""
 
@@ -438,7 +420,6 @@ async def run(
     (module docs). ``scoped_user_id`` and ``creator`` are as for an agent's
     apply (:func:`app.manifest.apply.run`); an apply also needs ``scopes``
     (the applier's) to hold the run scope of every member."""
-    refuse_reserved_team(bundle.manifest.id)
     compiled = await asyncio.to_thread(compile_team, bundle, scoped_user_id)
     if write:
         refuse_unrunnable(

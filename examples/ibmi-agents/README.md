@@ -42,8 +42,6 @@ The team differs from the built-in IBM i team it replaces in three ways:
 - **Each member runs on its own connection.** The built-in team ran every IBM i call on the connection of the applied `ibmi-agent`. Each member of this team runs on the connection its own `system` source names, so the three agents can use three different connections.
 - **The members are the applied agents.** The built-in team ran code-defined copies of the four agents. This team runs the stored agents themselves, at the versions its last apply pinned.
 
-Only an admin can apply these agents under their own ids. The built-in IBM i team (`ibmi-team`) runs every IBM i call on the connection of the applied `ibmi-agent`, and each of its members takes the approval mode of the stored agent with its id, so Ixora reserves the four ids. A member who applies one gets `403 agent_id_reserved`. A member can still apply an example after changing its `id:` in `agent.yaml`.
-
 ## What each agent needs from the instance
 
 A manifest names toolsets, skills, toolkits and knowledge bases, and the instance has to supply each one. Apply checks every name and stops with an error that lists the available ones when a name is missing, so nothing is half applied.

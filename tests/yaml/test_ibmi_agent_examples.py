@@ -17,7 +17,6 @@ from app.manifest import Bundle, compile_bundle
 from app.manifest.schema import API_VERSION_V3
 from auth.principals import Principal
 from connections.service import Connection
-from runtime.agents import BUILTIN_IDS
 from skills.store import SkillRecord
 from tests.fixtures.manifests import load_bundle, stub_platform
 
@@ -92,12 +91,15 @@ def _compile(agent_id: str) -> Any:
     return compile_bundle(Bundle.model_validate(body), principal=ADMIN)
 
 
-def test_the_examples_are_the_reserved_ids() -> None:
-    """The folder of each example holds an ``agent.yaml``, and the ids the
-    built-in IBM i team reserves are exactly these."""
+def test_the_examples_are_the_agents_the_team_names() -> None:
+    """The folder of each example holds an ``agent.yaml``, and the team
+    example names exactly these agents."""
+    import yaml
+
     found = tuple(sorted(p.parent.name for p in EXAMPLES_DIR.glob("*/agent.yaml")))
     assert found == EXAMPLES
-    assert set(EXAMPLES) == BUILTIN_IDS
+    team = yaml.safe_load((EXAMPLES_DIR / "ibmi-team" / "team.yaml").read_text())
+    assert sorted(team["members"]) == list(EXAMPLES)
 
 
 @pytest.mark.parametrize("agent_id", EXAMPLES)

@@ -1,7 +1,6 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ixora-ai/ixora/main/docs/schemas/agent-manifest.v3.schema.json
 #
-# The generalist IBM i agent. The built-in IBM i team runs on this agent's
-# source system too, so only an admin applies it under this id:
+# The generalist IBM i agent. Apply it with:
 #   ixora agents apply examples/ibmi-agents/ibmi-agent --connection system=<connection>
 # Every member who may run it runs free-form SQL and CL as that one login, so
 # name a low-authority, read-only login.

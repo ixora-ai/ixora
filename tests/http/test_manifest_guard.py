@@ -557,9 +557,9 @@ def test_a_non_owner_reads_a_v3_agents_configs_with_credentials_masked() -> None
 
 
 @pytest.mark.parametrize("path", ["/components", "/full/components"])
-def test_only_an_admin_creates_a_component_with_a_reserved_id(client, path) -> None:
-    """Otherwise a member could hold ibmi-agent on a fresh instance and
-    choose the connection the built-in IBM i team runs on."""
+def test_a_member_creates_a_component_with_an_ibmi_example_id(client, path) -> None:
+    """The ids of the IBM i example agents are ordinary ids: no rule keeps
+    them for an admin."""
     from auth.context import current_principal
     from auth.principals import Principal
     from uuid import uuid4
@@ -567,18 +567,6 @@ def test_only_an_admin_creates_a_component_with_a_reserved_id(client, path) -> N
     body = {"name": "x", "component_id": "ibmi-agent", "component_type": "agent"}
     member = current_principal.set(Principal(uuid4(), "devuser", "member", False))
     try:
-        resp = client.post(path, json=body)
-        assert (resp.status_code, resp.json()["error_id"]) == (
-            403,
-            "agent_id_reserved",
-        )
-        assert client.post(path, json={**body, "component_id": "mine"}).status_code == (
-            201
-        )
-    finally:
-        current_principal.reset(member)
-    admin = current_principal.set(Principal(uuid4(), "admin", "admin", True))
-    try:
         assert client.post(path, json=body).status_code == 201
     finally:
-        current_principal.reset(admin)
+        current_principal.reset(member)
