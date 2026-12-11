@@ -47,7 +47,7 @@ A Slack run starts inside the API process, not through the run routes. `interfac
 
 ## Set up a Slack app
 
-1. Create a Slack app in your workspace. Turn on **Agents & AI Apps**. In **App Home**, turn on the Messages Tab and allow users to send messages. Give it the bot scopes `app_mentions:read`, `assistant:write`, `channels:read`, `chat:write` and `im:history`. Add `channels:history` for thread context in public channels and `users:read` for member names.
+1. Create a Slack app in your workspace. Turn on **Agents & AI Apps**. In **App Home**, turn on the Messages Tab and allow users to send messages. Give it the bot scopes `app_mentions:read`, `assistant:write`, `channels:read`, `chat:write` and `im:history`. Add `channels:history` for thread context in public channels (`groups:history` in private channels) and `users:read` for member names. The history scope also lets the bot read a message someone links from the same conversation (see [Linked messages](#linked-messages)).
 2. Install it, then copy the Bot User OAuth Token and the Signing Secret.
 3. Bind the agent, add the bot, and restart the API:
 
@@ -73,5 +73,13 @@ The Slack app then needs the bot invited to the conversation, and the message ev
 ```bash
 ixora interfaces add slack --agent ibmi-agent --thread-follow-ups
 ```
+
+### Linked messages
+
+When a message to a bot links to, or forwards, messages from the same conversation, agno quotes up to three of them to the run, each cut to 6,000 characters. The bot reads them with its own token, so it needs the history scope of that conversation's type (`channels:history`, `groups:history`, `mpim:history` or `im:history`). Without the scope, agno logs a warning and quotes nothing. A link into another conversation stays a plain link, so a member cannot make the bot read a channel the message did not come from. This applies to every bot, for a mention and a direct message as well as a follow-up.
+
+### Ixora Assistant results in the thread
+
+When Ixora Assistant starts a background run from a Slack thread, its bot posts the outcome in that thread when the run ends, as agno ships it. A completed run's post holds up to about 700 characters of its answer and says that the full result is in the run. A run that failed or paused gets a fixed sentence instead of its content. Before it posts, agno checks that the Slack message that asked for the run was sent by the person the run is for, and checks again with the bot's `default_role` that they may still run the agent or team; a person who lost that access gets nothing. The bot posts outside a run, so Ixora writes no `slack.run` line for it, and the run itself is stored as any run is.
 
 The Slack *toolkit* (`SLACK_TOKEN`, [toolkits.md](toolkits.md)) is separate: it lets an agent post to Slack. A bot's token is never read from the environment.
