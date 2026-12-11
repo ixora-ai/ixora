@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import subprocess
 import tempfile
 import threading
@@ -96,8 +97,6 @@ __all__ = [
     "validate",
 ]
 
-VALIDATE_TOOL = "__ixora_validate__"
-_VALID = f'tool "{VALIDATE_TOOL}" not found'
 VALIDATE_SECONDS = 60
 # How long call_on waits for a free call slot of its process.
 CALL_SLOT_SECONDS = 2
@@ -160,6 +159,10 @@ def validate(
             )
     if not available():
         raise ToolboxNotInstalled("This image has no Toolbox binary")
+    # The tool invoke looks up, named afresh for each run, so that no text a
+    # source echoes in its error can read as the "not found" of a load that
+    # worked.
+    missing = f"__ixora_validate_{secrets.token_hex(8)}__"
     with tempfile.TemporaryDirectory(prefix="ixora-toolbox-") as scratch:
         path = Path(scratch) / "tools.yaml"
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -170,7 +173,7 @@ def validate(
                 [
                     binary(),
                     "invoke",
-                    VALIDATE_TOOL,
+                    missing,
                     "--config",
                     str(path),
                     "--log-level",
@@ -199,7 +202,7 @@ def validate(
     # The `Error:` line is the last one; a list of missing names continues it.
     starts = [m.end() for m in re.finditer(r"(?m)^Error: ", done.stderr)]
     error = done.stderr[starts[-1] :].strip() if starts else done.stderr.strip()
-    if error != _VALID:
+    if error != f'tool "{missing}" not found':
         masks = {**literals(sources), **env}
         # A parse error names this run's scratch file, whose random name no
         # document or database text can know, so text a source echoes (a

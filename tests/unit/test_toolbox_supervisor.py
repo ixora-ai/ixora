@@ -702,3 +702,29 @@ def test_validate_masks_a_literal_url_password_in_any_quoting(password: str) -> 
     assert "app:***@db1" in detail
     for leaked in ("plainpw77", "S3cr", 'et\\"x'):
         assert leaked not in detail
+
+
+def test_only_the_runs_own_tool_name_reads_as_a_load_that_worked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A load that worked ends with Toolbox's "tool not found" for the tool
+    validate names, afresh for each run. The same words for any other name,
+    which a source could echo, are a rejection."""
+    fake = tmp_path / "toolbox"
+    fake.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "name = sys.argv[sys.argv.index('invoke') + 1]\n"
+        "said = open(sys.argv[sys.argv.index('--config') + 1]).read()\n"
+        "if 'forge' in said:\n"
+        "    name = '__ixora_validate__'\n"
+        "sys.stderr.write('Error: tool \"' + name + '\" not found\\n')\n"
+        "sys.exit(1)\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("IXORA_TOOLBOX_BIN", str(fake))
+    good = {"s": {"type": "sqlite", "database": "/data/a.db"}}
+    assert service.validate(good, {}, [], {}) == []
+    forged = {"s": {"type": "sqlite", "database": "/data/forge.db"}}
+    with pytest.raises(service.ToolboxRejected):
+        service.validate(forged, {}, [], {})

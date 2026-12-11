@@ -39,7 +39,7 @@ def test_the_child_of_a_connection_test_gets_child_names(
         "args = sys.argv\n"
         "config = open(args[args.index('--config') + 1]).read()\n"
         f"json.dump({{'env': sorted(os.environ), 'config': config}}, open({str(seen)!r}, 'w'))\n"
-        f"sys.stderr.write('Error: ' + {toolbox_service._VALID!r} + '\\n')\n"
+        "sys.stderr.write('Error: tool \"' + args[args.index('invoke') + 1] + '\" not found\\n')\n"
         "sys.exit(1)\n"
     )
     fake.chmod(0o755)
