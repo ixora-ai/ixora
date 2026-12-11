@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from typing import Any
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from agno.agent import Agent
 from agno.os.middleware.jwt import AuthMiddleware
-from agno.os.utils import flatten_routes
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.routing import Mount, WebSocketRoute
@@ -51,12 +51,27 @@ _RESULT = ProviderResult(
 )
 
 
+def _served(routes: list[Any], prefix: str = "") -> list[tuple[Any, str]]:
+    """Each route with the path the app serves it at. agno's
+    ``flatten_routes`` drops the prefix of a router that agno includes into a
+    router with a prefix of its own (the Company attention routes, served
+    under ``/company``); FastAPI keeps that prefix on the include."""
+    served = []
+    for route in routes:
+        included = getattr(route, "original_router", None)
+        if included is not None:
+            served += _served(included.routes, prefix + route.include_context.prefix)
+        else:
+            served.append((route, prefix + getattr(route, "path", "")))
+    return served
+
+
 def _http_routes(app: FastAPI) -> list[tuple[str, str]]:
     routes = []
-    for route in flatten_routes(app.routes):
+    for route, path in _served(app.routes):
         if isinstance(route, WebSocketRoute | Mount):
             continue  # WebSockets authenticate in-band; the MCP mount is below
-        path = re.sub(r"\{[^}]+\}", "x", route.path)
+        path = re.sub(r"\{[^}]+\}", "x", path)
         routes += [(method, path) for method in sorted(route.methods or ())]
     return routes
 
@@ -108,8 +123,10 @@ def test_company_and_queue_routes_have_their_own_policies(
 ) -> None:
     """With Company and the durable queue on, every /company route is in
     agno's map (agno's gate checks it, and the caller middleware checks a
-    schedule owner's scopes against it), and the /queue operator routes are
-    admin-only. Ixora Assistant adds no route: it is served under /teams."""
+    schedule owner's scopes against it), except the attention items and
+    counts, which agno's map leaves out and ixora's asks ``tasks:read`` for.
+    The /queue operator routes are admin-only. Ixora Assistant adds no route:
+    it is served under /teams."""
     app = build(
         scheduler=True,
         scheduler_base_url="http://127.0.0.1:8000",
@@ -120,8 +137,20 @@ def test_company_and_queue_routes_have_their_own_policies(
     company = [(m, p) for m, p in routes if p.startswith("/company")]
     queue = [(m, p) for m, p in routes if p.startswith("/queue")]
 
+    attention = {
+        ("GET", "/company/attention/counts"),
+        ("GET", "/company/attention/items"),
+    }
+
     assert len(company) >= 50
-    assert {route_policy(m, p).kind for m, p in company} == {"agno"}
+    assert attention <= set(company)
+    assert {route_policy(m, p).kind for m, p in company if (m, p) not in attention} == {
+        "agno"
+    }
+    assert {route_policy(m, p) for m, p in attention} == {
+        Policy("ixora", ("tasks:read",))
+    }
+    assert route_policy("GET", "/company/attention").scopes == ("tasks:read",)
     assert route_policy("POST", "/company/tasks/x/runs").scopes == (
         "tasks:write",
         "wiki:read",

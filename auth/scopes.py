@@ -209,6 +209,10 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "POST /teams/*/sessions/*/fork": ["teams:run"],
     "POST /teams/*/sessions/*/compact": ["teams:run"],
     "POST /workflows/*/runs/*/resume": ["workflows:run"],
+    # Company's typed attention items and their counts (agno 3.3.1). agno's
+    # map has only GET /company/attention, which asks tasks:read; the handler
+    # itself also accepts projects:read and filters what it returns.
+    "GET /company/attention/*": ["tasks:read"],
     # The durable run queue's operator routes (on with IXORA_DURABLE_QUEUE;
     # agno's 503 placeholder without it). agno's own route dependency also
     # requires the admin scope; its default map has no entry.
