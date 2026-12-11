@@ -9,7 +9,7 @@ The source types `ibmi`, `postgres`, `mysql` and `sqlite` have been run end to e
 | Folder | What it holds |
 |---|---|
 | [toolbox](toolbox) | Agents for Postgres, MySQL and SQLite that run on the demo stack in `dev/ixora-tb`, two agents that combine sources of different types, an IBM i agent with an inline source, and a team. Start here for any database other than IBM i. Its [README](toolbox/README.md) applies and runs each one. |
-| [ibmi-agents](ibmi-agents) | The four general IBM i agents: a generalist, a security agent, a system administration agent and a knowledge agent. Its [README](ibmi-agents/README.md) says what each one needs from the instance. |
+| [ibmi-agents](ibmi-agents) | The four general IBM i agents (a generalist, a security agent, a system administration agent and a knowledge agent) and `ibmi-team`, a team that routes requests to them. Its [README](ibmi-agents/README.md) says what each agent needs from the instance and in which order to apply the agents and the team. |
 | The ten folders in the table below | Small IBM i agents, each built for one task. |
 
 ### Small IBM i agents

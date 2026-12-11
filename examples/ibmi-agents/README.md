@@ -1,6 +1,6 @@
 # IBM i agents
 
-These four agents were Ixora's built-in IBM i agents. They are now example `ixora/v3` manifests, and each folder holds the agent's `agent.yaml` and the `instructions.md` it names. The folder has no file outside itself, so you can copy it out of this repository as a unit.
+These four agents and the team that leads them were Ixora's built-in IBM i agents and IBM i team. They are now example `ixora/v3` manifests. Each agent folder holds the agent's `agent.yaml` and the `instructions.md` it names, and the `ibmi-team` folder holds the team's `team.yaml` and its leader's `instructions.md`. No folder refers to a file outside itself, so you can copy one out of this repository as a unit.
 
 | Agent | What it does | IBM i source |
 |---|---|---|
@@ -8,6 +8,7 @@ These four agents were Ixora's built-in IBM i agents. They are now example `ixor
 | [ibmi-security-agent](ibmi-security-agent) | Investigates security posture: library lists, adopted authority, `*PUBLIC` exposure and security system values. It is the only one whose curated toolsets hold tools marked `confirm: true`, which pause for approval | `system` |
 | [ibmi-sysadmin-agent](ibmi-sysadmin-agent) | Investigates jobs, job logs, performance, PTFs, CVEs and configuration | `system` |
 | [ibmi-knowledge-agent](ibmi-knowledge-agent) | Answers IBM i questions from uploaded documents and the web | none |
+| [ibmi-team](ibmi-team) | A team whose leader routes each request to the four agents above and combines their answers | none of its own |
 
 ## Apply one
 
@@ -19,6 +20,27 @@ ixora agents run ibmi-agent 'Which subsystems are active?'
 ```
 
 `ibmi-knowledge-agent` has no IBM i source, so it is applied without `--connection`.
+
+## Apply the team
+
+The team names the four agents as its members, so you apply the agents first and the team last. Run these commands from the root of this repository, with `acmedev` replaced by the name of your IBM i connection:
+
+```bash
+ixora agents apply examples/ibmi-agents/ibmi-agent --connection system=acmedev
+ixora agents apply examples/ibmi-agents/ibmi-security-agent --connection system=acmedev
+ixora agents apply examples/ibmi-agents/ibmi-sysadmin-agent --connection system=acmedev
+ixora agents apply examples/ibmi-agents/ibmi-knowledge-agent
+ixora teams apply examples/ibmi-agents/ibmi-team
+ixora teams run ibmi-team 'Give me an overview of this system: health, security and pending PTFs.'
+```
+
+Each apply of the team pins every member at its current version, so after you apply an agent again, apply the team again for it to run the new version. Whoever applies the team needs the run scope of each member (`agents:<id>:run`), and so does everyone who runs it.
+
+The team differs from the built-in IBM i team it replaces in three ways:
+
+- **The leader has no tools.** The built-in leader carried IBM i tools for small lookups. This leader only delegates, so every IBM i call runs in a member, on that member's own source and under its own approval mode.
+- **Each member runs on its own connection.** The built-in team ran every IBM i call on the connection of the applied `ibmi-agent`. Each member of this team runs on the connection its own `system` source names, so the three agents can use three different connections.
+- **The members are the applied agents.** The built-in team ran code-defined copies of the four agents. This team runs the stored agents themselves, at the versions its last apply pinned.
 
 Only an admin can apply these agents under their own ids. The built-in IBM i team (`ibmi-team`) runs every IBM i call on the connection of the applied `ibmi-agent`, and each of its members takes the approval mode of the stored agent with its id, so Ixora reserves the four ids. A member who applies one gets `403 agent_id_reserved`. A member can still apply an example after changing its `id:` in `agent.yaml`.
 
