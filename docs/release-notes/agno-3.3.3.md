@@ -42,11 +42,11 @@ When the account is not active, agno refuses every schedule and Routine. The API
 
 agno calls a schedule's cron expression `cron`. The CLI sends `cron`, and the schedule API returns it under `cron`. The API still accepts `cron_expr` and returns it beside `cron`.
 
-A schedule's retries (`max_retries`) never repeat a run the instance already started. When the scheduler cannot read the result of a run it started (a polling timeout or a polling error), the attempt fails without a retry, so an IBM i agent does not run twice. A refused request and a run that ends in an error are still retried.
+A schedule's retries (`max_retries`) never repeat a run the instance already started. When the scheduler cannot read the result of a run it started (a polling timeout or a polling error), the attempt fails without a retry, so an agent does not run twice. A refused request and a run that ends in an error are still retried.
 
 ### MCP
 
-- **A run outlives its call.** When an MCP client times out or disconnects during `run_agent`, `run_team`, `run_workflow` or `continue_run`, agno keeps the run going to its end and stores it. An abandoned run of an IBM i agent therefore still makes its IBM i tool calls, under the caller's authority, and a write that needs approval still pauses. Read the result with `get_session_runs` and stop the run with `cancel_run`. A client with a short timeout should start the work with `run_agent_async` or `run_team_async`; starting it again after a timeout runs it twice.
+- **A run outlives its call.** When an MCP client times out or disconnects during `run_agent`, `run_team`, `run_workflow` or `continue_run`, agno keeps the run going to its end and stores it. An abandoned run therefore still makes its tool calls on the connections of the agent's sources, and a write that needs approval still pauses. Read the result with `get_session_runs` and stop the run with `cancel_run`. A client with a short timeout should start the work with `run_agent_async` or `run_team_async`; starting it again after a timeout runs it twice.
 - **Paused results.** `get_run_result` opens a paused run's `content` with agno's paused notice. The notice names each tool call the run waits for, says that the call has not been made yet, and gives the exact `continue_run` call.
 - **Run results.** `get_run_result` returns agno's public run payload, the same one agno's run routes send. A tool call's `resume_state`, which holds the server's state for a call that paused partway, stays in storage and never reaches the client.
 
