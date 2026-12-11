@@ -1429,6 +1429,52 @@ def test_an_inline_source_is_a_sign_on_of_its_applier(env, monkeypatch) -> None:
     assert len(tries) == SIGN_ON_REJECTIONS
 
 
+def test_a_document_toolbox_cannot_parse_is_not_a_rejected_sign_on(
+    monkeypatch,
+) -> None:
+    """A typo reaches no database: Toolbox's parse error, and the missing
+    SQLite file, never count toward the limit; a refused login does."""
+    from connections.service import SIGN_ON_REJECTIONS, ConnectionsService
+
+    monkeypatch.setattr(toolbox_service, "available", lambda: True)
+    service = ConnectionsService()
+    parse = (
+        "unable to parse config file at the source document: error unmarshaling "
+        'source: unable to parse source "shop" as "postgres": unknown field "databse"'
+    )
+    for error in (
+        toolbox_service.ToolboxRejected(parse),
+        ApiError(422, "toolbox_rejected", parse),
+    ):
+        for _ in range(SIGN_ON_REJECTIONS + 1):
+            with pytest.raises(type(error)):
+                with service.toolbox_sign_on(ADAM):
+                    raise error
+    for _ in range(SIGN_ON_REJECTIONS + 1):
+        with pytest.raises(ApiError) as missing:
+            service._toolbox_sign_on(
+                ADAM,
+                "lite",
+                "sqlite",
+                {"database": "/nonexistent/x.db"},
+                "read_write",
+                {},
+            )
+        assert missing.value.error_id == "toolbox_rejected"
+    assert not service._rejections.full(str(ADAM.id))
+
+    for _ in range(SIGN_ON_REJECTIONS):
+        with pytest.raises(ApiError):
+            with service.toolbox_sign_on(ADAM):
+                raise ApiError(
+                    422, "toolbox_rejected", "password authentication failed"
+                )
+    with pytest.raises(Exception) as throttled:
+        with service.toolbox_sign_on(ADAM):
+            pass
+    assert type(throttled.value).__name__ == "SignOnThrottled"
+
+
 def test_a_tool_error_at_apply_is_not_a_rejected_sign_on(env, monkeypatch) -> None:
     """Only the inline sources' sign-on counts: an author whose tool
     definition Toolbox rejects keeps getting toolbox_rejected, never 429."""

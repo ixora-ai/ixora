@@ -118,6 +118,9 @@ SECRET_KIND = "connection.secret"
 AGENT_SECRET_KIND = "agent.source.secret"
 IBMI = "ibmi"
 SQLITE = "sqlite"
+# How Toolbox starts the error for a document it could not parse (a typo in a
+# field name, broken YAML): it reached no database, so it is no rejection.
+_PARSE_ERROR = "unable to parse"
 SCOPES = ("personal", "instance")
 Scope = Literal["personal", "instance"]
 # The reference an IBM i connection's rendered document shows for its password.
@@ -1200,7 +1203,8 @@ class ConnectionsService:
         sources: one at a time, and refused (``SignOnThrottled``) once their
         rejections reach the limit. The body raising
         ``toolbox.service.ToolboxRejected``, or the 422 ``toolbox_rejected``
-        made of one, counts as a rejection."""
+        made of one, counts as a rejection, unless Toolbox could not parse
+        the document (:data:`_PARSE_ERROR`): that reached no database."""
         import toolbox.service as toolbox
 
         self._admit(actor)
@@ -1208,9 +1212,12 @@ class ConnectionsService:
         try:
             yield
         except Exception as exc:
-            rejected = isinstance(exc, toolbox.ToolboxRejected) or (
-                isinstance(exc, ApiError) and exc.error_id == "toolbox_rejected"
-            )
+            detail = None
+            if isinstance(exc, toolbox.ToolboxRejected):
+                detail = exc.detail
+            elif isinstance(exc, ApiError) and exc.error_id == "toolbox_rejected":
+                detail = str(exc.detail)
+            rejected = detail is not None and not detail.startswith(_PARSE_ERROR)
             raise
         finally:
             with self._signing:
