@@ -312,7 +312,6 @@ ixora/
 ├── agents/                 Code agents, instructions/, model helpers (base.py, config.py)
 │   ├── tools/ibmi/         IBMiToolkit and the Mapepire backend (see its README)
 │   └── utils/              Shared instruction blocks, ixora_tools(), web context
-├── workflows/              security_assessment.py (not deployed by default)
 ├── knowledge/              Curated knowledge bases
 ├── learning/               The shared learning machine
 ├── tools/                  SQL tool YAML and the compiled toolsets.json

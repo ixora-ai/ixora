@@ -34,7 +34,7 @@ Then find where Ixora already wires that part of agno, and extend it:
 | Tools | `Toolkit`, `Function`, `@tool` | `agents/tools/ibmi/toolkit.py:IBMiToolkit`, `agents/utils/toolsets.py` |
 | DB-backed components | `Registry` | `registry/__init__.py:create_registry` |
 | Skills | `Skills`, `LocalSkills` (`agno.skills`) | `skills/`, agent modules under `agents/` |
-| Workflows | `Workflow`, `Step`, `Condition` | `workflows/security_assessment.py` |
+| Workflows | `Workflow`, `Step`, `Condition` | none in Ixora; see agno's cookbook, `cookbook/04_workflows/` in agno-agi/agno |
 
 Read [references/agno-layout.md](references/agno-layout.md) when you need to mirror how agno itself shapes a class, splits a module or names things, or to find where a subsystem lives in the package.
 

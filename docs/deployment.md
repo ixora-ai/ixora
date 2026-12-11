@@ -102,7 +102,7 @@ None. The IBM i team is the example team manifest [`examples/ibmi-agents/ibmi-te
 
 ### Workflows
 
-None deployed. `security-assessment-v2` (`workflows.security_assessment:security_assessment`) is commented out in `ibmi_core.py`; uncomment its entry to deploy it.
+None.
 
 ### Built-in (agno)
 

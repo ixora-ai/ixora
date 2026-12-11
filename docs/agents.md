@@ -43,7 +43,7 @@ When `IXORA_SYSTEM_ID` is set, the ids of code-defined components get the suffix
 
 ### Models
 
-`get_model()` in `agents/base.py` picks the default model: the one an admin stores with `ixora models default`, else `IXORA_AGENT_MODEL`, else `defaults.model` in `agent_models.yaml`, else the built-in fallback. `get_model(team=True)`, which the Security Assessment workflow agents use, picks `IXORA_TEAM_MODEL` or `defaults.team_model` first. An agent on the default model follows a change of it with no restart. The full resolution order is in [config.md](config.md#model-selection). An admin sets a code-defined agent's model across restarts with `ixora agents set-model <agent_id> <provider:model-id>`, which stores the override in `ixora.agent_wiring`. An applied example agent's model is set as any manifest agent's ([agent-builder.md](agent-builder.md#ownership-versions-and-wiring)).
+`get_model()` in `agents/base.py` picks the default model: the one an admin stores with `ixora models default`, else `IXORA_AGENT_MODEL`, else `defaults.model` in `agent_models.yaml`, else the built-in fallback. An agent on the default model follows a change of it with no restart. The full resolution order is in [config.md](config.md#model-selection). An admin sets a code-defined agent's model across restarts with `ixora agents set-model <agent_id> <provider:model-id>`, which stores the override in `ixora.agent_wiring`. An applied example agent's model is set as any manifest agent's ([agent-builder.md](agent-builder.md#ownership-versions-and-wiring)).
 
 ### Defaults
 
@@ -71,12 +71,9 @@ Shared blocks in `agents/utils/common.py`:
 
 | Block | Content | Used by |
 |---|---|---|
-| `GUARDRAILS` | Data protection, scope limits, prompt-injection defense | Studio agent, workflow agents |
-| `LEARNING` | When to search and save learnings, log decisions | workflow agents |
-| `FORMATTING` | Markdown style, no emojis in headings, answer first | Studio agent, workflow agents |
-| `WEB` | The `query_web` tool and a recency rule | Studio agent, workflow agents |
-| `ERROR_HANDLING` | How to report errors | workflow agents |
-| `AUDIT` | State actions and reasoning | workflow agents |
+| `GUARDRAILS` | Data protection, scope limits, prompt-injection defense | Studio agent |
+| `FORMATTING` | Markdown style, no emojis in headings, answer first | Studio agent |
+| `WEB` | The `query_web` tool and a recency rule | Studio agent |
 | `USER_CONTEXT` | User-id footer; appended by `build_instructions` | all |
 
 How to write a mission: [writing-agent-instructions.md](writing-agent-instructions.md). Which knowledge goes in instructions, tool descriptions, or skills: [AGENT_DESIGN.md](AGENT_DESIGN.md).
@@ -220,7 +217,6 @@ With `IXORA_COMPANY` on, every manifest agent gets `IxoraCompanyTools` (`app/com
 ## Agents in the tree that are not deployed
 
 - **IBM i Studio Agent** (`agents/ibmi_studio_agent.py`, id `ibmi-agent-builder`): no pack entry. See [agent-builder.md](agent-builder.md#ibm-i-studio-agent-not-deployed).
-- **Security Assessment workflow agents** (`workflows/agents/security_analyst.py` as `ibmi-security-analyst`, `workflows/agents/security_devils_advocate.py` as `ibmi-security-devils-advocate`): the workflow's pack entry is commented out. See [workflows.md](workflows.md).
 - **Archived agents** in `_archive/agents/`: about 28 experimental agents from earlier development, kept for reference. `_archive/` is excluded from lint and coverage.
 
 ## Custom agents
@@ -229,9 +225,9 @@ Users build agents from a manifest (`agent.yaml`) with `ixora agents apply`. The
 
 ## Add a code-defined agent
 
-A new agent is usually a manifest ([Custom agents](#custom-agents)). A code-defined agent is for a built-in one without IBM i tools:
+A new agent is usually a manifest ([Custom agents](#custom-agents)), and an IBM i agent is always one: the example manifests in [`examples/ibmi-agents`](../examples/ibmi-agents) show the shape. A code-defined agent is an agno `Agent` module for a built-in agent that must not carry `IBMiToolkit`, because a code-defined agent has no connection to run on and the run guard refuses its runs with 409 `agent_needs_conversion`. Do not copy `agents/ibmi_studio_agent.py`: it carries `IBMiToolkit` and is kept, in no pack, for a later Studio design.
 
-1. Create `agents/<name>.py` modeled on `agents/ibmi_studio_agent.py`: `AGENT_ID`, `NAME`, `DESCRIPTION` and the agent.
+1. Create `agents/<name>.py` with `AGENT_ID`, `NAME`, `DESCRIPTION` and an agno `Agent`.
 2. Write the mission in `agents/instructions/<agent-id>.md` ([writing-agent-instructions.md](writing-agent-instructions.md)).
 3. Compose instructions with `build_instructions(..., agent_id=AGENT_ID)`.
 4. Add an `agent(...)` entry to a pack in `app/packs/catalog/` ([`template.py`](../app/packs/catalog/template.py) shows the shape).

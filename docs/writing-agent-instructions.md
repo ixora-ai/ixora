@@ -15,8 +15,6 @@ INSTRUCTIONS = build_instructions(
 )
 ```
 
-The workflow step agents in `workflows/agents/` pass their mission as a string with `custom_sections=MISSION` instead of `agent_id`.
-
 In a code-defined agent, the blocks already cover safety, formatting, and web research, so the mission covers what is specific to this agent and does not restate a block. The blocks are listed in [agents.md](agents.md#instructions).
 
 ## Mission structure

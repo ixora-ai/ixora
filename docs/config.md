@@ -27,8 +27,7 @@ A model ID is `provider:model-id` (for example `anthropic:claude-sonnet-4-6`), o
 A code-defined agent (the instance serves none; the agents in the tree that are not deployed):
 
 1. The override set with `ixora agents set-model` (stored in `ixora.agent_wiring`; survives restarts).
-2. For an agent built with `get_model(team=True)`, such as the Security Assessment workflow agents: `IXORA_TEAM_MODEL`, then `defaults.team_model` in `agent_models.yaml`.
-3. The [default model](#default-model).
+2. The [default model](#default-model).
 
 A manifest agent (applied with `ixora agents apply`), resolved each time it loads:
 
@@ -61,7 +60,7 @@ The default model is the model agents run on when nothing above sets one. It is 
 Steps 2 to 4 are the environment default (`source: "environment"`).
 
 - **No restart.** The API process that takes the write applies it at once. Every other process on the database reads the stored value every 5 seconds and applies a change. Agents on the default use it on their next request; a run in flight finishes on the model it started with.
-- **What follows it.** Code-defined agents, team members and team leaders with no override and no pin; manifest agents on the default; the learning stores unless `IXORA_LEARNING_MODEL` is set; the `query_web` sub-agent unless `IXORA_CONTEXT_PROVIDER_MODEL` is set; the built-in Ixora Assistant (the team `superagent`), Platform Builder and Mini Agent ([Company OS](deployment.md#company-os-and-ixora-assistant)). `ixora agents set-model` does not apply to the built-in agents. An agent Platform Builder creates is a stored agent and keeps the model stored at creation; that model must stay in the catalog ([agent-builder.md](agent-builder.md#ownership-versions-and-wiring)).
+- **What follows it.** Code-defined agents, team members and team leaders with no override; manifest agents on the default; the learning stores unless `IXORA_LEARNING_MODEL` is set; the `query_web` sub-agent unless `IXORA_CONTEXT_PROVIDER_MODEL` is set; the built-in Ixora Assistant (the team `superagent`), Platform Builder and Mini Agent ([Company OS](deployment.md#company-os-and-ixora-assistant)). `ixora agents set-model` does not apply to the built-in agents. An agent Platform Builder creates is a stored agent and keeps the model stored at creation; that model must stay in the catalog ([agent-builder.md](agent-builder.md#ownership-versions-and-wiring)).
 - **No default configured.** The environment default always resolves to a model, and building a model contacts no provider, so an instance boots with no provider key. The first run on that model, Ixora Assistant's included, then fails at the provider.
 - **Show and clear.** `ixora models default` shows it (`GET /models/default` returns `model` and `source`), and each `GET /models` entry carries `default` (exactly one is `true`). `ixora models default --clear` (`DELETE /models/default`) returns to the environment default.
 - **Removing it from the catalog** is refused with `409 model_in_use`. Change or clear the default first.
@@ -75,7 +74,6 @@ Read by `config/models.py`, merged with `agent_models.yaml` in `agents/config.py
 | Variable | Default | Description |
 |---|---|---|
 | `IXORA_AGENT_MODEL` | `defaults.model`, else `anthropic:claude-sonnet-4-6` | The environment default model. A [default model](#default-model) stored with `ixora models default` wins over it |
-| `IXORA_TEAM_MODEL` | the default model | Pins the model of code-defined agents built with `get_model(team=True)` (the Security Assessment workflow agents). Unset, they follow the default model |
 | `IXORA_MODELS` | unset | Comma-separated catalog entries, for example `openai:gpt-4o,anthropic:claude-opus-4-6`. Listed by ixora's `GET /models` and usable by manifest agents and `--model`. Read at startup; the API cannot change them. `ixora models add` adds a model to a running instance instead. A malformed entry is logged and skipped |
 | `IXORA_ENDPOINTS` | unset | JSON map of named OpenAI-compatible endpoints. See [OpenAI-compatible endpoints](#openai-compatible-endpoints) |
 | `IXORA_EP_<NAME>_API_KEY` | unset | Conventional name for an endpoint's bearer token, referenced by that endpoint's `api_key_var`. Not a typed setting |

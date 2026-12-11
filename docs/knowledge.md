@@ -86,10 +86,7 @@ knowledge/security/
 └── context/              # the same JSON as prompt strings (not loaded)
 ```
 
-The source JSON reaches agents two ways:
-
-1. **Vector search.** After the loader runs, the Security Agent retrieves entries with `search_knowledge_base`. Without the loader, the base is empty. The agent still works: its severity criteria are in its mission file and skills.
-2. **Prompt string.** `context/security_model.py` builds `SECURITY_MODEL_STR`. Only the undeployed Security Assessment workflow uses it.
+The source JSON reaches agents through vector search. After the loader runs, the Security Agent retrieves entries with `search_knowledge_base`. Without the loader, the base is empty. The agent still works: its severity criteria are in its mission file and skills.
 
 ## User Documents
 
