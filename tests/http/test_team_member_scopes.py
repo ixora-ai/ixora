@@ -86,6 +86,18 @@ def client(store: _Store, callers: Callers) -> TestClient:
     def resume(team_id: str, run_id: str) -> dict[str, str]:
         return {"continued": run_id}
 
+    @app.post("/agents/{agent_id}/runs")
+    def run_agent(agent_id: str) -> dict[str, str]:
+        return {"ran": agent_id}
+
+    @app.post("/company/tasks/{task_id}/runs")
+    def run_task(task_id: str) -> dict[str, str]:
+        return {"ran": task_id}
+
+    @app.get("/schedules")
+    def schedules() -> list[str]:
+        return []
+
     app.add_middleware(RunGuardMiddleware)
     return TestClient(callers.app(app))
 
@@ -167,10 +179,40 @@ def test_a_scheduled_run_is_checked_against_its_owner(client, callers, roles) ->
     assert _post(client, callers, owner, f"/teams/{TEAM}/runs").status_code == 200
 
 
-def test_an_unowned_schedule_runs_with_the_scheduler_token(client, callers) -> None:
-    """An unowned schedule has no owner whose scopes could narrow it: it runs
-    with the scheduler token's ``agents:run``, as it runs any agent."""
-    resp = _post(client, callers, SCHEDULER_PRINCIPAL, f"/teams/{TEAM}/runs")
+OWNER_REQUIRED = (
+    "This run has no owner: a schedule or task must belong to a user or service "
+    "account to run an agent or team."
+)
+
+
+def test_an_unowned_request_may_not_run_a_stored_agent_team_or_task(
+    client, callers
+) -> None:
+    """agno's internal token with no owner (a schedule that belongs to
+    nobody) runs or continues no stored agent or team, and starts no Company
+    Task run."""
+    for path in (
+        f"/teams/{TEAM}/runs",
+        f"/teams/{TEAM}/runs/r1/continue",
+        f"/agents/{SALES}/runs",
+    ):
+        resp = _post(client, callers, SCHEDULER_PRINCIPAL, path)
+        assert resp.status_code == 403, path
+        assert resp.json() == {
+            "detail": OWNER_REQUIRED,
+            "error_id": "run_owner_required",
+        }
+    # A Task run needs tasks:write, which the internal token never holds.
+    resp = _post(client, callers, SCHEDULER_PRINCIPAL, "/company/tasks/t1/runs")
+    assert resp.status_code == 403
+
+
+def test_an_unowned_request_that_runs_nothing_stored_passes(client, callers) -> None:
+    """The automation tick and agno's other internal calls keep working, and
+    so does a run of something with no stored row (agno answers it)."""
+    headers = callers.headers(SCHEDULER_PRINCIPAL, None)
+    assert client.get("/schedules", headers=headers).status_code == 200
+    resp = _post(client, callers, SCHEDULER_PRINCIPAL, "/teams/no-such-team/runs")
     assert resp.status_code == 200, resp.text
 
 
