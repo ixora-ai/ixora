@@ -4,10 +4,15 @@ IBM i without a connection (:func:`_conversion_refusal`), first on a run, a
 continue and a schedule create or retarget, for agents, teams and workflows:
 a stored agent with IBM i tools that no manifest defines, a stored team or
 workflow that carries the IBM i toolkit or runs such an agent, and a
-code-defined agent or team whose own tools include ``IBMiToolkit`` have no
-connection and are refused with 409 ``agent_needs_conversion``. agno serves a
-code-defined agent or team ahead of a stored row with its id, so the code
-component is the one judged.
+code-defined agent or team whose tools, or whose members' tools, include
+``IBMiToolkit`` have no connection and are refused with 409
+``agent_needs_conversion``. agno serves the deployment's top-level code agents
+and teams ahead of a stored row with their id, so the conversion check and the
+per-member check (:func:`member_refusal`) judge such a code component, and the
+Toolbox stage (:func:`toolbox.runtime.run_refusal`) and a schedule's check
+(:func:`toolbox.runtime.schedule_refusal`) leave it alone. A team member or
+step agent is not served at ``/agents/{id}`` or ``/teams/{id}``: a stored row
+with its id is the one judged.
 
 A manifest agent's version (:func:`connection_refusal`), on a run, a continue
 and a schedule, at the version that runs (the pinned one, the one a continued
@@ -129,9 +134,9 @@ from app.errors import ApiError
 from auth.context import caller_scopes
 from db.session import get_postgres_db
 from runtime.agents import (
-    code_components,
     is_manifest_managed,
     ixora_metadata,
+    served_components,
     stored_agent,
 )
 from runtime.models import (
@@ -406,16 +411,14 @@ def member_refusal(
     """403 ``member_run_denied`` when the stored team ``team_id``, at
     ``version`` (None: its current one), runs a stored agent the caller may
     not run: ``scopes`` (the caller's, :func:`auth.context.caller_scopes`)
-    do not hold ``agents:<id>:run`` for it. None for a code-defined team,
-    which agno serves ahead of a stored row with its id, for a team with no
+    do not hold ``agents:<id>:run`` for it. None for a top-level code-defined
+    team, which agno serves ahead of a stored row with its id, for a team with no
     stored row (agno's manager team, Ixora Assistant) and for a team the
     caller may not see (agno answers 404)."""
-    from agno.team import Team
-
     from auth.scopes import holds
     from toolbox.runtime import runs_agents
 
-    if _code(Team, team_id):
+    if served_components("teams", team_id):
         return None
     db = get_postgres_db()
     team = db.get_component(team_id, user_id=user_id)
@@ -447,27 +450,16 @@ def _carries_ibmi(config: Any) -> bool:
     )
 
 
-def _code(kind: type, component_id: str) -> list[Any]:
-    """The code-defined components of ``kind`` (agno's ``Agent`` or ``Team``)
-    with this id, which agno serves ahead of a stored row with it."""
-    return [c for c in code_components(component_id) if isinstance(c.obj, kind)]
-
-
 def _unconverted(kind: str, component_id: str, user_id: str | None) -> str | None:
     """The component with IBM i tools and no manifest that a run of
     ``/{kind}/{component_id}`` reaches (the component itself, or an agent of
-    a stored team's or workflow's current version), else None. A code-defined
-    agent or team is judged by its own tools, not by a stored row with its
-    id."""
-    from agno.agent import Agent
-    from agno.team import Team
-
+    a stored team's or workflow's current version), else None. A top-level
+    code-defined agent or team, which agno serves ahead of a stored row with
+    its id, is judged by its own tools and its members', not by that row."""
     from toolbox.runtime import runs_agents
 
-    if kind == "agents" and (code := _code(Agent, component_id)):
+    if code := served_components(kind, component_id):
         return component_id if any(c.carries_ibmi for c in code) else None
-    if kind == "teams" and (teams := _code(Team, component_id)):
-        return component_id if any(c.carries_ibmi for c in teams) else None
     if kind == "agents":
         current = stored_agent(component_id, user_id)
         if current is not None and current.carries_ibmi and not current.from_manifest:

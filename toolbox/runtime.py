@@ -952,11 +952,14 @@ def schedule_refusal(kind: str, component_id: str, user_id: str | None) -> Any:
     """The refusal of a schedule that runs ``/{kind}/{component_id}`` at
     its current version: the first refusal
     (:func:`runtime.guard.connection_refusal`) of an agent it runs, else
-    None."""
+    None. None for a top-level code agent or team, which agno serves ahead
+    of a stored row with its id."""
     from db.session import get_postgres_db
-    from runtime.agents import stored_agent
+    from runtime.agents import served_components, stored_agent
     from runtime.guard import connection_refusal
 
+    if served_components(kind, component_id):
+        return None
     if kind == "agents":
         runners: list[tuple[str, int | None]] = [(component_id, None)]
     elif kind in _KIND_TYPES:
@@ -993,14 +996,17 @@ def run_refusal(
     that caller may not see is left to agno's 404, and no process starts.
     A team's members and a workflow's steps are checked at the versions
     their links pin. ``overrides`` is an agent run's override (its sources'
-    connections). Starts each process it needs, so call it off the event
-    loop."""
+    connections). A top-level code agent or team, which agno serves ahead of
+    a stored row with its id, has no Toolbox tools: None, and no process
+    starts. Starts each process it needs, so call it off the event loop."""
     from app.errors import ApiError
     from db.session import get_postgres_db
-    from runtime.agents import stored_agent
+    from runtime.agents import served_components, stored_agent
     from runtime.guard import connection_refusal
     from runtime.resolve import SourceConnectionGone
 
+    if served_components(kind, component_id):
+        return None, {}
     db = get_postgres_db()
     if kind == "agents":
         runners: list[tuple[str, int | None]] = [(component_id, version)]

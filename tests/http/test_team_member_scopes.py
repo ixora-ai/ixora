@@ -232,6 +232,46 @@ def test_a_code_defined_team_is_judged_by_its_own_tools(
     )
 
 
+def test_a_stored_team_under_a_nested_code_teams_id_is_checked(
+    client, callers, roles, store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """agno serves only the deployment's top-level teams ahead of a stored
+    row, so a code team nested in another does not exempt a stored team that
+    took its id: agno loads that team from the store."""
+    from agno.team import Team
+
+    monkeypatch.setattr(agents_mod, "_code_components", {})
+    nested = Team(id="ops-sub", members=[])
+    agents_mod.register_code_components([], [Team(id="ops-team", members=[nested])], [])
+    store.put("ops-sub", "team", _team("ops-sub", [SUPPORT]), links=_links([SUPPORT]))
+    runner = _runner(roles, [*ONE_MEMBER, "teams:ops-sub:run"])
+    resp = _post(client, callers, runner, "/teams/ops-sub/runs")
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["error_id"] == "member_run_denied"
+
+
+def test_a_code_team_whose_member_carries_ibmi_is_refused(
+    client, callers, roles, store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A code-defined team is judged by the tools of the agents it runs as
+    well as its own: a member with IBMiToolkit has no connection either."""
+    from agno.agent import Agent
+    from agno.team import Team
+
+    from agents.tools.ibmi import IBMiToolkit
+
+    monkeypatch.setattr(agents_mod, "_code_components", {})
+    member = Agent(id="ibmi-member", tools=[IBMiToolkit()])
+    agents_mod.register_code_components([], [Team(id="ibmi-ops", members=[member])], [])
+    runner = _runner(roles, ["teams:run"])
+    resp = _post(client, callers, runner, "/teams/ibmi-ops/runs")
+    assert resp.status_code == 409, resp.text
+    assert (resp.json()["error_id"], resp.json()["agent"]) == (
+        "agent_needs_conversion",
+        "ibmi-ops",
+    )
+
+
 def test_a_stored_team_under_a_code_agents_id_is_checked(
     client, callers, roles, store, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -3,7 +3,9 @@
 Code-defined agents and teams come from the deployment AgentOS serves. They are
 registered once at startup (:func:`register_code_components`) together with the
 model the code built them with. Team members and the agents behind workflow
-steps are registered too: each runs its own tools. Stored agents (manifest or
+steps are registered too: each runs its own tools. Only the top-level ones
+(:func:`served_components`) are what agno serves at ``/agents/{id}`` and
+``/teams/{id}`` ahead of a stored row with the id. Stored agents (manifest or
 Studio) are agno components; :func:`stored_agent` reads the version that runs.
 
 A stored agent's *surface* (:func:`definition_surface`) fingerprints what it can
@@ -105,18 +107,28 @@ class CodeComponent:
     # the current platform default when the code built it from the default
     # (``runtime.models.code_model``).
     default_model: Any
+    # ``agents`` or ``teams`` for a top-level one of the deployment, which
+    # agno serves at ``/{served}/{id}`` ahead of a stored row with the id
+    # (agno's ``get_agent_by_id`` / ``get_team_by_id`` match only the lists
+    # passed to ``AgentOS``); None for a team member or the agent or team
+    # behind a workflow step, which agno does not serve there.
+    served: str | None = None
 
     @property
     def carries_ibmi(self) -> bool:
-        """Whether its own tools include ``IBMiToolkit``. Such a component has
+        """Whether its tools, or those of an agent or team it runs (a team's
+        members, at any depth), include ``IBMiToolkit``. Such a component has
         no connection to run IBM i calls on (:class:`runtime.resolve.
         AgentNeedsConversion`)."""
         from agents.tools.ibmi import IBMiToolkit
 
-        tools = getattr(self.obj, "tools", None)
-        return isinstance(tools, list) and any(
-            isinstance(t, IBMiToolkit) for t in tools
-        )
+        for obj in _walk([self.obj], set()):
+            tools = getattr(obj, "tools", None)
+            if isinstance(tools, list) and any(
+                isinstance(t, IBMiToolkit) for t in tools
+            ):
+                return True
+        return False
 
 
 _code_components: dict[str, list[CodeComponent]] = {}
@@ -140,6 +152,9 @@ def register_code_components(
     Idempotent per object: several AgentOS apps built in one process from the
     same module-level components record them more than once.
     """
+    agents, teams = list(agents), list(teams)
+    served = {id(a): "agents" for a in agents if isinstance(a, Agent)}
+    served.update({id(t): "teams" for t in teams if isinstance(t, Team)})
     for obj in _walk([*agents, *teams, *workflows], set()):
         component_id = _component_id(obj)
         if not component_id:
@@ -147,12 +162,22 @@ def register_code_components(
         components = _code_components.setdefault(component_id, [])
         if any(entry.obj is obj for entry in components):
             continue
-        components.append(CodeComponent(obj=obj, default_model=obj.model))
+        components.append(
+            CodeComponent(obj=obj, default_model=obj.model, served=served.get(id(obj)))
+        )
 
 
 def code_components(agent_id: str) -> list[CodeComponent]:
     """The live code-defined components with this id (empty when none)."""
     return list(_code_components.get(agent_id, ()))
+
+
+def served_components(kind: str, component_id: str) -> list[CodeComponent]:
+    """The top-level code-defined agents (``kind`` ``agents``) or teams
+    (``teams``) with this id: what agno serves at ``/{kind}/{component_id}``
+    ahead of a stored row with it. Empty for any other kind, and for a team
+    member or step agent, which agno does not serve there."""
+    return [c for c in code_components(component_id) if c.served == kind]
 
 
 def all_code_components() -> list[CodeComponent]:

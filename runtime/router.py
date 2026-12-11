@@ -87,6 +87,7 @@ from runtime.agents import (
     code_components,
     personal_toolkits,
     require_owner,
+    served_components,
     stored_agent,
     stored_agents,
 )
@@ -246,16 +247,21 @@ def _run_user_id(principal: Principal) -> str:
 
 
 def _definition(agent_id: str, scoped_user_id: str | None) -> Definition:
-    """The agent's code components (AgentOS prefers them), else its stored
-    component if the caller may see it (agno's catalog rule, as on agno's own
-    routes: another caller's draft is not found); 404 otherwise."""
-    code = code_components(agent_id)
-    if code:
-        return code
+    """What agno serves at ``/agents/{agent_id}``: a top-level code agent
+    (agno prefers it), else the stored component if the caller may see it
+    (agno's catalog rule, as on agno's own routes: another caller's draft is
+    not found), else any other code component with the id (a team member, a
+    step agent, a team); 404 otherwise."""
+    served = served_components("agents", agent_id)
+    if served:
+        return served
     stored = stored_agent(agent_id, scoped_user_id)
-    if stored is None:
+    if stored is not None:
+        return stored
+    code = code_components(agent_id)
+    if not code:
         raise _agent_not_found(agent_id)
-    return stored
+    return code
 
 
 def _require_owner(
@@ -581,9 +587,9 @@ def list_runtime(
         agent_id: code_components(agent_id) for agent_id in code_ids
     }
     for stored in stored_agents(scoped_user_id, exclude=code_ids):
-        # A code-defined team member or step agent wins over a stored agent
-        # with its id, as in the single view.
-        definitions[stored.id] = code_components(stored.id) or stored
+        # agno serves the stored agent over a code-defined team member or
+        # step agent with its id, as in the single view.
+        definitions[stored.id] = stored
     ids = readable(getattr(request.state, "scopes", None) or [], "agents")
     if "*" not in ids:
         definitions = {k: v for k, v in definitions.items() if k in ids}

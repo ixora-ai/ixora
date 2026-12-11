@@ -245,8 +245,12 @@ def agents(monkeypatch: pytest.MonkeyPatch, drafts: set[str]) -> dict[str, Any]:
         found = registry.get(agent_id)
         return found if isinstance(found, list) else []
 
+    def served_components(kind: str, agent_id: str) -> list[Any]:
+        return [c for c in code_components(agent_id) if c.served == kind]
+
     monkeypatch.setattr(router_mod, "code_components", code_components)
-    monkeypatch.setattr(guard_mod, "code_components", code_components)
+    for module in (router_mod, guard_mod, agents_mod):
+        monkeypatch.setattr(module, "served_components", served_components)
     monkeypatch.setattr(router_mod, "stored_agent", stored_agent)
     # The guard and the Toolbox refusal read the agent that runs too.
     monkeypatch.setattr(guard_mod, "stored_agent", stored_agent)
@@ -618,7 +622,9 @@ def test_a_code_agent_with_ibmi_tools_is_not_runnable_and_needs_conversion(
 
     agents["code-ibmi"] = [
         CodeComponent(
-            obj=Agent(id="code-ibmi", tools=[IBMiToolkit()]), default_model=None
+            obj=Agent(id="code-ibmi", tools=[IBMiToolkit()]),
+            default_model=None,
+            served="agents",
         )
     ]
     assert client.get("/agents/code-ibmi/runtime").json()["runnable"] is False
@@ -632,7 +638,7 @@ def test_a_code_agent_with_ibmi_tools_is_not_runnable_and_needs_conversion(
     # A Studio row with IBM i tools stored under the id of a code agent
     # without them is not what runs, so it does not refuse the code agent.
     agents["code-agent"] = [
-        CodeComponent(obj=Agent(id="code-agent"), default_model=None)
+        CodeComponent(obj=Agent(id="code-agent"), default_model=None, served="agents")
     ]
     shadow = StoredAgent(
         id="code-agent",
@@ -644,6 +650,77 @@ def test_a_code_agent_with_ibmi_tools_is_not_runnable_and_needs_conversion(
     )
     monkeypatch.setattr(guard_mod, "stored_agent", lambda *_a, **_k: shadow)
     resp = client.post("/agents/code-agent/runs", data={"message": "hi"})
+    assert resp.status_code == 200, resp.text
+
+
+def test_a_stale_row_under_a_code_agents_id_does_not_refuse_the_code_agent(
+    client: TestClient,
+    agents: dict[str, Any],
+    callers: Callers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """agno serves a top-level code agent ahead of a stored row with its id,
+    so an ixora/v2 row stored under that id refuses neither its runs, its
+    continues nor its schedules."""
+    from agno.agent import Agent
+
+    agents["old-holds"] = [
+        CodeComponent(obj=Agent(id="old-holds"), default_model=None, served="agents")
+    ]
+
+    def stale(agent_id: str, user_id: str | None = None) -> StoredAgent | None:
+        return V2_AGENT if agent_id == "old-holds" else None
+
+    for module in (guard_mod, agents_mod):
+        monkeypatch.setattr(module, "stored_agent", stale)
+    for principal in (ADAM, SCHEDULER_PRINCIPAL):
+        _call_as(client, callers, principal)
+        for resp in (
+            client.post("/agents/old-holds/runs", data={"message": "hi"}),
+            client.post("/agents/old-holds/runs/r1/continue"),
+        ):
+            assert resp.status_code == 200, resp.text
+    _call_as(client, callers, ADAM)
+    resp = client.post("/schedules", json=_schedule("/agents/old-holds/runs"))
+    assert resp.status_code == 200, resp.text
+
+
+def test_the_runtime_view_and_the_guard_judge_the_agent_agno_serves(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """agno serves only a top-level code agent at ``/agents/{id}`` ahead of
+    a stored row: neither a code team nor a code team member with the id
+    shadows a stored agent there. The runtime view and the run guard both
+    judge the stored manifest agent, not the member's IBM i tools."""
+    from agno.agent import Agent
+    from agno.team import Team
+
+    from agents.tools.ibmi import IBMiToolkit
+
+    code = [
+        CodeComponent(
+            obj=Team(id="order-holds", members=[]),
+            default_model=None,
+            served="teams",
+        ),
+        CodeComponent(
+            obj=Agent(id="order-holds", tools=[IBMiToolkit()]), default_model=None
+        ),
+    ]
+    for module in (router_mod, agents_mod):
+        monkeypatch.setattr(
+            module,
+            "code_components",
+            lambda agent_id: list(code) if agent_id == "order-holds" else [],
+        )
+
+    view = client.get("/agents/order-holds/runtime").json()
+    assert (view["source"], view["runnable"]) == ("manifest", True)
+    [bulk] = [
+        v for v in client.get("/agents:runtime").json() if v["id"] == "order-holds"
+    ]
+    assert (bulk["source"], bulk["runnable"]) == ("manifest", True)
+    resp = client.post("/agents/order-holds/runs", data={"message": "hi"})
     assert resp.status_code == 200, resp.text
 
 
