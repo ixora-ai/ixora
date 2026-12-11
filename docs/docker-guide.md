@@ -28,13 +28,13 @@ Run Ixora from this repo with Docker or Podman, building the images from source.
    curl http://localhost:8000/health
    ```
 
-4. Invite yourself as the first admin, redeem the code with the CLI, add a model provider (its key is sealed in the vault; add `openai` too for knowledge embeddings, or set another [embedding model](config.md#embedding-model)), and store an IBM i connection. The first connection becomes your default, and the built-in agents run on it:
+4. Invite yourself as the first admin, redeem the code with the CLI, add a model provider (its key is sealed in the vault; add `openai` too for knowledge embeddings, or set another [embedding model](config.md#embedding-model)), and store a connection. An agent runs on it once its manifest names it, or once you apply the agent with `--connection <source>=<name>`:
 
    ```bash
    docker compose exec agentos-api python -m auth invite admin --role admin
    ixora instances add --id local --agentos-url http://localhost:8000 --invite <code>
    ixora models providers add anthropic   # prompts for the key
-   ixora connections add --host acmedev.example.com --user DEVUSER
+   ixora connections add acmedev --type ibmi --host db.example.com --user DEVUSER
    ```
 
 5. Open the web UI signed in with `ixora ui --ui-url http://localhost:3000`. The repo's stack serves the UI on port 3000; `ixora ui` alone opens the release compose file's port, 13000.
@@ -188,17 +188,6 @@ The `carbon-ui` service builds from `carbon-ui/Dockerfile`. For faster iteration
 cd carbon-ui && pnpm install && IXORA_API_PORT=8000 pnpm dev   # dev server on :3001
 ```
 
-### Local agent runner
-
-`cli.py` runs a code agent in a terminal, without the UI:
-
-```bash
-uv run python cli.py --list
-uv run python cli.py --agent security
-uv run python cli.py --agent assistant --prompt 'What tables are in ACMEDEV?'
-```
-
-It runs on the host and has no request principal, so its IBM i calls use bindings only; under `IXORA_AUTH=none` they run as `local` and can use `local`'s default connection. It needs the stack's database (`DB_HOST=localhost`) and the vault key file (`IXORA_VAULT_KEY_FILE`).
 
 ## Platform setup
 
@@ -336,10 +325,9 @@ docker compose logs agentos-api | grep -i mapepire
 
 | Code | Fix |
 |---|---|
-| `RUNTIME_PROFILE_UNBOUND` | Store a connection (it becomes your default), set one with `ixora connections default <name>`, or bind one: `ixora agents bind <agent> <connection>` |
 | `RUNTIME_MAPEPIRE_UNREACHABLE` | Check the host and that Mapepire runs on the IBM i (default port 8076): `ixora connections check <name>`. A changed certificate needs `ixora connections update <name> --trust-new-certificate` |
 | `RUNTIME_MAPEPIRE_AUTH_FAILED` | Store the new password: `ixora connections update <name>` |
-| `RUNTIME_CONNECTION_UNAVAILABLE` | The connection is gone, or its password no longer decrypts (vault key missing, or the row was edited). Restore a missing key file; otherwise remove the connection and add it again |
+| `RUNTIME_CONNECTION_UNAVAILABLE` | The source's connection is gone, its owner is disabled, or its password no longer decrypts (vault key missing, or the row was edited). Apply the agent again on another connection (`--connection <source>=<name>`), restore a missing key file, or remove the connection and add it again |
 | `RUNTIME_MAPEPIRE_TIMEOUT` | Raise `MCP_TOOL_TIMEOUT_SECONDS` (default 30) |
 | `RUNTIME_RESULT_TOO_LARGE` | Ask for less: fewer columns, or fewer rows (`WHERE`, `FETCH FIRST n ROWS ONLY`) |
 | SQLSTATE 42505 or `PREFLIGHT_READ_ONLY_VIOLATION` | From `run_tool`: the YAML tool's statement is not one SELECT, WITH or VALUES. `run_tool` refuses it on every connection, so the agent's author must declare the tool `security.readOnly: false` (it then runs through the confirmation-gated `run_write_tool`). From any other tool: the connection's `access=read call` refused a write. Only if the connection should write: `ixora connections update <name> --option access=all` |

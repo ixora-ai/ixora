@@ -1,27 +1,21 @@
 # Writing Agent Instructions
 
-How to write the mission file for an IBM i agent, and the prompting principles that apply to missions and skills alike. Which text goes in the mission, a skill, or a tool description is set by [AGENT_DESIGN.md](AGENT_DESIGN.md).
+How to write the instructions of an IBM i agent, and the prompting principles that apply to missions and skills alike. Which text goes in the mission, a skill, or a tool description is set by [AGENT_DESIGN.md](AGENT_DESIGN.md).
 
 ## Where the mission fits
 
-The mission is a Markdown file, `agents/instructions/<agent-id>.md`. `build_instructions(..., agent_id=AGENT_ID)` loads it, puts it first, and appends the shared blocks the agent lists:
+A manifest agent's mission is its `instructions` text, usually a Markdown file next to `agent.yaml` (`instructions: { file: instructions.md }`), and it is the whole of the agent's instructions. A code-defined agent's mission is `agents/instructions/<agent-id>.md`. `build_instructions(..., agent_id=AGENT_ID)` loads it, puts it first, and appends the shared blocks the agent lists:
 
 ```python
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,          # data protection, scope limits, prompt-injection defense
-    DOMAIN_RULES,        # Db2 for i syntax, naming, authority levels
-    SQL_POLICY_PRIMARY,  # or SQL_POLICY; plus the SQL discipline
-    TOOL_CATALOG,        # list_tools → describe_tool → run_tool / run_write_tool
-    LEARNING,            # when to search and save learnings
     FORMATTING,          # response style
     WEB,                 # the query_web tool
     agent_id=AGENT_ID,
 )
 ```
 
-The workflow step agents in `workflows/agents/` pass their mission as a string with `custom_sections=MISSION` instead of `agent_id`.
-
-The blocks already cover safety, SQL discipline, the catalog workflow, learning, formatting, and web research. The mission covers what is specific to this agent; do not restate a block. The blocks are listed in [agents.md](agents.md#instructions).
+In a code-defined agent, the blocks already cover safety, formatting, and web research, so the mission covers what is specific to this agent and does not restate a block. The blocks are listed in [agents.md](agents.md#instructions).
 
 ## Mission structure
 
@@ -224,9 +218,9 @@ Minimal, unambiguous tool sets work better than large, overlapping ones. In Ixor
 
 Read a shipped mission end to end:
 
-- [`agents/instructions/ibmi-sysadmin-agent.md`](../agents/instructions/ibmi-sysadmin-agent.md)
-- [`agents/instructions/ibmi-agent.md`](../agents/instructions/ibmi-agent.md)
-- [`agents/instructions/ibmi-security-agent.md`](../agents/instructions/ibmi-security-agent.md)
+- [`ibmi-examples/ibmi-agents/ibmi-sysadmin-agent/instructions.md`](https://github.com/ixora-ai/ibmi-examples/blob/main/ibmi-agents/ibmi-sysadmin-agent/instructions.md)
+- [`ibmi-examples/ibmi-agents/ibmi-agent/instructions.md`](https://github.com/ixora-ai/ibmi-examples/blob/main/ibmi-agents/ibmi-agent/instructions.md)
+- [`ibmi-examples/ibmi-agents/ibmi-security-agent/instructions.md`](https://github.com/ixora-ai/ibmi-examples/blob/main/ibmi-agents/ibmi-security-agent/instructions.md)
 
 ## Further reading
 

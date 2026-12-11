@@ -67,6 +67,9 @@ After the original builds the agent:
   toolkits, so the store keeps its tool names. A shared store private to
   another owner is left off. With Company file tools it also gets agno's
   Routine result guardrail, as agno's AgentOS gives the agents it serves.
+- **Toolbox.** A manifest agent whose ``dependencies.toolbox`` names a
+  non-ibmi source gets one :class:`toolbox.runtime.ToolboxMCPTools`, served
+  by the agent's own Toolbox child process (:mod:`toolbox.supervisor`).
 - **Company.** While ``IXORA_COMPANY`` is on, a manifest agent gets a fresh
   :class:`app.company_tools.IxoraCompanyTools` appended to ``agent.tools``
   (read Goals, Projects and Tasks; propose a Project or Task), unless its
@@ -78,18 +81,39 @@ After the original builds the agent:
   anything is attached.
 - **Surface.** ``dependencies[runtime.agents.SURFACE_KEY]`` is set to the
   surface of the config the agent was built from, replacing any value the
-  config carries. A tool call runs on a binding only when this matches the
-  surface the binding's owner consented to (:mod:`runtime.resolve`).
-  ``dependencies`` survives agno's ``deep_copy``; the caller's run
-  ``dependencies`` never reach the agent object.
-- **Author.** ``dependencies[runtime.agents.AUTHOR_KEY]`` is set to the
-  config's ``metadata.ixora.applied_by`` (the principal who applied that
-  version), or removed when it has none. Coverage (whose default connection
-  may run the agent) reads it here, not from ``agent.metadata``: agno merges
-  the session's metadata into that on every run.
+  config carries; its presence marks an agent agno loaded from the store
+  (:mod:`app._approval_mode`). ``dependencies`` survives agno's
+  ``deep_copy``; the caller's run ``dependencies`` never reach the agent
+  object.
+- **Manifest.** ``dependencies[runtime.agents.MANIFEST_KEY]`` is set to
+  ``True`` when a manifest defines the config (``metadata.ixora``, which the
+  definition guard refuses to forge), and removed otherwise. A tool call
+  refuses a stored agent with IBM i tools that no manifest defines
+  (:mod:`runtime.resolve`).
+- **Learning.** A manifest agent whose ``dependencies.learning`` is ``own``
+  (the manifest's ``learning: true``, its default) or ``isolated`` runs the learning
+  machine of its own namespace (:func:`learning.factory.learning_for`) in place
+  of the shared one agno resolved from ``{"name": "ixora"}``; ``shared``, or no
+  marker, keeps the shared one. An unknown marker turns learning off, and a
+  machine that cannot be built breaks the load: such an agent never reads or
+  writes the instance base by mistake.
+- **Run check.** A manifest agent gets one ``pre_hooks`` entry
+  (:func:`runtime.override.pre_hook`): at the start of every new run, on
+  every surface, it refuses a run whose sources cannot run and records the
+  connections a person named for the run. It is not optional: a failure to
+  attach it breaks the load. An agent with Toolbox tools also gets
+  :func:`toolbox.runtime.start_hook` after it, which starts the run's Toolbox
+  process off the event loop and refuses the run when it cannot.
 - **Stored team.** A team gets ``dependencies[runtime.agents.STORED_TEAM_KEY]``
   set to ``True``, replacing any value the config carries: its leader's tools
   follow the instance default approval mode (``app._approval_mode``).
+- **Team model.** A team's leader model is built before agno rehydrates the
+  team (:func:`runtime.models.stored_team_model`): a team a manifest defines
+  runs its preference while the catalog holds it, else the instance default;
+  another team with no model runs the instance default; another team's model
+  is built as a stored agent's. Unlike an agent's, a model that cannot be
+  built refuses the load: agno would fill the gap with its own default
+  model on the environment's key.
 
 A failure in the skills, file systems, toolkits, Company, or model step is logged and never
 breaks the load.
@@ -184,6 +208,17 @@ def _attach_toolkits(agent: Any, data: dict[str, Any]) -> None:
         logger.exception("Could not attach toolkits to agent %r", data.get("name"))
 
 
+def _attach_toolbox(agent: Any, data: dict[str, Any]) -> None:
+    try:
+        from toolbox.runtime import attach
+
+        attach(agent, data)
+    except Exception:  # noqa: BLE001 — a bad source must not break the load
+        logger.exception(
+            "Could not attach Toolbox tools to agent %r", (data or {}).get("name")
+        )
+
+
 def _attach_company(agent: Any, data: dict[str, Any]) -> None:
     from config import settings
     from runtime.agents import is_manifest_managed
@@ -203,6 +238,35 @@ def _attach_company(agent: Any, data: dict[str, Any]) -> None:
         agent.tools = [*(agent.tools or []), IxoraCompanyTools()]
     except Exception:  # noqa: BLE001 — a bad toolkit must not break the load
         logger.exception("Could not attach Company tools to agent %r", data.get("name"))
+
+
+def _attach_learning(agent: Any, data: dict[str, Any]) -> None:
+    from learning.factory import LEARNING_MODES, learning_for
+
+    mode = ((data or {}).get("dependencies") or {}).get("learning")
+    if agent.learning is None or agent.learning is False or mode in (None, "shared"):
+        return
+    agent_id = str(data.get("id") or getattr(agent, "id", None))
+    if mode not in LEARNING_MODES:
+        logger.warning(
+            "Agent %r has the unknown learning mode %r; it runs without learning.",
+            agent_id,
+            mode,
+        )
+        agent.learning = None
+        return
+    agent.learning = learning_for(mode, agent_id)
+
+
+def _attach_run_check(agent: Any, data: dict[str, Any]) -> None:
+    from runtime.override import pre_hook
+    from toolbox.runtime import start_hook, toolbox_tools
+
+    agent_id = data.get("id") or getattr(agent, "id", None)
+    hooks = agent.pre_hooks if isinstance(agent.pre_hooks, list) else []
+    agent.pre_hooks = [*hooks, pre_hook(str(agent_id), data)]
+    if toolbox_tools(agent) is not None:
+        agent.pre_hooks.append(start_hook)
 
 
 def _agent_owner(agent_id: str | None) -> str | None:
@@ -310,6 +374,37 @@ def _with_live_model(data: dict[str, Any]) -> dict[str, Any]:
     return data if model is None else {**data, "model": model}
 
 
+def _with_team_model(data: dict[str, Any]) -> dict[str, Any]:
+    """A stored team's ``data`` with the live model its leader runs with
+    (:func:`runtime.models.stored_team_model`), or ``data`` itself when agno
+    keeps the stored model. Fails closed: a model outside the catalog, or
+    one that cannot be built, refuses the load (agno's
+    ``ComponentRehydrationError``), because a team that reaches agno with no
+    model runs agno's default OpenAI model on the environment's key."""
+    from agno.exceptions import ComponentRehydrationError
+
+    from runtime.models import (
+        ModelNotInCatalog,
+        require_stored_catalog_model,
+        stored_team_model,
+    )
+
+    try:
+        require_stored_catalog_model(data or {})
+    except ModelNotInCatalog as exc:
+        raise _not_in_catalog(exc) from exc
+    try:
+        model = stored_team_model(data or {})
+    except ModelNotInCatalog as exc:
+        raise _not_in_catalog(exc) from exc
+    except Exception as exc:
+        raise ComponentRehydrationError(
+            f"Team {(data or {}).get('id') or (data or {}).get('name')!r} does "
+            f"not load: its leader's model cannot be built ({exc})."
+        ) from exc
+    return data if model is None else {**data, "model": model}
+
+
 def _with_live_roles(data: dict[str, Any]) -> dict[str, Any]:
     """A manifest agent's ``data`` with its model roles as they run now: the
     stored role keys, and a model inside a ``followups`` mapping, are dropped
@@ -350,30 +445,32 @@ def _install() -> None:
     @functools.wraps(original)
     def _patched(cls: Any, data: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
         from runtime.agents import (
-            AUTHOR_KEY,
+            MANIFEST_KEY,
             SURFACE_KEY,
             definition_surface,
-            ixora_metadata,
+            is_manifest_managed,
         )
 
         surface = definition_surface(data or {})
-        author = ixora_metadata(data or {}).get("applied_by")
         config = _with_live_roles(_with_live_model(_without_refused("agent", data)))
         agent = original(cls, config, *args, **kwargs)
         _attach_skills(agent, data)
         _attach_filesystems(agent, data)
         _attach_toolkits(agent, data)
+        _attach_toolbox(agent, data)
         _attach_company(agent, data)
         dependencies = {
             key: value
             for key, value in (
                 agent.dependencies if isinstance(agent.dependencies, dict) else {}
             ).items()
-            if key != AUTHOR_KEY
+            if key != MANIFEST_KEY
         }
         dependencies[SURFACE_KEY] = surface
-        if isinstance(author, str):
-            dependencies[AUTHOR_KEY] = author
+        if is_manifest_managed((data or {}).get("metadata")):
+            dependencies[MANIFEST_KEY] = True
+            _attach_learning(agent, data)
+            _attach_run_check(agent, data)
         agent.dependencies = dependencies
         return agent
 
@@ -393,13 +490,10 @@ def _install_team() -> None:
     @functools.wraps(original)
     def _patched(cls: Any, data: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
         from runtime.agents import STORED_TEAM_KEY
-        from runtime.models import ModelNotInCatalog, require_stored_catalog_model
 
-        try:
-            require_stored_catalog_model(data or {})
-        except ModelNotInCatalog as exc:
-            raise _not_in_catalog(exc) from exc
-        team = original(cls, _without_refused("team", data), *args, **kwargs)
+        team = original(
+            cls, _with_team_model(_without_refused("team", data)), *args, **kwargs
+        )
         dependencies = team.dependencies if isinstance(team.dependencies, dict) else {}
         team.dependencies = {**dependencies, STORED_TEAM_KEY: True}
         return team

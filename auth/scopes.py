@@ -96,9 +96,6 @@ _HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     # Stored IBM i connections. A ref may hold a '/' (owner/name).
     "GET /connections": ["connections:read"],
-    "GET /connections:default": ["connections:read"],
-    "PUT /connections:default": ["connections:write"],
-    "DELETE /connections:default": ["connections:write"],
     "POST /connections": ["connections:write"],
     "POST /connections/probe": ["connections:write"],
     "POST /connections/*/check": ["connections:write"],
@@ -109,16 +106,22 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "DELETE /connections/*": ["connections:delete"],
     # Every listed agent's runtime view; one agent's is agno's GET /agents/*.
     "GET /agents:runtime": ["agents:read"],
-    # Binding consents to others running on your connection.
-    "PUT /agents/*/bindings": ["connections:write"],
     # The handlers allow only the agent's owner or an admin.
     "PUT /agents/*/model": ["components:write"],
     "PUT /agents/*/approval-mode": ["components:write"],
     "POST /agents/*/versions/*/current": ["components:write"],
+    # ixora/v3 sources: connect now, or run one Toolbox tool without a model.
+    "POST /agents/*/sources:check": ["components:write"],
+    "POST /agents/*/tools/*:call": ["components:write"],
     "POST /manifests:apply": ["components:write"],
     "POST /manifests:diff": ["components:read"],
     "GET /manifests/schema": ["components:read"],
+    "POST /teams:apply": ["components:write"],
+    "POST /teams:diff": ["components:read"],
+    "GET /teams/*/members": ["teams:read"],
     "GET /toolsets": ["agents:read"],
+    "GET /toolbox/prebuilt": ["agents:read"],
+    "GET /toolbox/prebuilt/*": ["agents:read"],
     "GET /toolsets/*": ["agents:read"],
     "GET /skills": ["skills:read"],
     "GET /skills/*": ["skills:read"],
@@ -149,6 +152,12 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "POST /knowledge-bases/*/embedder": ["knowledge:write"],
     "PATCH /knowledge-bases/*": ["knowledge:write"],
     "DELETE /knowledge-bases/*": ["knowledge:delete"],
+    # Learned knowledge by namespace and promotion into the instance base
+    # (learning.router): agno's learnings scopes; the handlers allow promotion
+    # to admins only and list only what the caller may read.
+    "GET /learnings/knowledge": ["learnings:read"],
+    "POST /learnings/knowledge/*": ["learnings:write"],
+    "POST /learnings/*": ["learnings:write"],
     # Model providers are admin-only on purpose, reading their URLs included.
     "GET /model-providers": ["config:write"],
     "GET /model-providers/supported": ["config:write"],

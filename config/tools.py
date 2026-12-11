@@ -39,6 +39,21 @@ class ToolSettings(BaseSettings):
     )
     mapepire_max_pools: int = Field(default=32, alias="MAPEPIRE_MAX_POOLS")
 
+    # Toolbox processes (toolbox/supervisor.py): how long one with no run and
+    # no call in flight lives, how many the API runs at once, and how many
+    # calls each runs at once (the bound on the sessions or requests a
+    # process opens on any source). A source that serves free-form SQL beside
+    # other tools opens two pools or clients per process (its own and its
+    # ``__free`` copy), so 12 processes keep one Postgres source that sets no
+    # pool size under 96 sessions (two pools of the default 4 each); a
+    # document's own pool_max_conns raises that bound. A login that several
+    # sources or agents use holds that many for each.
+    toolbox_idle_seconds: float = Field(default=900, alias="IXORA_TOOLBOX_IDLE_SECONDS")
+    toolbox_max_processes: int = Field(
+        default=12, ge=1, alias="IXORA_TOOLBOX_MAX_PROCESSES"
+    )
+    toolbox_max_calls: int = Field(default=16, ge=1, alias="IXORA_TOOLBOX_MAX_CALLS")
+
     rag_url: str = Field(default="http://rag-api:8000", alias="RAG_API_URL")
     rag_timeout: int = Field(default=30, alias="RAG_API_TIMEOUT")
 

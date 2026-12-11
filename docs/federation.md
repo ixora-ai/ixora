@@ -1,31 +1,31 @@
 # Multiple systems and instances
 
-Ixora has two built ways to work across several IBM i systems or AgentOS instances, plus an opt-in A2A interface. A federation gateway is not built.
+Ixora has two built ways to work across several databases or AgentOS instances, plus an opt-in A2A interface. A federation gateway is not built.
 
 | Approach | What it gives you | Status |
 |---|---|---|
-| [Connections on one instance](#several-systems-on-one-instance) | One AgentOS reaches several IBM i systems through stored connections | Built |
+| [Connections on one instance](#several-databases-on-one-instance) | One AgentOS reaches several databases, of any source type, through stored connections | Built |
 | [Several instances on one host](#several-instances-on-one-host) | Separate AgentOS instances on one host, each with its own data, users, and connections | Built |
 | [A2A interface](#a2a-interface) | Inbound calls from other agent frameworks | Built, off by default |
 | [Fleet gateway](#fleet-gateway-not-built) | One endpoint in front of several instances | Not built |
 
-## Several systems on one instance
+## Several databases on one instance
 
-A stored connection is one IBM i user profile on one system. An instance can hold connections to any number of systems.
+A stored connection is one login on one database. An instance can hold connections to any number of databases, of any source type: IBM i, Postgres, MySQL, SQLite and the other MCP Toolbox types.
 
-1. Add a connection per system:
-
-   ```bash
-   ixora connections add --host <ibmi-host> --user <USER>
-   ```
-
-2. Bind each agent's profile slots to the connections it should use:
+1. Add a connection per database:
 
    ```bash
-   ixora agents bind <agent-id> <slot>=<connection> <slot>=<connection>
+   ixora connections add <name> --type <type> --host <host> --user <user>
    ```
 
-Every IBM i tool call runs on the connection bound to the calling agent's slot, so two agents in one team can work on two systems. Without a binding, a call runs on the caller's default connection (`ixora connections default`) when the agent is built-in or the caller applied it. Scheduled runs use bindings only. The rules are in [agents/tools/ibmi/README.md](../agents/tools/ibmi/README.md#which-connection-a-call-runs-on) and [agent-runtime/](agent-runtime/).
+2. Name the connection each of an agent's sources runs on, in the manifest (`connection: <name>`) or when you apply it:
+
+   ```bash
+   ixora agents apply <dir> --connection <source>=<connection> --connection <source>=<connection>
+   ```
+
+Every tool call runs on the connection of the calling agent's source, so one agent with two sources, or two agents in one team, can work on two databases. Schedules run on the same connections. The rules are in [agent-runtime/](agent-runtime/README.md#one-tool-call).
 
 ## Several instances on one host
 
@@ -37,7 +37,7 @@ docker compose -p ixora-prod up -d          # .env sets IXORA_API_PORT=8001, IXO
 ixora instances add --id prod --agentos-url http://127.0.0.1:8001 --invite
 ```
 
-Each instance then has its own containers, database volume, `/data` volume and vault key. It has no IBM i connection until you add one. The CLI stores no IBM i credentials: each instance keeps its passwords in its own vault.
+Each instance then has its own containers, database volume, `/data` volume and vault key. It has no connection until you add one. The CLI stores no database credentials: each instance keeps its passwords in its own vault.
 
 ### Component ids per instance
 
@@ -45,12 +45,12 @@ Two optional variables, set in an instance's `.env`, are added by code-defined a
 
 | Variable | Value | Effect |
 |---|---|---|
-| `IXORA_SYSTEM_ID` | The instance id | Appended to the component id: `ibmi-agent--prod` |
-| `IXORA_SYSTEM_NAME` | The instance display name | Appended to the display name: `IBM i Agent (Production)` |
+| `IXORA_SYSTEM_ID` | The instance id | Appended to the component id: `ibmi-agent-builder--prod` |
+| `IXORA_SYSTEM_NAME` | The instance display name | Appended to the display name: `IBM i Studio Agent (Production)` |
 
 The helpers are `system_agent_id()` and `system_agent_name()` in `agents/config.py`. Without the variables components keep their base ids. Agents applied from a manifest keep the id their manifest names.
 
-The `ibmi-core` pack ships `ibmi-agent`, `ibmi-security-agent`, `ibmi-sysadmin-agent`, `ibmi-knowledge-agent`, and the team `ibmi-team`.
+The `core` pack ships three knowledge bases and no agent or team. The four IBM i agents and the IBM i team are example manifests ([agents.md](agents.md#ibm-i-example-agents)), so they keep the ids their manifests name.
 
 ## A2A interface
 
@@ -79,4 +79,4 @@ A proposed gateway AgentOS would sit in front of several instances and offer:
 - each instance's agents behind `RemoteAgent` proxies, namespaced `{agent_id}--{system_id}`;
 - coordinator teams that fan a question out across instances and merge the answers.
 
-It would use Agno's `agentos` remote protocol, which keeps sessions, streaming, and knowledge filters; A2A drops them. None of this exists in the repo. For several systems today, use connections on one instance or several instances on one host.
+It would use Agno's `agentos` remote protocol, which keeps sessions, streaming, and knowledge filters; A2A drops them. None of this exists in the repo. For several databases today, use connections on one instance or several instances on one host.

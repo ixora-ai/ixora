@@ -80,10 +80,6 @@ class ModelSettings(BaseSettings):
     )
 
     agent_model: str | None = Field(default=None, alias="IXORA_AGENT_MODEL")
-    # Optional team-member override. When unset, members inherit agent_model.
-    team_model: str | None = Field(default=None, alias="IXORA_TEAM_MODEL")
-    # Optional team-leader override. When unset, leaders inherit agent_model.
-    leader_model: str | None = Field(default=None, alias="IXORA_LEADER_MODEL")
     # Comma-separated ``provider:model-id`` catalog entries, read at startup;
     # ``ixora models add`` adds a model to a running instance instead
     # (runtime.models).

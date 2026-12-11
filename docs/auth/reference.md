@@ -13,7 +13,7 @@ Paths are relative to the AgentOS mount. The scope column is the scope the route
 | `POST /auth/login` | public | Body `{name, password}` or `{code, password?}`, plus `client` (`cli` default, or `browser`) and `label`. Returns a JWT and the plaintext sign-in key (shown once). Rate limited. |
 | `POST /auth/token` | public | `Authorization: Bearer ixp_…`. Returns a 15-minute access JWT with the user's current role. Rate limited. |
 | `POST /auth/logout` | public | `Authorization: Bearer ixp_…`. Revokes that key; `204`, idempotent. Rate limited. |
-| `GET /auth/me` | any caller | User, kind (`user`, `service_account`, `scheduler`), role, scopes, credential and default connection. |
+| `GET /auth/me` | any caller | User, kind (`user`, `service_account`, `scheduler`), role, scopes and credential. |
 | `GET /auth/scopes` | any caller | The scope matrix: per resource and action, `{scope, privileged, reserved, held}`. `reserved`: only the admin role holds it. |
 | `POST /auth/login-links` | any caller | A 60-second browser sign-in code. Service accounts and scheduled runs get `403 people_only`. |
 | `GET /auth/users` | `users:read` | List users. |
@@ -84,36 +84,37 @@ agno checks more than a route's own scope on three routes. Give an account a rol
 - Continuing a workflow run that has a pending admin-required approval needs `approvals:write` as well as `workflows:run`.
 - `GET /config` lists only the code-defined agents, teams and workflows the account can read. Stored ones are on `GET /agents`, `GET /teams` and `GET /workflows` (`ixora agents list`) and in the `/mcp` tool `get_agentos_config`, filtered the same way.
 
+Ixora's run guard adds two checks of its own. A run or a continue of a team needs `agents:<id>:run` for every stored agent the team runs, nested teams' members included, as well as the team's run scope, and a stored workflow needs it for the stored agents its steps run; otherwise `403 member_run_denied`, naming the team or workflow and the member in `agent`. The guard checks this when agno starts the run, so it holds over REST, the run queue, `/mcp`, A2A and Ixora Assistant, against the scopes of the user or service account the run belongs to; a run whose caller scopes cannot be found is refused. A request from agno's scheduler with no schedule owner may not run or continue a stored agent, team or workflow: `403 run_owner_required`, "This run has no owner: a schedule or task must belong to a user or service account to run an agent, team or workflow." Applying a team manifest needs the same member scopes ([teams.md](../teams.md#runs)).
+
 ### Connections (`connections/router.py`)
 
-`{ref}` is a connection name among the caller's own, an id, or `<owner>/<name>`. Other owners' connections are reachable only by admins. The bindings and runtime views show them to anyone else as `{owner, name}` only (see Bindings below).
+A connection is `personal` (its owner's) or `instance` (every member reads, checks and explores it; admins add, change and remove it). `{ref}` is an id, a name (the caller's personal connection, else the instance one; `?scope=personal|instance` picks), or `<owner>/<name>` for an admin. An agent-owned connection (an `ixora/v3` agent's inline source) is named by its id and changes only through `ixora agents apply`. Every route that returns a connection returns its view: type, scope, owner, access, the document with `${NAME}` references, the names of its secrets (never their values), and `used_by`, the agents that use it among those the caller may read.
 
 | Route | Scope | Notes |
 |---|---|---|
-| `POST /connections/probe` | `connections:write` | Body `{host, port=8076}`. Reads the daemon's TLS certificate without verifying it: fingerprint, subject, issuer, `not_after`, `self_signed`. |
-| `POST /connections` | `connections:write` | Body `{host, port, user, password, fingerprint, name?, options?}`. Signs on through the pin before storing; `201`. A connection added while the owner has no default becomes it. |
-| `GET /connections[?all=true]` | `connections:read` | The caller's connections with `bound_agents`. `all=true` without admin is `403 admin_required`. |
-| `GET /connections:default` | `connections:read` | `404 no_default_connection` when none is set. |
-| `PUT /connections:default` | `connections:write` | Body `{connection: ref}`. The caller's own connection only. |
-| `DELETE /connections:default` | `connections:write` | Clear the default. Idempotent; `204`. |
-| `GET /connections/{ref}` | `connections:read` | One connection with `bound_agents`. |
-| `PATCH /connections/{ref}` | `connections:write` | Body `{password?, options?, unset_options?, fingerprint?}`. Signs on with the new settings, then bumps `credential_version`. |
-| `POST /connections/{ref}/check` | `connections:write` | Sign on again; refresh system name, release, special authorities and group profile. |
-| `POST /connections/{ref}/explore` | `connections:run` | One read-only operation as the caller's own connection (admins included). |
-| `DELETE /connections/{ref}` | `connections:delete` | `409 connection_in_use` while an agent binding is in force. Deletes the vault secret. |
+| `POST /connections/probe` | `connections:write` | Body `{host, port=8076}`. Reads an IBM i Mapepire daemon's TLS certificate without verifying it: fingerprint, subject, issuer, `not_after`, `self_signed`. |
+| `POST /connections` | `connections:write` | Body `{name, scope="personal", document, secrets}`. The document's `type` is `ibmi` or a Toolbox source type; an `ibmi` document carries its pinned `fingerprint`. Signs on before storing; `201`. `scope: instance` is admin-only. |
+| `GET /connections[?all=true][&type=…][&scope=…]` | `connections:read` | The caller's personal connections and every instance one. `all=true` (every owner's, agent-owned ones included) without admin is `403 admin_required`. |
+| `GET /connections/{ref}` | `connections:read` | One connection. |
+| `PATCH /connections/{ref}` | `connections:write` | Body `{document?, secrets}`: a changed document (same type) or new secret values. Signs on with the new values, then bumps `credential_version`. `409 connection_managed` for an agent-owned connection. |
+| `POST /connections/{ref}/check` | `connections:write` | Sign on again; an IBM i also refreshes its system name, release, special authorities and group profile. |
+| `POST /connections/{ref}/explore` | `connections:run` | One operation as one of the caller's personal connections or an instance connection. On an IBM i it is read-only (access capped at `read call`, one SELECT, WITH or VALUES). On a Toolbox type, `sql` runs through the type's `execute_sql` tool and is limited only by the login's grants ([connections.md → Exploration](connections.md#exploration)). |
+| `DELETE /connections/{ref}` | `connections:delete` | `409 connection_in_use` while an agent's source uses the connection; `409 connection_managed` for an agent-owned connection. Deletes its vault secrets. |
 
-### Bindings (`runtime/router.py`)
+### Agent runtime (`runtime/router.py`)
 
 | Route | Scope | Notes |
 |---|---|---|
-| `GET /agents/{agent_id}/bindings` | `agents:read` | Not in ixora's map; agno's default `GET /agents/*` covers it (its `*` also matches `/`). Each slot, its connection, `allow_override`, and the caller's effective connection. A connection is shown in full to an admin and to its owner holding `connections:read` (a service account counts as its owner); anyone else gets `{owner, name}`. The runtime views and the `PUT` response follow the same rule. |
-| `PUT /agents/{agent_id}/bindings` | `connections:write` | Body `{bindings: {slot: ref}, allow_override}`. Agent owner or admin only; each connection must be the caller's own. Returns authority findings. |
-| `GET /agents/{agent_id}/runtime` | `agents:read` | Same agno mapping as `GET …/bindings`. Slots, `unbound`, `bind_command`, `runnable`, `schedulable`, `can_bind`, model and the caller's own schedules. |
-| `GET /agents/{agent_id}/inspect` | `agents:read` | Same agno mapping as `GET …/bindings`. Every agno setting the agent runs with, agno's default and the value's source. `422 agent_not_loadable` when agno cannot rebuild a stored agent. |
+| `GET /agents/{agent_id}/runtime` | `agents:read` | Not in ixora's map; agno's default `GET /agents/*` covers it (its `*` also matches `/`). Sources with each one's connection, type and state, `runnable`, model, approval mode, file system and the caller's own schedules. |
+| `GET /agents/{agent_id}/inspect` | `agents:read` | Same agno mapping as `GET …/runtime`. Every agno setting the agent runs with, agno's default and the value's source. `422 agent_not_loadable` when agno cannot rebuild a stored agent. |
 | `GET /agents:runtime` | `agents:read`, or read on some agents | In ixora's map. The runtime view of each agent `GET /agents` lists for the caller, limited to the agents the caller may read: per-agent scopes (`agents:<id>:read`) list those agents. A caller who may read no agent gets `403 insufficient_scope`. |
+| `GET /agents/{agent_id}/sources` | `agents:read` | Same agno mapping as `GET …/runtime`. An `ixora/v3` agent's sources ([agent-builder.md](../agent-builder.md#database-sources-ixorav3-prototype)). |
+| `POST /agents/{agent_id}/sources:check` | `components:write` | Connect to each source now. Agent owner or admin only. |
+| `POST /agents/{agent_id}/tools/{tool}:call` | `components:write` | Run one tool on the agent's own connection, without a model. Agent owner or admin only. |
 | `PUT /agents/{agent_id}/model` | `components:write` | Set or clear the agent's model. Agent owner or admin only. `409 model_not_overridable` for an agent built in Studio. |
+| `PUT /agents/{agent_id}/approval-mode` | `components:write` | Set or clear the agent's approval mode ([agents.md](../agents.md#approval-mode)). |
 
-The run guard's refusals on runs and schedules (`409 profile_unbound`, `409 bindings_required`): [connections.md → Run guard](connections.md#run-guard).
+The run guard's refusals on runs and schedules (`409 source_connection_gone`, `409 connection_owner_disabled` and the others): [connections.md → Run guard](connections.md#run-guard).
 
 ### Vault (`vault/router.py`)
 
@@ -179,15 +180,14 @@ Global flags on every AgentOS command:
 | `ixora mcp add <client> [--role <role>] [--name <account>] [--server <key>] [--allow-privileged] [--expires-in-days\|--never-expires]` | `GET /mcp/server-card`, then `POST /auth/service-accounts` | people; the role must be grantable and not hold `agent_os:admin` |
 | `ixora sa revoke [name\|id]` | `DELETE /service-accounts/{id}` | `service_accounts:delete` (agno isolation: own accounts; admins any) |
 | `ixora sa rotate [name]` | `DELETE /service-accounts/{id}`, then `POST /auth/service-accounts` with the same role | owner |
-| `ixora connections add --host --user [--port] [--name] [--option k=v] [--trust fp\|--yes]` | `POST /connections/probe`, then `POST /connections` | `connections:write` |
-| `ixora connections list [--all]` | `GET /connections` | own; admin for `--all` |
-| `ixora connections get [name]` | `GET /connections/{ref}` | own; admin for `<owner>/<name>` |
+| `ixora connections add <name> (-f <file> \| --type <type> [--host] [--port] [--user] [--database] [--set k=v]) [--option k=v] [--scope] [--password-stdin] [--trust fp\|--yes]` | `POST /connections` (an IBM i: `POST /connections/probe` first) | `connections:write`; `--scope instance`: admin |
+| `ixora connections list [--all] [--type] [--scope]` | `GET /connections` | personal and instance; admin for `--all` |
+| `ixora connections get [name]` | `GET /connections/{ref}` | personal and instance; admin for `<owner>/<name>` |
 | `ixora connections check [name]` | `POST /connections/{ref}/check` | `connections:write` |
-| `ixora connections update [name] [--option] [--unset-option] [--password-stdin] [--trust-new-certificate]` | `PATCH /connections/{ref}` (`--trust-new-certificate`: `GET /connections/{ref}` and `POST /connections/probe` first) | `connections:write` |
+| `ixora connections update [name] [-f] [--set] [--unset] [--option] [--unset-option] [--password-stdin] [--secret NAME] [--trust-new-certificate]` | `PATCH /connections/{ref}` (`--trust-new-certificate`: `GET /connections/{ref}` and `POST /connections/probe` first) | `connections:write` |
 | `ixora connections remove [name…]` | `DELETE /connections/{ref}` | `connections:delete` |
-| `ixora connections default [name] \| --clear` | `GET`, `PUT` or `DELETE /connections:default` | own connection |
-| `ixora agents bind [agent] [slot=]<connection>… [--allow-override]` | `PUT /agents/{id}/bindings` (picking in a terminal: `GET` first) | agent owner or admin, own connections |
-| `ixora explore [-c <connection>] <op>` | `POST /connections/{ref}/explore` (no `-c`: `GET /connections:default` first) | own connection only |
+| `ixora agents apply <manifest> [--connection <source>=<name>] [--yes]` | `POST /manifests:apply` | `components:write`; agent owner or admin for an existing agent |
+| `ixora explore -c <connection> <op>` | `POST /connections/{ref}/explore` | one of your connections or an instance connection |
 | `ixora secrets set [NAME] [--value-stdin]` | `PUT /secrets/{NAME}` | admin |
 | `ixora secrets list` | `GET /secrets` | admin |
 | `ixora secrets remove [NAME]` | `DELETE /secrets/{NAME}` | admin |
@@ -275,8 +275,9 @@ Source: `db/tables.py`, except `ai.agno_service_accounts` and the `ai.agno_authz
 | `ixora.sign_in_keys` | `principal_id` FK, `kind` CHECK `bootstrap`\|`cli`\|`browser`, `label`, `prefix`, `token_hash` unique, `expires_at`, `last_used_at`, `revoked_at`. |
 | `ixora.one_time_codes` | `principal_id` FK, `purpose` CHECK `invite`\|`reset`\|`login`, `code_hash` unique, `created_by`, `expires_at` not null, `used_at`. |
 | `ai.agno_service_accounts` | agno-owned. `user_id` is the owner's principal name, `scopes` JSONB, times in epoch seconds, `revoked_at`. |
-| `ixora.connections` | `owner_id` FK, `name`, `host`, `port` (default 8076), `user_profile`, profile columns, `options` JSONB (always has `access`), `tls_fingerprint` not null, `password_secret_id` FK vault_secrets, `credential_version` (default 1), `is_default`. Unique (`owner_id`, `name`); partial unique index `connections_owner_default_key` on `owner_id` WHERE `is_default`. |
-| `ixora.agent_bindings` | PK (`agent_id`, `slot`), `connection_id` FK connections ON DELETE RESTRICT, `surface` (null for code components), `allow_override`, `bound_by`, `bound_at`. |
+| `ixora.connections` | `type` (`ibmi` or a Toolbox source type), `scope` (`personal` or `instance`), `owner_id` FK, `name`, `agent_id` and `agent_source` (set on an agent-owned connection), `access` (`read_only` or `read_write`), `config` JSONB (the source document with `${NAME}` references), `secret_ids` JSONB, `credential_version` (default 1). The IBM i columns, set only on an `ibmi` row: `host`, `port`, `user_profile`, profile columns, `options` JSONB (always has `access`), `tls_fingerprint`, `password_secret_id` FK vault_secrets. A name is unique once among instance connections and once per owner among personal ones. |
+| `ixora.agent_sources` | One row per source of an `ixora/v3` agent: `agent_id`, `source`, `type`, `access`, `connection_id` FK connections, `applied_by`. |
+| `ixora.run_overrides` | `run_id` PK, `agent_id`, `overrides` JSONB (source name to connection id), `caller_id` FK principals ON DELETE CASCADE, `created_at`: the connections a person named for one run. |
 | `ixora.vault_secrets` | `owner_id` FK (null = instance scope), `kind`, `name`, `bound` JSONB, `ciphertext`, `key_id`, `alg` (default `A256GCM.1`). Unique (`owner_id`, `kind`, `name`) NULLS NOT DISTINCT. |
 | `ixora.vault_audit` | Identity PK, `at`, `secret_id` (no FK; outlives the secret), `action`, `principal`, `agent_id`, `run_id`, `purpose`, `outcome`, `via`. |
 
@@ -294,29 +295,32 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 |---|---|---|
 | `invalid_connection` | 422 | Bad host, port, user profile, name, fingerprint or JDBC option. |
 | `connection_not_found` | 404 | No connection matches the ref. |
-| `connection_not_owned` | 403 | The connection belongs to another owner (default, bind and explore accept only your own). |
-| `connection_name_taken` | 409 | The owner already has a connection with that name. |
-| `connection_in_use` | 409 | Agents are bound to the connection; the body lists them. |
-| `signon_failed` | 400 | Sign-on failed or the daemon is unreachable. |
+| `connection_not_owned` | 403 | The connection belongs to another owner. |
+| `connection_name_taken` | 409 | The name is taken in that scope: among the owner's personal connections, or among the instance connections. |
+| `connection_managed` | 409 | The connection belongs to an agent's inline source; change it with `ixora agents apply`. |
+| `connection_in_use` | 409 | An agent's source uses the connection; the body lists the agents. |
+| `signon_failed` | 400 | An IBM i sign-on failed, or the daemon is unreachable. |
+| `toolbox_rejected` | 422 | Toolbox did not load a Toolbox connection's document with its secrets; carries Toolbox's text. |
 | `certificate_mismatch` | 400 | The daemon's certificate does not match the pin; carries `expected` and `actual`. |
 | `rate_limited` | 429 | A sign-on (add, check, update) on hold: two in a row as that profile on that system were rejected, or the caller's own sign-ons are limited; see [connections.md](connections.md#adding-a-connection-trust-on-first-use). Also explore, when the caller has 4 explore requests open ([connections.md](connections.md#exploration)). |
-| `credential_unreadable` | 409 | The stored password does not decrypt (row edited outside ixora, or its key is no longer in the keyring). |
+| `credential_unreadable` | 409 | A stored secret does not decrypt (row edited outside ixora, or its key is no longer in the keyring). |
 | `vault_unavailable` | 503 | The vault key file is missing or unusable. |
 | `admin_required` | 403 | `GET /connections?all=true` without the admin role. |
-| `no_default_connection` | 404 | The caller has no default connection. |
 
 ### Runtime
 
 | `error_id` or code | Status | Meaning |
 |---|---|---|
-| `not_agent_owner` | 403 | Only the agent's owner or an admin can bind or set its model. |
+| `not_agent_owner` | 403 | Only the agent's owner or an admin can apply to it, roll it back or set its model. |
 | `agent_not_found` | 404 | No such agent, or one the caller cannot see (another caller's draft). |
-| `not_an_ibmi_agent` | 400 | The agent has no IBM i profile slot. |
-| `unknown_slot` | 400 | The slot is not one the agent declares. |
-| `profile_bound` | 409 | Another principal's connection holds the slot; carries `owner`. Admins may replace it. |
-| `override_personal_toolkit` | 400 | `allow_override` is refused while the agent uses a personal toolkit. |
-| `profile_unbound` | 409 | Run guard: a slot runs on nothing for the caller; carries `unbound` and `bind_command`. |
-| `bindings_required` | 409 | Run guard: a scheduled run or schedule targets an agent with a slot that has no binding in force. |
+| `lend_confirmation_required` | 409 | An apply or rollback would put the caller's personal connection on the agent, and the request did not confirm the lend (`--yes`, or the CLI's prompt). |
+| `source_connection_gone` | 409 | Run guard: a source's connection was removed. Apply the agent again with another connection. |
+| `connection_owner_disabled` | 409 | Run guard: a source runs on a personal or agent-owned connection whose owner is disabled. |
+| `override_not_allowed` | 403 | A run names `--connection` for an agent whose manifest does not set `allow_override: true`. |
+| `override_people_only` | 403 | A service account or a schedule names a connection for a run. |
+| `override_not_supported` | 400 | A background run, a team or workflow run, or a continue names a connection. |
+| `override_personal_toolkit` | 409 | A run names a connection for an agent that uses a personal toolkit. |
+| `override_connection_gone` | 409 | A connection a run was started with is gone; start the run again. |
 | `run_continue_in_progress` | 409 | Another continue of the same agent or team run is executing. On MCP `continue_run`: a tool error with this text. See [architecture.md → Continuing a paused run](../architecture.md#continuing-a-paused-run). |
 | `run_running` | 409 | A continue answers requirements of a run whose stored status is `PENDING` or `RUNNING`. When nothing is executing (the process of a background continue stopped), a continue with no answers finishes the run without running its pending calls. |
 | `run_continue_limit` | 429 | The caller (with their service accounts) already has 8 continues in flight in this API process (`CLAIMS_PER_PERSON`); carries `Retry-After`. Nothing of the continue ran. On MCP `continue_run`: a tool error with this text. |
@@ -324,9 +328,8 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 | `model_not_in_catalog` | 400 | `PUT /agents/{id}/model` or a run's `model` form field names a model not in the instance catalog. |
 | `model_unavailable` | 400 | The named model cannot be built. |
 | `model_not_overridable` | 409 | The agent was built in Studio; its model is part of its definition. |
-| `RUNTIME_PROFILE_UNBOUND` | tool envelope | No connection fills the tool's slot, or the bound connection's owner is disabled. |
-| `RUNTIME_CONNECTION_UNAVAILABLE` | tool envelope | The bound connection is gone or its password does not decrypt. |
-| `PREFLIGHT_TOOL_NOT_IN_SCOPE` | tool envelope | The tool is outside the agent's configured toolset scope, or the agent declares profiles and assigns this tool to none. |
+| `RUNTIME_CONNECTION_UNAVAILABLE` | tool envelope | The source's connection is gone, its owner is disabled, its password does not decrypt, or the calling agent has no source (an agent that no `ixora/v3` manifest defines). |
+| `PREFLIGHT_TOOL_NOT_IN_SCOPE` | tool envelope | The tool is outside the agent's configured toolset scope. |
 
 ### Vault
 
@@ -343,8 +346,9 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 | Path | Holds |
 |---|---|
 | `auth/` | Principals, credentials, the JWT issuer, the role store and shipped roles, route policy and scopes, `CallerMiddleware`, the audit sink and decision rows, the `/auth`, `/auth/roles` and `/auth/service-accounts` routes, user removal, `python -m auth`. Layout in [auth/README.md → Module layout](../../auth/README.md#module-layout). |
-| `connections/` | The connection service (add, check, update, remove, default, targets), sign-on SQL, exploration, the `/connections` routes. |
-| `runtime/` | Profile slots and bindings, tool-call connection resolution, authority checks, the run guard, the `/agents/{id}/bindings`, `/runtime`, `/inspect` and `/model` routes. |
+| `connections/` | The connection service (add, check, update, remove, targets), IBM i sign-on SQL, exploration (IBM i and Toolbox types), the `/connections` routes. |
+| `sources/` | An `ixora/v3` agent's sources: the connections they resolve to, inline sources' secrets, lending, and the Toolbox configuration. |
+| `runtime/` | Tool-call connection resolution, run overrides, authority checks, the run guard, the `/agents/{id}/runtime`, `/inspect`, `/sources` and `/model` routes. |
 | `vault/` | The keyring, sealing and audit, boot checks, instance-secret export, log redaction, the `/secrets` and `/vault` routes, `python -m vault`. |
 | `mapepire/` | The Mapepire wire client, certificate probe and pinning, and the per-process job pools. |
 | `providers/` | Model providers, whose keys the vault seals as `model.credential`. |

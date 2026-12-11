@@ -34,7 +34,7 @@ def mounted() -> TestClient:
         ("POST", "/full/manifests:apply"),
         ("GET", "/full/agents/order-holds/runtime"),
         ("GET", "/full/agents:runtime"),
-        ("PUT", "/full/agents/order-holds/bindings"),
+        ("GET", "/full/agents/order-holds/sources"),
         ("GET", "/full/secrets"),
     ],
 )

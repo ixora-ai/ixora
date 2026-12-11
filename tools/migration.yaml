@@ -15,8 +15,6 @@ tools:
         FROM QSYS2.MIGRATION_MANAGER_INFO
         ORDER BY ENTRY_TYPE
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -47,8 +45,6 @@ tools:
           AND (:library_filter = '' OR LIBRARY_NAME = UPPER(:library_filter))
         ORDER BY LIBRARY_NAME, OBJECT_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -74,8 +70,6 @@ tools:
         WHERE (:tracking_state_filter = '' OR TRACKING_STATE = UPPER(:tracking_state_filter))
         ORDER BY PATH_NAME, OBJECT_TYPE
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -106,8 +100,6 @@ tools:
           AND (:hours_ago = 0 OR MIGRATION_END_TIME > CURRENT TIMESTAMP - :hours_ago HOURS)
         ORDER BY MIGRATION_END_TIME DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -133,8 +125,6 @@ tools:
         WHERE (:hours_ago = 0 OR MIGRATION_END_TIME > CURRENT TIMESTAMP - :hours_ago HOURS)
         ORDER BY MIGRATION_END_TIME DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -154,8 +144,6 @@ tools:
         FROM SYSIBMADM.DATA_COMPRESSION_FACTOR
         ORDER BY COMPRESSION_TYPE
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -174,8 +162,6 @@ tools:
         FROM TABLE(QSYS2.ESTIMATE_FINAL_SYNCHRONIZATION_TIME())
         ORDER BY 1
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -198,8 +184,6 @@ tools:
         FROM TABLE(QSYS2.MIGRATION_NETWORK_BANDWIDTH(:measurement_count))
         ORDER BY 1
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true

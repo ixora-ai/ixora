@@ -37,7 +37,13 @@ BOB = Principal(uuid4(), "bob", "member", False)
 def _config(
     agent_id: str, name: str, skills: list[str], applier: Principal | None = None
 ) -> dict:
-    manifest = {"kind": "Agent", "id": agent_id, "name": name, "skills": skills}
+    manifest = {
+        "apiVersion": "ixora/v3",
+        "kind": "Agent",
+        "id": agent_id,
+        "name": name,
+        "skills": skills,
+    }
     bundle = Bundle.model_validate({"manifest": manifest})
     return compile_bundle(bundle, principal=applier).config
 

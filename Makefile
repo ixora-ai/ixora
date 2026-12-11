@@ -4,7 +4,7 @@
 # The test DB is auto-created by tests/integration/conftest.py;
 # `make reset-test-db` drops and re-creates it (escape hatch for schema drift).
 
-.PHONY: help ruff-format ruff mypy lint test test-unit test-integration test-http test-yaml test-live test-cov test-cov-html reset-test-db manifest manifest-check manifest-schema manifest-schema-check sync-env sync-env-check
+.PHONY: help ruff-format ruff mypy lint test test-unit test-integration test-http test-yaml examples test-live test-cov test-cov-html reset-test-db manifest manifest-check manifest-schema manifest-schema-check sync-env sync-env-check
 
 help:
 	@echo "Quality targets:"
@@ -14,7 +14,7 @@ help:
 	@echo "  make lint               - ruff-format + ruff + mypy (CI validate gate)"
 	@echo "  make manifest           - regenerate app/config/deployments/manifest.json"
 	@echo "  make manifest-check     - regen + fail if manifest.json is stale (CI gate)"
-	@echo "  make manifest-schema    - regenerate docs/schemas/agent-manifest.v2.schema.json"
+	@echo "  make manifest-schema    - regenerate docs/schemas/{agent,team}-manifest.v3.schema.json"
 	@echo "  make manifest-schema-check - regen + fail if the manifest schema is stale (CI gate)"
 	@echo "  make sync-env           - regenerate example.env from config/ schema"
 	@echo "  make sync-env-check     - regen + fail if example.env is stale"
@@ -52,6 +52,14 @@ test-http:
 
 test-yaml:
 	uv run pytest tests/yaml
+
+# The example manifests live in their own repositories. The YAML tier and the
+# ixora-tb demo test read them from .examples/ and skip when it is missing.
+examples:
+	@for repo in ibmi-examples cookbook; do \
+	  if [ -d .examples/$$repo ]; then git -C .examples/$$repo pull --ff-only -q; \
+	  else git clone -q --depth 1 https://github.com/ixora-ai/$$repo.git .examples/$$repo; fi; \
+	done
 
 # At most 4 workers: each one opens its own database and connection pools, and
 # one per core on a large machine runs Postgres out of connections.
@@ -95,7 +103,7 @@ manifest-schema:
 
 # CI gate: regenerate the manifest schema then fail if it differs from git.
 manifest-schema-check: manifest-schema
-	git diff --exit-code docs/schemas/agent-manifest.v2.schema.json
+	git diff --exit-code docs/schemas/agent-manifest.v3.schema.json docs/schemas/team-manifest.v3.schema.json
 
 # Regenerate example.env from the typed config/ schema. Edit fields in
 # config/*.py, then run this to refresh the committed template.

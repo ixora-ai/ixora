@@ -579,8 +579,8 @@ async def test_list_schemas_maps_to_list_schemas(toolkit: IBMiToolkit) -> None:
 async def test_every_builtin_tool_passes_the_run_context(
     toolkit: IBMiToolkit, tool: str, args: tuple[Any, ...]
 ) -> None:
-    """The run's ``user_id`` (on the run context agno injects) picks the
-    caller whose default connection runs an unbound slot."""
+    """Every built-in tool hands the backend the run context agno injects,
+    from which the backend resolves the run's connection and caller."""
     from types import SimpleNamespace
 
     backend = FakeBackend()
@@ -1353,8 +1353,8 @@ async def test_describe_tool_rejects_unhashable_tool_name(
 
 
 async def test_run_tool_rejects_write_capable_tool() -> None:
-    # run_tool has no confirmation gate, so a write tool (security.readOnly:
-    # false, e.g. execute_cl_command) is refused and routed to run_write_tool.
+    # run_tool has no confirmation gate, so a write tool (confirm: true,
+    # e.g. execute_cl_command) is refused and routed to run_write_tool.
     tk = IBMiToolkit(toolsets=["system_actions"])
     tk._backend = FakeBackend()
     env = await tk.run_tool(
@@ -1400,7 +1400,7 @@ async def test_inline_write_tool_routes_through_run_write_tool(
         "    parameters:\n"
         "      - {name: order_id, type: integer}\n"
         "    statement: CALL ORDLIB.RELEASE_HOLD(:order_id)\n"
-        "    security: {readOnly: false}\n"
+        "    confirm: true\n"
     )
     caller = _agent({"ibmi_extra_tools": ["release_hold"], "ibmi_tools": inline})
     toolkit._backend = FakeBackend()
@@ -1478,7 +1478,7 @@ async def test_a_sensitive_parameter_is_masked_once_the_tool_runs(
         "      - {name: label, type: string}\n"
         "      - {name: key, type: string, sensitive: true}\n"
         "    statement: CALL APPLIB.SET_KEY(:label, :key)\n"
-        "    security: {readOnly: false}\n"
+        "    confirm: true\n"
     )
     caller = _agent({"ibmi_extra_tools": ["set_key"], "ibmi_tools": inline})
     toolkit._backend = FakeBackend()

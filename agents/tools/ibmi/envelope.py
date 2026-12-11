@@ -9,9 +9,10 @@ Every failure path produces the same nested shape:
 ``ixora.source`` is one of the :class:`Source` members. Once a call has
 resolved the connection it runs on, its envelope — success or failure —
 carries ``meta.ran_as`` (``USER@SYSTEM``), ``meta.connection`` (the
-connection's name), and ``meta.via`` (``binding``, ``default``, or
-``explore``: the slot's binding, the caller's default connection, or the
-caller exploring as one of their own connections with ``ixora explore``).
+connection's name), and ``meta.via`` (``agent``, the connection of the
+agent's source; ``override``, a connection the run's caller named for the
+run; or ``explore``, the caller exploring as one of their own connections
+with ``ixora explore``).
 """
 
 from __future__ import annotations
@@ -74,8 +75,6 @@ RUNTIME_MAPEPIRE_AUTH_FAILED = "RUNTIME_MAPEPIRE_AUTH_FAILED"
 # The result would take too much memory once parsed (one result's cap, or the
 # process's budget for large results): the query must ask for less.
 RUNTIME_RESULT_TOO_LARGE = "RUNTIME_RESULT_TOO_LARGE"
-# The agent's profile slot for the call has no connection bound to it.
-RUNTIME_PROFILE_UNBOUND = "RUNTIME_PROFILE_UNBOUND"
 # The bound connection cannot be used: it is gone, or its stored password
 # cannot be decrypted (vault key missing, or the row was edited).
 RUNTIME_CONNECTION_UNAVAILABLE = "RUNTIME_CONNECTION_UNAVAILABLE"

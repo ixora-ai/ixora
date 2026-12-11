@@ -4,11 +4,13 @@ This page covers the operator's decisions about the vault: where the key file li
 
 ## What the vault stores
 
-The vault holds four kinds of secret in `ixora.vault_secrets`:
+The vault holds these kinds of secret in `ixora.vault_secrets`:
 
 | Kind | Owner | Name | Bound fields | How it enters |
 |---|---|---|---|---|
 | `connection.password` | The connection's owner | The connection id | `host`, `port`, `user`, `tls_fingerprint` | `ixora connections add`; `ixora connections update` with a new password or a new certificate |
+| `connection.secret` | The connection's owner | `<connection id>/<NAME>`, one per `${NAME}` reference in a Toolbox connection's document | `connection` (the id), `document` (a digest of the document) | `ixora connections add`; `ixora connections update` with `--secret` or a new document |
+| `agent.source.secret` | The agent's latest applier | `<agent id>/<NAME>`, one per secret of the agent's inline sources | None | `ixora agents apply` |
 | `toolkit.header` | The toolkit's owner | `<toolkit id>/<lowercase header name>` | `toolkit`, `header`, `url` | `ixora toolkits add` or `ixora toolkits update` with `--header <name>` or `--header-stdin` ([toolkits.md](../toolkits.md)) |
 | `model.credential` | Instance (no owner) | The provider id | `provider`, `name`, `base_url` (the effective URL) | `ixora models providers add`; `ixora models providers update <name> --new-api-key` |
 | `instance.env` | Instance (no owner) | The environment variable name | None | `ixora secrets set NAME` |
@@ -121,7 +123,7 @@ Losing the key loses every secret, and nothing can recover it. While the vault h
 Rotation re-encrypts ciphertexts but does not change the secrets themselves. Older database backups can still be decrypted with the old key.
 
 1. Rotate to a new key (see [Rotating the key](#rotating-the-key)).
-2. Change the underlying IBM i passwords, then update each connection with `ixora connections update <name> --password-stdin`.
+2. Change the underlying database passwords, then update each connection with `ixora connections update <name> --password-stdin` (an IBM i connection) or `--secret <NAME>` (another type), and apply each agent with inline sources again with its new secrets.
 3. Have each model provider issue a new key, then run `ixora models providers update <name> --new-api-key`.
 4. Re-issue each toolkit header value at its source, then run `ixora toolkits update <name> --header <header>`.
 5. Replace each instance secret at its source, then run `ixora secrets set NAME` and restart.

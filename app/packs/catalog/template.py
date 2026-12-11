@@ -6,13 +6,16 @@ It is intentionally NOT in ``ALL_PACKS``: the modules it references
 IBM i Work Management pack, to copy and edit. To ship a pack for real:
 
 1. Copy this file to ``app/packs/catalog/<your_pack>.py`` and replace the ids,
-   labels, and ``"module:attr"`` targets with your own (write the agent/team/
-   workflow modules first — see ``agents/ibmi_sysadmin_agent.py``).
+   labels, and ``"module:attr"`` targets with your own. Write the agent, team
+   and workflow modules first: a code-defined agent is an agno ``Agent``
+   module that must not carry ``IBMiToolkit`` (the run guard answers 409
+   ``agent_needs_conversion``); an IBM i agent is a manifest, as in
+   the ``ixora-ai/ibmi-examples`` repository.
 2. Add your pack to ``app/packs/catalog/__init__.py``'s ``ALL_PACKS``.
 3. Run ``make manifest``.
 
 That is the entire "add a pack" operation — one pack file plus one import line.
-Note ``depends_on=("ibmi-core",)``: selecting this pack pulls ibmi-core in
+Note ``depends_on=("core",)``: selecting this pack pulls core in
 wholesale, and the ``needs=`` edges below are cross-pack sanity checks, not a
 second dependency graph.
 """
@@ -25,7 +28,7 @@ TEMPLATE_PACK = Pack(
     id="work-management",
     name="IBM i Work Management",
     description="Jobs, subsystems, job queues, and lock-contention monitoring.",
-    depends_on=("ibmi-core",),
+    depends_on=("core",),
     knowledge=(
         knowledge(
             "work-management-knowledge",
@@ -40,7 +43,7 @@ TEMPLATE_PACK = Pack(
             "agents.ibmi_work_management:work_management_agent",
             label="IBM i Work Management Agent",
             description="Monitors jobs, subsystems, and job queues; replaces WRKACTJOB.",
-            needs=("ibmi-knowledge", "work-management-knowledge"),
+            needs=("learned-knowledge", "work-management-knowledge"),
         ),
     ),
     teams=(
@@ -48,8 +51,8 @@ TEMPLATE_PACK = Pack(
             "work-management-team",
             "teams.work_management_team:work_management_team",
             label="Work Management Team",
-            description="Coordinates work-management with the core IBM i specialists.",
-            needs=("work-management-agent", "ibmi-agent"),
+            description="Coordinates the work-management agent.",
+            needs=("work-management-agent",),
         ),
     ),
     workflows=(

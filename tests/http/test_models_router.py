@@ -66,6 +66,15 @@ def _team_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: list(TEAM_CATALOG))
 
 
+#: The stored components a manifest defines, by id, as ``_managed`` reads them.
+STORED: dict[str, str] = {"shop-team": "team", "postgres-sales": "agent"}
+
+
+@pytest.fixture(autouse=True)
+def _stored(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(router_mod, "_managed", STORED.get)
+
+
 def _as_admin(app: FastAPI) -> None:
     """Stand in for the caller middleware: every request is ``admin``."""
 
@@ -550,6 +559,32 @@ def test_set_team_model_unknown_targets_404(
 
     assert resp.status_code == 404
     assert detail_fragment in resp.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("team_id", "status"),
+    [("shop-team", 409), ("postgres-sales", 404), ("nope", 404), ("superagent", 200)],
+)
+def test_set_team_model_on_a_manifest_team_names_the_manifest(
+    team_id: str, status: int
+) -> None:
+    """A team a manifest defines takes its model from the manifest; an id
+    that is no team stays 404, and a team served from code takes the
+    switch."""
+    team = _team("superagent", _model("claude-sonnet-4-6"), [])
+    client = _client(_os(teams=[team]))
+
+    resp = client.patch(
+        f"/teams/{team_id}/model", json={"model": "anthropic:claude-haiku-4-5"}
+    )
+
+    assert resp.status_code == status, resp.text
+    if status == 409:
+        assert resp.json() == {
+            "detail": "Team shop-team is defined by a manifest: set model: in its "
+            "manifest and run ixora teams apply.",
+            "error_id": "definition_managed",
+        }
 
 
 # ---------------------------------------------------------------------------

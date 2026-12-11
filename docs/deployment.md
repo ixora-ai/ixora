@@ -41,7 +41,7 @@ packs: all
 
   ```yaml
   packs:
-    - ibmi-core
+    - core
   ```
 
 ## Company OS and Ixora Assistant
@@ -49,14 +49,14 @@ packs: all
 `app.main` serves agno 3.3's Company OS and Ixora Assistant when `IXORA_COMPANY` is on (the default). `app/company.py` builds both:
 
 - **Company** (`/company/*`): Goals, Sources, Routines, Projects, Tasks, the wiki and the decision log. The instance declares no Goals; they are created at runtime, through Ixora Assistant or the `ixora company` commands. Company's name is `IXORA_SYSTEM_NAME`, else `Ixora`, applied on first boot only.
-- **Owners** (`app/company_access.py`): a Company record changes only by the person who created it or an admin; every caller with the read scope reads every record. The member role creates Goals, Projects, Tasks and Routines. A member's Routine or Task run, like a plain schedule, runs on the agent's bindings, whoever owns the bound connection: the same binding the member reaches by running the agent directly. The boot stops when the owner checks cannot be attached to agno's write paths ([auth/README.md](../auth/README.md#company-os-and-ixora-assistant)).
-- **Company tools on IBM i agents** (`app/company_tools.py`): every pack agent and every manifest agent reads Goals, Projects and Tasks and proposes a Project or a Task. A manifest agent can leave them off with `company: false` ([agents.md](agents.md#company-tools)).
+- **Owners** (`app/company_access.py`): a Company record changes only by the person who created it or an admin; every caller with the read scope reads every record. The member role creates Goals, Projects, Tasks and Routines. A member's Routine or Task run, like a plain schedule, runs on the connections the agent's sources name, whoever owns them: the same connections the member reaches by running the agent directly. The boot stops when the owner checks cannot be attached to agno's write paths ([auth/README.md](../auth/README.md#company-os-and-ixora-assistant)).
+- **Company tools on manifest agents** (`app/company_tools.py`): every manifest agent reads Goals, Projects and Tasks and proposes a Project or a Task. A manifest agent can leave them off with `company: false` ([agents.md](agents.md#company-tools)).
 - **Mini Agent** (`miniagent`): the default Routine and Task executor. It is served for Company only: `GET /agents` and `GET /agents:runtime` leave it out, and a direct run is refused.
 - **Ixora Assistant** (team `superagent`, member `platform-builder`): agno's OS Manager (called Super Agent in agno's docs), named in `app/company.py` (`MANAGER_NAME`). Listed in `GET /teams` after the code teams. It has no agno documentation server (`access_docs=False`), so the API makes no call to docs.agno.com. Every caller who can run it, members included, can write and delete files in its shared `notes/` folder, which it reads in every caller's chat ([auth/README.md](../auth/README.md#company-os-and-ixora-assistant)).
 - **Since agno 3.3** (upgrade steps: [release-notes/agno-3.3.md](release-notes/agno-3.3.md)):
   - A new Routine accepts none of its own Tasks. Automatic acceptance is on only when the request sets it (`auto_accept` on `POST /company/routines` or `POST /company/setup`, or Ixora Assistant's tool); agno's own default is on (`app/company_access.py`).
   - Ixora Assistant reports finished work: when a Task run or a background run it started ends, AgentOS starts a run of Ixora Assistant in the person's conversation that reports the result. A report is sent only when Ixora Assistant's model is one of the classes agno lists in `agno.os.manager.linked_work._DELIVERED_TO`: Claude (Anthropic, AWS, Azure, Vertex AI), Gemini, OpenAI (`OpenAIChat`, `OpenAIResponses`), Azure OpenAI and xAI, the last three only on the provider's own endpoint; any other provider, such as an OpenAI-compatible endpoint (`OpenAILike`), gets no report. The tool-call limits are agno's (96 per run).
-  - Ixora Assistant starts runs in the background (`start_background_run`). Such a run uses the agent's bindings only, as a schedule does ([agent-runtime](agent-runtime/README.md)).
+  - Ixora Assistant starts runs in the background (`start_background_run`). Such a run uses the connections of the agent's sources, as a direct run does, and takes no per-run connection override ([agent-runtime](agent-runtime/README.md)).
   - A Project or a Task needs no Goal. agno keeps one Default Project, with no owner, for a Task that names no Project.
   - A Task carries context entries (`POST /company/tasks/{id}/context`, `DELETE /company/tasks/{id}/context/{entry_id}`). Only the Task's owner or an admin attaches or removes one.
   - Ixora Assistant pauses, resumes and deletes schedules from the chat (`pause_schedule`, `resume_schedule`, `delete_schedule`), under the caller's scopes and the owner checks. A person pauses, resumes and deletes their own schedules, and pauses and resumes their own Routines. Deleting a Routine needs an admin, as `DELETE /company/routines/{id}` does. An admin changes any schedule. A delete asks for confirmation. Each change is in the decision log, as the same REST call would be: the person as the actor, and the route the call stands for as the target, marked `[Ixora Assistant]` (for example `POST /company/routines/<id>/pause [Ixora Assistant]`). A refusal is recorded too: an owner refusal (`not_owner`), a missing scope, and a Company schedule only an admin changes (`admin_only`). The same holds for turning a Routine's auto-accept on or off from the chat (`PATCH /company/routines/<id>`).
@@ -83,33 +83,26 @@ Access is in [auth/README.md](../auth/README.md#company-os-and-ixora-assistant).
 
 - An agent module declares a plain module-level `AGENT_ID` string. It names the agent and selects its instruction file `agents/instructions/<AGENT_ID>.md`.
 - The pack entry declares the same ID and points at the object as `"module:attr"`.
-- Keep the two in sync. Copy an entry in `app/packs/catalog/ibmi_core.py` when you add one.
-- When `IXORA_SYSTEM_ID` is set, a built-in agent's runtime ID gets the suffix `--<system-id>` (see [config.md](config.md#multi-system-identity)).
+- Keep the two in sync. Copy the `agent(...)` entry in `app/packs/catalog/template.py` when you add one.
+- When `IXORA_SYSTEM_ID` is set, a code-defined component's runtime ID gets the suffix `--<system-id>` (see [config.md](config.md#multi-system-identity)).
 
 ## Artifact index
 
 <!-- When you add a component, update these tables and its pack in app/packs/catalog/. -->
 
-All built-in components are in the `ibmi-core` pack.
+The `core` pack declares the three knowledge bases and no agent, team or workflow that the instance serves.
 
 ### Agents
 
-| ID | Object |
-|---|---|
-| `ibmi-agent` | `agents.ibmi_agent:ibmi_assistant` |
-| `ibmi-security-agent` | `agents.ibmi_security_agent:security_assistant` |
-| `ibmi-sysadmin-agent` | `agents.ibmi_sysadmin_agent:sysadmin_agent` |
-| `ibmi-knowledge-agent` | `agents.ibmi_knowledge_agent:knowledge_agent` |
+None. The four IBM i agents are example manifests in [`ibmi-examples/ibmi-agents`](https://github.com/ixora-ai/ibmi-examples/tree/main/ibmi-agents) ([agents.md](agents.md#ibm-i-example-agents)).
 
 ### Teams
 
-| ID | Object |
-|---|---|
-| `ibmi-team` | `teams.ibmi_team:ibmi_team` |
+None. The IBM i team is the example team manifest [`ibmi-examples/ibmi-agents/ibmi-team`](https://github.com/ixora-ai/ibmi-examples/tree/main/ibmi-agents/ibmi-team) ([teams.md](teams.md#the-ibm-i-team)).
 
 ### Workflows
 
-None deployed. `security-assessment-v2` (`workflows.security_assessment:security_assessment`) is commented out in `ibmi_core.py`; uncomment its entry to deploy it.
+None.
 
 ### Built-in (agno)
 
@@ -125,7 +118,7 @@ Served with `IXORA_COMPANY` on, by `app/company.py`. Not in a pack.
 
 | ID | Object |
 |---|---|
-| `ibmi-knowledge` | `learning:ibmi_knowledge` |
+| `learned-knowledge` | `learning:learned_knowledge` |
 | `security-knowledge` | `knowledge.security.knowledge_base:security_knowledge` |
 | `user-knowledge` | `knowledge.user.knowledge_base:user_knowledge` |
 

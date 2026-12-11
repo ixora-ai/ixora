@@ -17,7 +17,7 @@ fail when agno stops reading the pause decision from the per-run tool copies
   segment; each bypassed call is logged, a call a person confirmed is not.
 - An owner's bypass applies to the owner's runs only.
 - A shared (not per-run) ``Function`` is never cleared.
-- A team leader Ixora knows (code-defined, as ibmi-team, or stored) follows
+- A team leader Ixora knows (code-defined or stored) follows
   the instance default; Ixora Assistant (``superagent``) keeps pausing, and a
   team describe applies no mode.
 - The boot stops when either seam changes.
@@ -48,6 +48,9 @@ from app._approval_mode import METADATA_KEY
 from auth.context import interface_run
 from runtime.agents import STORED_TEAM_KEY, SURFACE_KEY
 from tests.fakes.approvals import FakeApprovals
+
+# A stored team with no model loads with the instance default.
+pytestmark = pytest.mark.usefixtures("environment_default")
 
 STATEMENT = "SELECT * FROM ACMEDEV.ORDERS"
 
@@ -127,7 +130,6 @@ def code_agents(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
     """The code-defined components, empty apart from what a test adds."""
     registry: dict[str, list[Any]] = {}
     monkeypatch.setattr(agents_mod, "_code_components", registry)
-    monkeypatch.setattr(agents_mod, "_team_member_of", {})
     return registry
 
 
@@ -278,62 +280,12 @@ def test_a_code_defined_agent_is_covered(
     approval_modes: FakeApprovals,
     code_agents: dict[str, list[Any]],
 ) -> None:
-    agent = Agent(id="ibmi-agent", tools=[toolkit], model=_Scripted(_call()))
+    agent = Agent(id="ops-agent", tools=[toolkit], model=_Scripted(_call()))
     agents_mod.register_code_components([agent], [], [])
-    approval_modes.modes["ibmi-agent"] = "bypass"
+    approval_modes.modes["ops-agent"] = "bypass"
 
     assert _run(agent, "run").status == RunStatus.completed
     assert ran == [STATEMENT]
-
-
-@pytest.mark.parametrize("mode", ["confirm", "bypass"])
-def test_a_team_member_copy_follows_the_agent_it_copies(
-    toolkit: _Sql,
-    ran: list[str],
-    approval_modes: FakeApprovals,
-    caplog: pytest.LogCaptureFixture,
-    mode: str,
-) -> None:
-    """As the pack builds ibmi-team's members: a deep copy with no id, which
-    agno serves as ``ibm-i-agent``."""
-    from agno.team import Team
-
-    base = Agent(id="ibmi-agent", name="IBM i Agent", tools=[toolkit])
-    member = agents_mod.team_member_of(
-        base.deep_copy(update={"id": None, "model": _Scripted(_call())}),
-        "ibmi-agent",
-    )
-    team = Team(
-        id="ibmi-team",
-        members=[member],
-        model=_Scripted(
-            [
-                [
-                    (
-                        "delegate_task_to_member",
-                        {"member_id": "ibm-i-agent", "task": "read the orders"},
-                    )
-                ]
-            ]
-        ),
-    )
-    agents_mod.register_code_components([base], [team], [])
-    approval_modes.modes["ibmi-agent"] = mode  # type: ignore[assignment]
-    caplog.set_level("INFO", logger="app._approval_mode")
-
-    out = team.run("go")
-
-    assert approval_modes.reads == ["ibmi-agent"]
-    if mode == "confirm":
-        assert out.status == RunStatus.paused
-        assert member.tools[0].ran == []  # type: ignore[index, union-attr]
-        return
-    assert out.status == RunStatus.completed, out
-    # deep_copy copies the toolkit, and with it the list it appends to.
-    assert member.tools[0].ran == [STATEMENT]  # type: ignore[index, union-attr]
-    [member_run] = out.member_responses
-    assert member_run.metadata[METADATA_KEY]["rule"] == "override"
-    assert "approval.bypass agent=ibmi-agent " in caplog.text
 
 
 @pytest.mark.parametrize("agent_id", ["platform-builder", "miniagent"])
@@ -795,8 +747,7 @@ def test_a_shared_function_is_never_cleared(
 
 
 def _leader(team_id: str, tools: list[Any], script: list[Any], **kwargs: Any) -> Any:
-    """A team whose leader holds ``tools``, as ibmi-team's leader holds the
-    IBM i toolkit."""
+    """A team whose leader holds ``tools``."""
     from agno.team import Team
 
     member = Agent(id=f"{team_id}-member", model=_Scripted([]))
@@ -828,14 +779,14 @@ def _run_team(team: Any, how: str) -> Any:
 
 
 @pytest.mark.parametrize("how", HOW)
-def test_ibmi_team_leader_runs_without_pausing_under_a_bypass_default(
+def test_a_code_team_leader_runs_without_pausing_under_a_bypass_default(
     how: str,
     toolkit: _Sql,
     ran: list[str],
     approval_modes: FakeApprovals,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    team = _leader("ibmi-team", [toolkit], _call())
+    team = _leader("ops-team", [toolkit], _call())
     agents_mod.register_code_components([], [team], [])
     approval_modes.stored_default = "bypass"
     caplog.set_level("INFO", logger="app._approval_mode")
@@ -851,8 +802,8 @@ def test_ibmi_team_leader_runs_without_pausing_under_a_bypass_default(
     }
     [execution] = [t for t in out.tools if t.tool_name == "run_sql"]
     assert not execution.requires_confirmation and execution.confirmed is None
-    assert f"approval.bypass agent=ibmi-team run={out.run_id} " in caplog.text
-    assert "approval.bypass.call agent=ibmi-team " in caplog.text
+    assert f"approval.bypass agent=ops-team run={out.run_id} " in caplog.text
+    assert "approval.bypass.call agent=ops-team " in caplog.text
     # The shared toolkit keeps its confirmation.
     assert toolkit.functions["run_sql"].requires_confirmation is True
 
@@ -861,9 +812,9 @@ def test_a_team_leader_ignores_an_agent_setting_under_its_id(
     toolkit: _Sql, ran: list[str], approval_modes: FakeApprovals
 ) -> None:
     """A team takes no setting of its own: only the instance default."""
-    team = _leader("ibmi-team", [toolkit], _call())
+    team = _leader("ops-team", [toolkit], _call())
     agents_mod.register_code_components([], [team], [])
-    approval_modes.modes["ibmi-team"] = "bypass"
+    approval_modes.modes["ops-team"] = "bypass"
 
     assert _run_team(team, "run").status == RunStatus.paused
     assert ran == []
@@ -872,7 +823,7 @@ def test_a_team_leader_ignores_an_agent_setting_under_its_id(
 def test_a_team_under_confirm_still_pauses(
     toolkit: _Sql, ran: list[str], approval_modes: FakeApprovals
 ) -> None:
-    team = _leader("ibmi-team", [toolkit], _call())
+    team = _leader("ops-team", [toolkit], _call())
     agents_mod.register_code_components([], [team], [])
 
     out = _run_team(team, "run")
@@ -963,7 +914,7 @@ def test_describing_a_team_applies_no_mode(
 
     from toolkits.runtime import describing
 
-    team = _leader("ibmi-team", [toolkit], [])
+    team = _leader("ops-team", [toolkit], [])
     agents_mod.register_code_components([], [team], [])
     approval_modes.stored_default = "bypass"
     token = describing.set(True)

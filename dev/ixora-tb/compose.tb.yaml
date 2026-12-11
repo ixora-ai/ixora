@@ -1,0 +1,115 @@
+# ixora-tb demo stack: the API built from this checkout, its Postgres, and two
+# seeded demo databases (Postgres "shop", MySQL "support"). See README.md.
+#
+#   docker compose -p ixora-tb -f compose.yaml -f dev/ixora-tb/compose.tb.yaml \
+#     --env-file dev/ixora-tb/tb.env up -d --build agentos-api tb-demo-pg tb-demo-mysql
+#
+# Relative paths resolve against the repository root (the directory of
+# compose.yaml). Its own project, container names, ports and volumes, so it
+# runs next to the other local stacks. No UI.
+name: ixora-tb
+
+services:
+  agentos-db:
+    container_name: ixora-tb-db
+    ports: !override
+      - "127.0.0.1:45432:5432"
+    volumes: !override
+      - ixora-tb-pgdata:/var/lib/postgresql
+
+  agentos-api:
+    container_name: ixora-tb-api
+    # Its own tag, so --build does not retag the image other stacks run.
+    image: ixora-tb-api:local
+    ports: !override
+      - "127.0.0.1:48000:8000"
+    env_file: !override
+      - ./dev/ixora-tb/tb.env
+    environment:
+      IXORA_AUTH: token
+    volumes: !override
+      - .:/app:z
+      - ixora-tb-data:/data
+    depends_on:
+      tb-demo-pg:
+        condition: service_healthy
+      tb-demo-mysql:
+        condition: service_healthy
+
+  # Kept out of the default service list; the demo stack has no UI.
+  carbon-ui:
+    container_name: ixora-tb-ui
+    profiles: ["ui"]
+    ports: !override
+      - "127.0.0.1:43000:3000"
+    environment:
+      IXORA_API_PORT: "48000"
+
+  # Postgres "shop": owner login shop, read-only logins shop_ro and shop_member.
+  tb-demo-pg:
+    image: postgres:17
+    container_name: tb-demo-pg
+    restart: unless-stopped
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+    ports:
+      - "127.0.0.1:45433:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${TB_PG_ADMIN_PASSWORD:?Set TB_PG_ADMIN_PASSWORD in tb.env}
+      POSTGRES_DB: shop
+      SHOP_PASSWORD: ${TB_SHOP_PASSWORD:?Set TB_SHOP_PASSWORD in tb.env}
+      SHOP_RO_PASSWORD: ${TB_SHOP_RO_PASSWORD:?Set TB_SHOP_RO_PASSWORD in tb.env}
+      SHOP_MEMBER_PASSWORD: ${TB_SHOP_MEMBER_PASSWORD:?Set TB_SHOP_MEMBER_PASSWORD in tb.env}
+      PGPASSWORD: ${TB_PG_ADMIN_PASSWORD}
+    volumes:
+      - ixora-tb-demo-pg:/var/lib/postgresql/data
+      - ./dev/ixora-tb/seed/postgres:/docker-entrypoint-initdb.d:ro,z
+    healthcheck:
+      # Over TCP: the init server listens on the socket only. seed.complete is
+      # created by the last init file, so this passes only after the seed.
+      test: ["CMD-SHELL", "psql -h 127.0.0.1 -U postgres -d shop -tAc 'SELECT 1 FROM seed.complete' | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    networks:
+      agentos:
+        # The cookbook's manifests name this host.
+        aliases: [cookbook-pg]
+
+  # MySQL "support": read-only logins support_ro and support_member.
+  tb-demo-mysql:
+    image: mysql:8.4
+    container_name: tb-demo-mysql
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:43306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${TB_MYSQL_ROOT_PASSWORD:?Set TB_MYSQL_ROOT_PASSWORD in tb.env}
+      MYSQL_DATABASE: support
+      SUPPORT_RO_PASSWORD: ${TB_SUPPORT_RO_PASSWORD:?Set TB_SUPPORT_RO_PASSWORD in tb.env}
+      SUPPORT_MEMBER_PASSWORD: ${TB_SUPPORT_MEMBER_PASSWORD:?Set TB_SUPPORT_MEMBER_PASSWORD in tb.env}
+    volumes:
+      - ixora-tb-demo-mysql:/var/lib/mysql
+      - ./dev/ixora-tb/seed/mysql:/docker-entrypoint-initdb.d:ro,z
+    healthcheck:
+      # Over TCP: the init server runs with networking off. seed.complete is
+      # created by the last init file, so this passes only after the seed.
+      test: ["CMD-SHELL", "mysql -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" -N -e 'SELECT 1 FROM seed.complete' | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 60s
+    networks:
+      agentos:
+        aliases: [cookbook-mysql]
+
+volumes:
+  ixora-tb-pgdata:
+    name: ixora-tb-pgdata
+  ixora-tb-data:
+    name: ixora-tb-data
+  ixora-tb-demo-pg:
+    name: ixora-tb-demo-pg
+  ixora-tb-demo-mysql:
+    name: ixora-tb-demo-mysql

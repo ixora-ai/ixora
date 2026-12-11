@@ -1,0 +1,27 @@
+#!/bin/sh
+# Run the ixora CLI as one of the demo identities (README, "Identities"):
+#   dev/ixora-tb/tb alice agents list
+# The CLI runs with HOME=$TB_SCRATCH/home, so it reads and writes only
+# $TB_SCRATCH/home/.ixora and never your own ~/.ixora.
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck disable=SC2034 # read by seed/cli.sh
+repo=$(cd "$here/../.." && pwd)
+# shellcheck source=seed/cli.sh
+. "$here/seed/cli.sh"
+
+if [ $# -lt 1 ]; then
+  echo "usage: dev/ixora-tb/tb <admin|alice|bob|ci> <ixora command...>" >&2
+  exit 2
+fi
+identity=$1
+shift
+case $identity in
+  admin | alice | bob | ci) ;;
+  *)
+    echo "tb: unknown identity '$identity' (admin, alice, bob or ci)" >&2
+    exit 2
+    ;;
+esac
+tb_cli -i "tb-$identity" "$@"

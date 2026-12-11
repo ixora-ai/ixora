@@ -27,6 +27,7 @@ from connections.explore import ExploreResponseHold
 from interfaces import slack as slack_bots
 from knowledge.bases import attach as attach_knowledge_bases
 from knowledge.guard import KnowledgeUrlGuardMiddleware
+from learning.guard import LearningsGuardMiddleware
 from runtime.guard import RunGuardMiddleware
 
 # ============================================================================
@@ -48,8 +49,8 @@ base_app = ixora_base_app()
 # so the order, outermost first (inside Starlette's ServerErrorMiddleware), is:
 # explore response hold → unreached recorder → CORS → body limit → MCP routing
 # → trailing slash → agno run authorization → control-plane exchange (token
-# mode only) → agno auth (credential, agno's route scopes) → caller (principal, ixora's route scopes) → knowledge URL
-# guard → definition guard → run guard → continue claim → gzip
+# mode only) → agno auth (credential, agno's route scopes) → caller (principal, ixora's route scopes) → learnings
+# guard → knowledge URL guard → definition guard → run guard → continue claim → gzip
 # (ixora_base_app) → routes. With CORS_ORIGINS=* or IXORA_AUTH=none
 # restore_cors moves CORS outermost, outside the explore response hold; the
 # body limit stays just inside CORS.
@@ -58,6 +59,7 @@ install_continue_claim()  # MCP continue_run and A2A: claimed where they execute
 base_app.add_middleware(RunGuardMiddleware)
 base_app.add_middleware(DefinitionGuardMiddleware)
 base_app.add_middleware(KnowledgeUrlGuardMiddleware)
+base_app.add_middleware(LearningsGuardMiddleware)
 base_app.add_middleware(CallerMiddleware)
 add_cors(base_app, settings.runtime.cors_origins)
 

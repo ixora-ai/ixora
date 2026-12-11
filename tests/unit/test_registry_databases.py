@@ -28,7 +28,7 @@ import registry.databases as databases_mod
 from registry.databases import create_vector_db_entries
 
 _DB_URL = "postgresql+psycopg://ai:ai@localhost:5432/ai"
-_TABLES = ("ibmi_learned_knowledge", "security_knowledge", "user_knowledge")
+_TABLES = ("learned_knowledge", "security_knowledge", "user_knowledge")
 
 
 @pytest.fixture

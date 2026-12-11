@@ -120,8 +120,8 @@ def _app(
     build: Callable[..., FastAPI], child: Agent, monkeypatch: pytest.MonkeyPatch
 ) -> FastAPI:
     monkeypatch.setattr(models_mod, "_followers", [])
-    # The child has no profile slots; the run guard's bindings are not under test.
-    monkeypatch.setattr(runtime.guard, "_run_refusal", lambda *_: None)
+    # The child carries no IBM i tools; the run guard's built-in check is not under test.
+    monkeypatch.setattr(runtime.guard, "_conversion_refusal", lambda *_: None)
     built = build(agents=[child], **COMPANY)
     built.state.internal_service_token = INTERNAL_TOKEN
     return built
@@ -634,7 +634,7 @@ def test_two_mcp_continues_of_one_paused_run_run_its_call_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(models_mod, "_followers", [])
-    monkeypatch.setattr(runtime.guard, "_run_refusal", lambda *_: None)
+    monkeypatch.setattr(runtime.guard, "_conversion_refusal", lambda *_: None)
     app = build(agents=[child])
     member = callers.headers(MEMBER)
     paused = _paused_agent_run(app, member)
@@ -679,7 +679,7 @@ def test_an_mcp_continue_whose_client_left_keeps_its_claim(
     """The tool keeps executing in the MCP session after its POST ends (a
     client timeout, a dropped connection): a retry is still refused."""
     monkeypatch.setattr(models_mod, "_followers", [])
-    monkeypatch.setattr(runtime.guard, "_run_refusal", lambda *_: None)
+    monkeypatch.setattr(runtime.guard, "_conversion_refusal", lambda *_: None)
     app = build(agents=[child])
     member = callers.headers(MEMBER)
     paused = _paused_agent_run(app, member)

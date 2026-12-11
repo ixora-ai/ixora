@@ -12,19 +12,17 @@ bot at ``/slack/<id>`` and gives it to the AgentOS before ``get_app()``. A bot
 that cannot be built (its target is gone, a secret cannot be read) is skipped
 and reported by :func:`statuses`; it never stops the boot. Under
 ``IXORA_AUTH=none`` no bot is mounted: a run with no caller is ``local``'s
-there, so every Slack member would run on ``local``'s default connection.
+there, so every Slack member would act as ``local``.
 
 Who a Slack message runs as. agno verifies Slack's request signature in the
 route and its middleware lets the route through; the routes are public to
 ixora's caller middleware too (:data:`auth.scopes.INTERFACE_PATHS`). So the
-run has no caller: :func:`auth.context.mark_interface` marks it, and
-:func:`runtime.resolve.run_caller` answers ``None``. The mark is also written
+run has no caller: :func:`auth.context.mark_interface` marks it. The mark is also written
 on the authority agno built for the sender, because agno runs an Ixora
 Assistant turn, and the background runs it starts, in the durable queue
 worker: the ticket carries that authority, and
-:func:`auth.context.interface_origin` reads the mark there. Its tool calls run only on
-the connections the agent is bound to, as a scheduled run's do, and an unbound
-slot refuses the call. Nobody's default connection is used. A run's ``user_id``
+:func:`auth.context.interface_origin` reads the mark there. Its tool calls run on
+the connections of the agent's sources, as every run's do. A run's ``user_id``
 is the Slack member id. ``default_role`` names the role agno checks a member's
 permissions with; Ixora Assistant, which runs other agents, needs one.
 
@@ -40,10 +38,14 @@ here instead (:func:`install`): each run is logged (``slack.run``), and each
 continue of a paused run (an Approve or Deny click, a cancel) holds the same
 claim as a REST continue (:class:`app.run_claims.RunClaim`), so a click and an
 ``ixora agents continue`` of one run cannot both execute its confirmed calls.
+agno runs no pre-hook on a continue, so the wrapper also refuses a continue
+of a manifest agent whose sources cannot run (:func:`continue_check`), as the
+run guard does for a REST continue; it posts the reason and runs nothing.
 """
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
 import re
@@ -166,9 +168,13 @@ class StoredAgent:
     """A manifest agent as a bot's agent. Every attribute but ``id`` and
     ``name`` is read from the agent's current published version, loaded as a
     run route loads it (so ``app._agent_load`` finishes it) and kept for
-    :data:`FRESH_SECONDS`: one Slack message reads the agent several times."""
+    :data:`FRESH_SECONDS`: one Slack message reads the agent several times.
+    A run of an agent with Toolbox tools always gets an agent of its own,
+    because its toolkit holds that run's Toolbox lease
+    (:mod:`toolbox.runtime`)."""
 
     FRESH_SECONDS = 5.0
+    RUNS = frozenset({"arun", "run", "acontinue_run", "continue_run"})
 
     def __init__(self, agent_os: Any, agent_id: str, loaded: Any) -> None:
         self.id = agent_id
@@ -189,7 +195,16 @@ class StoredAgent:
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__"):
             raise AttributeError(name)
-        return getattr(self._current(), name)
+        current = self._current()
+        if name in self.RUNS:
+            from toolbox.runtime import toolbox_tools
+
+            if toolbox_tools(current) is not None:
+                fresh = load_stored_agent(self._agent_os, self.id)
+                if fresh is None:
+                    raise RuntimeError(f"Agent {self.id} is no longer published.")
+                current = fresh
+        return getattr(current, name)
 
 
 def load_stored_agent(agent_os: Any, agent_id: str) -> Any | None:
@@ -291,6 +306,24 @@ def mount(agent_os: Any) -> None:
         logger.info("Slack bot %s mounted at %s", bot.name, bot.prefix)
 
 
+def continue_check(agent_id: str, run_id: str) -> str | None:
+    """Why a Slack continue of manifest agent ``agent_id``'s run ``run_id``
+    must not run, else None: the agent's current version cannot run
+    (:func:`runtime.guard.connection_refusal`), or a connection the run
+    overrides is gone or its owner disabled (:func:`runtime.override.
+    continue_refusal`). A Slack run carries no caller, so it never overrides;
+    the row is checked all the same."""
+    from runtime.agents import stored_agent
+    from runtime.guard import connection_refusal
+    from runtime.override import continue_refusal
+
+    stored = stored_agent(agent_id)
+    refusal = None if stored is None else connection_refusal(agent_id, stored.config)
+    if refusal is None:
+        refusal, _ = continue_refusal(agent_id, run_id, None, None)
+    return None if refusal is None else str(refusal.detail)
+
+
 def install() -> None:
     """Mark and log each Slack run, and claim each continue (module docs).
 
@@ -331,6 +364,13 @@ def install() -> None:
         event_context: Any, client: Any, ctx: Any, requirements: Any, **kwargs: Any
     ) -> bool:
         mark_interface(getattr(event_context, "authority", None), "slack")
+        if ctx.entity_type == "agent":
+            # agno runs no pre-hook on a continue: the run check is here.
+            refusal = await asyncio.to_thread(
+                continue_check, ctx.entity_id, event_context.run_id
+            )
+            if refusal is not None:
+                raise executor.DecisionRefused(refusal)
         try:
             async with RunClaim(event_context.run_id, event_context.user_id):
                 logger.info(

@@ -23,13 +23,12 @@ fallback). A process reads the stored value through a snapshot at most
 :data:`DEFAULT_MODEL_TTL` seconds old. A change applies without a restart
 (:func:`sync_default_model`): the writing process at once, every other one
 from its lifespan poller (:func:`poll_default_model`). Every holder built from
-the default follows it: code-defined agents, team members and leaders with no
+the default follows it: code-defined agents and team members with no
 override, the shared learning machine, the web-context sub-agent, and agno's
 built-in OS Manager (Ixora Assistant), Platform Builder and Mini Agent
 (:func:`follow_default`).
 Pinned
-models (a per-agent YAML model, ``IXORA_TEAM_MODEL``, ``IXORA_LEADER_MODEL``,
-``IXORA_LEARNING_MODEL``, ``IXORA_CONTEXT_PROVIDER_MODEL``) and overrides do
+models (``IXORA_LEARNING_MODEL``, ``IXORA_CONTEXT_PROVIDER_MODEL``) and overrides do
 not. A run in flight finishes on the model it started with.
 
 A manifest agent is resolved each time agno loads it (``app._agent_load``), so
@@ -163,13 +162,9 @@ class CatalogEntry:
 
 
 def _default_model_ids() -> list[str]:
-    from agents.config import (
-        DEFAULT_LEADER_MODEL_ID,
-        DEFAULT_MODEL_ID,
-        DEFAULT_TEAM_MODEL_ID,
-    )
+    from agents.config import DEFAULT_MODEL_ID
 
-    return [DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID, DEFAULT_LEADER_MODEL_ID]
+    return [DEFAULT_MODEL_ID]
 
 
 def _environment_source(model: str) -> str | None:
@@ -177,10 +172,7 @@ def _environment_source(model: str) -> str | None:
     from registry.models import configured_model_ids
 
     if model in _default_model_ids():
-        return (
-            "an instance default (IXORA_AGENT_MODEL, IXORA_TEAM_MODEL, "
-            "IXORA_LEADER_MODEL or agent_models.yaml)"
-        )
+        return "an instance default (IXORA_AGENT_MODEL or agent_models.yaml)"
     if model in configured_model_ids():
         return "IXORA_MODELS"
     return None
@@ -605,16 +597,20 @@ def stored_model_ref(model: Any) -> tuple[str, bool] | None:
     whether ixora builds it (``False``: agno does); ``None`` when it names no
     model.
 
-    A model dict naming ``anthropic``, ``openai`` or ``google`` (in any case),
-    an ``IXORA_ENDPOINTS`` name, a custom provider (by agno's provider and
+    A model naming ``anthropic``, ``openai`` or ``google`` (in any case), an
+    ``IXORA_ENDPOINTS`` name, a custom provider (by agno's provider and
     name), or a name agno does not resolve is built by ixora, so it gets
-    ixora's endpoint URL or stored provider. A model of another agno provider,
-    a dict with no provider (agno resolves it by name) and a ``provider:id``
-    string stay with agno.
+    ixora's endpoint URL or stored provider. A model of another agno provider
+    and a dict with no provider (agno resolves it by name) stay with agno. A
+    ``provider:id`` string is read as the dict ``{provider, id}``; one
+    without both parts stays with agno, after the catalog check refuses it.
     """
     if isinstance(model, str):
         provider, _, model_id = model.partition(":")
-        return f"{provider.strip().lower()}:{model_id.strip()}", False
+        provider, model_id = provider.strip().lower(), model_id.strip()
+        if provider and model_id:
+            return stored_model_ref({"provider": provider, "id": model_id})
+        return f"{provider}:{model_id}", False
     if not isinstance(model, Mapping) or not model.get("id"):
         return None
     from agno.models.utils import _resolve_provider_key
@@ -746,6 +742,25 @@ def stored_model(config: Mapping[str, Any]) -> Any | None:
     model_id, ixora_builds = ref
     require_catalog(model_id)
     return build_model(model_id) if ixora_builds else None
+
+
+def stored_team_model(config: Mapping[str, Any]) -> Any | None:
+    """The live model a stored team's leader runs with, built before agno
+    rehydrates the team; ``None`` leaves the stored model to agno.
+
+    - A team a manifest defines stores no model: its preference while the
+      catalog holds it, else the instance default, as a manifest agent's
+      (:func:`stored_model`, keyed by the definition's ``id``).
+    - Another team with no model: the instance default. agno would otherwise
+      give the leader its own default, an OpenAI model on the environment's
+      key, outside the catalog.
+    - Another team with a model: as a stored agent's (:func:`stored_model`).
+
+    Raises when the model cannot be built; the caller refuses the load.
+    """
+    if not is_manifest_managed(config.get("metadata")) and config.get("model") is None:
+        return build_model(default_model_id())
+    return stored_model(config)
 
 
 class ModelCatalog:

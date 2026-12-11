@@ -1,0 +1,553 @@
+{
+  "$defs": {
+    "FileRef": {
+      "additionalProperties": false,
+      "description": "A file in the bundle, relative to the manifest.",
+      "properties": {
+        "file": {
+          "description": "Path relative to the manifest file.",
+          "title": "File",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "title": "FileRef",
+      "type": "object"
+    },
+    "FileSystemSpec": {
+      "additionalProperties": false,
+      "description": "The agent's file systems: the shared Company files and its own store.\n\nLeft out, an agent reads and writes the Company files and attaches the\ninstance's shared notes store.",
+      "properties": {
+        "company": {
+          "default": "read_write",
+          "description": "The Company file tree (wiki/, goals/, tasks/), under agno's rules. Everyone on the instance reads what the agent writes there. Default read_write; read or none narrows it.",
+          "enum": [
+            "none",
+            "read",
+            "read_write"
+          ],
+          "title": "Company",
+          "type": "string"
+        },
+        "store": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StoreSpec"
+            },
+            {
+              "const": "none",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "An agno FileSystem store. Default: the instance's shared store 'notes'; `none` (or null) for no store.",
+          "title": "Store"
+        }
+      },
+      "title": "FileSystemSpec",
+      "type": "object"
+    },
+    "PrebuiltRef": {
+      "additionalProperties": false,
+      "description": "Ready-made tools for one source: Toolbox's prebuilt collections for its\ntype, or, for ``type: ibmi``, the built-in IBM i tools and curated toolsets.",
+      "properties": {
+        "source": {
+          "pattern": "^[a-z][a-z0-9_]{0,29}$",
+          "title": "Source",
+          "type": "string"
+        },
+        "toolsets": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              "maxItems": 256,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Collections to attach (`all` = every tool). Default: the type's `data` collection when it has one, else every tool. For ibmi: curated toolsets (see GET /toolsets), and the reserved `sql`, `discovery` and `cl`, the only way to get the built-in IBM i tools.",
+          "title": "Toolsets"
+        },
+        "exclude": {
+          "description": "Prebuilt tools to leave off (not for ibmi).",
+          "items": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$",
+            "type": "string"
+          },
+          "maxItems": 1024,
+          "title": "Exclude",
+          "type": "array"
+        },
+        "confirm": {
+          "description": "Prebuilt tools that pause the run for approval (not for ibmi).",
+          "items": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$",
+            "type": "string"
+          },
+          "maxItems": 1024,
+          "title": "Confirm",
+          "type": "array"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "PrebuiltRef",
+      "type": "object"
+    },
+    "SkillRef": {
+      "additionalProperties": false,
+      "description": "A platform skill by name (its latest version unless pinned) or, on\nthe client only, by local folder path \u2014 the CLI pushes it and rewrites the\nreference to ``{name, version}`` before sending the bundle.",
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Skill name in the store.",
+          "title": "Name"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "enum": [
+                "personal",
+                "instance",
+                "builtin"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only this scope. Default: the applier's personal skill, else the instance one, else the builtin one.",
+          "title": "Scope"
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Another member's personal skill (implies scope: personal). The string form is `owner/name`.",
+          "title": "Owner"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Pin a version.",
+          "title": "Version"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Local skill folder the CLI pushes first.",
+          "title": "Path"
+        }
+      },
+      "title": "SkillRef",
+      "type": "object"
+    },
+    "StoreSpec": {
+      "additionalProperties": false,
+      "description": "An agno FileSystem for the agent: one store, by scope.",
+      "properties": {
+        "scope": {
+          "description": "agent: this agent's own store, in every run. user: this agent's store for the run's user (a run with no user is refused). shared: the store `name`, reached by every agent that attaches the name.",
+          "enum": [
+            "agent",
+            "user",
+            "shared"
+          ],
+          "title": "Scope",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The shared store's name, lowercase and URL-safe; only for scope: shared.",
+          "title": "Name"
+        },
+        "access": {
+          "default": "read_write",
+          "description": "read registers the read tools only.",
+          "enum": [
+            "read",
+            "read_write"
+          ],
+          "title": "Access",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "title": "StoreSpec",
+      "type": "object"
+    },
+    "ToolkitRef": {
+      "additionalProperties": false,
+      "description": "A toolkit by name, narrowed for this agent. Options only narrow what the\nstored toolkit offers; its URL and credentials are never the manifest's.",
+      "properties": {
+        "name": {
+          "description": "Toolkit name (see `ixora toolkits list`).",
+          "maxLength": 1024,
+          "title": "Name",
+          "type": "string"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "enum": [
+                "personal",
+                "instance",
+                "builtin"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only this scope. Default: the applier's personal toolkit, else the instance one, else the builtin one.",
+          "title": "Scope"
+        },
+        "include_tools": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              "maxItems": 1024,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only these of the toolkit's tools (narrows its include_tools).",
+          "title": "Include Tools"
+        },
+        "exclude_tools": {
+          "description": "Tools to leave out, besides the toolkit's.",
+          "items": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "maxItems": 1024,
+          "title": "Exclude Tools",
+          "type": "array"
+        },
+        "confirm": {
+          "description": "Tools that pause the run for approval, besides the toolkit's.",
+          "items": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "maxItems": 1024,
+          "title": "Confirm",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ToolkitRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``apiVersion: ixora/v3`` \u2014 an agent that carries its own database\nconnections: Toolbox sources and tools, and native IBM i sources.",
+  "properties": {
+    "apiVersion": {
+      "const": "ixora/v3",
+      "description": "Manifest schema version.",
+      "title": "Apiversion",
+      "type": "string"
+    },
+    "kind": {
+      "const": "Agent",
+      "title": "Kind",
+      "type": "string"
+    },
+    "id": {
+      "description": "Stable agent id (URL-safe, no whitespace).",
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "maxLength": 2048,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "instructions": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/FileRef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "System instructions, inline or `{file: path}`.",
+      "title": "Instructions"
+    },
+    "model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Preferred `provider:model-id`, used only when the instance's catalog has it; otherwise the instance default runs.",
+      "title": "Model"
+    },
+    "reasoning_model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "`provider:model-id` that plans before answering.",
+      "title": "Reasoning Model"
+    },
+    "followup_model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "`provider:model-id` that suggests follow-ups.",
+      "title": "Followup Model"
+    },
+    "sources": {
+      "description": "Database connections keyed by name. Either a stored connection (`{type, connection: <name>}`, with an optional `access` that may only narrow the connection's), or an inline document: a Toolbox source (`type: postgres`, \u2026) or `type: ibmi` (host, port, user, password, fingerprint, options). Inline secrets are `${NAME}` references; the CLI sends their values. `access: read_only|read_write` (default read_only) on an inline Toolbox source; the login's grants are the boundary. An ibmi source, inline or named, may declare `requires` (objects, sql_privileges, special_authorities, function_usage): the authority its tools need, reported at apply.",
+      "maxProperties": 32,
+      "patternProperties": {
+        "^[a-z][a-z0-9_]{0,29}$": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "title": "Sources",
+      "type": "object"
+    },
+    "tools": {
+      "description": "Tool documents keyed by name: each needs `type`, `source` and `description`. `type: ibmi-sql` is an IBM i SQL tool on an ibmi source; `confirm: true` pauses the tool for approval (an ibmi-sql tool then runs through run_write_tool).",
+      "maxProperties": 1000,
+      "patternProperties": {
+        "^[a-zA-Z][a-zA-Z0-9_]{0,63}$": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "title": "Tools",
+      "type": "object"
+    },
+    "tool_files": {
+      "description": "Files whose `tools:` maps join `tools`, relative to the manifest.",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 256,
+      "title": "Tool Files",
+      "type": "array"
+    },
+    "prebuilt": {
+      "description": "Ready-made tools: a source name, or {source, toolsets, exclude, confirm}.",
+      "items": {
+        "anyOf": [
+          {
+            "pattern": "^[a-z][a-z0-9_]{0,29}$",
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/PrebuiltRef"
+          }
+        ]
+      },
+      "maxItems": 256,
+      "title": "Prebuilt",
+      "type": "array"
+    },
+    "toolkits": {
+      "description": "External MCP servers stored on the instance (ixora toolkits add). Every call sends data to the toolkit's host, outside the instance.",
+      "items": {
+        "anyOf": [
+          {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/ToolkitRef"
+          }
+        ]
+      },
+      "maxItems": 256,
+      "title": "Toolkits",
+      "type": "array"
+    },
+    "skills": {
+      "description": "Platform skills, as in ixora/v2.",
+      "items": {
+        "anyOf": [
+          {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/SkillRef"
+          }
+        ]
+      },
+      "maxItems": 256,
+      "title": "Skills",
+      "type": "array"
+    },
+    "knowledge": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Knowledge base display name.",
+      "title": "Knowledge"
+    },
+    "learning": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "enum": [
+            "shared",
+            "isolated"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Where the agent's learnings go. `true` (default): its own namespace, and it also reads the instance base. `shared`: the instance base. `isolated`: its own namespace only. `false`: off.",
+      "title": "Learning"
+    },
+    "company": {
+      "default": true,
+      "description": "Company tools; false leaves them off.",
+      "title": "Company",
+      "type": "boolean"
+    },
+    "allow_override": {
+      "default": false,
+      "description": "`true` lets a person who runs the agent name another connection of a source's type for one run (`ixora agents run --connection <source>=<name>`). The run never gets wider access than the source was applied with.",
+      "title": "Allow Override",
+      "type": "boolean"
+    },
+    "filesystem": {
+      "$ref": "#/$defs/FileSystemSpec"
+    },
+    "options": {
+      "additionalProperties": true,
+      "description": "Raw agno Agent fields, as in ixora/v2.",
+      "title": "Options",
+      "type": "object"
+    },
+    "metadata": {
+      "additionalProperties": true,
+      "title": "Metadata",
+      "type": "object"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "kind",
+    "id",
+    "name"
+  ],
+  "title": "Ixora agent manifest (ixora/v3)",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ixora-ai/ixora/docs/schemas/agent-manifest.v3.schema.json"
+}

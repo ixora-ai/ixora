@@ -57,7 +57,7 @@ def test_a_finished_background_run_gets_a_report_in_the_same_conversation(
     from agno.job_queue.store import InMemoryQueueStore
     from agno.os.manager import finished_work, linked_work
 
-    from runtime.resolve import run_caller
+    from runtime.resolve import acting_principal
 
     monkeypatch.setattr(principals_mod, "get_principal_service", lambda: callers.store)
     store = InMemoryQueueStore()
@@ -87,15 +87,15 @@ def test_a_finished_background_run_gets_a_report_in_the_same_conversation(
     monkeypatch.setattr(os_utils, "enter_run_route", entered)
     # Who the run guard saw for each run of Ixora Assistant, and its answer.
     guarded: list[tuple[Principal | None, Any]] = []
-    refusal = guard._run_refusal
+    refusal = guard._conversion_refusal
 
-    def seen(kind: str, component_id: str, principal: Any, request: Any) -> Any:
-        answer = refusal(kind, component_id, principal, request)
+    def seen(kind: str, component_id: str, scope: Any) -> Any:
+        answer = refusal(kind, component_id, scope)
         if component_id == "superagent":
-            guarded.append((principal, answer))
+            guarded.append((scope["state"].get("principal"), answer))
         return answer
 
-    monkeypatch.setattr(guard, "_run_refusal", seen)
+    monkeypatch.setattr(guard, "_conversion_refusal", seen)
 
     team = Team(
         id="order-desk",
@@ -121,8 +121,8 @@ def test_a_finished_background_run_gets_a_report_in_the_same_conversation(
             ]
         ]
     )
-    # (is a report, the run's user_id, the run's caller for a default
-    # connection, the tools and members it is offered)
+    # (is a report, the run's user_id, who its tool calls act for, the tools
+    # and members it is offered)
     reports: list[tuple[bool, Any, Any, set[str], Any]] = []
 
     def record(run_context: Any) -> None:
@@ -131,7 +131,7 @@ def test_a_finished_background_run_gets_a_report_in_the_same_conversation(
             (
                 FINISHED_WORK_REPORT_METADATA_KEY in metadata,
                 run_context.user_id,
-                run_caller(run_context.user_id, metadata),
+                acting_principal(),
                 {f.name for f in run_context.tools or []},
                 run_context.members,
             )

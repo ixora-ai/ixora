@@ -1,23 +1,23 @@
-# A folder agent with two profile slots. `inspect` reads system-wide QSYS2
+# A folder agent with two IBM i sources. `inspect` reads system-wide QSYS2
 # views and needs nothing beyond *PUBLIC; `jobs` reads every user's jobs and
-# job logs, which takes *JOBCTL. Applied by you, both run on your default
-# connection. Bind them to different connections to give each its own profile
-# (and for other users and schedules); a `jobs` user without *JOBCTL shows the
-# missing authority with its fix:
+# job logs, which takes *JOBCTL. Both name the stored connection `acmedev`.
+# Run each on its own connection to give it its own user profile; apply
+# reports what a source's profile lacks of its `requires`, with the fix:
 #
-#   ixora agents apply agents/system-triage
+#   ixora agents apply agents/system-triage --connection inspect=<connection> --connection jobs=<connection>
 #   ixora agents run system-triage 'Is anything stuck or eating CPU?'
-#   ixora agents bind system-triage inspect=<connection> jobs=<connection>
+apiVersion: ixora/v3
 kind: Agent
 id: system-triage
 name: System Triage
 description: Finds what is slowing an IBM i down — CPU, memory pools, subsystems, stuck jobs.
 instructions: { file: instructions.md }
-tools:
-  ibmi_files: [tools/system.yaml, tools/jobs.yaml]
-profiles:
+tool_files: [tools/system.yaml, tools/jobs.yaml]
+sources:
+  # Read system-wide status through QSYS2 views.
   inspect:
-    description: Read system-wide status through QSYS2 views
+    type: ibmi
+    connection: acmedev
     requires:
       # Objects use system names in CL form: SYS_STATUS is the SQL view
       # SYSTEM_STATUS_INFO, POOL_INFO is MEMORY_POOL_INFO, SBS_INFO is SUBSYSTEM_INFO.
@@ -28,8 +28,10 @@ profiles:
         - { object: QSYS2/SBS_INFO,   type: "*FILE", authority: "*USE" }
       sql_privileges:
         - { privilege: EXECUTE, on: FUNCTION QSYS2.SYSTEM_ACTIVITY_INFO }
+  # See every user's active jobs and read their job logs.
   jobs:
-    description: See every user's active jobs and read their job logs
+    type: ibmi
+    connection: acmedev
     requires:
       objects:
         - { object: QSYS2, type: "*LIB", authority: "*EXECUTE" }

@@ -6,8 +6,8 @@ schedule fires during a test), over the test database, with its lifespan
 running: the queue worker claims jobs from ``ai.agno_jobs``. One code agent,
 ``catalog``, and one code team, ``crew``, whose member ``crew-member`` it
 delegates to, run on stand-in models, as does Mini Agent, so runs complete
-without a provider; the agents' pre-hook records the caller a tool call
-would resolve its connection for (:func:`runtime.resolve.run_caller`).
+without a provider; the agents' pre-hook records the principal a tool call's reveal is audited
+to (:func:`runtime.resolve.acting_principal`).
 
 - A member's background run is accepted as a committed job, claimed and run
   by the worker, and the worker sees the member as its caller; so does the
@@ -164,17 +164,12 @@ def serve(
     from auth.rate_limit import RateLimiter
     from db.migrate import ensure_company_tables
     from runtime.guard import RunGuardMiddleware
-    from runtime.resolve import run_caller
+    from runtime.resolve import acting_principal
     from vault.keyring import create_key_file
 
     create_key_file(tmp_path / "vault.key")
     monkeypatch.setenv("IXORA_VAULT_KEY_FILE", str(tmp_path / "vault.key"))
     monkeypatch.setattr(router_mod, "_client_limiter", RateLimiter(1000, 60))
-    monkeypatch.setattr(
-        router_mod,
-        "get_connections_service",
-        lambda: SimpleNamespace(default=lambda principal: None),
-    )
     monkeypatch.setattr(
         factory,
         "get_model_wiring",
@@ -188,7 +183,7 @@ def serve(
     callers: list[Any] = []
 
     def record(agent: Any, run_context: Any) -> None:
-        callers.append((agent.id, run_caller(run_context.user_id)))
+        callers.append((agent.id, acting_principal()))
 
     crew = Team(
         id="crew",

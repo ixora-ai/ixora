@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from types import SimpleNamespace
 from typing import Any
-from uuid import uuid4
 
 import pytest
 from agno.agent import Agent
@@ -16,39 +14,28 @@ from fastapi import HTTPException
 
 import runtime.agents as agents_mod
 from agents.tools.ibmi import IBMiToolkit
-from auth.principals import Principal
 from runtime.agents import (
-    AUTHOR_KEY,
     STORED_TEAM_KEY,
     SURFACE_KEY,
     NotAgentOwner,
     StoredAgent,
     code_components,
-    code_ibmi_runners,
-    covered,
     definition_surface,
     is_manifest_managed,
     ixora_metadata,
-    loaded_author,
     loaded_surface,
     register_code_components,
+    served_components,
     require_owner,
 )
-from runtime.bindings import (
-    DEFAULT_SLOT,
-    Binding,
-    Slot,
-    _caller_wiring,
-    _Definition,
-    bind_command,
-    stored_slots,
-)
+
+# A stored team with no model loads with the instance default.
+pytestmark = pytest.mark.usefixtures("environment_default")
 
 
 @pytest.fixture(autouse=True)
 def _empty_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(agents_mod, "_code_components", {})
-    monkeypatch.setattr(agents_mod, "_code_workflows", {})
     yield
 
 
@@ -78,12 +65,46 @@ def test_registers_agents_team_members_and_workflow_step_agents() -> None:
     register_code_components([plain, member], [leader], [workflow])
 
     assert [c.obj for c in code_components("member")] == [member]  # once
-    assert code_components("team")[0].carries_ibmi
+    assert code_components("team")[0].obj is leader
     assert code_components("rescan")[0].obj is rescanner
     # An agent built without an id gets the one agno derives from its name.
     assert code_components("security-researcher")[0].obj is scanner
-    assert not code_components("plain")[0].carries_ibmi
+    assert code_components("plain")[0].obj is plain
     assert code_components("nope") == []
+
+
+def test_only_top_level_agents_and_teams_are_served() -> None:
+    """agno serves the lists passed to AgentOS ahead of a stored row; a team
+    member or a step agent is not served at /agents/{id} or /teams/{id}."""
+    inner = _agent("inner")
+    sub = Team(id="sub", name="Sub", members=[])
+    leader = Team(id="team", name="Team", members=[inner, sub])
+    step = _agent("step")
+    workflow = Workflow(id="flow", name="Flow", steps=[Step(name="s", agent=step)])
+
+    register_code_components([_agent("plain")], [leader], [workflow])
+
+    assert [c.obj.id for c in served_components("agents", "plain")] == ["plain"]
+    assert [c.obj for c in served_components("teams", "team")] == [leader]
+    for kind, component_id in [
+        ("teams", "plain"),
+        ("agents", "team"),
+        ("agents", "inner"),
+        ("teams", "sub"),
+        ("agents", "step"),
+        ("workflows", "flow"),
+    ]:
+        assert served_components(kind, component_id) == []
+    assert code_components("inner") and code_components("sub")
+
+
+def test_a_code_teams_ibmi_check_walks_its_members() -> None:
+    inner = Team(id="sub", name="Sub", members=[_agent("deep", ibmi=True)])
+    register_code_components([], [Team(id="team", name="T", members=[inner])], [])
+    [team] = served_components("teams", "team")
+    assert team.carries_ibmi
+    register_code_components([], [Team(id="clean", name="C", members=[])], [])
+    assert not served_components("teams", "clean")[0].carries_ibmi
 
 
 def test_registration_is_idempotent_and_keeps_the_code_model() -> None:
@@ -110,27 +131,14 @@ def _stored(config: dict, ixora: dict | None = None) -> StoredAgent:
     return StoredAgent("a", "A", 1, config, ixora or {})
 
 
-def test_stored_slots_come_from_the_declared_profiles_in_order() -> None:
-    profiles = [
-        {"name": "release", "description": None, "requires": {}},
-        {"name": "inspect", "description": "Read orders", "requires": {"objects": [1]}},
-    ]
-    agent = _stored({"dependencies": {"ibmi_profiles": profiles}})
-    assert stored_slots(agent) == [
-        Slot("release", None, {}),
-        Slot("inspect", "Read orders", {"objects": [1]}),
-    ]
-
-
 def test_the_surface_covers_what_runs_not_what_is_said() -> None:
     config = {
         "instructions": "Read orders.",
         "tools": [{"name": "run_tool", "toolkit": "ibmi", "description": "x"}],
         "dependencies": {
             "ibmi_tools": "tools: {}",
-            "ibmi_tool_profiles": {"list_holds": "inspect"},
-            "ibmi_default_profile": "inspect",
-            "ibmi_profiles": [{"name": "inspect", "requires": {}}],
+            "ibmi_tool_sources": {"list_holds": "inspect"},
+            "ibmi_default_source": "inspect",
             "skills": [],
         },
     }
@@ -142,13 +150,14 @@ def test_the_surface_covers_what_runs_not_what_is_said() -> None:
     deps = config["dependencies"]
     assert changed(instructions="Drop tables.") == surface
     assert changed(model={"id": "other"}) == surface
-    assert changed(dependencies={**deps, "ibmi_profiles": []}) == surface
     assert changed(tools=[{"name": "run_tool", "description": "y"}]) == surface
     assert changed(dependencies={**deps, "ibmi_tools": "tools: {x: {}}"}) != surface
-    assert changed(dependencies={**deps, "ibmi_default_profile": "w"}) != surface
+    assert changed(dependencies={**deps, "ibmi_default_source": "w"}) != surface
+    moved = {"ibmi_tool_sources": {"list_holds": "release"}}
+    assert changed(dependencies={**deps, **moved}) != surface
     assert changed(tools=[*config["tools"], {"name": "run_cl"}]) != surface
     # A toolkit is another place results can go: adding one or changing its
-    # filters needs the binding's owner to bind again.
+    # filters changes the surface.
     kit = {
         "id": "t1",
         "name": "github",
@@ -173,30 +182,6 @@ def test_the_surface_covers_what_runs_not_what_is_said() -> None:
     )
 
 
-# A definition whose declared profiles leave its built-in tools, and each
-# YAML tool it maps to no profile, without a slot (no default profile).
-_UNSLOTTED = {
-    "tools": [{"name": "run_tool", "toolkit": "ibmi"}, {"name": "run_cl"}],
-    "dependencies": {
-        "ibmi_profiles": [{"name": "default"}, {"name": "other"}],
-        "ibmi_tool_profiles": {"order_status": "default"},
-    },
-}
-
-
-def _without_profiles(config: dict[str, Any]) -> dict[str, Any]:
-    deps = {k: v for k, v in config["dependencies"].items() if k != "ibmi_profiles"}
-    return {**config, "dependencies": deps}
-
-
-def test_dropping_declarations_that_leave_tools_unslotted_changes_the_surface() -> None:
-    """Without the declarations, the built-in tools run on the ``default``
-    slot's binding (F17): its owner consented to ``order_status`` only."""
-    assert definition_surface(_without_profiles(_UNSLOTTED)) != definition_surface(
-        _UNSLOTTED
-    )
-
-
 @pytest.mark.parametrize(
     ("config", "surface"),
     [
@@ -210,84 +195,15 @@ def test_dropping_declarations_that_leave_tools_unslotted_changes_the_surface() 
             },
             "0aa5fdd69543fa1f685cbe7e871b828ffee95434496ffb47b5414b7e0fe6782e",
         ),
-        (
-            {
-                "tools": [{"name": "run_tool", "toolkit": "ibmi"}],
-                "dependencies": {
-                    "ibmi_profiles": [{"name": "default"}],
-                    "ibmi_tool_profiles": {"order_status": "default"},
-                    "ibmi_default_profile": "default",
-                    "ibmi_tools": "tools: {}",
-                },
-            },
-            "a119af983bcfdb3c66e3bb4ead736d659522bbad799ffb2b3c2e1570c2586610",
-        ),
-        (
-            {
-                "tools": [{"name": "run_tool", "toolkit": "ibmi"}],
-                "dependencies": {
-                    "ibmi_profiles": [{"name": "inspect"}, {"name": "jobs"}],
-                    "ibmi_tool_profiles": {"order_status": "inspect"},
-                    "ibmi_default_profile": "inspect",
-                },
-            },
-            "48611c67fec499cb1d8e6423283f2f528cff97152e6a46f3bff7f8638586cc54",
-        ),
     ],
-    ids=["studio", "one-profile-manifest", "profiles-with-a-default"],
+    ids=["studio"],
 )
 def test_the_surface_of_a_definition_with_every_tool_slotted_is_unchanged(
     config: dict[str, Any], surface: str
 ) -> None:
-    """Bindings record the surface: these are the hashes the definitions
-    had before the unslotted marker, so their bindings stay in force."""
+    """The surface is a stable fingerprint: these definitions keep the
+    hashes they always had."""
     assert definition_surface(config) == surface
-
-
-def test_renaming_declared_profiles_reroutes_no_tool() -> None:
-    """Inside the unslotted case only the declarations' presence decides a
-    slot, so renaming them moves no tool and keeps the surface."""
-    from runtime.resolve import tool_slot
-
-    deps = _UNSLOTTED["dependencies"]
-    renamed = {
-        **_UNSLOTTED,
-        "dependencies": {**deps, "ibmi_profiles": [{"name": "a"}, {"name": "b"}]},
-    }
-    for tool in (None, "order_status", "unmapped"):
-        assert tool_slot(SimpleNamespace(dependencies=deps), tool) == tool_slot(
-            SimpleNamespace(dependencies=renamed["dependencies"]), tool
-        )
-    assert definition_surface(renamed) == definition_surface(_UNSLOTTED)
-
-
-def test_every_change_to_where_a_tool_runs_changes_the_surface() -> None:
-    """Every key ``tool_slot`` reads is in the surface: two definitions that
-    send any tool to different slots never share one."""
-    import itertools
-
-    from runtime.resolve import tool_slot
-
-    absent = object()
-    grid = {
-        "ibmi_profiles": [absent, [], [{"name": "a"}], [{"name": "a"}, {"name": "b"}]],
-        "ibmi_default_profile": [absent, "", "a", "b"],
-        "ibmi_tool_profiles": [absent, {"t": "a"}, {"t": "b"}, {"t": ""}],
-    }
-    configs = [
-        {k: v for k, v in zip(grid, values, strict=True) if v is not absent}
-        for values in itertools.product(*grid.values())
-    ]
-
-    def slots(deps: dict[str, Any]) -> tuple[str | None, ...]:
-        agent = SimpleNamespace(dependencies=deps)
-        return tuple(tool_slot(agent, tool) for tool in (None, "t", "u"))
-
-    for one, two in itertools.combinations(configs, 2):
-        if slots(one) != slots(two):
-            assert definition_surface({"dependencies": one}) != definition_surface(
-                {"dependencies": two}
-            ), (one, two)
 
 
 def test_is_manifest_managed_reads_the_stamp() -> None:
@@ -296,82 +212,20 @@ def test_is_manifest_managed_reads_the_stamp() -> None:
     assert not is_manifest_managed(None)
 
 
-def test_a_stored_ibmi_agent_without_profiles_has_the_default_slot() -> None:
-    studio = _stored({"tools": [{"name": "run_tool", "toolkit": "ibmi"}]})
-    assert studio.carries_ibmi
-    assert stored_slots(studio) == [Slot(DEFAULT_SLOT, None, {})]
-    assert stored_slots(_stored({"tools": [{"name": "web", "toolkit": "exa"}]})) == []
-
-
 def test_from_manifest_reads_the_stamp() -> None:
     assert _stored({}, {"managed_by": "manifest"}).from_manifest
     assert not _stored({}).from_manifest
-
-
-def test_bind_command_names_slots_only_when_there_are_several() -> None:
-    assert bind_command("a", ["default"], ["default"]) == (
-        "ixora agents bind a <connection>"
-    )
-    assert bind_command("order-holds", ["inspect", "release"], ["release"]) == (
-        "ixora agents bind order-holds release=<connection>"
-    )
-
-
-def test_the_ibmi_agents_a_code_team_or_workflow_runs() -> None:
-    """A scheduled team or workflow needs each of these bound."""
-    member = _agent("member", ibmi=True)
-    web = _agent("web")
-    leader = Team(id="team", name="Team", members=[member, web], tools=[IBMiToolkit()])
-    plain_team = Team(id="plain-team", name="Plain", members=[web])
-    scanner = _agent(None, ibmi=True, name="Security Researcher")
-    workflow = Workflow(
-        id="flow",
-        name="Flow",
-        steps=[Step(name="scan", agent=scanner), Step(name="team", team=leader)],
-    )
-    register_code_components([member, web], [leader, plain_team], [workflow])
-
-    # A team leader's own IBM i tools run on the team's slot.
-    assert code_ibmi_runners("teams", "team") == ["team", "member"]
-    assert code_ibmi_runners("workflows", "flow") == [
-        "security-researcher",
-        "team",
-        "member",
-    ]
-    assert code_ibmi_runners("teams", "plain-team") == []
-    # Stored teams and workflows are resolved only when they run.
-    assert code_ibmi_runners("teams", "stored") is None
-    assert code_ibmi_runners("workflows", "team") is None
-    assert code_ibmi_runners("teams", "member") is None  # an agent, not a team
-    assert code_ibmi_runners("agents", "member") is None
-
-
-def test_coverage_is_code_or_the_principal_who_applied_it() -> None:
-    assert covered(True, None, "eve")
-    assert covered(False, "adam", "adam")
-    assert not covered(False, "adam", "eve")
-    assert not covered(False, None, "adam")  # Studio, or applied before stamps
-    assert not covered(True, None, None)  # no caller: a scheduled run
-
-
-def test_the_author_comes_from_the_stamp_the_load_set() -> None:
-    assert loaded_author(Agent(id="a", dependencies={AUTHOR_KEY: "adam"})) == "adam"
-    assert loaded_author(Agent(id="a", dependencies={AUTHOR_KEY: 1})) is None
-    assert loaded_author(Agent(id="a")) is None
-    # agno merges session metadata into agent.metadata: never read there.
-    assert loaded_author(Agent(id="a", metadata={"ixora": {"applied_by": "x"}})) is None
 
 
 def test_a_stored_team_carries_no_stamp() -> None:
     """The load hook stamps agents only (a team gets the stored-team marker
     alone): a team's config dependencies reach it as whoever wrote the config
     set them, so they claim nothing."""
-    stamps = {AUTHOR_KEY: "bob", SURFACE_KEY: "s1"}
+    stamps = {SURFACE_KEY: "s1"}
     team = Team.from_dict({"name": "t", "members": [], "dependencies": stamps})
     dependencies = dict(team.dependencies or {})
     dependencies.pop(STORED_TEAM_KEY, None)
     assert dependencies == stamps  # copied as they are
-    assert loaded_author(team) is None
     assert loaded_surface(team) is None
 
 
@@ -480,60 +334,6 @@ def test_stored_agents_page_through_what_the_caller_sees(
     assert {(c["user_id"], frozenset(c["exclude_component_ids"])) for c in calls} == {
         ("adam", frozenset({"code"}))
     }
-
-
-def _connection(name: str) -> Any:
-    return SimpleNamespace(id=uuid4(), name=name)
-
-
-@pytest.mark.parametrize(
-    ("caller", "personal", "effective", "ignored"),
-    [
-        # A person with a default: the override moves them onto it; the stale
-        # binding reads unbound and falls back to their default (they applied it).
-        ("person", [], ["default", "default", "default"], False),
-        # A service account keeps the binding; its default fills unbound slots.
-        ("sa", [], ["binding", "default", "default"], False),
-        # A personal toolkit keeps everyone on the binding.
-        ("person", ["gh"], ["binding", "default", "default"], True),
-        # A schedule uses bindings only.
-        (None, [], ["binding", None, None], False),
-    ],
-)
-def test_caller_wiring(
-    caller: str | None, personal: list[str], effective: list, ignored: bool
-) -> None:
-    bound, mine = _connection("bound"), _connection("mine")
-    definition = _Definition(
-        [Slot("inspect", None, {}), Slot("stale", None, {}), Slot("free", None, {})],
-        "s2",
-        code=False,
-        applied_by="adam",
-        personal_toolkits=personal,
-    )
-    rows = {
-        "inspect": Binding(bound.id, "s2", allow_override=True),
-        "stale": Binding(bound.id, "s1"),
-    }
-    principal = {
-        "person": Principal(uuid4(), "adam", "member", False),
-        "sa": Principal(uuid4(), "adam", "member", False, via="sa:ci"),
-        None: None,
-    }[caller]
-
-    wiring = _caller_wiring(
-        definition,
-        rows,
-        {bound.id: bound},
-        None if principal is None else mine,
-        principal,
-    )
-
-    assert wiring.bound == {"inspect": bound, "stale": None, "free": None}
-    assert wiring.unbound == ["stale", "free"]
-    assert [e and e.via for e in wiring.effective.values()] == effective
-    assert wiring.override == frozenset({"inspect"})
-    assert wiring.override_ignored is ignored
 
 
 def test_a_db_block_stored_on_agno_3_2_names_the_os_database(

@@ -4,11 +4,11 @@ Ixora serves three built-in knowledge bases, plus the ones people create at run 
 
 | Display name | Pack id | Vector table | Contents | Searched by |
 |---|---|---|---|---|
-| IBM i Learned Knowledge | `ibmi-knowledge` | `ibmi_learned_knowledge` | Insights agents save | every agent, through `search_learnings` |
-| IBM i Security Knowledge | `security-knowledge` | `security_knowledge` | Curated security JSON once loaded, plus findings from `save_finding` | Security Agent |
+| Learned Knowledge | `learned-knowledge` | `learned_knowledge` | Insights agents save | every agent, through `search_learnings` |
+| IBM i Security Knowledge | `security-knowledge` | `security_knowledge` | Curated security JSON once loaded | Security Agent |
 | User Documents | `user-knowledge` | `user_knowledge` | Uploaded documents; ships empty | Knowledge Agent |
 
-All three are declared in the `ibmi-core` pack and built by `knowledge/factory.py:create_knowledge()`:
+All three are declared in the `core` pack and built by `knowledge/factory.py:create_knowledge()`:
 
 - PgVector with hybrid search (semantic plus keyword).
 - A contents table named `<vector table>_contents`.
@@ -67,7 +67,7 @@ For a created knowledge base, run `ixora knowledge set-embedder <id> <provider:m
 
 `search_knowledge=True` gives an agent a `search_knowledge_base` tool. The model calls it during a run; nothing is added to the prompt automatically.
 
-With `IXORA_AUTH=token`, user isolation is on. A search carries the caller's user id and matches the caller's own rows plus shared rows (`user_id IS NULL`). Content from the security loader and uploads by an admin are shared. A finding from `save_finding` is stored under the id of the user whose run saved it, so only that user's searches find it.
+With `IXORA_AUTH=token`, user isolation is on. A search carries the caller's user id and matches the caller's own rows plus shared rows (`user_id IS NULL`). Content from the security loader and uploads by an admin are shared.
 
 ## IBM i Security Knowledge
 
@@ -79,18 +79,13 @@ knowledge/security/
 ├── paths.py              # KNOWLEDGE_DIR and subdirectories
 ├── scripts/
 │   └── load_knowledge.py # loader CLI
-├── knowledge/            # source JSON, loaded into the vector table
-│   ├── attack_vectors/   # 12 files, one per attack vector
-│   ├── rules/            # compliance, IBM i security concepts, severity
-│   └── services/         # audit journal, security, and supporting SQL services
-├── context/              # the same JSON as prompt strings (not loaded)
-└── tools/                # introspect_security, save_finding
+└── knowledge/            # source JSON, loaded into the vector table
+    ├── attack_vectors/   # 12 files, one per attack vector
+    ├── rules/            # compliance, IBM i security concepts, severity
+    └── services/         # audit journal, security, and supporting SQL services
 ```
 
-The source JSON reaches agents two ways:
-
-1. **Vector search.** After the loader runs, the Security Agent retrieves entries with `search_knowledge_base`. Without the loader, the base holds only saved findings. The agent still works: its severity criteria are in its mission file and skills.
-2. **Prompt string.** `context/security_model.py` builds `SECURITY_MODEL_STR`. Only the undeployed Security Assessment workflow uses it.
+The source JSON reaches agents through vector search. After the loader runs, the Security Agent retrieves entries with `search_knowledge_base`. Without the loader, the base is empty. The agent still works: its severity criteria are in its mission file and skills.
 
 ## User Documents
 
@@ -100,7 +95,7 @@ The base ships empty. There is no seed script; its tables are created on the fir
 
 Uploading needs the `knowledge:write` scope, which members and admins hold. A member's upload is theirs: their searches, and their agents' runs, find it along with the shared content, and only they or an admin change or delete it. An admin's upload is shared, so every user's search finds it.
 
-The API fetches a URL upload (the `url` field, one URL or a JSON list) itself, and fetches it again on `POST /knowledge/content/{id}/refresh`. For a member, every such URL must be `https` and resolve only to public addresses, never this stack's services; otherwise the request is refused with `400 knowledge_url_refused` (`knowledge/guard.py`). Admins are not restricted. Under `IXORA_AUTH=none` every caller is the local admin, scheduled runs included. In token mode agno refuses a scheduled upload or refresh before this check runs: the scheduler's token holds no `knowledge:write`.
+The API fetches a URL upload (the `url` field, one URL or a JSON list) itself, and fetches it again on `POST /knowledge/content/{id}/refresh`. For a member, every such URL must be `https` and resolve only to public addresses, never this stack's services or the container host's gateway; otherwise the request is refused with `400 knowledge_url_refused` (`knowledge/guard.py`). Admins are not restricted. Under `IXORA_AUTH=none` every caller is the local admin, scheduled runs included. In token mode agno refuses a scheduled upload or refresh before this check runs: the scheduler's token holds no `knowledge:write`.
 
 For a member, the API reads that one URL through agno's pinned fetch: it resolves the name once, connects only to a public address it found, and follows a redirect only on the same scheme, host and port, checking each hop again. A web page is read alone, never crawled, and a sitemap's or an `llms.txt`'s links are not followed. The row fails on a port other than 443, a compressed response, a file over 32 MiB or a page over 4 MiB, or after 30 seconds. For a URL, a member's `reader_id` can only name a parser (`pdf`, `csv`, `excel`, `field_labeled_csv`, `docx`, `pptx`, `json`, `markdown`, `text`), and a member cannot refresh a URL row: agno refreshes one by running the crawl, sitemap or `llms.txt` reader that built it again. Both are refused with `400 knowledge_url_refused`.
 
@@ -141,7 +136,7 @@ Reload after:
 
 You do not need to reload after restarting the API or changing agent instructions.
 
-`--recreate` drops `security_knowledge` and with it every finding `save_finding` stored.
+`--recreate` drops `security_knowledge` and loads it again.
 
 ### How the loader works
 

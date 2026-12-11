@@ -148,10 +148,15 @@ def test_candidates_list_override_hint_default() -> None:
         ({"id": "deepseek-chat", "provider": "DeepSeek"}, "deepseek:deepseek-chat"),
         ({"id": "mimo", "provider": "xiaomi mimo", "name": "MiMo"}, "xiaomi:mimo"),
         ({"id": "gpt", "provider": "OpenAI", "name": "CometAPI"}, "cometapi:gpt"),
+        # A provider:id string reads as the dict: ixora builds it, so it gets
+        # the instance's stored provider key.
+        ("anthropic:claude-x", "anthropic:claude-x"),
+        ("Anthropic : claude-x", "anthropic:claude-x"),
+        ("ollama:llama3", None),  # agno's own
     ],
 )
 def test_stored_model_of_other_configs(
-    monkeypatch: pytest.MonkeyPatch, model: dict[str, str], built: str | None
+    monkeypatch: pytest.MonkeyPatch, model: dict[str, str] | str, built: str | None
 ) -> None:
     monkeypatch.setattr(
         settings.models, "endpoints", {"mygw": EndpointConfig(base_url="http://x")}
@@ -169,7 +174,7 @@ def test_stored_model_of_other_configs(
     "config",
     [
         {},
-        {"model": "anthropic:claude-x"},
+        {"model": "ollama:claude-x"},
         {"model": {"provider": "Anthropic"}},
         {"metadata": {"ixora": {"managed_by": "manifest"}}, "ixora_definition": {}},
     ],
@@ -177,9 +182,9 @@ def test_stored_model_of_other_configs(
 def test_stored_model_leaves_configs_without_a_model_dict_alone(
     monkeypatch: pytest.MonkeyPatch, config: dict[str, Any]
 ) -> None:
-    # A provider:id string is checked against the catalog (F34), then left to
-    # agno; this one is in it.
-    monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: ["anthropic:claude-x"])
+    # A provider:id string of an agno provider is checked against the catalog
+    # (F34), then left to agno; this one is in it.
+    monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: ["ollama:claude-x"])
     assert stored_model(config) is None
 
 

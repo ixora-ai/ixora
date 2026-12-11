@@ -27,8 +27,6 @@ _TOOL_YAML = """tools:
   active_jobs:
     description: List active jobs on the system
     statement: SELECT 1 FROM SYSIBM.SYSDUMMY1
-    security:
-      readOnly: true
 """
 
 

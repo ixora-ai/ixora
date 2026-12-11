@@ -1,13 +1,14 @@
+apiVersion: ixora/v3
 kind: Agent
 id: order-holds
 name: Order Holds
 description: Reports orders stuck on hold and releases credit holds that qualify.
 instructions: { file: instructions.md }
-tools:
-  ibmi_files: [tools/holds.yaml, tools/release.yaml]
-profiles:
+tool_files: [tools/holds.yaml, tools/release.yaml]
+sources:
   inspect:
-    description: Read orders, customers, and hold history in ORDLIB
+    type: ibmi
+    connection: acmedev
     requires:
       objects:
         - { object: ORDLIB,         type: "*LIB",  authority: "*EXECUTE" }
@@ -15,7 +16,8 @@ profiles:
         - { object: ORDLIB/HOLDLOG, type: "*FILE", authority: "*USE" }
         - { object: ORDLIB/ORDHDR,  type: "*FILE", authority: "*USE" }
   release:
-    description: Release a credit hold through ORDLIB.RELEASE_HOLD
+    type: ibmi
+    connection: acmedev
     requires:
       objects:
         - { object: ORDLIB, type: "*LIB", authority: "*EXECUTE" }

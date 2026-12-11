@@ -1,19 +1,19 @@
-"""Static checks: each tool's SQL, the authority it needs, and its slot's ``requires``.
+"""Static checks: each tool's SQL, the authority it needs, and its source's ``requires``.
 
-Warn-only, because ``requires`` is optional guidance. For a slot whose
-connection is known, every tool statement is parsed by ``QSYS2.PARSE_STATEMENT``
-through that connection (parsing only: the objects need not exist). A slot's
-tools are its manifest tools and, on the ``tools.profile`` slot, the tools of
-the agent's toolsets.
+Warn-only, because ``requires`` is optional guidance. For each ibmi source
+whose connection the caller may check through, every tool statement is parsed
+by ``QSYS2.PARSE_STATEMENT`` through that connection (parsing only: the
+objects need not exist). A source's tools are the agent's ``ibmi-sql`` tools
+on it and, on the prebuilt source, the tools of the agent's YAML toolsets.
 
 Each object a statement names becomes a :class:`Reference` carrying what the
-slot needs for it, and ``suggested`` merges them per slot, in CL system names:
+source needs for it, and ``suggested`` merges them per source, in CL system names:
 
 - a table or view: ``*USE`` on the file (``*CHANGE`` when the statement
   changes it) and ``*EXECUTE`` on its library;
 - a user routine: ``EXECUTE`` on it and ``*EXECUTE`` on its library;
 - an IBM service: what :mod:`app.manifest.ibm_services` says, an alternative
-  it accepts when the slot declares one or another of its services suggests
+  it accepts when the source declares one or another of its services suggests
   one; a routine outside that map gets a note pointing at its documentation.
 
 A declared object a service's note names (the queue a parameter names) joins
@@ -23,23 +23,22 @@ no statement derives it.
 Nothing ``*PUBLIC`` gives on a default IBM i is suggested: a private grant
 replaces ``*PUBLIC`` for that profile.
 
-When the slot declares ``requires``, the statements are compared with it:
+When the source declares ``requires``, the statements are compared with it:
 
-- warning: a qualified table, routine, or other object the slot does not
+- warning: a qualified table, routine, or other object the source does not
   declare, or whose library it does not declare;
-- warning: an IBM service authority the slot neither declares nor satisfies
+- warning: an IBM service authority the source neither declares nor satisfies
   with an alternative IBM accepts;
 - warning: a declared object, library, or routine no tool references;
 - note: CL through ``QCMDEXC`` and a free-form statement (the whole statement
   is a parameter) are "declared only": ``requires`` is taken as stated.
 
-A slot that declares no ``requires`` gets one note pointing at the suggestion
-instead. Every slot gets a warning for an unqualified table or routine name
-(the library list decides it) and a note for a statement that did not parse;
-an unbound slot is skipped with one note.
+A source that declares no ``requires`` gets one note pointing at the suggestion
+instead. Every source gets a warning for an unqualified table or routine name
+(the library list decides it) and a note for a statement that did not parse.
 
 A table is the same object under its SQL name and its system name: both are
-looked up in ``QSYS2.SYSTABLES`` through the slot's connection, so
+looked up in ``QSYS2.SYSTABLES`` through the source's connection, so
 ``ORDLIB/ORDER_HEADERS`` in ``requires`` matches ``ORDLIB.ORDHDR`` in a
 statement when they name one file. IBM-supplied schemas are not compared, in
 either direction: a declared ``QSYS2/SYS_STATUS`` is never reported unused.
@@ -52,7 +51,7 @@ import logging
 import re
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
@@ -388,7 +387,7 @@ class _Report:
         if (level, slot, tool, message) not in self._added:
             self._added.add((level, slot, tool, message))
             self.checks.append(
-                StaticCheck(tool=tool, slot=slot, level=level, message=message)
+                StaticCheck(tool=tool, source=slot, level=level, message=message)
             )
 
 
@@ -423,7 +422,7 @@ def _compare(
                 "warning",
                 slot_name,
                 tool,
-                f"library {schema} (*LIB) is not in profiles.{slot_name}.requires.objects",
+                f"library {schema} (*LIB) is not in sources.{slot_name}.requires.objects",
             )
         if kind in _ROUTINE_KINDS:
             routine = f"{_ROUTINE_KINDS[kind]} {schema}.{name}"
@@ -434,7 +433,7 @@ def _compare(
                     slot_name,
                     tool,
                     f"EXECUTE ON {routine} is not in "
-                    f"profiles.{slot_name}.requires.sql_privileges",
+                    f"sources.{slot_name}.requires.sql_privileges",
                 )
         else:
             obj = f"{schema}/{name}"
@@ -444,7 +443,7 @@ def _compare(
                     "warning",
                     slot_name,
                     tool,
-                    f"{obj} is not in profiles.{slot_name}.requires.objects",
+                    f"{obj} is not in sources.{slot_name}.requires.objects",
                 )
 
 
@@ -554,9 +553,9 @@ def _service_need(
         parts.append(f"Needs {needs} to {entry.why}.")
         if not held and not alternative:
             where = (
-                f"add one to profiles.{slot_name}.requires"
+                f"add one to sources.{slot_name}.requires"
                 if entry.accepts and not chosen
-                else f"add it to profiles.{slot_name}.requires.{placed[0][0]}"
+                else f"add it to sources.{slot_name}.requires.{placed[0][0]}"
             )
             warning = f"{service} needs {needs} to {entry.why}: {where}"
     matched = [
@@ -737,7 +736,7 @@ def _derive(
         references.append(
             Reference(
                 tool=tool,
-                slot=slot_name,
+                source=slot_name,
                 object=obj,
                 type=ref.type,
                 usage=ref.usage,
@@ -754,42 +753,41 @@ def _derive(
 
 
 def _slot_tools(definition: Mapping[str, Any]) -> dict[str, tuple[str, str]]:
-    """Each tool's slot and statement: the manifest tools, then the toolsets'
-    tools on the ``tools.profile`` slot (a manifest tool of the same name wins)."""
+    """Each IBM i tool's source and statement: the agent's ``ibmi-sql`` tools,
+    then the YAML toolsets' tools on the prebuilt source (an agent's tool of
+    the same name wins)."""
     from agents.tools.ibmi.backends.mapepire import find_yaml_tool
+    from agents.tools.ibmi_studio_shared import RESERVED_TOOLSETS
     from agents.utils.tools import get_toolset_raw
 
-    manifest = definition["tools"]
+    ibmi = definition.get("ibmi") or {}
     tools = {
-        name: (str(tool["profile"]), str(tool["statement"]))
-        for name, tool in manifest["ibmi"].items()
+        name: (str(tool["source"]), str(tool["statement"]))
+        for name, tool in (ibmi.get("tools") or {}).items()
     }
-    slot = manifest["profile"]
-    for toolset in manifest["toolsets"] if slot is not None else []:
+    prebuilt = ibmi.get("prebuilt") or {}
+    source = prebuilt.get("source")
+    for toolset in prebuilt.get("toolsets") or []:
+        if toolset in RESERVED_TOOLSETS:
+            continue
         for name in get_toolset_raw(toolset)["tools"]:
             spec = None if name in tools else find_yaml_tool(name, None)
             if spec and spec.get("statement"):
-                tools[name] = (slot, str(spec["statement"]))
+                tools[name] = (str(source), str(spec["statement"]))
     return tools
 
 
 async def static_checks(
     definition: Mapping[str, Any],
     targets: Mapping[str, ConnectionTarget],
-    unbound: Collection[str],
 ) -> CheckResult:
-    """Check and derive the tools of every slot in ``targets``; note each slot
-    in ``unbound`` that has tools."""
+    """Check and derive the tools of every ibmi source in ``targets``."""
     report = _Report()
     tools = _slot_tools(definition)
-    profiles: dict[str, dict[str, Any]] = definition["profiles"]
-    for slot_name in sorted({slot for slot, _ in tools.values()} & set(unbound)):
-        report.add(
-            "note",
-            slot_name,
-            None,
-            f"profile '{slot_name}' is not bound: its tools were not checked",
-        )
+    profiles: dict[str, dict[str, Any]] = {
+        name: {"requires": requires}
+        for name, requires in (definition.get("requires") or {}).items()
+    }
 
     statements = {
         name: to_markers(sql)
@@ -1006,9 +1004,9 @@ async def static_checks(
                 "note",
                 slot_name,
                 None,
-                f"profile '{slot_name}' declares no requires (optional): "
+                f"source '{slot_name}' declares no requires (optional): "
                 "suggested_requires lists what its tools use (ixora agents diff "
                 "-o json)",
             )
-    references.sort(key=lambda r: (r.slot, r.tool, r.object))
+    references.sort(key=lambda r: (r.source, r.tool, r.object))
     return CheckResult(report.checks, references, suggested)

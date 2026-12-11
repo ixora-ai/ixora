@@ -1,13 +1,13 @@
 # Toolkits
 
-A toolkit is an external service an agent calls: an MCP server stored on the instance, like `claude mcp add`, or one of two built-ins: `web`, and `slack` when the instance has a Slack token. Manifest agents list toolkits under `tools.toolkits`, and every call an agent makes through one sends data to the toolkit's host, outside the instance.
+A toolkit is an external service an agent calls: an MCP server stored on the instance, like `claude mcp add`, or one of two built-ins: `web`, and `slack` when the instance has a Slack token. Manifest agents list toolkits under `toolkits`, and every call an agent makes through one sends data to the toolkit's host, outside the instance.
 
 Two manifest keys name tools, and they are different things:
 
 | Key | What it names | Where calls run |
 |---|---|---|
-| `tools.toolsets` | Curated IBM i SQL bundles shipped with the platform (`ixora agents toolsets list`) | On the IBM i, through the connection bound to the agent's profile slot |
-| `tools.toolkits` | External MCP servers stored on the instance (`ixora toolkits list`) | On the toolkit's host, outside the instance |
+| `prebuilt` | Ready-made database tools for a source: the curated IBM i SQL toolsets (`ixora agents toolsets list`), or a Toolbox type's prebuilt toolsets (`ixora agents prebuilt <type>`) | On the database, through the connection of the source |
+| `toolkits` | External MCP servers stored on the instance (`ixora toolkits list`) | On the toolkit's host, outside the instance |
 
 Code: `toolkits/` (`service.py` rules and storage, `router.py` routes, `ssrf.py` URL guard, `runtime.py` the agno `MCPTools` agents carry). Table: `ixora.toolkits`. Tests: `tests/unit/test_toolkits_ssrf.py`, `tests/http/test_toolkits_router.py`, `tests/tools/test_toolkits_runtime.py`, `tests/integration/test_toolkits_service.py`, `tests/integration/test_toolkits_attach.py`.
 
@@ -61,14 +61,14 @@ An agent may use its applier's personal toolkits, instance toolkits, and the bui
 
 ## Credentials: runs use the stored header values
 
-Every run sends the toolkit's stored header values, whoever runs the agent. This is the same model as bindings, where every run of an agent uses the bound connection's stored password. So:
+Every run sends the toolkit's stored header values, whoever runs the agent. This is the same model as a source's connection, where every run of an agent uses that connection's stored password. So:
 
 - A personal toolkit in an agent you apply calls the server with your credential when anyone runs that agent. Every member can run every agent.
 - An instance toolkit's values belong to the instance. Disabling the admin who added it does not stop it.
 
 Put a personal toolkit in an agent others run only when your credential may act for them. The vault audit (`ixora.vault_audit`, purpose `toolkit.header`) records each reveal with the calling principal and the agent: one row per header per run. It does not record the run id: agno opens the MCP handshake, which needs the values, before a run context reaches the toolkit, and moving the reveal to the first tool call would take a second reveal per run.
 
-A disabled owner's personal toolkit does not run, as a binding on a disabled owner's connection refuses:
+A disabled owner's personal toolkit does not run, as a source on a disabled owner's connection refuses:
 
 - Its header values are never revealed.
 - Agents that list it load without it (a WARNING names the agent, the toolkit, and the owner), and their runs go on without its tools.
@@ -94,13 +94,14 @@ The API server opens the connection, so the URL is checked on add, on an update 
 - **For a member's personal toolkit:**
   - `https` only;
   - the host is not one of the instance's own services: `localhost`; `agentos-db`, `agentos-api`, `carbon-ui`, `opensearch` and `rag-api` (repo compose file); `db`, `api` and `ui` (release compose file); and the configured `DB_HOST`;
+  - the host is not the container host's gateway: not `host.docker.internal`, `host.containers.internal` or `gateway.docker.internal`, and no address it resolves to is the default route's gateway of the API's container. The host publishes this instance's own ports, so a member's toolkit cannot reach an MCP server that runs on the Docker or Podman host; an admin's can;
   - every address the host resolves to is public. Loopback, private (RFC 1918, `fc00::/7`, site-local `fec0::/10`), link-local (`169.254.0.0/16` including the cloud metadata address, `fe80::/10`), CGNAT (`100.64.0.0/10`), unspecified, multicast, and reserved addresses are refused, as is a host that does not resolve;
   - an IPv6 address that carries an IPv4 address (IPv4-mapped `::ffff:0:0/96`, IPv4-translated `::ffff:0:0:0/96`, IPv4-compatible `::a.b.c.d`, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`, Teredo `2001::/32`) is public only when that IPv4 address is. Local-use NAT64 (`64:ff9b:1::/48`) is always refused: where it carries the IPv4 address depends on the network.
 - **For an instance toolkit, or an enabled admin's personal toolkit:** any `http` or `https` URL, private addresses included.
 
 At run time the toolkit decides: its scope, and for a personal toolkit its owner's current role. On add, update and test the caller counts too: a personal toolkit reaches private addresses only when its owner is an enabled admin and the caller's credential holds `agent_os:admin`, so an admin's service account with the member role gets a member's reach. An admin's personal toolkit on a private address stops connecting when its owner is demoted. A disabled owner's personal toolkit does not run at all (see [Credentials](#credentials-runs-use-the-stored-header-values)).
 
-Refusals are 400 `toolkit_url_refused`, with the reason in `detail` (`https is required`, `api.example resolves to a private address`, `agentos-db is a service of this stack`).
+Refusals are 400 `toolkit_url_refused`, with the reason in `detail` (`https is required`, `api.example resolves to a private address`, `agentos-db is a service of this stack`, `host.docker.internal is the container host's gateway`).
 
 The check looks the host up on a thread of its own, never on a thread that requests share. A host that does not resolve within 3 seconds is refused (`api.example did not resolve within 3 seconds`). A lookup counts against the person who chose the URL: the member who adds the toolkit, then its owner on update, test and connect. Each person has at most one lookup running, and 4 run in all; a lookup keeps its place until the resolver answers, even after its caller has been refused. Checks of the same person and host that start within half a second of a lookup share it, so runs that connect one person's toolkit at the same moment all keep it. They wait for it only until it is half a second old. A check of another of the person's hosts (another toolkit, or a job opening on one of their IBM i connections) waits for their running lookup while it is under half a second old, then looks again. Past either limit, a check is refused at once instead of waiting (`... another address lookup for the same person is running; try again`, `... too many address lookups are running; try again`). So one person's slow DNS cannot keep other people's toolkits out of their runs. A person's service accounts count as that person. The same applies to the URL checks for model providers (the admin who sets the URL) and knowledge uploads (the member who sends them), and to IBM i connection hosts ([auth/connections.md](auth/connections.md)): they all share the same lookups. For a toolkit held to public addresses, each connection the MCP client opens looks the host up again the same way, checks every address, and connects to one of those addresses, never to the host name. TLS still names the host, so the certificate check is unchanged.
 
@@ -138,8 +139,6 @@ ixora secrets set SLACK_TOKEN     # a Slack bot token, xoxb-…
 - `POST /toolkits/slack/test` calls nothing. It returns the tools above.
 - Adding a toolkit named `slack` is 409 `toolkit_name_reserved`, whether or not `SLACK_TOKEN` is set. Changing or removing it is 409 `toolkit_builtin`.
 
-The `ibmi-team` leader uses the same token through its own `SlackTools` ([teams.md](teams.md)).
-
 ## Routes
 
 Every route that takes a name resolves it for the caller. `?scope=personal|instance|builtin` picks a scope; `?owner=<person>` (admin only, implies `scope=personal`) addresses another person's personal toolkit. A member sending `owner` or `all` gets 403 `admin_required`.
@@ -166,17 +165,17 @@ An unreachable server is 400 `toolkit_unreachable`, like a connection's unreacha
 ## In a manifest
 
 ```yaml
-tools:
-  toolsets: [daily_health]            # IBM i SQL, runs on the profile slot's connection
-  toolkits:
-    - web
-    - name: github
-      include_tools: [search_issues, create_issue]
-      confirm: [create_issue]
-    - {name: jira, scope: instance}   # only this scope
-    - name: slack                     # needs SLACK_TOKEN on the instance
-      exclude_tools: [upload_file, download_file]
-      confirm: [send_message]
+prebuilt:
+  - {source: system, toolsets: [daily_health]}   # IBM i SQL, runs on the source's connection
+toolkits:
+  - web
+  - name: github
+    include_tools: [search_issues, create_issue]
+    confirm: [create_issue]
+  - {name: jira, scope: instance}   # only this scope
+  - name: slack                     # needs SLACK_TOKEN on the instance
+    exclude_tools: [upload_file, download_file]
+    confirm: [send_message]
 ```
 
 Each name resolves for the applier: their personal toolkit, then the instance one, then the built-in one, or only `scope`. A reference only narrows the stored toolkit:
@@ -189,7 +188,7 @@ Compile refuses (400 `manifest_invalid`) an unknown name (another person's perso
 
 Apply stores the references as `dependencies.toolkits: [{id, name, scope, owner?, include_tools, exclude_tools, confirm}]`, with `owner` for a personal toolkit (`web` is `{id: "builtin:web", name: "web", scope: "builtin"}`; `slack` has `id: "builtin:slack"`). It never stores the URL or header values there.
 
-The toolkits, with the scope each resolved to, are part of the definition's digest and of its tool surface. A binding covers the surface its connection's owner agreed to. When anyone but a bound connection's owner adds a toolkit, switches which one a name resolves to, or changes its filters, that slot reads as unbound until the connection's owner binds it again: the agent could now send what it reads on that connection to another host. Diff classes toolkit changes as `surface`, for example `+ toolkit web (builtin)` or `toolkit github (personal: alice) → (instance)`.
+The toolkits, with the scope each resolved to, are part of the definition's digest and of its tool surface. Diff classes toolkit changes as `surface`, for example `+ toolkit web (builtin)` or `toolkit github (personal: alice) → (instance)`.
 
 Apply and diff report each toolkit of the definition that runs (diff: the would-be one) as `toolkits: [{name, scope, owner, host, builtin}]`. The CLI prints one line per toolkit, for example `toolkit    github (personal: alice) sends data to api.githubcopilot.com, outside this instance` or `toolkit    slack (builtin) sends data to slack.com, outside this instance`.
 

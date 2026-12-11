@@ -47,7 +47,7 @@ def load_bundle(
     """The JSON body ``POST /manifests:apply`` takes for the manifest at ``path``."""
     manifest_path = path / "agent.yaml" if path.is_dir() else path
     manifest = yaml.load(manifest_path.read_text(), Loader=Yaml12Loader)
-    referenced = list((manifest.get("tools") or {}).get("ibmi_files") or [])
+    referenced = list(manifest.get("tool_files") or [])
     instructions = manifest.get("instructions")
     if isinstance(instructions, dict):
         referenced.append(instructions["file"])
@@ -88,4 +88,50 @@ def stub_platform(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bases_mod, "custom_knowledge", lambda: [])
     monkeypatch.setattr(
         compile_mod, "catalog_model_ids", lambda: [DEFAULT_MODEL_ID, OTHER_MODEL]
+    )
+
+
+def fake_connection(name: str = "acmedev", **fields: Any) -> Any:
+    """A stored IBM i connection named ``name``, as a caller sees it."""
+    from datetime import UTC, datetime
+    from uuid import uuid5, NAMESPACE_URL
+
+    from connections.service import Connection
+
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    values: dict[str, Any] = {
+        "id": uuid5(NAMESPACE_URL, name),
+        "owner": "devuser",
+        "name": name,
+        "host": "acmedev.example.com",
+        "port": 8076,
+        "user": "DEVUSER",
+        "system_name": "ACMEDEV",
+        "release": "7.5",
+        "special_authorities": [],
+        "group_profile": None,
+        "options": {},
+        "tls_fingerprint": "sha256:" + "a" * 64,
+        "credential_version": 1,
+        "created_at": now,
+        "updated_at": now,
+        "last_checked_at": None,
+        "last_used_at": None,
+        "access": "read_write",
+        **fields,
+    }
+    return Connection(**values)
+
+
+def stub_named_connections(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
+    """Resolve every named source of a manifest to :func:`fake_connection`
+    of its name, for any applier."""
+    from app.manifest.v3 import named_connections
+
+    monkeypatch.setattr(
+        "sources.service.resolve_sources",
+        lambda manifest, principal: {
+            source: fake_connection(name, **fields)
+            for source, name in named_connections(manifest).items()
+        },
     )

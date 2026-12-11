@@ -3,7 +3,7 @@
 `IBMiToolkit` is the Agno toolkit that gives agents IBM i access. It runs every call inside the API process over the Mapepire WebSocket protocol (port 8076 on the IBM i). There is no MCP server and no CLI subprocess in the path.
 
 - **Small, fixed surface.** The toolkit registers only its own 13 methods (14 when constructed with `toolsets=`), however many YAML toolsets exist. Agents reach YAML tools through `list_tools` → `describe_tool` → `run_tool`. This is progressive disclosure.
-- **Runs as a stored connection.** Each call runs on the connection bound to the calling agent's profile slot, else on the caller's default connection (see [Which connection a call runs on](#which-connection-a-call-runs-on)). Credentials are never passed to the toolkit.
+- **Runs as a stored connection.** Each call runs on the connection of the calling agent's `ibmi` source, or on a connection a person named for the run (see [Which connection a call runs on](#which-connection-a-call-runs-on)). Credentials are never passed to the toolkit.
 - **One result shape.** Every method returns an `Envelope`: a `dict` that serializes to canonical JSON for the model and exposes typed accessors (`env.ok`, `env.data`, `env.error_code`, `env.elapsed_ms`) for Python callers.
 - **No setup.** There is no connection to open. Pools are created on the first call and owned by the process.
 
@@ -39,8 +39,8 @@ All methods register as Agno functions. `validate_and_run_sql`, `run_cl`, and `r
 | `discover_services(service_name_filter="")` | `execute_sql` of a `QSYS2.SERVICES_INFO` query |
 | `list_tools(tool_path=None, toolsets=None)` | Local: reads `toolsets.json` and the agent's `ibmi_extra_inventory`, or one YAML file inside the workspace (`tool_path`) |
 | `describe_tool(tool_name)` | Local: reads the tool's parameter schema from `toolsets.json` |
-| `run_tool(tool_name, parameters="")` | The YAML tool's `statement`, parameters validated against its `parameters` spec and bound as `?` markers. Refuses tools declared `security.readOnly: false`, and any statement but one SELECT, WITH or VALUES, whatever the connection's access. |
-| `run_write_tool(tool_name, parameters="")` | The same, for `security.readOnly: false` tools only. Confirmation-gated. |
+| `run_tool(tool_name, parameters="")` | The YAML tool's `statement`, parameters validated against its `parameters` spec and bound as `?` markers. Refuses tools declared `confirm: true`, and any statement but one SELECT, WITH or VALUES, whatever the connection's access. |
+| `run_write_tool(tool_name, parameters="")` | The same, for `confirm: true` tools only. Confirmation-gated. |
 | `list_toolsets()` | Local. Lists the toolsets in scope, or every toolset for an unscoped toolkit. |
 
 `run_sql(statement)` exists on the class for internal callers and tests but is not registered. The model-facing SQL entry is `validate_and_run_sql`, so the model cannot skip confirmation.
@@ -66,7 +66,7 @@ list_tools()
 `scope.resolve_scope` decides which YAML tools a call may use, in this order:
 
 1. **The calling agent's own stored `dependencies`** (manifest and Studio agents): `ibmi_toolsets`, `ibmi_extra_tools`, and `ibmi_extra_inventory`. When any of the three keys is present, they replace the toolkit's defaults.
-2. **`toolsets=[...]` at construction** (code-defined agents).
+2. **`toolsets=[...]` at construction**, for a toolkit built directly, as tests do. A code-defined agent that carries `IBMiToolkit` is refused at run time (409 `agent_needs_conversion`).
 
 The run's `run_context.dependencies` is never read. Agno merges caller-supplied dependencies over the agent's, so reading them would let a caller widen its own scope.
 
@@ -78,7 +78,7 @@ The run's `run_context.dependencies` is never read. Agno merges caller-supplied 
 - A scoped agent with an empty allow set gets no tools (fail closed). An unscoped agent can use every tool.
 
 ```python
-# Code-defined agent: scope fixed at construction
+# A toolkit built directly: scope fixed at construction
 IBMiToolkit(toolsets=["performance", "daily_health"])
 
 # Shared registry instance: scope comes per call from the calling agent
@@ -89,14 +89,23 @@ IBMiToolkit()
 
 `runtime.resolve.resolve_target` picks the connection for every call. The agent object decides, never the run's dependencies.
 
-1. **Profile slot.** A YAML tool uses `dependencies.ibmi_tool_profiles[tool]`. Otherwise the call uses `ibmi_default_profile`, else `default`. An agent that declares its own `ibmi_profiles` and assigns this tool to none of them has no slot: the call fails with `PREFLIGHT_TOOL_NOT_IN_SCOPE`, and the message says to set `profile:` or `tools.profile` in the manifest.
-2. **Binding.** The slot's binding (`ixora agents bind`) runs the call when it covers the version of the agent that is running.
-3. **Caller's default connection.** Without a binding, the call runs on the caller's default connection when the agent is code-defined or the caller applied the running version.
-4. **Nothing.** Otherwise the call fails with `RUNTIME_PROFILE_UNBOUND`, and the message names the `ixora agents bind` command that fixes it.
+1. **Source.** A YAML tool runs on the source in `dependencies.ibmi_tool_sources[tool]`. The built-in tools and the curated toolsets run on `ibmi_default_source`. Apply wrote both from the manifest.
+2. **Run override.** When the manifest sets `allow_override: true` and a person named another connection for this source when starting the run (`agents run --connection`), the call runs on that connection, with `via` `override`.
+3. **The source's connection.** Otherwise the call runs on the connection that `dependencies.sources[source].connection` names, with `via` `agent`.
 
-A binding to a connection whose owner is disabled also fails with `RUNTIME_PROFILE_UNBOUND` until the slot is bound again.
+The source's stored `access` caps the call on an override too: a `read_only` source runs at JDBC access `read call` on its own pool. Who calls does not change the connection.
 
-Scheduled runs use bindings only. A team leader's own tools run on the connection bound to the team's id. The agent runtime model is in [`docs/agent-runtime/`](../../../docs/agent-runtime/).
+The call is refused with `RUNTIME_CONNECTION_UNAVAILABLE`, and the message says why, when:
+
+- the agent is code-defined, or is a stored agent, team or workflow that no manifest defines (`AgentNeedsConversion`);
+- a stored component shares its id with a code component (`ShadowedAgent`);
+- the source names no connection, or its connection was removed (`SourceConnectionGone`);
+- the connection's owner is disabled (`ConnectionOwnerDisabled`);
+- an overridden run has no record of its connections, or one of them was removed (`OverrideConnectionGone`);
+- the person or service account that submitted a queued run is no longer active (`SubmitterInactive`);
+- the stored connection or its password cannot be read (`ConnectionsError`, `VaultError`).
+
+A scheduled run, a Company Task and a team member's call use the same sources. The agent runtime model is in [`docs/agent-runtime/`](../../../docs/agent-runtime/).
 
 ## Envelope
 
@@ -107,7 +116,7 @@ Every tool returns the same shape, on success and on failure:
   "ok": false,
   "command": "run_sql",
   "error": {"code": "PREFLIGHT_READ_ONLY_VIOLATION", "message": "...", "details": {}},
-  "meta": {"ran_as": "INSPECT@ACMEDEV", "connection": "inspect@acmedev", "via": "binding"},
+  "meta": {"ran_as": "INSPECT@ACMEDEV", "connection": "inspect@acmedev", "via": "agent"},
   "ixora": {"tool": "run_sql", "elapsed_ms": 12.34, "source": "preflight"}
 }
 ```
@@ -116,7 +125,7 @@ Every tool returns the same shape, on success and on failure:
 
 - `ran_as`: the IBM i user profile and system, `<USER>@<system>`.
 - `connection`: the stored connection's name.
-- `via`: `binding` (the slot's binding), `default` (the caller's default connection), or `explore` (an `ixora explore` call).
+- `via`: `agent` (the connection of the agent's source), `override` (a connection a person named for the run), or `explore` (an `ixora explore` call).
 
 The person who asked is the run's `user_id`.
 
@@ -131,8 +140,7 @@ Error-code prefixes let the model branch without matching message text:
 
 - `PREFLIGHT_*`: a mistake caught in Python. Examples: bad arguments, `PREFLIGHT_TOOL_NOT_IN_SCOPE`, `PREFLIGHT_SCHEMA_NOT_DISCLOSED`, `PREFLIGHT_READ_ONLY_VIOLATION`.
 - `RUNTIME_*`: the call failed before or outside Db2.
-  - `RUNTIME_PROFILE_UNBOUND`: no connection fills the agent's slot. The message names the `ixora agents bind` command.
-  - `RUNTIME_CONNECTION_UNAVAILABLE`: the bound connection is gone, or its stored password cannot be decrypted.
+  - `RUNTIME_CONNECTION_UNAVAILABLE`: the call has no connection to run on, or its connection cannot be used ([Which connection a call runs on](#which-connection-a-call-runs-on)), or its stored password cannot be decrypted.
   - `RUNTIME_MAPEPIRE_UNREACHABLE`: the host cannot be reached, or its TLS certificate no longer matches the pinned one. An unreachable host's message names `ixora connections check <name>` but not why it failed (refused, no such host, ...): the owner may point the host name at any address, so the reason goes to the server log only. For a renewed certificate the message names `ixora connections update <name> --trust-new-certificate`.
   - `RUNTIME_MAPEPIRE_TIMEOUT`, `RUNTIME_MAPEPIRE_AUTH_FAILED`, `RUNTIME_TOOL_NOT_FOUND`, `RUNTIME_CL_COMMAND_FAILED` (`QCMDEXC` returned -1; the CPF message is in the job log).
   - `RUNTIME_RESULT_TOO_LARGE`: the result would take too much memory. The statement is fine. With `details.retry_later` false, ask for fewer columns or rows; with it true, other results are holding the memory for now (your other queries, or other runs), so run it again later.
@@ -143,14 +151,14 @@ Error-code prefixes let the model branch without matching message text:
 These are enforced in code, not by convention:
 
 1. **Bind parameters only.** No caller value is interpolated into SQL. YAML `:name` markers become positional `?` binds, and arrays expand to `IN (?, ?, ?)`. The only string assembly is of fixed catalog-SQL fragments. Literals in those fragments go through `_escape_sql_literal` in [`sql.py`](./sql.py).
-2. **Read-only CL by default.** `run_cl` allows only `DSP`, `RTV`, `PRT`, and `CHK` verbs and rejects control characters. The gate is set when the agent is built (`IBMiToolkit(cl_read_only=False)` lifts it; the built-in `ibmi-agent`, sysadmin and security agents do, the shared toolkit that manifest agents use does not), never by the model. `QCMDEXC` is a stored-procedure `CALL`, which `access=read call` permits, so this verb check is the real guard on CL.
+2. **Read-only CL by default.** `run_cl` allows only `DSP`, `RTV`, `PRT`, and `CHK` verbs and rejects control characters. The gate is set when the toolkit is built (`IBMiToolkit(cl_read_only=False)` lifts it), never by the model. Every manifest agent runs on the shared toolkit the registry builds, which keeps the gate, and no deployed agent lifts it. `QCMDEXC` is a stored-procedure `CALL`, which `access=read call` permits, so this verb check is the real guard on CL.
 3. **Read-only SQL floor per connection.** Every IBM i job opens with its connection's JDBC `access` option: `read only`, `read call` (the default: `SELECT` plus `CALL`), or `all`.
    - The driver refuses writes under `read only` and `read call` (JT400 answers SQLSTATE `42505`, SQLCODE `-99999`).
    - `require_read_only_sql` also rejects, before any round trip (unless access is `all`; `run_tool` always): a first token other than `SELECT`, `WITH`, or `VALUES` (plus `CALL` under `read call`); a second `;`-separated statement; a data-change table reference (`FINAL`, `NEW`, or `OLD TABLE (...)`); and statements over 10,000 characters.
    - The data-change check covers a gap in the driver: JT400 treats `SELECT ... FROM FINAL TABLE (INSERT ...)` as a query and runs the insert under `access=read call`. `tests/live` pins this.
    - `run_write_tool` applies the same gate to the bound YAML statement, so an agent's inline YAML cannot slip a write past its connection. `run_tool` asks no one, so it applies the gate with no `CALL` whatever the access: only one SELECT, WITH or VALUES statement runs without confirmation.
    - With `access=all`, the job accepts writes and the lexical gate is off for `validate_and_run_sql` and `run_write_tool`. HITL confirmation on `validate_and_run_sql`, `run_cl`, and `run_write_tool` is then the only brake. Agno collects the confirmation before the method runs, so a rejected write is reported after the user approved it.
-4. **Small agent surface.** The raw builtins (`execute_sql` and the others) are never visible to the agent, so HITL applies at exactly the method the model calls. A YAML tool declared `security.readOnly: false` runs only through `run_write_tool`; `run_tool` refuses it and names `run_write_tool`.
+4. **Small agent surface.** The raw builtins (`execute_sql` and the others) are never visible to the agent, so HITL applies at exactly the method the model calls. A YAML tool declared `confirm: true` runs only through `run_write_tool`; `run_tool` refuses it and names `run_write_tool`.
 5. **Scope comes from the stored definition.** Neither the model nor the run's caller can widen it.
 6. **No SQL in logs.** Each dispatch logs one `ibmi.invoke` line with the tool name, builtin name, parameter count, elapsed time, and error code, never the SQL or parameter values. `app/factory.py` prints it, with its fields, to stderr.
 
@@ -163,7 +171,7 @@ method(args, agent=…, team=…)
   → _dispatch(server_tool, params, caller=agent or team)
   → MapepireBackend.dispatch(server_tool, params, agent=caller)
        build_builtin_call(), or find_yaml_tool() + validate_tool_parameters() + bind_named_parameters()
-       resolve_target(caller, yaml tool name or None, user_id)   (in a worker thread)
+       resolve_target(caller, yaml tool name or None, run_id=…, marked=…)   (in a worker thread)
        lexical read-only gate: run_tool always (no CALL); the others unless the connection's access is "all"
        pool[target.pool_key].execute(sql, binds, max_rows=cap+1, timeout=request_timeout)
   → Envelope with meta.ran_as / connection / via   (source "mapepire"; "runtime" on transport, sign-on, or timeout failure)
@@ -193,7 +201,7 @@ The backend never raises. It returns a complete `Envelope` for success and failu
 
 `ExploreBackend` serves `POST /connections/{ref}/explore`, which backs `ixora explore`. It runs the toolkit's methods on one of the caller's own connections, outside any agent run:
 
-- The target comes from `ConnectionsService.explore_target`, with `access` capped at `read call`. There is no profile resolution.
+- The target comes from `ConnectionsService.explore_target`, with `access` capped at `read call`. No agent source is involved.
 - SQL the caller supplies (`run_sql` and the bound `run_tool` statement) must pass `require_explore_sql` whatever the access: one `SELECT`, `WITH`, or `VALUES` statement, and none of a deny-list of routines that act outside the query. The deny-list covers `QCMDEXC`, HTTP and email, IFS writers, renames and deletes, destructive queue and user-index reads, MQ, inquiry replies, user profile and validation list changes, and `NEXT VALUE FOR`. It is a guardrail, not a complete list.
 - `run_cl` and `run_write_tool` are refused.
 - Calls use the connection's own explore pool (`EXPLORE_POOL`: at most two jobs, a 10-second wait for a free one).
@@ -206,12 +214,12 @@ The backend never raises. It returns a complete `Envelope` for success and failu
 from agents.tools.ibmi import IBMiToolkit
 
 tools = IBMiToolkit(
-    toolsets=["performance"],   # scope for a code-defined agent
+    toolsets=["performance"],   # scope fixed at construction
     request_timeout=60,         # optional; default MCP_TOOL_TIMEOUT_SECONDS
 )
 ```
 
-Every instance uses the toolkit name `ibmi`. The registry registers one shared `IBMiToolkit(name="ibmi")` for every stored agent, and code-defined agents build their own under the same name. Agno binds a stored tool by `(toolkit, name)`, so the shared name is required. `IBMI_TOOLKIT_NAME` in `agents/tools/ibmi_studio_shared.py` is its single source.
+Every instance uses the toolkit name `ibmi`. The registry registers one shared `IBMiToolkit(name="ibmi")` for every stored agent. Agno binds a stored tool by `(toolkit, name)`, so the shared name is required. `IBMI_TOOLKIT_NAME` in `agents/tools/ibmi_studio_shared.py` is its single source.
 
 ## Design notes
 

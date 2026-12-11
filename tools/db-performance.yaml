@@ -32,8 +32,6 @@ tools:
           AND (:type_filter = '*ALL' OR MONITOR_TYPE = UPPER(:type_filter))
         ORDER BY MONITOR_STATUS, MONITOR_ID
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -64,8 +62,6 @@ tools:
         FROM QSYS2.QUERY_SUPERVISOR
         ORDER BY THRESHOLD_TYPE, THRESHOLD_VALUE DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -102,8 +98,6 @@ tools:
           JOB_NAME => CASE WHEN :job_name_filter = '*ALL' THEN '*' ELSE :job_name_filter END))
         ORDER BY MTI_COUNT DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -144,8 +138,6 @@ tools:
           UPPER(:schema_name), UPPER(:table_name)))
         ORDER BY REFERENCE_COUNT DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true

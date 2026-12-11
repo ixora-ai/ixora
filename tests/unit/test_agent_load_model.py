@@ -28,6 +28,9 @@ import runtime.models as models_mod
 from db.redacted import RedactingPostgresDb
 from db.session import DB_ID, get_postgres_db
 
+# A stored team with no model loads with the instance default.
+pytestmark = pytest.mark.usefixtures("environment_default")
+
 
 @pytest.fixture(autouse=True)
 def catalog(monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -84,6 +87,68 @@ def test_the_config_handed_to_agno_carries_the_live_model(
 
     assert (agent.model.provider, agent.model.id) == ("live", "llama")
     assert built == ["vllm-lab:llama"]
+
+
+def _manifest_team(hint: str | None = "anthropic:claude-lead") -> dict[str, Any]:
+    """A team config as a team manifest stores it: no model, the preference
+    in the stamp."""
+    return {
+        "id": "shop-team",
+        "name": "Shop Team",
+        "mode": "coordinate",
+        "members": [],
+        "metadata": {"ixora": {"managed_by": "manifest", "model_hint": hint}},
+        "ixora_definition": {"id": "shop-team", "kind": "Team"},
+    }
+
+
+def test_a_manifest_team_leader_runs_the_model_it_resolves(
+    monkeypatch: pytest.MonkeyPatch, built: list[str]
+) -> None:
+    """The team's preference while the catalog holds it (ModelWiring
+    candidates, keyed by the definition's id), built by ixora so the leader
+    gets the instance's stored provider key."""
+    asked: list[tuple[str, str | None]] = []
+
+    def _candidates(self: Any, agent_id: str, hint: str | None) -> list[Any]:
+        asked.append((agent_id, hint))
+        return [(hint, "manifest"), ("openai:gpt-default", "default")]
+
+    monkeypatch.setattr(models_mod.ModelWiring, "candidates", _candidates)
+
+    team = Team.from_dict(_manifest_team())
+
+    assert asked == [("shop-team", "anthropic:claude-lead")]
+    assert built == ["anthropic:claude-lead"]
+    assert (team.model.provider, team.model.id) == ("live", "claude-lead")
+
+
+def test_a_stored_team_without_a_model_runs_the_instance_default(
+    monkeypatch: pytest.MonkeyPatch, built: list[str]
+) -> None:
+    """Not agno's own default (OpenAI on the environment's key)."""
+    monkeypatch.setattr(models_mod, "default_model_id", lambda: "openai:gpt-house")
+
+    team = Team.from_dict({"id": "studio-team", "members": []})
+
+    assert built == ["openai:gpt-house"]
+    assert (team.model.provider, team.model.id) == ("live", "gpt-house")
+
+
+@pytest.mark.parametrize("config", [_manifest_team(), {"id": "studio-team"}])
+def test_a_team_whose_leader_model_does_not_build_does_not_load(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any]
+) -> None:
+    """Fails closed: no model would mean agno's default model."""
+    from agno.exceptions import ComponentRehydrationError
+
+    def _broken(model_id: str) -> Any:
+        raise ValueError("no provider key")
+
+    monkeypatch.setattr(models_mod, "build_model", _broken)
+
+    with pytest.raises(ComponentRehydrationError, match="leader's model cannot be"):
+        Team.from_dict(config)
 
 
 def test_a_build_failure_passes_the_stored_config(
@@ -201,8 +266,9 @@ def test_a_stored_catalog_model_loads(catalog: list[str], built: list[str]) -> N
     agent = Agent.from_dict({"id": "studio", "model": model})
     team = Team.from_dict({"id": "studio-team", "model": model})
 
-    assert agent.model.provider == "live"
-    assert built == ["anthropic:claude-allowed"]
+    # ixora builds both, so each gets the instance's stored provider key.
+    assert agent.model.provider == team.model.provider == "live"
+    assert built == ["anthropic:claude-allowed", "anthropic:claude-allowed"]
     assert team.model.id == "claude-allowed"
 
 
@@ -539,3 +605,17 @@ def _named_machine() -> Any:
     from agno.learn.machine import LearningMachine
 
     return LearningMachine(name="probe")
+
+
+@pytest.mark.parametrize("cls", [Agent, Team])
+def test_a_stored_provider_id_string_is_built_by_ixora(
+    catalog: list[str], built: list[str], cls: type
+) -> None:
+    """``"anthropic:claude-x"`` reads as the dict ``{provider, id}``: ixora
+    builds it, so it runs on the instance's stored provider key."""
+    catalog.append("anthropic:claude-x")
+
+    loaded = cls.from_dict({"id": "studio", "model": "anthropic:claude-x"})
+
+    assert built == ["anthropic:claude-x"]
+    assert loaded.model.provider == "live"

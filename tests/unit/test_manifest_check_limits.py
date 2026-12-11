@@ -51,17 +51,16 @@ def _target(daemon: Any, n: int) -> ConnectionTarget:
 
 
 def _definition(tools: dict[str, str]) -> dict[str, Any]:
-    """``tools``: name → slot, each with its own statement."""
+    """``tools``: name → source, each with its own statement."""
     return {
-        "tools": {
-            "ibmi": {
-                name: {"profile": slot, "statement": f"SELECT * FROM LIB.{name}"}
-                for name, slot in tools.items()
+        "ibmi": {
+            "tools": {
+                name: {"source": source, "statement": f"SELECT * FROM LIB.{name}"}
+                for name, source in tools.items()
             },
-            "profile": None,
-            "toolsets": [],
+            "prebuilt": None,
         },
-        "profiles": {slot: {"requires": REQUIRES} for slot in set(tools.values())},
+        "requires": {source: REQUIRES for source in set(tools.values())},
     }
 
 
@@ -84,7 +83,7 @@ async def test_a_diffs_checks_run_eight_at_a_time() -> None:
         targets = {"one": _target(daemon, 1), "two": _target(daemon, 2)}
         tools = {f"T{n}": ("one", "two")[n % 2] for n in range(40)}
         try:
-            result = await static_checks(_definition(tools), targets, [])
+            result = await static_checks(_definition(tools), targets)
         finally:
             await close_all_pools()
 
@@ -115,7 +114,7 @@ async def test_a_check_that_waits_too_long_for_its_turn_is_a_note(
         started = time.monotonic()
         try:
             result = await static_checks(
-                _definition(tools), {"one": _target(daemon, 5)}, []
+                _definition(tools), {"one": _target(daemon, 5)}
             )
         finally:
             await close_all_pools()
@@ -124,7 +123,7 @@ async def test_a_check_that_waits_too_long_for_its_turn_is_a_note(
     assert elapsed < 0.6 + 0.2 + 0.5
     assert 16 <= parsed < 80  # at least two rounds ran, and not all of them
     assert [
-        (c.slot, c.tool, c.message)
+        (c.source, c.tool, c.message)
         for c in result.checks
         if c.message.startswith("not checked")
     ] == [
@@ -155,7 +154,7 @@ async def test_a_check_answer_over_128_kib_is_a_note_and_not_kept() -> None:
     async with _serve(wide_parse) as daemon:
         try:
             result = await static_checks(
-                _definition({"T0": "one"}), {"one": _target(daemon, 3)}, []
+                _definition({"T0": "one"}), {"one": _target(daemon, 3)}
             )
         finally:
             await close_all_pools()
@@ -216,13 +215,13 @@ async def test_a_diff_checks_objects_up_to_the_cap_in_tool_name_order(
         async with _serve(script) as daemon:
             try:
                 result = await static_checks(
-                    _definition(tools), {"one": _target(daemon, 6)}, []
+                    _definition(tools), {"one": _target(daemon, 6)}
                 )
             finally:
                 await close_all_pools()
         notes.append(
             [
-                (c.slot, c.tool, c.message)
+                (c.source, c.tool, c.message)
                 for c in result.checks
                 if c.message.startswith("not checked")
             ]
@@ -276,10 +275,10 @@ async def test_declared_requirements_count_toward_the_cap_first(
         for n in range(12)
     ]
     definition = _definition({"A": "one", "B": "one"})
-    definition["profiles"]["one"] = {"requires": {**REQUIRES, "objects": declared}}
+    definition["requires"]["one"] = {**REQUIRES, "objects": declared}
     async with _serve(lookups) as daemon:
         try:
-            result = await static_checks(definition, {"one": _target(daemon, 8)}, [])
+            result = await static_checks(definition, {"one": _target(daemon, 8)})
         finally:
             await close_all_pools()
 
@@ -316,13 +315,11 @@ async def test_every_tool_costs_at_least_one_of_the_cap(
     tools = {f"T{n:02d}": "one" for n in range(20)}
     definition = _definition(tools)
     for name in ("F0", "F1"):
-        definition["tools"]["ibmi"][name] = {"profile": "one", "statement": ":sql"}
-    definition["profiles"]["one"] = {
-        "requires": {**REQUIRES, "special_authorities": ["*JOBCTL"]}
-    }
+        definition["ibmi"]["tools"][name] = {"source": "one", "statement": ":sql"}
+    definition["requires"]["one"] = {**REQUIRES, "special_authorities": ["*JOBCTL"]}
     async with _serve(failing) as daemon:
         try:
-            result = await static_checks(definition, {"one": _target(daemon, 10)}, [])
+            result = await static_checks(definition, {"one": _target(daemon, 10)})
         finally:
             await close_all_pools()
 
@@ -362,10 +359,10 @@ async def test_a_table_lookup_that_waits_too_long_is_a_note(
         for n in range(40)
     ]
     definition = _definition({"A": "one"})
-    definition["profiles"]["one"] = {"requires": {**REQUIRES, "objects": declared}}
+    definition["requires"]["one"] = {**REQUIRES, "objects": declared}
     async with _serve(slow) as daemon:
         try:
-            result = await static_checks(definition, {"one": _target(daemon, 9)}, [])
+            result = await static_checks(definition, {"one": _target(daemon, 9)})
         finally:
             await close_all_pools()
 
@@ -397,9 +394,7 @@ async def test_a_parse_row_longer_than_ibm_i_allows_is_a_note() -> None:
     async with _serve(_parse_rows(rows)) as daemon:
         try:
             result = await static_checks(
-                _definition({"LONG": "one", "OK": "one"}),
-                {"one": _target(daemon, 7)},
-                [],
+                _definition({"LONG": "one", "OK": "one"}), {"one": _target(daemon, 7)}
             )
         finally:
             await close_all_pools()

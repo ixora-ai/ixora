@@ -23,34 +23,32 @@ The host needs `podman compose` (or `podman-compose`) and Node 22 or later.
    dev/sandbox/sbx ixora models providers add anthropic
    ```
 
-3. Add an IBM i connection. Your first connection becomes your default.
+3. Add an IBM i connection named `acmedev`, the name the example agents use. You type the password at the prompt and confirm the certificate.
 
    ```bash
-   dev/sandbox/sbx ixora connections add --host <ibmi-host> --user <USER>
+   dev/sandbox/sbx ixora connections add acmedev --type ibmi --host <ibmi-host> --user <USER>
    ```
 
-4. Apply and run an example agent:
+4. Apply and run an example agent. Apply asks you to confirm that the agent lends your personal connection `acmedev` to everyone who may run it; `--yes` confirms without the prompt.
 
    ```bash
    dev/sandbox/sbx ixora agents apply dev/sandbox/workspace/agents/system-status.yaml
    dev/sandbox/sbx ixora agents run system-status 'How busy is the system right now?'
    ```
 
-## Default connection and bindings
+## Sources and connections
 
-Your default connection runs the agents you apply, and the built-in ones, without a bind. `sbx ixora connections default` shows or changes it.
-
-Bind a slot when other users run the agent, when it needs a service profile rather than yours, or before you schedule it. Schedules use bindings only.
+Each example declares its IBM i sources in its manifest, and each source names the stored connection it runs on. Every run, scheduled runs and other users' runs included, uses that connection. To run a source on another connection, name it when you apply:
 
 ```bash
-dev/sandbox/sbx ixora agents bind system-status <connection>
+dev/sandbox/sbx ixora agents apply dev/sandbox/workspace/agents/system-status.yaml --connection system=<connection>
 ```
 
-The two-profile example runs both slots on your default until you bind them. Bind each slot to its own connection to give it its own profile. Bound to a user without `*JOBCTL`, the `jobs` slot reports the missing authority and its fix.
+The two-source example runs `inspect` and `jobs` on `acmedev` until you name a connection for each. Give each its own connection to give it its own user profile. Apply reports what a source's user profile lacks of the authority its `requires` declares, with the fix; on a user without `*JOBCTL`, the `jobs` source reports that missing authority.
 
 ```bash
-dev/sandbox/sbx ixora agents apply dev/sandbox/workspace/agents/system-triage
-dev/sandbox/sbx ixora agents bind system-triage inspect=<connection> jobs=<connection>
+dev/sandbox/sbx ixora agents apply dev/sandbox/workspace/agents/system-triage \
+  --connection inspect=<connection> --connection jobs=<connection>
 ```
 
 ## Two ways to run the CLI
@@ -67,7 +65,7 @@ The `cli` container also opens as a VS Code dev container from `dev/sandbox/.dev
 `dev/sandbox/sbx workspace` creates a workbench beside the repos, `../ixora-workbench`:
 
 - a git folder with the example agents in `agents/`;
-- the `build-ibmi-agent` and `use-ixora` skills, installed for Claude Code and IBM Bob;
+- the `build-ixora-agent` and `use-ixora` skills, installed for Claude Code and IBM Bob;
 - `bin/ixora`, pointed at this sandbox.
 
 Open it with `./start` (Claude Code), `./start bob` (Bob Shell), or open the folder in the Bob IDE. The workbench README covers the build loop; its template is [`workspace/README.md`](workspace/README.md).

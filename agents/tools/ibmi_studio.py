@@ -9,9 +9,9 @@ snapshotted and portable across hosts.
 
 The overrides build the component ``config`` through the same
 ``agents.tools.ibmi_studio_shared`` helpers the manifest compiler
-(``app.manifest.compile``) uses. Studio agents declare no profiles: their IBM
-i tools run on the connection bound to the implicit ``default`` slot
-(``ixora agents bind <id> <connection>``). An agent a manifest defines is not
+(``app.manifest.compile``) uses. A Studio agent with IBM i tools has no
+connection to run them on: a run of it is refused with
+``agent_needs_conversion`` until it is written as a manifest. An agent a manifest defines is not
 edited here: it changes only through ``ixora agents apply``, as the HTTP
 definition guard (``app.manifest.guard``) keeps it.
 """
@@ -527,13 +527,10 @@ class IBMiStudioTools(StudioTools):
         """List ``provider:model-id`` strings a new agent can use.
 
         Returns:
-            JSON ``{ok, default, team_default, models: [{id, available,
-            source}, ...]}``. Pass an ``id`` as ``model_id``.
+            JSON ``{ok, default, models: [{id, available, source}, ...]}``.
+            Pass an ``id`` as ``model_id``.
         """
-        from agents.config import PINNED_TEAM_MODEL_ID
-
         default = default_model_id()
-        team_default = PINNED_TEAM_MODEL_ID or default
         candidates: dict[str, str] = {}
 
         def _add(model_id: str | None, source: str) -> None:
@@ -551,7 +548,6 @@ class IBMiStudioTools(StudioTools):
         except Exception as exc:  # pragma: no cover — best-effort registry read
             logger.warning("Could not enumerate registry models: %s", exc)
         _add(default, "default")
-        _add(team_default, "team_default")
         for mid in _CURATED_MODELS:
             _add(mid, "curated")
 
@@ -563,7 +559,6 @@ class IBMiStudioTools(StudioTools):
             {
                 "ok": True,
                 "default": default,
-                "team_default": team_default,
                 "models": models,
             }
         )

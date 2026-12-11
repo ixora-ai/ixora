@@ -28,7 +28,7 @@ from app.errors import ApiError
 from auth.principals import Principal, PrincipalService
 from auth.roles import role_slug, role_store
 from db.tables import (
-    agent_bindings,
+    agent_sources,
     agent_wiring,
     connections,
     ixora_metadata,
@@ -117,7 +117,7 @@ def _active(service: PrincipalService, name: str, role: str) -> Principal:
     return found
 
 
-def _connection(engine: Engine, owner: Principal, name: str, default: bool) -> UUID:
+def _connection(engine: Engine, owner: Principal, name: str) -> UUID:
     secret_id, connection_id = uuid4(), uuid4()
     with engine.begin() as tx:
         tx.execute(
@@ -136,11 +136,11 @@ def _connection(engine: Engine, owner: Principal, name: str, default: bool) -> U
                 owner_id=owner.id,
                 name=name,
                 host="acmedev.example.com",
+                port=8076,
                 user_profile="DEVUSER",
                 options={"access": "read call"},
                 tls_fingerprint="sha256:" + "a" * 64,
                 password_secret_id=secret_id,
-                is_default=default,
             )
         )
     return connection_id
@@ -330,9 +330,9 @@ def world(
     bob = _active(service, "bob", "member")
     service.reset("bob", hours=1, created_by=alice.id)
 
-    alice_dev = _connection(bound_engine, alice, "dev", True)
-    alice_prod = _connection(bound_engine, alice, "prod", False)
-    bob_dev = _connection(bound_engine, bob, "dev", True)
+    alice_dev = _connection(bound_engine, alice, "dev")
+    alice_prod = _connection(bound_engine, alice, "prod")
+    bob_dev = _connection(bound_engine, bob, "dev")
 
     tk = ToolkitsService(engine=bound_engine, vault=vault)
     header = {"Authorization": SecretStr("Bearer t0ken")}
@@ -386,32 +386,6 @@ def world(
         ],
     )
     with bound_engine.begin() as tx:
-        tx.execute(
-            insert(agent_bindings),
-            [
-                # Bob's agent on alice's connection.
-                {
-                    "agent_id": "bob-agent",
-                    "slot": "default",
-                    "connection_id": alice_prod,
-                    "bound_by": alice.id,
-                },
-                # Alice's agent on bob's connection.
-                {
-                    "agent_id": "alice-agent",
-                    "slot": "default",
-                    "connection_id": bob_dev,
-                    "bound_by": bob.id,
-                },
-                # Bob's agent on bob's connection, bound by alice (an admin).
-                {
-                    "agent_id": "bob-agent2",
-                    "slot": "default",
-                    "connection_id": bob_dev,
-                    "bound_by": alice.id,
-                },
-            ],
-        )
         tx.execute(
             insert(agent_wiring),
             [
@@ -513,10 +487,6 @@ def test_a_dry_run_counts_and_changes_nothing(
     assert preview.toolkits == ["gh"]
     assert preview.reassigned_toolkits == ["shared"]
     assert preview.agents == ["alice-agent", "alice-bot-agent"]
-    assert [(b.agent_id, b.connection) for b in preview.bindings] == [
-        ("alice-agent", "bob/dev"),
-        ("bob-agent", "prod"),
-    ]
     assert preview.disabled_schedules == 1
     assert preview.rows["ixora.connections"] == 2
     assert preview.rows["ixora.principals"] == 1
@@ -591,9 +561,6 @@ def test_removal_deletes_everything_of_the_user_and_nothing_else(
         assert conn.execute(
             select(connections.c.name).where(connections.c.owner_id == bob.id)
         ).scalars().all() == ["dev"]
-        assert conn.execute(
-            select(agent_bindings.c.agent_id, agent_bindings.c.bound_by)
-        ).all() == [("bob-agent2", None)]
         assert conn.execute(
             select(agent_wiring.c.agent_id, agent_wiring.c.model_set_by)
         ).all() == [("bob-agent", None)]
@@ -727,3 +694,235 @@ def test_refusals(
         "ixora.sign_in_keys": 1,
     }
     assert admin.name not in [u.name for u in service.list_users()]
+
+
+def _secret(engine: Engine, owner: Principal, name: str) -> UUID:
+    secret_id = uuid4()
+    with engine.begin() as tx:
+        tx.execute(
+            insert(vault_secrets).values(
+                id=secret_id,
+                owner_id=owner.id,
+                kind="agent.source.secret",
+                name=name,
+                ciphertext=b"sealed",
+                key_id="k1",
+            )
+        )
+    return secret_id
+
+
+def _agent_owned(
+    engine: Engine,
+    owner: Principal,
+    agent_id: str,
+    source: str,
+    type_: str,
+    secret_ids: dict[str, UUID],
+) -> UUID:
+    """An agent-owned connection of ``agent_id``'s ``source`` (an ibmi one
+    with its password), holding ``secret_ids``."""
+    if type_ == "ibmi":
+        connection_id = _connection(engine, owner, f"{agent_id}.{source}")
+        values: dict[str, Any] = {}
+    else:
+        connection_id = uuid4()
+        values = {
+            "id": connection_id,
+            "type": type_,
+            "owner_id": owner.id,
+            "name": f"{agent_id}.{source}",
+        }
+    with engine.begin() as tx:
+        if values:
+            tx.execute(insert(connections).values(**values))
+        tx.execute(
+            connections.update()
+            .where(connections.c.id == connection_id)
+            .values(
+                agent_id=agent_id,
+                agent_source=source,
+                secret_ids={n: str(i) for n, i in secret_ids.items()},
+            )
+        )
+    return connection_id
+
+
+def _source(
+    engine: Engine, agent_id: str, source: str, type_: str, connection: UUID, by: Any
+) -> None:
+    with engine.begin() as tx:
+        tx.execute(
+            insert(agent_sources).values(
+                agent_id=agent_id,
+                source=source,
+                type=type_,
+                connection_id=connection,
+                applied_by=by.id,
+            )
+        )
+
+
+def _password(engine: Engine, connection_id: UUID) -> UUID:
+    with engine.connect() as conn:
+        return conn.execute(
+            select(connections.c.password_secret_id).where(
+                connections.c.id == connection_id
+            )
+        ).scalar_one()
+
+
+def test_removal_takes_the_ixora_v3_sources_of_the_removed_agents(
+    world: dict[str, Any],
+    service: PrincipalService,
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """alice's agent has two inline sources: one connection is hers, one
+    bob's (an admin applied it last). Both go with her agent, rows first;
+    bob's own agent keeps its source row, with the reference to alice as its
+    applier cleared."""
+    monkeypatch.setattr(removal_mod, "get_vault", lambda: world["toolkits"]._vault)
+    alice, bob = world["alice"], world["bob"]
+    hers = _secret(bound_engine, alice, "alice-agent/SHOP_PASSWORD")
+    his = _secret(bound_engine, bob, "alice-agent/FIN_PASSWORD")
+    kept = _secret(bound_engine, bob, "bob-agent/BOB_PASSWORD")
+    shop = _agent_owned(
+        bound_engine, alice, "alice-agent", "shop", "postgres", {"SHOP_PASSWORD": hers}
+    )
+    fin = _agent_owned(
+        bound_engine, bob, "alice-agent", "fin", "ibmi", {"FIN_PASSWORD": his}
+    )
+    main = _agent_owned(
+        bound_engine, bob, "bob-agent", "main", "postgres", {"BOB_PASSWORD": kept}
+    )
+    fin_password = _password(bound_engine, fin)
+    _source(bound_engine, "alice-agent", "shop", "postgres", shop, alice)
+    _source(bound_engine, "alice-agent", "fin", "ibmi", fin, bob)
+    _source(bound_engine, "bob-agent", "main", "postgres", main, alice)
+
+    preview = service.remove("alice", world["root"], dry_run=True)
+    assert preview.rows["ixora.agent_sources"] == 2
+    assert preview.toolbox_agents == ["alice-agent"]
+
+    done = service.remove("alice", world["root"], dry_run=False)
+
+    assert (fin, 1) in done.pools
+    with bound_engine.connect() as conn:
+        left = conn.execute(
+            select(agent_sources.c.agent_id, agent_sources.c.applied_by)
+        ).all()
+        assert left == [("bob-agent", None)]
+        assert set(
+            conn.execute(
+                select(connections.c.agent_id).where(connections.c.agent_id.isnot(None))
+            ).scalars()
+        ) == {"bob-agent"}
+        secrets = set(conn.execute(select(vault_secrets.c.id)).scalars())
+        assert {hers, his, fin_password}.isdisjoint(secrets)
+        assert kept in secrets
+
+
+def test_removal_forgets_other_agents_sources_that_use_the_users_values(
+    world: dict[str, Any],
+    service: PrincipalService,
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """bob (say an admin) applied alice's v3 agent last: he owns two of its
+    connections. Removing bob forgets those two sources (rows, then
+    connections and secrets) instead of leaving rows that hold deleted
+    connections and a child on his values. The agent's source on alice's own
+    connection, and its source on an instance connection root added, stay;
+    the run guard refuses the sources that are gone."""
+    monkeypatch.setattr(removal_mod, "get_vault", lambda: world["toolkits"]._vault)
+    alice, bob, root = world["alice"], world["bob"], world["root"]
+    hers = _secret(bound_engine, alice, "alice-agent/SHOP_PASSWORD")
+    his = _secret(bound_engine, bob, "alice-agent/SALES_PASSWORD")
+    shop = _agent_owned(
+        bound_engine, alice, "alice-agent", "shop", "postgres", {"SHOP_PASSWORD": hers}
+    )
+    sales = _agent_owned(
+        bound_engine, bob, "alice-agent", "sales", "mysql", {"SALES_PASSWORD": his}
+    )
+    fin = _agent_owned(bound_engine, bob, "alice-agent", "fin", "ibmi", {})
+    fin_password = _password(bound_engine, fin)
+    shared = _connection(bound_engine, root, "acmedev")
+    with bound_engine.begin() as tx:
+        tx.execute(
+            connections.update()
+            .where(connections.c.id == shared)
+            .values(scope="instance")
+        )
+    _source(bound_engine, "alice-agent", "shop", "postgres", shop, alice)
+    _source(bound_engine, "alice-agent", "sales", "mysql", sales, bob)
+    _source(bound_engine, "alice-agent", "fin", "ibmi", fin, bob)
+    _source(bound_engine, "alice-agent", "main", "ibmi", shared, bob)
+
+    preview = service.remove("bob", world["root"], dry_run=True)
+    assert preview.sources_forgotten == ["alice-agent"]
+    assert preview.toolbox_agents == ["alice-agent"]
+    assert preview.rows["ixora.agent_sources"] == 2
+
+    done = service.remove("bob", world["root"], dry_run=False)
+    assert done.sources_forgotten == ["alice-agent"]
+    with bound_engine.connect() as conn:
+        left = conn.execute(
+            select(agent_sources.c.source, agent_sources.c.connection_id)
+        ).all()
+        assert sorted(left) == [("main", shared), ("shop", shop)]
+        assert set(
+            conn.execute(
+                select(connections.c.id).where(connections.c.agent_id.isnot(None))
+            ).scalars()
+        ) == {shop}
+        secrets = set(conn.execute(select(vault_secrets.c.id)).scalars())
+        assert {his, fin_password}.isdisjoint(secrets)
+        assert hers in secrets
+
+
+def test_removal_reassigns_the_instance_connections_the_user_added(
+    world: dict[str, Any],
+    service: PrincipalService,
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An instance connection outlives the admin who added it: it becomes
+    the remover's, with its secrets sealed again under them, same ids."""
+    vault = world["toolkits"]._vault
+    monkeypatch.setattr(removal_mod, "get_vault", lambda: vault)
+    alice, root = world["alice"], world["root"]
+    connection_id = uuid4()
+    secret = vault.put(
+        owner_id=alice.id,
+        kind="connection.secret",
+        name=f"{connection_id}/CRM_PASSWORD",
+        value=SecretStr("crm-pass"),
+        bound={"connection": str(connection_id), "document": "d"},
+    )
+    with bound_engine.begin() as tx:
+        tx.execute(
+            insert(connections).values(
+                id=connection_id,
+                type="postgres",
+                scope="instance",
+                owner_id=alice.id,
+                name="crm",
+                config={"host": "db.example.com", "password": "${CRM_PASSWORD}"},
+                secret_ids={"CRM_PASSWORD": str(secret.id)},
+            )
+        )
+
+    done = service.remove("alice", root, dry_run=False)
+
+    assert "crm" not in done.connections
+    with bound_engine.connect() as conn:
+        owner = conn.execute(
+            select(connections.c.owner_id).where(connections.c.id == connection_id)
+        ).scalar_one()
+        assert owner == root.id
+        sealed = conn.execute(
+            select(vault_secrets.c.owner_id).where(vault_secrets.c.id == secret.id)
+        ).scalar_one()
+        assert sealed == root.id
+    assert vault.reveal(secret.id, purpose="test").get_secret_value() == "crm-pass"

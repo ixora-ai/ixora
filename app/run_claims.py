@@ -59,6 +59,7 @@ from urllib.parse import unquote
 
 from agno.os.middleware.user_scope import get_scoped_user_id
 from agno.os.services import runs as run_service
+from agno.team import Team
 from agno.workflow import Workflow
 from fastapi import HTTPException
 from sqlalchemy import create_engine, text
@@ -73,6 +74,7 @@ from app.asgi import buffered, form_field
 from app.errors import ApiError
 from auth.context import current_principal
 from db.session import get_postgres_db
+from runtime.override import RunRoute, run_route
 
 logger = logging.getLogger(__name__)
 
@@ -424,7 +426,14 @@ def claimed(continue_paused_run: ContinueService) -> ContinueService:
                         raise ContinueRefused(
                             "run_running", _in_flight_detail(run_id, status)
                         )
-                return await continue_paused_run(component, run_id=run_id, **kwargs)
+                route = None
+                if not isinstance(component, Team):
+                    route = await _continue_route(component, run_id, kwargs)
+                reset = run_route.set(route)
+                try:
+                    return await continue_paused_run(component, run_id=run_id, **kwargs)
+                finally:
+                    run_route.reset(reset)
         except RunClaimed as exc:
             raise ContinueRefused("run_continue_in_progress", str(exc)) from None
         except TooManyClaims as exc:
@@ -434,6 +443,28 @@ def claimed(continue_paused_run: ContinueService) -> ContinueService:
 
     claimed_continue.__ixora_claimed__ = True  # type: ignore[attr-defined]
     return claimed_continue
+
+
+async def _continue_route(
+    agent: Any, run_id: str, kwargs: dict[str, Any]
+) -> RunRoute | None:
+    """The route an agent run paused on, which the REST continue's guard
+    publishes: without it an overridden Toolbox run would continue on the
+    agent's own process and every call would be refused. Raises
+    :class:`ContinueRefused` when the run's override connection is gone or
+    its owner is disabled."""
+    from runtime.guard import continue_route
+
+    refusal, route = await asyncio.to_thread(
+        continue_route,
+        str(agent.id),
+        run_id,
+        kwargs.get("session_id"),
+        kwargs.get("user_id"),
+    )
+    if refusal is not None:
+        raise ContinueRefused(refusal.error_id, refusal.detail)
+    return route
 
 
 def install_continue_claim() -> None:

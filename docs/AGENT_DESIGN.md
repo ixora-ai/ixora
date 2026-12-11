@@ -35,14 +35,13 @@ Why:
 
 Instructions are the agent's mission file plus shared blocks, composed by `build_instructions()`:
 
+A manifest agent's instructions are its `instructions` text, usually `{file: instructions.md}`; the IBM i examples in [`ibmi-examples/ibmi-agents`](https://github.com/ixora-ai/ibmi-examples/tree/main/ibmi-agents) show the shape. A code-defined agent composes a mission file with shared blocks:
+
 ```python
-from agents.utils.common import (
-    DOMAIN_RULES, FORMATTING, GUARDRAILS, LEARNING, SQL_POLICY, TOOL_CATALOG, WEB,
-    build_instructions,
-)
+from agents.utils.common import FORMATTING, GUARDRAILS, WEB, build_instructions
 
 INSTRUCTIONS = build_instructions(
-    GUARDRAILS, DOMAIN_RULES, SQL_POLICY, TOOL_CATALOG, LEARNING, FORMATTING, WEB,
+    GUARDRAILS, FORMATTING, WEB,
     agent_id=AGENT_ID,  # agents/instructions/<agent-id>.md, placed first
 )
 ```
@@ -70,7 +69,7 @@ A mission does not hold per-tool parameters and return shapes (tool descriptions
 |---|---|
 | "`system_status` returns CPU, memory, ASP..." | Tool description |
 | "For a health check: `system_status`, then `memory_pools`..." | Skill |
-| "Use `FETCH FIRST`, not `LIMIT`" | Instructions (`DOMAIN_RULES`) |
+| "Use `FETCH FIRST`, not `LIMIT`" | Instructions |
 | "Never expose passwords in responses" | Instructions (`GUARDRAILS`) |
 | "You handle security assessments, not performance" | Instructions (mission scope) |
 
@@ -180,7 +179,7 @@ A skill contains:
 3. Gotchas specific to that procedure.
 4. Pointers into `references/` for detail.
 
-It does not contain tool documentation (tool descriptions), agent identity or limits (instructions), or IBM i rules that apply everywhere (`DOMAIN_RULES`).
+It does not contain tool documentation (tool descriptions), agent identity or limits (instructions), or IBM i rules that apply everywhere (the instructions).
 
 A good skill step is actionable ("call `system_status`; if CPU is above 90%, call `active_job_info`"), names real tools, is ordered, handles branches, and can be followed without reading another skill.
 
@@ -211,30 +210,29 @@ If an agent's job does not fit in one sentence, it covers too much. An earlier g
 
 - **Every IBM i agent gets the same toolkit.** `ixora_tools([...])` registers a fixed set of functions (SQL, CL, schema, catalog). Agents differ in their toolset scope, which decides what `list_tools` and `run_tool` reach.
 - **Scope by domain.** Give an agent the toolsets of its domain only. Catalog tools cost little context: the model sees their names and descriptions in `list_tools` and loads a schema only with `describe_tool`.
-- **SQL policy.** Agents whose main job is text-to-SQL use `SQL_POLICY_PRIMARY`. Agents with a curated tool domain use `SQL_POLICY`, which makes ad-hoc SQL a fallback.
+- **SQL policy.** An agent whose main job is text-to-SQL writes SQL directly. An agent with a curated tool domain uses its tools first and treats ad-hoc SQL as a fallback; its instructions say which.
 - **Writes.** Confirmation is fixed in the toolkit: `validate_and_run_sql`, `run_cl`, and `run_write_tool` always pause for the user. A write-capable YAML tool is marked `security.readOnly: false` so that it runs only through `run_write_tool`. Leave a toolset out of an agent's scope when its only tools write and CL covers the need (the Sys Admin Agent omits `system_actions`).
-- **Web research.** `query_web` goes to agents that look up docs, advisories, or error messages. All four core agents have it.
+- **Web research.** `query_web` goes to agents that look up docs, advisories, or error messages. All four IBM i example agents have it.
 
 ### Add a capability
 
 1. Define a toolset in `tools/*.yaml` with self-contained descriptions, then run `uv run python parse_mcp_tools.py`.
-2. Add it to the scope of the agent whose domain it belongs to, or create a focused agent ([agents.md](agents.md#add-a-code-defined-agent)).
+2. Add it to the toolsets of the manifest agent whose domain it belongs to, or write a focused manifest agent ([agent-builder.md](agent-builder.md)).
 3. Write the procedure as a skill, or as a reference in the agent's existing skill.
-4. For a new agent, add its team-member copy to `teams/ibmi_team.py` (members and routing instructions).
-5. Declare new components in a pack under `app/packs/catalog/` and run `make manifest`.
+4. For a new agent, add it to the members of [`ibmi-examples/ibmi-agents/ibmi-team`](https://github.com/ixora-ai/ibmi-examples/tree/main/ibmi-agents/ibmi-team) and its routing rules to the team's `instructions.md`.
 
 Split an agent when it covers two distinct domains or its mission keeps growing. Use a team when one question needs several agents' answers, instead of widening one agent.
 
 ### The IBM i Team
 
-The IBM i Team (`teams/ibmi_team.py`) gives users one chat entry point:
+The IBM i team example ([`ibmi-examples/ibmi-agents/ibmi-team`](https://github.com/ixora-ai/ibmi-examples/tree/main/ibmi-agents/ibmi-team)) gives users one chat entry point:
 
 ```text
-User → IBM i Team (leader) → one or more of:
-         ├── IBM i Agent
-         ├── Security Agent
-         ├── Sys Admin Agent
-         └── Knowledge Agent
+User → ibmi-team (leader) → one or more of:
+         ├── ibmi-agent
+         ├── ibmi-security-agent
+         ├── ibmi-sysadmin-agent
+         └── ibmi-knowledge-agent
 ```
 
-The leader uses `TeamMode.coordinate`: it routes on each member's `role` (the agent's `DESCRIPTION`) and its own routing instructions, then combines the answers. Every agent also runs on its own. See [teams.md](teams.md).
+The leader uses `mode: coordinate`: it routes on each member's description and its own routing instructions, then combines the answers. Every agent also runs on its own. See [teams.md](teams.md#the-ibm-i-team).

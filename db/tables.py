@@ -3,9 +3,9 @@
 Principals (people) with their sign-in keys and one-time codes, the auth audit
 trail, the shipped role templates applied and each service account's role (a
 person's role lives in agno's role store: :mod:`auth.roles`), the vault
-(encrypted secrets and their audit trail), stored IBM i connections, toolkits
-(external MCP servers), shared file stores, per-agent wiring (profile-slot bindings and model
-overrides), model providers, the models admins add to the catalog, the runtime
+(encrypted secrets and their audit trail), stored database connections, toolkits
+(external MCP servers), shared file stores, per-agent wiring (model overrides
+and approval modes), each agent's sources, model providers, the models admins add to the catalog, the runtime
 settings admins change without a restart (the default model), the embedder
 that built each knowledge base's vector table, and the knowledge bases people
 create. UUID primary keys are generated
@@ -277,15 +277,38 @@ vault_audit = Table(
     Column("via", Text),
 )
 
+# Stored database connections: an IBM i sign-on (``type: ibmi``, its own
+# columns and a vault-sealed password) or a Toolbox source document
+# (``config``, its ``${NAME}`` values in the vault by ``secret_ids``). A
+# ``personal`` connection is its owner's; an ``instance`` one every member's
+# (``owner_id`` is the admin who added it). A connection with ``agent_id`` is
+# agent-owned: an ixora/v3 agent's inline source, changed only by apply, owned
+# by whoever applied the agent last.
 connections = Table(
     "connections",
     ixora_metadata,
     Column("id", UUID(as_uuid=True), primary_key=True),
+    # ``ibmi`` or a Toolbox source type (toolbox.render.SOURCE_TYPES).
+    Column("type", Text, nullable=False, server_default="ibmi"),
+    Column("scope", Text, nullable=False, server_default="personal"),
     Column("owner_id", ForeignKey(principals.c.id), nullable=False),
     Column("name", Text, nullable=False),
-    Column("host", Text, nullable=False),
-    Column("port", Integer, nullable=False, server_default=text("8076")),
-    Column("user_profile", Text, nullable=False),
+    # The agent and source of an agent-owned connection; NULL otherwise.
+    Column("agent_id", Text),
+    Column("agent_source", Text),
+    # ``read_only`` or ``read_write``. For ibmi it mirrors options.access
+    # (``all`` is read_write); connections.service is its only writer.
+    Column("access", Text, nullable=False, server_default="read_only"),
+    # The source document without type, access, connection and requires;
+    # ``${NAME}`` references stay text. ``{}`` on an ibmi connection a
+    # person added (its columns are its document).
+    Column("config", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    # NAME -> vault secret id of each reference in ``config``.
+    Column("secret_ids", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    # The IBM i columns: set on every ibmi row, NULL on every other type.
+    Column("host", Text),
+    Column("port", Integer),
+    Column("user_profile", Text),
     Column("system_name", Text),
     Column("release", Text),
     Column(
@@ -295,53 +318,60 @@ connections = Table(
         server_default=text("'{}'::text[]"),
     ),
     Column("group_profile", Text),
-    # JDBC options for every job opened on this connection; always has "access".
-    Column("options", JSONB, nullable=False),
-    Column("tls_fingerprint", Text, nullable=False),
-    Column("password_secret_id", ForeignKey(vault_secrets.c.id), nullable=False),
+    # JDBC options for every job opened on an ibmi connection; always has
+    # "access" there, ``{}`` on other types.
+    Column("options", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column("tls_fingerprint", Text),
+    Column("password_secret_id", ForeignKey(vault_secrets.c.id)),
     Column("credential_version", Integer, nullable=False, server_default=text("1")),
     _created_at(),
     _updated_at(),
     Column("last_checked_at", DateTime(timezone=True)),
     Column("last_used_at", DateTime(timezone=True)),
-    # The owner's default connection: it runs the owner's own agents (and
-    # code agents) on slots no binding fills. One per owner.
-    Column("is_default", Boolean, nullable=False, server_default=false()),
-    UniqueConstraint("owner_id", "name", name="connections_owner_name_key"),
+    CheckConstraint(
+        "scope IN ('personal', 'instance')", name="connections_scope_check"
+    ),
+    CheckConstraint(
+        "access IN ('read_only', 'read_write')", name="connections_access_check"
+    ),
+    CheckConstraint(
+        "(agent_id IS NULL) = (agent_source IS NULL) "
+        "AND (agent_id IS NULL OR scope = 'personal')",
+        name="connections_agent_check",
+    ),
+    CheckConstraint(
+        "type <> 'ibmi' OR (host IS NOT NULL AND port IS NOT NULL "
+        "AND user_profile IS NOT NULL AND tls_fingerprint IS NOT NULL "
+        "AND password_secret_id IS NOT NULL)",
+        name="connections_ibmi_check",
+    ),
 )
 
-connections_owner_default = Index(
-    "connections_owner_default_key",
-    connections.c.owner_id,
+# A name is unique once among instance connections and once per owner among
+# personal ones; an agent-owned connection is unique per agent and source,
+# and never named by a caller.
+connections_instance_name = Index(
+    "connections_instance_name_key",
+    connections.c.name,
     unique=True,
-    postgresql_where=connections.c.is_default,
+    postgresql_where=connections.c.scope == "instance",
 )
 
-agent_bindings = Table(
-    "agent_bindings",
-    ixora_metadata,
-    Column("agent_id", Text, nullable=False),
-    Column("slot", Text, nullable=False),
-    Column(
-        "connection_id",
-        ForeignKey(
-            connections.c.id,
-            ondelete="RESTRICT",
-            name="agent_bindings_connection_id_fkey",
-        ),
-        nullable=False,
-    ),
-    # The stored agent's definition surface the binding's owner consented to
-    # (runtime.agents.definition_surface); null for a code component.
-    Column("surface", Text),
-    # Override: a person who runs the agent uses their own default connection
-    # instead, when they have one (runtime.resolve).
-    Column("allow_override", Boolean, nullable=False, server_default=false()),
-    Column("bound_by", ForeignKey(principals.c.id)),
-    Column(
-        "bound_at", DateTime(timezone=True), nullable=False, server_default=func.now()
-    ),
-    PrimaryKeyConstraint("agent_id", "slot", name="agent_bindings_pkey"),
+connections_personal_name = Index(
+    "connections_personal_name_key",
+    connections.c.owner_id,
+    connections.c.name,
+    unique=True,
+    postgresql_where=(connections.c.scope == "personal")
+    & connections.c.agent_id.is_(None),
+)
+
+connections_agent_source = Index(
+    "connections_agent_source_key",
+    connections.c.agent_id,
+    connections.c.agent_source,
+    unique=True,
+    postgresql_where=connections.c.agent_id.is_not(None),
 )
 
 toolkits = Table(
@@ -422,6 +452,57 @@ agent_wiring = Table(
     # The run user id a bypass set by the agent's owner (not an admin)
     # applies to; NULL when an admin set the mode (it applies to every run).
     Column("approval_for", Text),
+)
+
+# An ixora/v3 agent's sources (app.manifest.v3, sources.service): one row per
+# source of the agent's current version, each on a connection. An inline
+# source's connection is agent-owned and holds its document and secrets.
+agent_sources = Table(
+    "agent_sources",
+    ixora_metadata,
+    Column("agent_id", Text, nullable=False),
+    Column("source", Text, nullable=False),
+    Column("type", Text, nullable=False),
+    Column(
+        "connection_id",
+        ForeignKey(
+            connections.c.id,
+            ondelete="RESTRICT",
+            name="agent_sources_connection_id_fkey",
+        ),
+        nullable=False,
+    ),
+    # The effective access at apply: the agent's cap. The default exists only
+    # so a sync can add the column to a table with rows.
+    Column("access", Text, nullable=False, server_default="read_only"),
+    Column("applied_by", ForeignKey(principals.c.id)),
+    _created_at(),
+    _updated_at(),
+    PrimaryKeyConstraint("agent_id", "source", name="agent_sources_pkey"),
+    CheckConstraint(
+        "access IN ('read_only', 'read_write')", name="agent_sources_access_check"
+    ),
+)
+
+# A run that overrides a source's connection (runtime.override): the source
+# names and the connection ids the run's IBM i calls take, written by the
+# run's pre-hook before its first tool call. A run without a row runs on the
+# agent's own connections. Deleted with its caller and with the agent; never
+# by age, because a run paused for approval can be continued at any time.
+run_overrides = Table(
+    "run_overrides",
+    ixora_metadata,
+    Column("run_id", Text, primary_key=True),
+    Column("agent_id", Text, nullable=False),
+    Column("overrides", JSONB, nullable=False),
+    Column(
+        "caller_id",
+        ForeignKey(
+            principals.c.id, ondelete="CASCADE", name="run_overrides_caller_id_fkey"
+        ),
+        nullable=False,
+    ),
+    _created_at(),
 )
 
 model_providers = Table(
@@ -534,7 +615,7 @@ schema_version = Table(
 
 # Bump when a sync's explicit steps (marked in :func:`_plan`) change: they are
 # not table definitions, so only this makes an existing database sync again.
-SYNC_STEPS = 2
+SYNC_STEPS = 4
 
 # The advisory lock a sync holds ("ixora.db"): of two processes that find the
 # fingerprint stale at once, one syncs and the other then finds it current. Not
@@ -543,8 +624,11 @@ SYNC_STEPS = 2
 # authorization and service-accounts tables.
 SYNC_LOCK_KEY = 0x69786F72612E6462
 
-# One step of a sync: the line it logs, and its statements.
+# One step of a sync: the line it logs, and its statements. A summary's
+# further lines are warnings (:data:`_DROPPED`) that a sync logs once its
+# transaction commits, and ``--check`` prints as what it would drop.
 _Change = tuple[str, list[Any]]
+_DROPPED = "binding dropped: "
 
 
 def schema_fingerprint() -> str:
@@ -580,11 +664,14 @@ def ensure_ixora_tables(engine: Engine) -> None:
         stored = None  # no schema_version table: never synced
     if stored == declared:
         return
+    warnings: list[str] = []
     with engine.begin() as conn:
         _lock(conn)
         stored = _stored_fingerprint(conn)
         if stored != declared:
-            _sync(conn, stored)
+            warnings = _sync(conn, stored)
+    for line in warnings:  # committed
+        logger.warning(line)
 
 
 def sync_ixora_tables(engine: Engine) -> None:
@@ -592,7 +679,9 @@ def sync_ixora_tables(engine: Engine) -> None:
     (``python -m db.migrate``)."""
     with engine.begin() as conn:
         _lock(conn)
-        _sync(conn, _stored_fingerprint(conn))
+        warnings = _sync(conn, _stored_fingerprint(conn))
+    for line in warnings:  # committed
+        logger.warning(line)
 
 
 def ixora_schema_drift(engine: Engine) -> list[str]:
@@ -604,10 +693,16 @@ def ixora_schema_drift(engine: Engine) -> list[str]:
     """
     with engine.connect() as conn:
         full = _stored_fingerprint(conn) != schema_fingerprint()
-        return [
-            "\n".join([f"-- {summary}", *(f"{_sql(s, conn)};" for s in statements)])
-            for summary, statements in _plan(conn, full=full)
-        ]
+        steps = []
+        for summary, statements in _plan(conn, full=full):
+            first, *dropped = summary.split("\n")
+            would = [
+                "-- would drop binding: " + line.removeprefix(_DROPPED)
+                for line in dropped
+            ]
+            sql = [f"{_sql(s, conn)};" for s in statements]
+            steps.append("\n".join([f"-- {first}", *would, *sql]))
+        return steps
 
 
 def _lock(conn: Connection) -> None:
@@ -624,16 +719,22 @@ def _stored_fingerprint(conn: Connection) -> str | None:
     return conn.scalar(select(schema_version.c.fingerprint))
 
 
-def _sync(conn: Connection, stored: str | None) -> None:
+def _sync(conn: Connection, stored: str | None) -> list[str]:
+    """Run the plan on ``conn``; returns the warnings to log once the
+    transaction commits."""
     logger.info(
         "ixora schema: syncing, fingerprint %s -> %s",
         stored or "none",
         schema_fingerprint(),
     )
+    warnings: list[str] = []
     for summary, statements in _plan(conn, full=True):
         for statement in statements:
             conn.execute(statement)
-        logger.info("ixora schema: %s", summary)
+        first, *dropped = summary.split("\n")
+        logger.info("ixora schema: %s", first)
+        warnings += dropped
+    return warnings
 
 
 def _plan(conn: Connection, *, full: bool) -> list[_Change]:
@@ -668,17 +769,36 @@ def _plan(conn: Connection, *, full: bool) -> list[_Change]:
             changes.append((f"created table {table.fullname}", create))
 
     columns = inspector.get_multi_columns(schema=SCHEMA)
+    connection_columns = {c["name"] for c in columns.get((SCHEMA, "connections"), [])}
+    # Explicit step, before the columns: the managed connection columns take
+    # their phase 2 names, which the column loop then counts as present.
+    renamed: set[str] = set()
+    if "managed_agent_id" in connection_columns:
+        changes.append(_rename_managed_columns())
+        renamed = {"agent_id", "agent_source"}
     for table in tables:
         present = {c["name"] for c in columns[(SCHEMA, table.name)]}
+        if table is connections:
+            present |= renamed
         changes += [
             _add_column(conn, c) for c in table.columns if c.name not in present
         ]
     # Explicit step, after the columns: it fills the added scope column.
     if "shared" in {c["name"] for c in columns.get((SCHEMA, "toolkits"), [])}:
         changes.append(_scope_toolkits())
+    # Explicit steps, after the columns and before the constraints: typed
+    # connections, and the source documents moved onto them.
+    uniques = inspector.get_multi_unique_constraints(schema=SCHEMA)
+    if "connections_owner_name_key" in {
+        u["name"] for u in uniques.get((SCHEMA, "connections"), [])
+    }:
+        changes.append(_type_connections())
+    if "config" in {c["name"] for c in columns.get((SCHEMA, "agent_sources"), [])}:
+        changes.append(_move_source_documents(conn))
+    # Explicit step: profile-slot bindings and default connections are gone.
+    changes += _drop_bindings(conn, existing, connection_columns)
 
     indexes = inspector.get_multi_indexes(schema=SCHEMA)
-    uniques = inspector.get_multi_unique_constraints(schema=SCHEMA)
     foreign_keys = inspector.get_multi_foreign_keys(schema=SCHEMA)
     checks = inspector.get_multi_check_constraints(schema=SCHEMA)
     for table in tables:
@@ -757,6 +877,183 @@ def _scope_toolkits() -> _Change:
             text(
                 f"ALTER TABLE {SCHEMA}.toolkits "
                 "DROP CONSTRAINT IF EXISTS toolkits_name_key"
+            ),
+        ],
+    )
+
+
+def _rename_managed_columns() -> _Change:
+    """Explicit step (SYNC_STEPS 3). A phase 1 managed connection's columns
+    become the agent-owned connection's: ``managed_agent_id`` is ``agent_id``
+    and ``managed_source`` is ``agent_source``."""
+    alter = f"ALTER TABLE {SCHEMA}.connections"
+    return (
+        f"renamed {SCHEMA}.connections.managed_agent_id and managed_source to "
+        "agent_id and agent_source",
+        [
+            text(f"{alter} RENAME COLUMN managed_agent_id TO agent_id"),
+            text(f"{alter} RENAME COLUMN managed_source TO agent_source"),
+        ],
+    )
+
+
+def _type_connections() -> _Change:
+    """Explicit step (SYNC_STEPS 3). Connections get a type: the IBM i
+    columns become nullable (other types leave them NULL), ``options``
+    gets a default, the one-name-per-owner constraint gives way to the
+    per-scope indexes, and an IBM i connection whose JDBC access is ``all``
+    is ``read_write``. The rows already there are IBM i connections; the
+    added columns' defaults make them ``type ibmi``, ``scope personal``."""
+    table = f"{SCHEMA}.connections"
+    nullable = ("host", "port", "user_profile", "tls_fingerprint", "password_secret_id")
+    return (
+        f"typed {table}: IBM i columns nullable, owner-name constraint dropped",
+        [
+            *(
+                text(f"ALTER TABLE {table} ALTER COLUMN {column} DROP NOT NULL")
+                for column in nullable
+            ),
+            text(f"ALTER TABLE {table} ALTER COLUMN port DROP DEFAULT"),
+            text(f"ALTER TABLE {table} ALTER COLUMN options SET DEFAULT '{{}}'::jsonb"),
+            text(f"ALTER TABLE {table} DROP CONSTRAINT connections_owner_name_key"),
+            text(
+                f"UPDATE {table} SET access = 'read_write' "
+                "WHERE options->>'access' = 'all'"
+            ),
+        ],
+    )
+
+
+# A phase 1 agent-owned connection's name (connections.service.managed_name)
+# in SQL: ``<agent>.<source>``, else ``agent-<12 hex of sha256(agent)>.<source>``.
+_MANAGED_NAME = (
+    "CASE WHEN s.agent_id || '.' || s.source "
+    "~ '^[A-Za-z0-9_$#@][A-Za-z0-9_$#@.-]{0,63}$' "
+    "THEN s.agent_id || '.' || s.source "
+    "ELSE 'agent-' || left(encode(sha256(convert_to(s.agent_id, 'UTF8')), 'hex'), 12)"
+    " || '.' || s.source END"
+)
+
+
+def _drop_bindings(
+    conn: Connection, existing: set[str], connection_columns: set[str]
+) -> list[_Change]:
+    """Explicit step (SYNC_STEPS 4). Profile-slot bindings and default
+    connections are gone: each ``agent_bindings`` row is carried on the step
+    (``binding dropped: agent <id> slot <slot> was bound to
+    <owner>/<connection>``, the line an operator converts a v2 agent from,
+    logged once the sync commits), then the table is dropped;
+    then the index ``connections_owner_default_key`` and the column
+    ``connections.is_default`` are."""
+    changes: list[_Change] = []
+    if "agent_bindings" in existing:
+        rows = conn.execute(
+            text(
+                f"SELECT b.agent_id, b.slot, p.name, c.name "
+                f"FROM {SCHEMA}.agent_bindings b "
+                f"JOIN {SCHEMA}.connections c ON c.id = b.connection_id "
+                f"LEFT JOIN {SCHEMA}.principals p ON p.id = c.owner_id "
+                "ORDER BY b.agent_id, b.slot"
+            )
+        ).all()
+        lines = [
+            f"{_DROPPED}agent {agent_id} slot {slot} was bound to {owner}/{connection}"
+            for agent_id, slot, owner, connection in rows
+        ]
+        changes.append(
+            (
+                "\n".join(
+                    [
+                        f"dropped table {SCHEMA}.agent_bindings ({len(rows)} bindings)",
+                        *lines,
+                    ]
+                ),
+                [text(f"DROP TABLE {SCHEMA}.agent_bindings")],
+            )
+        )
+    if "is_default" in connection_columns:
+        changes.append(
+            (
+                f"dropped {SCHEMA}.connections.is_default and its index",
+                [
+                    text(
+                        f"DROP INDEX IF EXISTS {SCHEMA}.connections_owner_default_key"
+                    ),
+                    text(f"ALTER TABLE {SCHEMA}.connections DROP COLUMN is_default"),
+                ],
+            )
+        )
+    return changes
+
+
+def _move_source_documents(conn: Connection) -> _Change:
+    """Explicit step (SYNC_STEPS 3). A phase 1 ``agent_sources`` row held its
+    source document and secret ids; they move to the source's connection.
+
+    A Toolbox source gets an agent-owned connection, owned by whoever
+    applied it (a row whose applier is gone is skipped, then deleted). An
+    ibmi source's managed connection takes its document (``type`` left out)
+    and secret ids. Each row then records its connection's access, a row
+    that still has no connection is deleted, the two columns go, and the
+    connection becomes required and RESTRICT. The rows to delete are named
+    in this step's summary."""
+    sources = f"{SCHEMA}.agent_sources"
+    table = f"{SCHEMA}.connections"
+    dropped = conn.execute(
+        text(
+            f"SELECT s.agent_id, s.source FROM {sources} s "
+            f"LEFT JOIN {SCHEMA}.principals p ON p.id = s.applied_by "
+            "WHERE s.connection_id IS NULL AND (s.type = 'ibmi' OR p.id IS NULL) "
+            "ORDER BY s.agent_id, s.source"
+        )
+    ).all()
+    for agent_id, source in dropped:
+        logger.warning(
+            "ixora schema: source %s/%s has no connection and no applier; "
+            "its agent needs an apply",
+            agent_id,
+            source,
+        )
+    deleted = ", ".join(f"{a}/{s}" for a, s in dropped) or "none"
+    return (
+        f"moved {sources}.config and secret_ids onto {table}; deleted sources "
+        f"without a connection: {deleted}",
+        [
+            text(
+                f"INSERT INTO {table} (id, type, scope, owner_id, name, agent_id, "
+                "agent_source, access, config, secret_ids, options) "
+                "SELECT gen_random_uuid(), s.type, 'personal', s.applied_by, "
+                f"{_MANAGED_NAME}, s.agent_id, s.source, "
+                "coalesce(s.config->>'access', 'read_only'), "
+                "s.config - 'type' - 'access', s.secret_ids, '{}'::jsonb "
+                f"FROM {sources} s JOIN {SCHEMA}.principals p ON p.id = s.applied_by "
+                "WHERE s.type <> 'ibmi' AND s.connection_id IS NULL"
+            ),
+            text(
+                f"UPDATE {sources} s SET connection_id = c.id FROM {table} c "
+                "WHERE c.agent_id = s.agent_id AND c.agent_source = s.source "
+                "AND s.type <> 'ibmi' AND s.connection_id IS NULL"
+            ),
+            text(
+                f"UPDATE {table} c SET config = s.config - 'type', "
+                f"secret_ids = s.secret_ids FROM {sources} s "
+                "WHERE s.connection_id = c.id AND s.type = 'ibmi'"
+            ),
+            text(
+                f"UPDATE {sources} s SET access = c.access FROM {table} c "
+                "WHERE s.connection_id = c.id"
+            ),
+            text(f"DELETE FROM {sources} WHERE connection_id IS NULL"),
+            text(f"ALTER TABLE {sources} DROP COLUMN config, DROP COLUMN secret_ids"),
+            text(f"ALTER TABLE {sources} ALTER COLUMN connection_id SET NOT NULL"),
+            text(
+                f"ALTER TABLE {sources} "
+                "DROP CONSTRAINT agent_sources_connection_id_fkey"
+            ),
+            text(
+                f"ALTER TABLE {sources} ADD CONSTRAINT "
+                "agent_sources_connection_id_fkey FOREIGN KEY (connection_id) "
+                f"REFERENCES {table} (id) ON DELETE RESTRICT"
             ),
         ],
     )

@@ -348,9 +348,10 @@ def test_ixora_assistant_acts_under_a_members_company_scopes(
 
 
 def test_platform_builder_writes_no_ixora_metadata(company: FastAPI) -> None:
-    """metadata.ixora names who applied a definition, which decides whose
-    default connection and personal toolkits an agent may use: only
-    ``ixora agents apply`` writes it."""
+    """metadata.ixora marks a definition a manifest defines and names who
+    applied it, which decides whose personal toolkits an agent may use: only
+    ``ixora agents apply`` and ``ixora teams apply`` write it, and Platform
+    Builder edits neither a manifest agent nor a manifest team."""
     manager = _os(company)._manager
     assert manager is not None
     [studio] = [t for t in manager.builder.tools or [] if hasattr(t, "create_agent")]
@@ -371,7 +372,23 @@ def test_platform_builder_writes_no_ixora_metadata(company: FastAPI) -> None:
             managed, is_edit=True, replaced_keys=set(), instructions="x"
         )
     )
-    assert "ixora agents apply" in edit["error"]["message"]
+    assert edit["error"]["code"] == "invalid_request"
+    assert edit["error"]["message"] == (
+        "order-holds is defined by a manifest; it changes only "
+        "through `ixora agents apply`."
+    )
+
+    team = Team(id="shop-team", members=[], metadata=forged)
+    team_edit = json.loads(
+        studio._apply_component_fields(
+            team, is_edit=True, replaced_keys=set(), instructions="x"
+        )
+    )
+    assert team_edit["error"]["code"] == "invalid_request"
+    assert team_edit["error"]["message"] == (
+        "shop-team is defined by a manifest; it changes only "
+        "through `ixora teams apply`."
+    )
 
     plain = Agent(id="y")
     assert (
@@ -609,18 +626,12 @@ def _reached(app: FastAPI, path: str) -> list[Any]:
 
 @pytest.fixture
 def bindings(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
-    """The run guard's bindings, by agent id: none unbound unless set."""
+    """The run guard lets every component through: none needs a connection
+    it lacks."""
     import runtime.guard
 
-    slots: dict[str, dict[str, Any]] = {}
-    monkeypatch.setattr(
-        runtime.guard,
-        "get_bindings_service",
-        lambda: SimpleNamespace(
-            bindings=lambda agent_id, user_id=None: slots.get(agent_id, {})
-        ),
-    )
-    return slots
+    monkeypatch.setattr(runtime.guard, "_conversion_refusal", lambda *_: None)
+    return {}
 
 
 def test_a_routine_fires_as_its_owner(
@@ -628,8 +639,8 @@ def test_a_routine_fires_as_its_owner(
 ) -> None:
     """The scheduler fires a Routine at its executor's run route with agno's
     internal token and the owner's name; the caller middleware runs it as
-    the owner, never as an admin, and the run guard lets Mini Agent (no
-    profile slots) through. agno 3.3 fires a built-in component only with
+    the owner, never as an admin, and the run guard lets Mini Agent (a
+    built-in agent with no sources) through. agno 3.3 fires a built-in component only with
     the Routine's saved authority."""
     seen = _reached(company, "/agents/{agent_id}/runs")
     client = TestClient(company)
@@ -660,20 +671,40 @@ def test_a_routine_fires_as_its_owner(
     )
 
 
-def test_a_routine_on_an_unbound_ibmi_agent_is_refused_at_the_door(
-    company: FastAPI, callers: Callers, bindings: dict[str, dict[str, Any]]
+def test_a_routine_on_an_unconverted_ibmi_agent_is_refused(
+    company: FastAPI, callers: Callers, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bindings["ibmi-agent"] = {"default": None}
+    """A stored agent with IBM i tools that no manifest defines has no
+    connection: a Routine that fires on it is refused at the door."""
+    import runtime.guard
+    from agents.tools.ibmi_studio_shared import IBMI_TOOLKIT_NAME
+    from runtime.agents import StoredAgent
+
+    studio = StoredAgent(
+        id="studio-agent",
+        name="Studio",
+        version=1,
+        config={"tools": [{"toolkit": IBMI_TOOLKIT_NAME}]},
+        ixora={},
+    )
+    monkeypatch.setattr(
+        runtime.guard,
+        "stored_agent",
+        lambda agent_id, user_id=None: studio if agent_id == studio.id else None,
+    )
     seen = _reached(company, "/agents/{agent_id}/runs")
     owner = Principal(ADMIN.id, "admin", "admin", False, via="__scheduler__")
 
     fired = TestClient(company).post(
-        "/agents/ibmi-agent/runs",
+        "/agents/studio-agent/runs",
         data={"message": "run", "stream": "false", "background": "true"},
         headers=callers.headers(owner),
     )
 
-    assert (fired.status_code, fired.json()["error_id"]) == (409, "bindings_required")
+    assert (fired.status_code, fired.json()["error_id"]) == (
+        409,
+        "agent_needs_conversion",
+    )
     assert seen == []
 
 
@@ -697,10 +728,11 @@ def test_a_task_dispatch_needs_the_accepters_task_scopes(
     policy = route_policy("POST", "/company/tasks/t1/runs")
 
     with pytest.raises(ApiError) as refused:
-        middleware._scheduled("viewuser", policy, route)
+        middleware._scheduled("viewuser", policy, route, [])
     assert refused.value.error_id == "schedule_owner_denied"
-    accepted = middleware._scheduled("devuser", policy, route)
+    accepted, scopes = middleware._scheduled("devuser", policy, route, [])
     assert (accepted.name, accepted.is_admin) == ("devuser", False)
+    assert "tasks:write" in scopes
 
 
 # --------------------------------------------------------------------------
@@ -718,7 +750,7 @@ def test_a_background_run_in_the_queue_refuses_a_per_run_model(
     ``model`` on a queued background run would be dropped: it is refused."""
     import runtime.guard
 
-    monkeypatch.setattr(runtime.guard, "_run_refusal", lambda *args: None)
+    monkeypatch.setattr(runtime.guard, "_conversion_refusal", lambda *args: None)
     monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: ["anthropic:x"])
     seen = _reached(company, "/agents/{agent_id}/runs")
     client = TestClient(company)
@@ -726,13 +758,17 @@ def test_a_background_run_in_the_queue_refuses_a_per_run_model(
     form = {"message": "hi", "stream": "false", "model": "anthropic:claude-x"}
 
     company.state.queue_worker = object()  # what the queue lifespan sets
-    refused = client.post(
-        "/agents/ibmi-agent/runs", data={**form, "background": "true"}, headers=member
-    )
-    assert (refused.status_code, refused.json()["error_id"]) == (
-        400,
-        "model_not_supported_in_background",
-    )
+    # agno's bool form field reads "t" and "y" as true too.
+    for background in ("true", "t", "y"):
+        refused = client.post(
+            "/agents/ibmi-agent/runs",
+            data={**form, "background": background},
+            headers=member,
+        )
+        assert (refused.status_code, refused.json()["error_id"]) == (
+            400,
+            "model_not_supported_in_background",
+        )
     assert seen == []
 
     # In the foreground, the model is checked against the catalog as before.
@@ -750,7 +786,7 @@ def test_a_background_run_with_an_upload_keeps_its_model(
     queue, so its model is checked against the catalog, not refused."""
     import runtime.guard
 
-    monkeypatch.setattr(runtime.guard, "_run_refusal", lambda *args: None)
+    monkeypatch.setattr(runtime.guard, "_conversion_refusal", lambda *args: None)
     monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: ["anthropic:x"])
     _reached(company, "/agents/{agent_id}/runs")
     company.state.queue_worker = object()

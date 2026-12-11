@@ -40,12 +40,12 @@ logger = logging.getLogger(__name__)
 # Sent to MCP clients in the initialize response: the only usage guidance a
 # client model gets in-protocol.
 MCP_INSTRUCTIONS = (
-    "Ixora runs AI agents and teams that work on IBM i. "
+    "Ixora runs AI agents and teams that work on databases, IBM i included. "
     "Call get_agentos_config first: it lists the agents, teams and workflows you can run, with their ids. "
     "run_agent and run_team wait for the reply. If your client times out a call sooner than a run takes, "
     "start it with run_agent_async or run_team_async, poll get_run_status, then call get_run_result. "
     "A run that returns PAUSED waits for a decision on a tool call: resolve its requirements and call continue_run. "
-    "IBM i tools run on the connection bound to the agent, else on the default connection of the person who owns your token."
+    "Each tool runs on the connection its source names."
 )
 
 
@@ -92,6 +92,12 @@ async def _context_provider_lifespan(app: FastAPI) -> AsyncIterator[None]:
         if settings.auth.mode == "token"
         else None
     )
+    # Each Toolbox child reads its agent's config and secrets from the sources.
+    from sources.service import load as load_sources
+    from toolbox.service import get_supervisor, set_loader
+
+    set_loader(load_sources)
+    await asyncio.to_thread(get_supervisor().remove_files)
     try:
         async with loopback_listener(app):
             yield
@@ -103,6 +109,7 @@ async def _context_provider_lifespan(app: FastAPI) -> AsyncIterator[None]:
         closed = await close_all_pools()
         if closed:
             logger.info("mapepire: closed %d pool(s) on shutdown", closed)
+        await asyncio.to_thread(get_supervisor().stop_all)
         await context_registry.aclose_all()
 
 
@@ -125,7 +132,9 @@ _AGNO_LEVEL_SETTERS: dict[str, Callable[..., Any]] = {
 # ``ibmi.invoke`` (every IBM i tool call), the Mapepire jobs each pool opens
 # and closes, ``auth``'s sign-ins, user changes and refusals, and the
 # approval-mode audit: ``approval.bypass`` and ``approval.bypass.call`` from
-# ``app._approval_mode``, and the setting changes from ``runtime.approvals``.
+# ``app._approval_mode``, the setting changes from ``runtime.approvals``, the
+# ``tool.call`` line of every tool call that runs on a connection
+# (``runtime.audit``), and the Toolbox processes started and stopped.
 _IXORA_LOGGERS = (
     "connections",
     "agents.tools.ibmi",
@@ -133,6 +142,9 @@ _IXORA_LOGGERS = (
     "auth",
     "app._approval_mode",
     "runtime.approvals",
+    "runtime.audit",
+    "toolbox",
+    "sources",
     "interfaces",
 )
 # A LogRecord's own attributes; any other attribute came from ``extra=``.
@@ -299,9 +311,11 @@ def ixora_base_app() -> FastAPI:
     from filesystems.router import file_stores_router
     from interfaces import interfaces_router
     from knowledge.router import knowledge_bases_router
+    from learning.router import learnings_router
     from providers.router import providers_router
     from runtime.router import runtime_router
     from skills import skills_router
+    from toolbox.router import toolbox_router
     from toolkits import toolkits_router
     from vault.router import vault_router
 
@@ -321,9 +335,11 @@ def ixora_base_app() -> FastAPI:
         manifest_router,
         skills_router,
         toolkits_router,
+        toolbox_router,
         file_stores_router,
         interfaces_router,
         knowledge_bases_router,
+        learnings_router,
         agents_builder_router,
     ):
         base_app.include_router(router)
@@ -438,8 +454,7 @@ def create_agent_os(
         len(deployment.knowledge),
     )
 
-    # Runtime wiring for the code-defined agents: which carry the IBM i toolkit
-    # (each then has one profile slot to bind), their persisted model
+    # Runtime wiring for the code-defined agents: their persisted model
     # overrides, and the default model an admin stored.
     register_code_components(deployment.agents, deployment.teams, deployment.workflows)
     get_model_wiring().apply_overrides()
@@ -513,8 +528,8 @@ def create_agent_os(
         from app.company_tools import add_company_tools
 
         kwargs.update(company_options())
-        # The pack agents only: their team-member copies, the team leaders
-        # and the agents agno builds get none.
+        # The packs' top-level agents only: team members, team leaders and
+        # the agents agno builds get none.
         add_company_tools(deployment.agents)
         off = [
             flag
@@ -547,6 +562,28 @@ def create_agent_os(
     kwargs["settings"] = AgnoAPISettings(os_security_key=None)
 
     agent_os = AgentOS(**kwargs)  # type: ignore[arg-type]
+    # A manifest agent's run check is a pre-hook: it must block the run.
+    from runtime.audit import install as install_trace_fields
+    from runtime.audit import trace_continues
+    from runtime.override import check_hooks_blocking
+
+    check_hooks_blocking(agent_os)
+    # Each Toolbox call asks its toolkit for a session on the run's process.
+    from toolbox.runtime import check_per_call_session
+
+    check_per_call_session()
+    # A team manifest pins its members through agno's link rows.
+    from app.manifest.team import check_member_links
+
+    check_member_links()
+    # GET /traces/{id} shows the ixora.* fields of each tool call, and a
+    # continued run has a root span as a run does.
+    install_trace_fields()
+    trace_continues()
+    # Every file agno writes (stores, Company files) is masked like a session.
+    from filesystems.masking import install as install_file_masking
+
+    install_file_masking()
     if company:
         from app.company import wire_company
 

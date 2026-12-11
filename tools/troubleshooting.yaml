@@ -32,8 +32,6 @@ tools:
         type: string
         description: "Schema/library to filter by, or '*ALL' for all schemas"
         default: "*ALL"
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -75,8 +73,6 @@ tools:
         type: integer
         description: "Maximum number of jobs to return (1-200)"
         default: 50
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -108,8 +104,6 @@ tools:
         type: string
         description: "Qualified job name (e.g., '123456/MYUSER/MYJOB')"
         required: true
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -139,8 +133,6 @@ tools:
         required: true
         minLength: 5
         maxLength: 5
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -164,8 +156,6 @@ tools:
         type: integer
         description: "SQLCODE value to look up (e.g., -104, -204, -811)"
         required: true
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true

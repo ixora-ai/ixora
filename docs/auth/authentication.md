@@ -45,7 +45,9 @@ traces and the other per-user rows:
 ixora resolves every request to a `Principal` (`auth/principals.py`). The
 principal is the person. For a service account it is the account's owner; for
 a scheduled run it is the schedule's owner, or the built-in `__scheduler__`
-principal when the run names no owner.
+principal when the run names no owner. A request with no owner may not run or
+continue a stored agent, team or workflow (`403 run_owner_required`); agno's other
+internal calls, such as the automation tick, still run as `__scheduler__`.
 
 - `Principal.via` names what acts for the person: `sa:<name>` for a service
   account, `__scheduler__` for a scheduled run, `None` for the person
@@ -136,7 +138,7 @@ Members do not hold:
   `/components`, which members hold; agno serves no create, edit or delete
   route under `/agents`, `/teams` or `/workflows`. `teams:write` guards only
   `PATCH /teams/{id}/model`, which switches a code-defined team's model for
-  every caller;
+  every caller (the instance ships no code-defined team);
 - `company:write` and `decisions:write`. These Company records have no
   owner to check
   ([auth/README.md](../../auth/README.md#company-os-and-ixora-assistant)).
@@ -146,6 +148,17 @@ over a route's own agent, team or workflow is checked for that one resource
 (`missing_scopes` and `holds` in `auth/scopes.py`, which copy agno's rule).
 `tests/integration/test_role_gate_drift.py` pins that ixora's check on a role's
 scopes decides as agno's role engine does.
+
+A team run is also checked per member: a run or a continue of a team needs
+`agents:<id>:run` for every stored agent it runs, as well as the team's own run
+scope (`403 member_run_denied`, `runtime/guard.py`), and a stored workflow
+needs it for the stored agents its steps run. The run guard checks this when
+agno starts the run, so the REST routes, the run queue (background runs,
+schedules, Company Tasks), `/mcp`, A2A and Ixora Assistant all pass it. A
+queued run is checked against the scopes of the user or service account it
+belongs to, and a run whose caller scopes cannot be found is refused. A schedule
+with no owner may not run a stored agent, team or workflow (`403 run_owner_required`).
+See [teams.md](../teams.md#runs).
 
 `GET /auth/scopes` returns the live matrix: for each resource and each action
 some route requires, the scope, whether granting it is privileged, whether it
@@ -307,8 +320,8 @@ In token mode `CallerMiddleware` does this for each request:
      saved no authority). The principal is
      that person (for a service account, its owner) with
      `is_admin=False` and `via="__scheduler__"`. With no header, the run
-     executes as the built-in `__scheduler__` principal. IBM i tool calls in a
-     scheduled run use bindings only, never a default connection. Company
+     executes as the built-in `__scheduler__` principal. Tool calls in a
+     scheduled run use the connections the agent's sources name. Company
      Routines, the start of an accepted Task by Company's automation tick
      (`POST /company/tasks/{id}/runs`, as the accepter, who needs
      `tasks:write` and `wiki:read`), and every Task's run take this path.
@@ -360,7 +373,7 @@ Every route has exactly one policy, looked up in this order
 2. **ixora** (`IXORA_SCOPE_MAPPINGS`). `CallerMiddleware` checks these scopes,
    because agno's `Authorization` takes no extra mappings: against the token's
    scopes for an admin or a service account, and against the role's scopes
-   for any other person. It covers connections, bindings, the model override,
+   for any other person. It covers connections, agent sources, the model override,
    versions, manifests, toolsets, skills, toolkits, model providers and the
    catalog writes, the vault, users, and agno routes that agno's own map
    leaves out:
@@ -401,14 +414,14 @@ route with no policy.
   caller its scopes allow sees and runs it, and only its owner changes it.
   Callers holding `agent_os:admin` see everything.
 - A service account's own sessions, memories and traces are keyed by
-  `sa:<name>`. On IBM i it acts for its owner: the owner's connections and
-  default connection. A binding that allows override keeps its own connection
-  for a service account; only a person's own runs switch to their default.
+  `sa:<name>`. Its runs use the connections the agent's sources name, and
+  its connection reveals are audited to its owner. It cannot name another
+  connection for a run: only a person's own run takes an override.
 - agno's learnings router pins a non-admin's `POST /learnings` to the caller's
   agno `user_id` (the name, or `sa:<name>`): a body without a `user_id` is
   theirs, another user's `user_id` or session is refused, and only an admin
   creates a shared learning.
-- Handler-level owner rules (apply, rollback, archive, model and bindings) live
+- Handler-level owner rules (apply, rollback, archive, model and sources) live
   in their routers: [Owners and models](../agent-runtime/README.md#owners-and-models).
 
 ## `IXORA_AUTH=none`

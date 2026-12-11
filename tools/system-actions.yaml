@@ -27,8 +27,7 @@ tools:
         required: true
         minLength: 3
         maxLength: 5000
-    security:
-      readOnly: false
+    confirm: true
     annotations:
       readOnlyHint: false
       idempotentHint: false

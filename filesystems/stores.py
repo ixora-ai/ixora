@@ -14,6 +14,12 @@ every agent attaching the same name reaches (agno namespace
   leaves the store off another owner's agent that was applied before
   (``app._agent_load``), so a change takes effect on the next run.
 
+**The notes store.** ``notes`` (:data:`filesystems.attach.NOTES_STORE`) is the
+store a manifest agent attaches by default. The instance owns it: boot creates
+it with no owner and open (:func:`ensure_reserved`, from
+``db.migrate.migrate_databases``), an apply never records an owner for it, and
+nobody, an admin included, makes it private (403 ``file_store_reserved``).
+
 Reading a store's files through agno's ``/filesystem`` routes follows agent
 read access, private or not: whoever may read an agent that holds the store may
 run it, and the agent reads the files for them.
@@ -29,6 +35,10 @@ from sqlalchemy.dialects.postgresql import insert
 
 from db.engine import get_engine
 from db.tables import file_stores
+from filesystems.attach import NOTES_STORE
+
+# Stores the instance owns: open to every agent, owned by no one.
+RESERVED = frozenset({NOTES_STORE})
 
 
 @dataclass(frozen=True)
@@ -46,6 +56,10 @@ class StorePrivate(PermissionError):
 
 class StoreNotFound(LookupError):
     """No agent was ever applied with the name (404 ``file_store_not_found``)."""
+
+
+class StoreReserved(PermissionError):
+    """A store the instance owns; nobody changes it (403 ``file_store_reserved``)."""
 
 
 class NotStoreOwner(PermissionError):
@@ -99,7 +113,7 @@ def claim(name: str, agent_id: str, agent_owner: str | None) -> FileStore:
     with get_engine().begin() as conn:
         conn.execute(
             insert(file_stores)
-            .values(name=name, owner=agent_owner)
+            .values(name=name, owner=None if name in RESERVED else agent_owner)
             .on_conflict_do_nothing(index_elements=[file_stores.c.name])
         )
         row = conn.execute(select(file_stores).where(file_stores.c.name == name)).one()
@@ -112,6 +126,12 @@ def set_private(name: str, private: bool, scoped_user_id: str | None) -> FileSto
     """Make ``name`` private or open. ``scoped_user_id`` is agno's
     ``get_scoped_user_id``: ``None`` for an admin, who may change any store;
     anyone else must own it."""
+    if name in RESERVED:
+        raise StoreReserved(
+            f"The file store {name!r} belongs to the instance: it stays open to "
+            "every agent and has no owner. Attach another shared store to keep "
+            "files private."
+        )
     store = get(name)
     if store is None:
         raise StoreNotFound(f"No agent has been applied with the file store {name!r}.")
@@ -128,3 +148,17 @@ def set_private(name: str, private: bool, scoped_user_id: str | None) -> FileSto
             .returning(*file_stores.c)
         ).one()
     return _row(row)
+
+
+def ensure_reserved() -> None:
+    """Create the stores the instance owns, with no owner and open (boot)."""
+    with get_engine().begin() as conn:
+        for name in sorted(RESERVED):
+            conn.execute(
+                insert(file_stores)
+                .values(name=name, owner=None, private=False)
+                .on_conflict_do_update(
+                    index_elements=[file_stores.c.name],
+                    set_={"owner": None, "private": False},
+                )
+            )

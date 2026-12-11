@@ -16,8 +16,7 @@ After the original returns, for an agent Ixora knows (a code-defined agent,
 :func:`runtime.agents.code_components`, or a stored one, which
 ``app._agent_load`` stamps with :data:`runtime.agents.SURFACE_KEY`), the mode
 is read with :func:`runtime.approvals.effective_mode` for the run's
-``user_id``; a built-in agent's team-member copy reads the mode of the agent it
-copies (:func:`runtime.agents.copied_agent`).
+``user_id``.
 
 The team seam, ``agno.team._tools._determine_tools_for_model``, is wrapped the
 same way: every team run path in ``agno.team._run`` imports it inside the
@@ -160,18 +159,6 @@ def _eligible_team(team: Any) -> bool:
     return isinstance(dependencies, dict) and dependencies.get(STORED_TEAM_KEY) is True
 
 
-def _mode_id(agent: Any) -> str:
-    """The agent id the mode is read and recorded under: a built-in agent's
-    team-member copy (``ibm-i-agent`` in ``ibmi-team``) follows the agent it
-    copies (``ibmi-agent``)."""
-    from runtime.agents import SURFACE_KEY, copied_agent
-
-    dependencies = agent.dependencies
-    if isinstance(dependencies, dict) and SURFACE_KEY in dependencies:
-        return str(agent.id)
-    return copied_agent(agent.id) or str(agent.id)
-
-
 def _shared_functions(agent: Any) -> set[int]:
     """The ids of the ``Function`` objects the agent's toolkits and tools
     hold, shared by every run and every agent that uses them."""
@@ -243,7 +230,7 @@ def apply_mode(agent: Any, functions: list[Any], run_response: Any) -> None:
         agent_id = str(agent.id)
         read = _team_mode
     elif _eligible(agent):
-        agent_id = _mode_id(agent)
+        agent_id = str(agent.id)
         read = functools.partial(effective_mode, agent_id, user_id)
     else:
         return

@@ -252,7 +252,7 @@ def test_findings_checked_as_allobj_carry_a_note() -> None:
         special_authorities=["*ALLOBJ", "*JOBCTL"],
     )
     assert allobj_note("inspect", developer) == (  # type: ignore[arg-type]
-        "profile 'inspect' was checked as DEVUSER (devuser@acmedev), which has "
+        "source 'inspect' was checked as DEVUSER (devuser@acmedev), which has "
         "*ALLOBJ: every object check passes, so these findings say nothing about "
         "least privilege. Check it under a profile without *ALLOBJ."
     )
@@ -336,7 +336,7 @@ async def test_one_run_checks_at_most_the_cap_of_requirements(
         ("release", "*JOBCTL"),
     ]
     assert authority_mod.too_many_requirements(targets, requires) == (
-        "not checked: the profiles declare more than 3 requirements; the first 3 "
+        "not checked: the sources declare more than 3 requirements; the first 3 "
         "were checked"
     )
     del requires["release"]["function_usage"]

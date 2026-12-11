@@ -340,7 +340,7 @@ def _toolkit(daemon: Daemon) -> tuple[Any, Any]:
         pool_key=f"conn:{TARGET_ID}:v1",
         owner="bench",
     )
-    resolved = Resolved(target, "binding")
+    resolved = Resolved(target, "agent")
     mp_mod.resolve_target = lambda *a, **k: resolved  # the DB step, stubbed
     agent = SimpleNamespace(id="bench-agent", dependencies=None)
     return IBMiToolkit(), agent
