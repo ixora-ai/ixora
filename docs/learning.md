@@ -29,7 +29,7 @@ agent = Agent(..., learning=get_learning())
 
 Every code-defined agent calls `get_learning()` with no arguments.
 
-A manifest agent opts in with `learning: true`, `shared` or `isolated` (see [Namespaces](#namespaces)). Apply refuses `learning` together with `options.enable_agentic_memory` or `options.update_memory_on_run`: the legacy keys register a second `update_user_memory` tool that shadows the store's.
+A manifest agent learns by default: a manifest that leaves `learning` out runs as `learning: true`. It writes `false` to turn learning off, or `shared` or `isolated` to choose another namespace (see [Namespaces](#namespaces)). Apply refuses a written `learning` together with `options.enable_agentic_memory` or `options.update_memory_on_run`: the legacy keys register a second `update_user_memory` tool that shadows the store's. When `learning` is left out, those keys turn learning off instead of being refused.
 
 ## One named machine
 
@@ -59,12 +59,12 @@ Entity memory and learned knowledge are kept by namespace. The namespace `shared
 
 | `learning` | Saves to | Reads |
 |---|---|---|
-| `true` | `agent:<id>` | `agent:<id>` and `shared`, taken in turn, without a base entry the agent has its own entry for (the same title, or the same entity) |
+| `true` (default) | `agent:<id>` | `agent:<id>` and `shared`, taken in turn, without a base entry the agent has its own entry for (the same title, or the same entity) |
 | `shared` | `shared` | `shared` |
 | `isolated` | `agent:<id>` | `agent:<id>` |
-| `false` (default) | nothing | nothing |
+| `false` | nothing | nothing |
 
-The four IBM i example agents use `shared`. Apply refuses `true` and `isolated` on an agent id that contains `.`, so that two agents never map to one namespace. An admin copies a learning into the base with `POST /learnings/{learning_id}:promote` (entity memory) or `POST /learnings/knowledge/{content_id}:promote` (learned knowledge), and `GET /learnings/knowledge` lists the learned knowledge of one namespace. agno's own `/learnings` routes follow the same rules for a member (`learning/guard.py`): a member cannot write a learning into `shared` or an `agent:` namespace (`403 admin_required`), and cannot list, read, change or delete one in an agent namespace they may not list with `GET /learnings/knowledge` (`404 learning_not_found`); `GET /learnings` without a namespace leaves those rows out. `DELETE /learnings/users/{user_id}` is refused (`403 admin_required`) while that user owns a row in `shared` or an `agent:` namespace, because agno would delete it with the rest. A member also cannot read the learned-knowledge base through agno's `/knowledge` routes (`403 admin_required`). At boot, `db/migrate.py` moves the learnings of the namespace `ibmi`, which every agent shared before learning modes, to `shared`.
+The four IBM i example agents use `shared`. Apply refuses a written `true` or `isolated` on an agent id that contains `.`, so that two agents never map to one namespace; when `learning` is left out, such an agent runs as `shared`. An admin copies a learning into the base with `POST /learnings/{learning_id}:promote` (entity memory) or `POST /learnings/knowledge/{content_id}:promote` (learned knowledge), and `GET /learnings/knowledge` lists the learned knowledge of one namespace. agno's own `/learnings` routes follow the same rules for a member (`learning/guard.py`): a member cannot write a learning into `shared` or an `agent:` namespace (`403 admin_required`), and cannot list, read, change or delete one in an agent namespace they may not list with `GET /learnings/knowledge` (`404 learning_not_found`); `GET /learnings` without a namespace leaves those rows out. `DELETE /learnings/users/{user_id}` is refused (`403 admin_required`) while that user owns a row in `shared` or an `agent:` namespace, because agno would delete it with the rest. A member also cannot read the learned-knowledge base through agno's `/knowledge` routes (`403 admin_required`). At boot, `db/migrate.py` moves the learnings of the namespace `ibmi`, which every agent shared before learning modes, to `shared`.
 
 ## Storage
 

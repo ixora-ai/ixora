@@ -13,7 +13,8 @@ catalogs (toolsets, knowledge bases, skills, toolkits), and returns:
   (``toolbox``), the skill and toolkit markers the load hook attaches
   (``skills``, ``toolkits``), the Company opt-out it reads (``company:
   false``, stored only then), the file systems it attaches (``filesystem``,
-  :mod:`filesystems.attach`), and ``metadata.ixora`` stamps the version
+  :mod:`filesystems.attach`, always written: by default the Company files
+  read_write and the shared ``notes`` store), and ``metadata.ixora`` stamps the version
   (manifest, digest, git source, model preference). agno projects that
   metadata onto the component row, which is where the definition guard reads
   ``managed_by``. ``id`` is the agent's id, so the load hook knows it before
@@ -58,6 +59,7 @@ from app.manifest.schema import (
     ManifestError,
     SkillRef,
     SkillUse,
+    StoreSpec,
     ToolkitRef,
     ToolkitUse,
 )
@@ -349,42 +351,75 @@ def _resolve_toolkits(
     return markers, uses
 
 
-def _filesystem(manifest: AgentManifestV3) -> tuple[dict[str, Any] | None, list[str]]:
+def _filesystem(manifest: AgentManifestV3) -> tuple[dict[str, Any], list[str]]:
     """``(dependencies.filesystem, warnings)``: the setting as the load hook
-    reads it (:mod:`filesystems.attach`), ``None`` when it turns nothing on.
+    reads it (:mod:`filesystems.attach`), defaults included.
 
     A toolkit narrowed to a tool name the store registers is refused: agno
     keeps the first tool registered under a name, so the two would split the
-    agent's reads and writes between them.
+    agent's reads and writes between them. The default store gives way
+    instead: it is left off, with a warning. Likewise the "Company is off"
+    warning is for a written ``company`` only.
     """
     from agno.fs.toolkit import FileSystemTools
 
     from config import settings
 
     spec = manifest.filesystem
-    marker: dict[str, Any] = {}
+    written = spec.model_fields_set
+    # ``company: none`` is left out of the marker, as the load hook reads it.
+    marker: dict[str, Any] = {} if spec.company == "none" else {"company": spec.company}
     warnings: list[str] = []
-    if spec.company != "none":
-        marker["company"] = spec.company
-        if not settings.features.company:
-            warnings.append(
-                f"filesystem.company {spec.company!r}: Company is off on this "
-                "instance (IXORA_COMPANY), so the agent gets no Company file tools."
-            )
-    if spec.store is not None:
-        marker["store"] = spec.store.model_dump(exclude_none=True)
+    if (
+        spec.company != "none"
+        and "company" in written
+        and not settings.features.company
+    ):
+        warnings.append(
+            f"filesystem.company {spec.company!r}: Company is off on this "
+            "instance (IXORA_COMPANY), so the agent gets no Company file tools."
+        )
+    # The schema turns a written ``none`` into None, so a store is a StoreSpec.
+    store = spec.store if isinstance(spec.store, StoreSpec) else None
+    if store is not None:
         store_tools = set(FileSystemTools.FULL_TOOLS)
-        for ref in manifest.toolkits:
-            if isinstance(ref, str):
-                continue
-            clash = sorted(store_tools.intersection(ref.include_tools or []))
-            if clash:
-                raise ManifestError(
-                    f"toolkits: {ref.name!r} offers {', '.join(clash)}, "
-                    "which the file store registers too; an agent with "
-                    "filesystem.store holds no other file tools."
-                )
-    return marker or None, warnings
+        clash = next(
+            (
+                (ref.name, sorted(store_tools.intersection(ref.include_tools or [])))
+                for ref in manifest.toolkits
+                if not isinstance(ref, str)
+                and store_tools.intersection(ref.include_tools or [])
+            ),
+            None,
+        )
+        if clash is None:
+            marker["store"] = store.model_dump(exclude_none=True)
+        elif "store" in written:
+            raise ManifestError(
+                f"toolkits: {clash[0]!r} offers {', '.join(clash[1])}, "
+                "which the file store registers too; an agent with "
+                "filesystem.store holds no other file tools."
+            )
+        else:
+            warnings.append(
+                f"toolkits: {clash[0]!r} offers {', '.join(clash[1])}, which "
+                f"the default file store {store.name!r} registers too, so "
+                "the agent gets no file store. Write filesystem.store: none to "
+                "say so."
+            )
+    return marker, warnings
+
+
+def _learning(manifest: AgentManifestV3) -> bool | str:
+    """The manifest's ``learning``, or its default when left out: ``true``,
+    except ``false`` beside the legacy memory options and ``shared`` for an id
+    with ``.`` (see :func:`_learning_mode`). A written value is checked as
+    written."""
+    if manifest.learning is not None:
+        return manifest.learning
+    if any(manifest.options.get(key) for key in _LEGACY_MEMORY_KEYS):
+        return False
+    return "shared" if "." in manifest.id else True
 
 
 def _split_options(
@@ -432,19 +467,18 @@ def _split_options(
     return known, overrides
 
 
-def _learning_mode(manifest: AgentManifestV3) -> str | None:
-    """The stored learning mode of the manifest's ``learning`` (``true`` is
-    ``own``), or ``None`` when it is off. Own namespaces write each ``_`` of
-    the id as ``.`` (``learning.namespaces``), so an id with ``.`` is refused
-    for a mode that has one."""
-    value = manifest.learning
+def _learning_mode(agent_id: str, value: bool | str) -> str | None:
+    """The stored learning mode of ``learning`` (``true`` is ``own``), or
+    ``None`` when it is off. Own namespaces write each ``_`` of the id as
+    ``.`` (``learning.namespaces``), so an id with ``.`` is refused for a mode
+    that has one."""
     if not value:
         return None
     mode = "own" if value is True else str(value)
-    if mode != "shared" and "." in manifest.id:
+    if mode != "shared" and "." in agent_id:
         raise ManifestError(
             f"learning: {'true' if value is True else value} needs an agent id "
-            f"without '.', and {manifest.id!r} has one: rename the agent or use "
+            f"without '.', and {agent_id!r} has one: rename the agent or use "
             "learning: shared."
         )
     return mode
@@ -566,10 +600,12 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
     knowledge = _validate_knowledge(manifest.knowledge) if manifest.knowledge else None
     skills, skill_uses = _resolve_skills(manifest.skills, principal)
     toolkits, toolkit_uses = _resolve_toolkits(manifest.toolkits, principal)
+    learning_value = _learning(manifest)
     known, overrides = _split_options(
-        manifest.options, manifest.learning, manifest.followup_model
+        manifest.options, learning_value, manifest.followup_model
     )
-    learning = _learning_mode(manifest)
+    learning = _learning_mode(manifest.id, learning_value)
+    file_marker, file_warnings = _filesystem(manifest)
     if "ixora" in manifest.metadata:
         raise ManifestError("metadata: the key `ixora` is reserved.")
 
@@ -613,7 +649,8 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
                     for use in skill_uses
                 ],
                 "knowledge": manifest.knowledge,
-                "learning": manifest.learning,
+                # The effective values, defaults included.
+                "learning": learning_value,
                 "options": manifest.options,
                 "metadata": manifest.metadata,
                 # Only the opt-out is written: a manifest that keeps the
@@ -621,14 +658,7 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
                 **({} if manifest.company else {"company": False}),
                 # Only when on: an agent without it keeps its digest.
                 **({"allow_override": True} if manifest.allow_override else {}),
-                # Written only when set, so an agent without file systems
-                # keeps the digest it had before the field.
-                **(
-                    {"filesystem": filesystem}
-                    if (filesystem := manifest.filesystem.model_dump(exclude_none=True))
-                    != {"company": "none"}
-                    else {}
-                ),
+                "filesystem": file_marker,
                 # The sources, the Toolbox tools and, with an ibmi source,
                 # its requires and its IBM i tools.
                 **checked.definition,
@@ -639,7 +669,6 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
 
     model_dict, warnings = _model(manifest.model)
     warnings += checked.warnings
-    file_marker, file_warnings = _filesystem(manifest)
     warnings += file_warnings
     warnings += _roles(manifest)
     warnings += _not_queries(tools)
@@ -666,8 +695,7 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
         dependencies["toolkits"] = toolkits
     if not manifest.company:
         dependencies["company"] = False
-    if file_marker is not None:
-        dependencies["filesystem"] = file_marker
+    dependencies["filesystem"] = file_marker
     if checked.toolbox is not None:
         dependencies["toolbox"] = checked.toolbox
     if learning is not None:
@@ -722,9 +750,8 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
         toolkits=toolkit_uses,
         skills=skill_uses,
         shared_store=(
-            store.name
-            if (store := manifest.filesystem.store) is not None
-            and store.scope == "shared"
+            store["name"]
+            if (store := file_marker.get("store")) and store["scope"] == "shared"
             else None
         ),
     )

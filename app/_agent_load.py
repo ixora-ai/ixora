@@ -91,7 +91,7 @@ After the original builds the agent:
   refuses a stored agent with IBM i tools that no manifest defines
   (:mod:`runtime.resolve`).
 - **Learning.** A manifest agent whose ``dependencies.learning`` is ``own``
-  (the manifest's ``learning: true``) or ``isolated`` runs the learning
+  (the manifest's ``learning: true``, its default) or ``isolated`` runs the learning
   machine of its own namespace (:func:`learning.factory.learning_for`) in place
   of the shared one agno resolved from ``{"name": "ixora"}``; ``shared``, or no
   marker, keeps the shared one. An unknown marker turns learning off, and a

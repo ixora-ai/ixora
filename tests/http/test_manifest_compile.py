@@ -352,11 +352,33 @@ def test_each_learning_value_stores_its_mode(value: Any, mode: str) -> None:
     assert compiled.definition["learning"] == value
 
 
-@pytest.mark.parametrize("value", [False, None])
-def test_learning_off_stores_no_machine_and_no_marker(value: Any) -> None:
-    compiled = compile_manifest(**({} if value is None else {"learning": value}))
+def test_learning_off_stores_no_machine_and_no_marker() -> None:
+    compiled = compile_manifest(learning=False)
     assert "learning" not in compiled.config
     assert "learning" not in compiled.config["dependencies"]
+    assert compiled.definition["learning"] is False
+
+
+def test_learning_left_out_is_own() -> None:
+    compiled = compile_manifest()
+    assert compiled.config["dependencies"]["learning"] == "own"
+    assert compiled.definition["learning"] is True
+    assert compiled.digest == compile_manifest(learning=True).digest
+
+
+def test_default_learning_on_an_id_with_a_dot_is_shared() -> None:
+    """The refusal is for a written value; the default falls back."""
+    compiled = compile_manifest(id="sales.eu")
+    assert compiled.config["dependencies"]["learning"] == "shared"
+
+
+def test_default_learning_gives_way_to_legacy_memory() -> None:
+    """The refusal is for a written value; the default leaves learning off."""
+    compiled = compile_manifest(options={"enable_agentic_memory": True})
+    assert "learning" not in compiled.config["dependencies"]
+    assert compiled.definition["learning"] is False
+    with pytest.raises(ManifestError):
+        compile_manifest(learning=True, options={"enable_agentic_memory": True})
 
 
 def test_an_unknown_learning_value_is_refused() -> None:
@@ -1216,15 +1238,43 @@ def test_structural_refusals(body) -> None:
 # --------------------------------------------------------------------------
 
 
-def test_no_filesystem_keeps_the_digest_and_stores_nothing() -> None:
-    """A manifest without the key, or with its defaults, compiles to the
-    definition it had before the key existed."""
-    bare, defaults = compile_manifest(), compile_manifest(filesystem={})
+def test_no_filesystem_gets_the_defaults() -> None:
+    """Left out, an agent reads and writes the Company files and attaches the
+    instance's shared notes store, as if it wrote them."""
+    bare, empty = compile_manifest(), compile_manifest(filesystem={})
+    written = compile_manifest(
+        filesystem={
+            "company": "read_write",
+            "store": {"scope": "shared", "name": "notes"},
+        }
+    )
+    default = {
+        "company": "read_write",
+        "store": {"scope": "shared", "name": "notes", "access": "read_write"},
+    }
 
-    assert "filesystem" not in bare.definition
-    assert "filesystem" not in bare.config["dependencies"]
-    assert bare.digest == defaults.digest
-    assert bare.shared_store is None
+    assert bare.definition["filesystem"] == default
+    assert bare.config["dependencies"]["filesystem"] == default
+    assert bare.digest == empty.digest == written.digest
+    assert bare.shared_store == "notes"
+
+
+@pytest.mark.parametrize("store", ["none", None])
+def test_filesystem_opt_outs(store: Any) -> None:
+    compiled = compile_manifest(filesystem={"company": "none", "store": store})
+
+    assert compiled.definition["filesystem"] == {}
+    assert compiled.config["dependencies"]["filesystem"] == {}
+    assert compiled.shared_store is None
+
+
+def test_default_company_files_say_nothing_while_company_is_off(monkeypatch) -> None:
+    from config import settings
+
+    monkeypatch.setattr(settings.features, "company", False)
+    compiled = compile_manifest()
+
+    assert not any("Company is off" in w for w in compiled.warnings)
 
 
 def test_filesystem_compiles_to_the_definition_and_the_load_marker(
@@ -1256,7 +1306,8 @@ def test_a_derived_store_names_no_shared_store(scope: str) -> None:
     )
 
     assert compiled.config["dependencies"]["filesystem"] == {
-        "store": {"scope": scope, "access": "read"}
+        "company": "read_write",
+        "store": {"scope": scope, "access": "read"},
     }
     assert compiled.shared_store is None
 
@@ -1265,7 +1316,8 @@ def test_the_filesystem_is_part_of_the_digest() -> None:
     read = compile_manifest(filesystem={"company": "read"})
     write = compile_manifest(filesystem={"company": "read_write"})
 
-    assert read.digest != write.digest != compile_manifest().digest
+    assert read.digest != write.digest
+    assert write.digest == compile_manifest().digest
 
 
 def test_company_files_warn_while_company_is_off(monkeypatch) -> None:
@@ -1287,6 +1339,22 @@ def test_a_toolkit_offering_a_store_tool_is_refused(toolkits) -> None:
 
     with pytest.raises(ManifestError, match="read_file"):
         compile_bundle(Bundle.model_validate(body), principal=ALICE)
+
+
+def test_a_toolkit_offering_a_store_tool_drops_the_default_store(toolkits) -> None:
+    """The refusal is for a written store; the default store is left off,
+    with a warning."""
+    body = {
+        "manifest": manifest(
+            toolkits=[{"name": "wiki", "include_tools": ["read_file"]}]
+        )
+    }
+
+    compiled = compile_bundle(Bundle.model_validate(body), principal=ALICE)
+
+    assert "store" not in compiled.config["dependencies"]["filesystem"]
+    assert compiled.shared_store is None
+    assert any("read_file" in w and "notes" in w for w in compiled.warnings)
 
 
 @pytest.mark.parametrize(

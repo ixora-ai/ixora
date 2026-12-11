@@ -9,6 +9,7 @@ private, and the agents the caller may see that attach it.
 - ``PUT /file-stores/{name}`` with ``{"private": true|false}``: the store's
   owner or an admin (403 ``not_file_store_owner``). A private store attaches
   only to its owner's agents, from their next run (:mod:`filesystems.stores`).
+  The instance's ``notes`` store is refused (403 ``file_store_reserved``).
 
 The files themselves are read through agno's ``/filesystem`` routes.
 """
@@ -87,6 +88,8 @@ async def put_file_store(
             store = stores.set_private(name, body.private, get_scoped_user_id(request))
         except stores.StoreNotFound as exc:
             raise ApiError(404, "file_store_not_found", str(exc)) from exc
+        except stores.StoreReserved as exc:
+            raise ApiError(403, "file_store_reserved", str(exc)) from exc
         except stores.NotStoreOwner as exc:
             raise ApiError(403, "not_file_store_owner", str(exc)) from exc
         return store_view(store, _attached(request))

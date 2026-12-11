@@ -162,7 +162,7 @@ def test_other_content_fields(base) -> None:
         description="Different.",
         model=OTHER_MODEL,
         knowledge="User Documents",
-        learning=True,
+        learning=False,
         skills=[{"name": "ops-runbook", "version": 2, "scope": "instance"}],
         options={"markdown": True},
         metadata={"team": "ops"},
@@ -171,7 +171,7 @@ def test_other_content_fields(base) -> None:
         ("content", "name Order Holds → Holds"),
         ("content", f"model (none) → {OTHER_MODEL}"),
         ("content", "knowledge (none) → User Documents"),
-        ("content", "learning (none) → True"),
+        ("content", "learning True → False"),
         ("content", "description ~2 lines"),
         ("content", "+ skill ops-runbook (instance) v2"),
         ("content", "options markdown"),
@@ -256,6 +256,8 @@ def test_model_role_changes_are_content(base) -> None:
 
 
 def test_the_filesystem_is_surface(base) -> None:
+    """A manifest without ``filesystem`` shows its defaults: the Company
+    files read_write and the shared notes store."""
     old = definition(base)
     base["manifest"]["filesystem"] = {
         "company": "read",
@@ -264,10 +266,15 @@ def test_the_filesystem_is_surface(base) -> None:
     new = definition(base)
 
     assert summaries(old, new) == [
-        ("surface", "filesystem.company none → read"),
-        ("surface", "filesystem.store (none) → shared common1-perf (read)"),
+        ("surface", "filesystem.company read_write → read"),
+        (
+            "surface",
+            "filesystem.store shared notes (read_write) → shared common1-perf (read)",
+        ),
     ]
-    assert summaries(new, old) == [
-        ("surface", "filesystem.company read → none"),
-        ("surface", "filesystem.store shared common1-perf (read) → (none)"),
+    base["manifest"]["filesystem"] = {"company": "none", "store": "none"}
+    off = definition(base)
+    assert summaries(old, off) == [
+        ("surface", "filesystem.company read_write → none"),
+        ("surface", "filesystem.store shared notes (read_write) → (none)"),
     ]

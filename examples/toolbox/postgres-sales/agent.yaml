@@ -130,6 +130,7 @@ prebuilt:
     toolsets: [data, monitor, health]
 
 company: false
+filesystem: {company: none}
 
 # A person who runs the agent may name a connection of their own for a
 # source, for one run: ixora agents run <agent> '…' --connection <source>=<name>.

@@ -100,6 +100,11 @@ def migrate_databases() -> None:
     migrate_skills_table(engine)
     ensure_ixora_tables(engine)
 
+    # The shared store every manifest agent attaches by default.
+    from filesystems.stores import ensure_reserved
+
+    ensure_reserved()
+
 
 def ensure_authz_tables(db: PostgresDb | None = None) -> None:
     """Create agno's six authorization tables and its service-accounts table

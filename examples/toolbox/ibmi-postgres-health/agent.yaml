@@ -57,3 +57,4 @@ prebuilt:
     toolsets: [monitor, health]
 
 company: false
+filesystem: {company: none}

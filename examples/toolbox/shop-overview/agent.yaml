@@ -84,3 +84,4 @@ tools:
        ORDER BY FIELD(priority, 'urgent', 'high', 'normal', 'low')
 
 company: false
+filesystem: {company: none}

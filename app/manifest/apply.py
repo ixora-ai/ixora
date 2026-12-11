@@ -19,7 +19,8 @@ Both run one pipeline; diff stops before the write:
    for a service account. An agent that attaches a shared file store is
    refused (403 ``file_store_private``) when the store is private to another
    owner, a diff included, and the first apply with a store's name makes the
-   agent's owner the store's (:mod:`filesystems.stores`). The result names
+   agent's owner the store's (:mod:`filesystems.stores`); the instance's
+   ``notes`` store is neither checked nor claimed. The result names
    the owner (``owner``), and an admin's apply or diff that changes an agent
    someone else owns warns that the owner stays theirs
    (:func:`owner_notice`);
@@ -83,7 +84,7 @@ from connections.service import (
     get_connections_service,
 )
 from db import get_postgres_db
-from filesystems.stores import check_attach, claim
+from filesystems.stores import RESERVED, check_attach, claim
 from runtime.agents import (
     code_components,
     is_manifest_managed,
@@ -348,8 +349,11 @@ def _decide(
         )
     # Who owns the agent, for its shared file store (filesystems.stores).
     agent_owner = current.owner if current.exists else creator
-    if compiled.shared_store is not None:
-        check_attach(compiled.shared_store, compiled.agent_id, agent_owner)
+    # A store the instance owns (``notes``) is open to every agent and made
+    # at boot, so it is neither checked nor claimed.
+    store = compiled.shared_store
+    if store is not None and store not in RESERVED:
+        check_attach(store, compiled.agent_id, agent_owner)
     from sources.service import (
         check_applier,
         diff_results,
@@ -429,8 +433,9 @@ def _decide_write(
         if write
         else None
     )
-    if write and compiled.shared_store is not None:
-        claim(compiled.shared_store, compiled.agent_id, agent_owner)
+    store = compiled.shared_store
+    if write and store is not None and store not in RESERVED:
+        claim(store, compiled.agent_id, agent_owner)
     if not current.exists:
         return _Outcome(
             "created",

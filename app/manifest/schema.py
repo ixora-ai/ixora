@@ -43,6 +43,7 @@ from pydantic import (
 )
 
 from connections.signon import SpecialAuthority
+from filesystems.attach import NOTES_STORE
 from runtime.authority import MAX_CHECKED, Finding
 
 # The most each list and map of a manifest holds, and the most JSON each
@@ -385,18 +386,34 @@ class StoreSpec(_Strict):
 
 
 class FileSystemSpec(_Strict):
-    """The agent's file systems: the shared Company files and its own store."""
+    """The agent's file systems: the shared Company files and its own store.
+
+    Left out, an agent reads and writes the Company files and attaches the
+    instance's shared notes store."""
+
+    # The compiler tells a default from a written value by
+    # ``model_fields_set`` (app.manifest.compile).
 
     company: Literal["none", "read", "read_write"] = Field(
-        default="none",
+        default="read_write",
         description=(
             "The Company file tree (wiki/, goals/, tasks/), under agno's rules. "
-            "Everyone on the instance reads what the agent writes there."
+            "Everyone on the instance reads what the agent writes there. "
+            "Default read_write; read or none narrows it."
         ),
     )
-    store: StoreSpec | None = Field(
-        default=None, description="An agno FileSystem store; omit for none."
+    store: StoreSpec | Literal["none"] | None = Field(
+        default_factory=lambda: StoreSpec(scope="shared", name=NOTES_STORE),
+        description=(
+            "An agno FileSystem store. Default: the instance's shared store "
+            f"{NOTES_STORE!r}; `none` (or null) for no store."
+        ),
     )
+
+    @field_validator("store", mode="after")
+    @classmethod
+    def _none_store(cls, value: Any) -> StoreSpec | None:
+        return None if value == "none" else value
 
 
 API_VERSION_V3: Literal["ixora/v3"] = "ixora/v3"
@@ -516,9 +533,9 @@ class AgentManifestV3(_Strict):
     learning: bool | Literal["shared", "isolated"] | None = Field(
         default=None,
         description=(
-            "Where the agent's learnings go. `true`: its own namespace, and it "
-            "also reads the instance base. `shared`: the instance base. "
-            "`isolated`: its own namespace only. `false` (default): off."
+            "Where the agent's learnings go. `true` (default): its own "
+            "namespace, and it also reads the instance base. `shared`: the "
+            "instance base. `isolated`: its own namespace only. `false`: off."
         ),
     )
     company: bool = Field(

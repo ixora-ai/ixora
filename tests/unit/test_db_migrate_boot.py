@@ -48,6 +48,7 @@ class _RecordingManager:
 def patched(monkeypatch: pytest.MonkeyPatch):
     """Patch the helper's collaborators; yield the recording manager."""
     import db.migrate as migrate
+    import filesystems.stores
     import registry.databases
     import skills.store
 
@@ -83,6 +84,7 @@ def patched(monkeypatch: pytest.MonkeyPatch):
     # tier has no Postgres, so stub it out (skills.store is imported lazily).
     monkeypatch.setattr(migrate, "ensure_ixora_tables", lambda engine: None)
     monkeypatch.setattr(skills.store, "migrate_skills_table", lambda engine: None)
+    monkeypatch.setattr(filesystems.stores, "ensure_reserved", lambda: None)
     # ``_migrate_databases`` imports this lazily, so patch it at the source.
     monkeypatch.setattr(registry.databases, "create_knowledge_entries", lambda: [])
     return _RecordingManager
@@ -207,6 +209,7 @@ def test_authz_tables_come_before_the_ixora_schema(
     """The ``ixora`` sync's role move writes to agno's grouping and audit
     tables, so they exist first."""
     import db.migrate as migrate
+    import filesystems.stores
     from db.migrate import migrate_databases
 
     monkeypatch.setattr(
@@ -214,15 +217,22 @@ def test_authz_tables_come_before_the_ixora_schema(
         "ensure_ixora_tables",
         lambda engine: patched.calls.append(("ixora", {})),
     )
+    monkeypatch.setattr(
+        filesystems.stores,
+        "ensure_reserved",
+        lambda: patched.calls.append(("notes", {})),
+    )
 
     migrate_databases()
 
-    assert patched.calls[-5:] == [
+    # The instance's notes store is made once its table exists.
+    assert patched.calls[-6:] == [
         ("learning", {}),
         ("authz", {}),
         ("metrics", {}),
         ("company", {}),
         ("ixora", {}),
+        ("notes", {}),
     ]
 
 

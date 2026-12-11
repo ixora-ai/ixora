@@ -9,3 +9,4 @@ sources:
   system: {type: ibmi, connection: acmedev}
 tool_files: [tools/read.yaml, tools/write.yaml]
 company: false
+filesystem: {company: none}

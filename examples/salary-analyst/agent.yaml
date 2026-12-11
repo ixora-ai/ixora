@@ -9,3 +9,4 @@ sources:
   system: {type: ibmi, connection: acmedev}
 tool_files: [tools/salary.yaml]
 company: false
+filesystem: {company: none}

@@ -226,7 +226,11 @@ def test_the_runtime_view_shows_the_sources(
     client: TestClient,  # noqa: F811
     sales,
     toolbox,
+    monkeypatch,
 ) -> None:
+    # A manifest agent attaches the shared notes store by default, so the
+    # view reads the stores; this test has no database.
+    monkeypatch.setattr("runtime.router.list_file_stores", lambda: [])
     view = client.get("/agents/sales/runtime").json()
     assert [s["name"] for s in view["sources"]] == ["prod", "shop"]
     assert client.get("/agents/order-holds/runtime").json()["sources"] == []
