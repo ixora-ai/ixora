@@ -283,7 +283,7 @@ def _in_flight_detail(run_id: str, status: str) -> str:
         "finishes. If nothing is executing (the process that continued it "
         "stopped), send a continue with no answers: it resumes the run from "
         "its stored state, runs a call stored as confirmed that has no result, "
-        "and rejects each call still waiting for an answer. A run that rode "
+        "and rejects each call still waiting for a confirmation. A run that rode "
         "the durable queue resumes on a queue worker, and the continue answers "
         "202 with status PENDING when no worker starts it within 30 seconds."
     )

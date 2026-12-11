@@ -414,7 +414,7 @@ def test_answering_a_running_run_is_refused(
     """A run stored as RUNNING is refused answers, and the refusal names the
     way out when nothing is executing (the process of a background continue
     stopped): a continue with no answers resumes it and rejects the call
-    still waiting for an answer."""
+    still waiting for a confirmation."""
     gate.open()
     member = callers.headers(MEMBER)
     paused = _paused_agent_run(app, member)
