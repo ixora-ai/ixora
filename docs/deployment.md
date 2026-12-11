@@ -83,7 +83,7 @@ Access is in [auth/README.md](../auth/README.md#company-os-and-ixora-assistant).
 
 - An agent module declares a plain module-level `AGENT_ID` string. It names the agent and selects its instruction file `agents/instructions/<AGENT_ID>.md`.
 - The pack entry declares the same ID and points at the object as `"module:attr"`.
-- Keep the two in sync. Copy an entry in `app/packs/catalog/ibmi_core.py` when you add one.
+- Keep the two in sync. Copy the `agent(...)` entry in `app/packs/catalog/template.py` when you add one.
 - When `IXORA_SYSTEM_ID` is set, a code-defined component's runtime ID gets the suffix `--<system-id>` (see [config.md](config.md#multi-system-identity)).
 
 ## Artifact index

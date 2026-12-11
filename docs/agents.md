@@ -103,7 +103,7 @@ Each agent exists in two variants:
 
 Team members use `IXORA_TEAM_MODEL` or `defaults.team_model` when set, and the default model otherwise. An agent on the default model follows a change of it with no restart. The full resolution order is in [config.md](config.md#model-selection).
 
-On a running instance, an admin changes one team member's model with `ixora teams set-model ibmi-team --member <member_id> <provider:model-id>`, until the instance restarts ([teams.md](teams.md)). An applied example agent's model is set as any manifest agent's ([agent-builder.md](agent-builder.md#ownership-versions-and-wiring)).
+On a running instance, an admin changes one team member's model with `ixora teams set-model ibmi-team --member <member_id> <provider:model-id>`, until the instance restarts ([teams.md](teams.md)). To keep the change across restarts, an admin runs `ixora agents set-model <member_id> <provider:model-id>` with the member's id (for example `ibm-i-agent`); the override is stored in `ixora.agent_wiring`. An applied example agent's model is set as any manifest agent's ([agent-builder.md](agent-builder.md#ownership-versions-and-wiring)).
 
 ### Defaults
 

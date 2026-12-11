@@ -98,7 +98,7 @@ A connection is `personal` (its owner's) or `instance` (every member reads, chec
 | `GET /connections/{ref}` | `connections:read` | One connection. |
 | `PATCH /connections/{ref}` | `connections:write` | Body `{document?, secrets}`: a changed document (same type) or new secret values. Signs on with the new values, then bumps `credential_version`. `409 connection_managed` for an agent-owned connection. |
 | `POST /connections/{ref}/check` | `connections:write` | Sign on again; an IBM i also refreshes its system name, release, special authorities and group profile. |
-| `POST /connections/{ref}/explore` | `connections:run` | One read-only operation as one of the caller's connections or an instance connection. |
+| `POST /connections/{ref}/explore` | `connections:run` | One operation as one of the caller's personal connections or an instance connection. On an IBM i it is read-only (access capped at `read call`, one SELECT, WITH or VALUES). On a Toolbox type, `sql` runs through the type's `execute_sql` tool and is limited only by the login's grants ([connections.md → Exploration](connections.md#exploration)). |
 | `DELETE /connections/{ref}` | `connections:delete` | `409 connection_in_use` while an agent's source uses the connection; `409 connection_managed` for an agent-owned connection. Deletes its vault secrets. |
 
 ### Agent runtime (`runtime/router.py`)

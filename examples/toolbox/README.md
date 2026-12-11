@@ -125,7 +125,7 @@ The expected answers to the demo questions are in [`dev/ixora-tb/README.md`](../
 
 ## Run them on your own databases
 
-`postgres-sales`, `mysql-support` and `shop-overview` run on any Postgres or MySQL server that holds the demo data. The scripts in `dev/ixora-tb/seed/postgres` and `dev/ixora-tb/seed/mysql` create it: the demo stack runs them in file order when a database starts on an empty volume. They create the logins first (Postgres `shop` and `shop_ro`, MySQL `support_ro`), then load `01-shop.sql` into the database `shop` and `01-support.sql` into the database `support`. Run them the same way on your server, or create those logins yourself before you load the two SQL files.
+`postgres-sales`, `mysql-support` and `shop-overview` run on any Postgres or MySQL server that holds the demo data. The scripts in `dev/ixora-tb/seed/postgres` and `dev/ixora-tb/seed/mysql` create it: the demo stack runs them in file order when a database starts on an empty volume. On Postgres, `00-roles.sh` creates the logins `shop` and `shop_ro` before `01-shop.sql` loads the database `shop`. On MySQL, `01-support.sql` loads the database `support` and `02-users.sh` then creates and grants the login `support_ro`. Run them the same way on your server, or create those logins yourself before you load the two SQL files.
 
 For a Postgres agent, store a connection with the name its source uses, or with any name and map it with `--connection`. `connections add` stores a personal connection unless an admin passes `--scope instance`, and an agent that runs on your personal connection lends it to everyone who may run the agent, so `apply` asks you to confirm that lend (`--yes` confirms it without the prompt).
 

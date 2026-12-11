@@ -112,7 +112,7 @@ A new agent is an `ixora/v3` manifest, not code: write an `agent.yaml` and apply
 
 1. Copy `agents/ibmi_sysadmin_agent.py` (the canonical agent) to `agents/<your_agent>.py`. Keep `AGENT_ID` a plain module-level string: it names the agent and selects its instruction file.
 2. Write the mission in `agents/instructions/<agent-id>.md`. See [docs/writing-agent-instructions.md](docs/writing-agent-instructions.md).
-3. Declare the agent in a pack under `app/packs/catalog/`, copying an entry in `ibmi_core.py`. A new pack goes in `ALL_PACKS` in `app/packs/catalog/__init__.py`; `app/packs/catalog/template.py` is a worked example. The pack must be selected in `app/config/deployments/full.yaml` (the default, `packs: all`, selects every pack).
+3. Declare the agent in a pack under `app/packs/catalog/`, copying the `agent(...)` entry in `app/packs/catalog/template.py`. A new pack goes in `ALL_PACKS` in `app/packs/catalog/__init__.py`; `app/packs/catalog/template.py` is a worked example. The pack must be selected in `app/config/deployments/full.yaml` (the default, `packs: all`, selects every pack).
 4. Run `make manifest` to regenerate `app/config/deployments/manifest.json`.
 5. Add it to [docs/agents.md](docs/agents.md) and to the artifact index in [docs/deployment.md](docs/deployment.md).
 

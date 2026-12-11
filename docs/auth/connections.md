@@ -149,8 +149,8 @@ A tool's source comes from the agent object's own `dependencies`, never from the
 
 A Toolbox source's calls run in the agent's Toolbox child process, which loads the source's connection document and secrets. A run override runs them in a separate process for that run.
 
-- A source whose connection was removed refuses the call with `source_connection_gone`.
-- A personal or agent-owned connection whose owner is disabled refuses the call with `connection_owner_disabled`.
+- The run guard refuses a run whose source's connection was removed with 409 `source_connection_gone`, and a run whose personal or agent-owned connection belongs to a disabled owner with 409 `connection_owner_disabled` ([Run guard](#run-guard)).
+- An IBM i tool call that meets either case anyway returns `RUNTIME_CONNECTION_UNAVAILABLE` with that reason in its message. A Toolbox tool call fails with the same reason.
 - A connection whose password cannot be revealed (it no longer decrypts, or the vault is unavailable) returns `RUNTIME_CONNECTION_UNAVAILABLE`.
 
 Each IBM i result envelope carries `meta.ran_as` (`USER@SYSTEM`, or the host when the system name is unknown), `meta.connection` (the connection name) and `meta.via` (`agent` or `override`). A resolved call updates `connections.last_used_at` at most once every 300 seconds per connection.

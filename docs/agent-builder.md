@@ -14,7 +14,7 @@ This page covers the platform side: the manifest format, what apply stores, vers
 
    This writes `agent.yaml` and `instructions.md`. The manifest has one inline `ibmi` source named `main` and one read-only tool, `system_status`. `--source-type postgres`, `mysql` or `sqlite` writes a starter for that type instead.
 
-2. Edit the manifest and tools. Run one SQL tool read-only as one of your connections or an instance connection:
+2. Edit the manifest and tools. Run one SQL tool as one of your connections or an instance connection (read-only on an IBM i; on another type, limited by the login's grants):
 
    ```bash
    ixora explore -c <connection> tool system_status agents/order-holds
@@ -170,7 +170,7 @@ The first apply makes the caller the agent's **owner** (agno's `components.user_
 
 ## Database sources (`ixora/v3`, prototype)
 
-An `ixora/v3` manifest carries its own database connections under `sources`, in MCP Toolbox for Databases' YAML schema, and its tools under `tools`, keyed by name. A source of `type: ibmi` runs natively over Mapepire on a managed connection; every other type runs in a Toolbox child process that the API starts for the agent on first use and stops when it is idle. `ixora agents apply` creates, updates and removes the sources, so a v3 agent needs no `connections add`. The schema is [`agent-manifest.v3.schema.json`](schemas/agent-manifest.v3.schema.json), and [`examples/toolbox`](../examples/toolbox) holds six complete agents and a team.
+An `ixora/v3` manifest carries its own database connections under `sources`, in MCP Toolbox for Databases' YAML schema, and its tools under `tools`, keyed by name. A source of `type: ibmi` runs natively over Mapepire on a managed connection; every other type runs in a Toolbox child process that the API starts for the agent on first use and stops when it is idle. `ixora agents apply` creates, updates and removes the connections of the agent's inline sources, so an agent whose sources are all inline needs no `connections add`. A source that names a stored connection (`connection: <name>`, or `--connection <source>=<name>` at apply) needs that connection first. The schema is [`agent-manifest.v3.schema.json`](schemas/agent-manifest.v3.schema.json), and [`examples/toolbox`](../examples/toolbox) holds six complete agents and a team.
 
 ```yaml
 apiVersion: ixora/v3
