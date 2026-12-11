@@ -40,12 +40,12 @@ logger = logging.getLogger(__name__)
 # Sent to MCP clients in the initialize response: the only usage guidance a
 # client model gets in-protocol.
 MCP_INSTRUCTIONS = (
-    "Ixora runs AI agents and teams that work on IBM i. "
+    "Ixora runs AI agents and teams that work on databases, IBM i included. "
     "Call get_agentos_config first: it lists the agents, teams and workflows you can run, with their ids. "
     "run_agent and run_team wait for the reply. If your client times out a call sooner than a run takes, "
     "start it with run_agent_async or run_team_async, poll get_run_status, then call get_run_result. "
     "A run that returns PAUSED waits for a decision on a tool call: resolve its requirements and call continue_run. "
-    "IBM i tools run on the connection each source of the agent names."
+    "Each tool runs on the connection its source names."
 )
 
 
