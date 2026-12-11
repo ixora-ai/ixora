@@ -46,7 +46,7 @@ A store's tools take names that a toolkit could also offer, and agno keeps only 
 
 ### The Company files
 
-`company: read` gives `list_company_files`, `read_company_file` and `search_company_files`. `company: read_write` adds `write_company_file` and `save_company_page`, and `save_company_page` pauses the run for the user to confirm. A manifest agent never gets the `notes/` folder or `delete_company_file`. The Company files need `IXORA_COMPANY` on: while it is off, apply warns and the agent loads without these tools.
+`company: read` gives `list_company_files`, `read_company_file` and `search_company_files`. `company: read_write` adds `write_company_file` and `save_company_page`, and `save_company_page` pauses the run for the user to confirm. `wiki/`, `wiki/rules.md` included, changes only through `save_company_page`; a Goal's folder holds its `status.md` and what agents found. The Company files need `IXORA_COMPANY` on: while it is off, apply warns and the agent loads without these tools.
 
 The `company` key (the Company tools for Goals, Projects and Tasks) is separate from `filesystem.company`, and each can be on without the other.
 
