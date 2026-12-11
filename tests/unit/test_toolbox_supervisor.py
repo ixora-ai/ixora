@@ -728,3 +728,48 @@ def test_only_the_runs_own_tool_name_reads_as_a_load_that_worked(
     forged = {"s": {"type": "sqlite", "database": "/data/forge.db"}}
     with pytest.raises(service.ToolboxRejected):
         service.validate(forged, {}, [], {})
+
+
+def _fake_parse_error(tmp_path: Path, path_expr: str) -> Path:
+    """A Toolbox binary that prints a parse error naming ``path_expr`` (Python
+    evaluated in the fake, with ``config`` the path passed with --config)."""
+    fake = tmp_path / "toolbox"
+    fake.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "config = sys.argv[sys.argv.index('--config') + 1]\n"
+        f"named = {path_expr}\n"
+        "sys.stderr.write('Error: unable to parse config file at \"' + named"
+        ' + \'": yaml: unknown field "databse"\\n\')\n'
+        "sys.exit(1)\n"
+    )
+    fake.chmod(0o755)
+    return fake
+
+
+def test_a_parse_error_naming_the_runs_scratch_file_is_a_parse_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Toolbox's parse error for the file validate passed with --config is a
+    :class:`ToolboxParseError`, and its text names the source document."""
+    monkeypatch.setenv("IXORA_TOOLBOX_BIN", str(_fake_parse_error(tmp_path, "config")))
+    good = {"s": {"type": "sqlite", "database": "/data/a.db"}}
+    with pytest.raises(service.ToolboxParseError) as info:
+        service.validate(good, {}, [], {})
+    assert "the source document" in str(info.value)
+    assert "ixora-toolbox-" not in str(info.value)
+
+
+def test_a_parse_error_naming_another_path_is_a_plain_rejection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same words for any other path, which a source could echo, are a
+    plain :class:`ToolboxRejected`, not a parse error."""
+    monkeypatch.setenv(
+        "IXORA_TOOLBOX_BIN",
+        str(_fake_parse_error(tmp_path, "'/data/acmedev/tools.yaml'")),
+    )
+    good = {"s": {"type": "sqlite", "database": "/data/a.db"}}
+    with pytest.raises(service.ToolboxRejected) as info:
+        service.validate(good, {}, [], {})
+    assert type(info.value) is service.ToolboxRejected
