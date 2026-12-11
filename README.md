@@ -142,7 +142,7 @@ After any of the three installs:
    ixora agents run my-agent 'Which tables are in the database?'
    ```
 
-   The agent answers with the tables of your database. For an IBM i, leave out `--source-type` and pass `--connection main=acmedev`.
+   The agent answers with the tables of your database. For an IBM i, use `--source-type ibmi` and pass `--connection main=acmedev`.
 
 5. Open the web UI, already signed in:
 
