@@ -76,7 +76,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "a2a-sdk", specifier = ">=1.2.2,<2" },
-    { name = "agno", extras = ["os", "mcp", "postgres", "pgvector", "anthropic", "openai", "google", "ollama", "a2a", "slack"], specifier = ">=3.3.0,<4" },
+    { name = "agno", extras = ["os", "mcp", "postgres", "pgvector", "anthropic", "openai", "google", "ollama", "a2a", "slack"], specifier = ">=3.3.2,<4" },
     { name = "aioboto3" },
     { name = "anthropic", specifier = ">=0.77.1" },
     { name = "boto3" },
@@ -110,7 +110,7 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "agno"
-version = "3.3.0"
+version = "3.3.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "agnoctl" },
@@ -124,9 +124,9 @@ dependencies = [
     { name = "rich" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/14/cd/3b8d05b6d53ea7bb6a111e63a42507c5b4ac4d015e1d4f5c7b89e34fe5e8/agno-3.3.0.tar.gz", hash = "sha256:d8e31a877414f8ccaa68ceab67633c4d6e316f352950b666b8c52c64f9df0548", size = 4829339, upload-time = "2026-12-02T14:16:29.242Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/91/47/27d29ab2843f0383d54b19fccc957789280ebd77e2920f89eee665ae1649/agno-3.3.2.tar.gz", hash = "sha256:f659e716af8acb85a2fdd9b47cac38315799302be0fa0110b605c8fb569f4ac2", size = 4955332, upload-time = "2026-12-08T21:28:07.553Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/68/85/d0bdf12b1fd641eb305e107aa23232390181a843ade1853515c34c26e28f/agno-3.3.0-py3-none-any.whl", hash = "sha256:940d2afc3d72ee1db78367117a4af9f773e243271ebe0423af1bb4f963783ee7", size = 5412749, upload-time = "2026-12-02T14:16:26.681Z" },
+    { url = "https://files.pythonhosted.org/packages/96/70/eba62e974879e102b3f0a9f8c67daf0ff1ba205b092d14cefbe8938a8b2b/agno-3.3.2-py3-none-any.whl", hash = "sha256:a574304e9fdb931e5d2fa69c3925b70e14a811bbc336d80c386f1c24283ba016", size = 5545671, upload-time = "2026-12-08T21:28:04.907Z" },
 ]
 
 [package.optional-dependencies]
