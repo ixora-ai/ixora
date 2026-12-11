@@ -8,7 +8,10 @@ from the platform default (:func:`agents.base.get_model`), which always
 resolves to a model, so the instance boots with no provider configured; the
 first Ixora Assistant or Mini Agent run then fails at the provider. Ixora
 Assistant also gets the tools that approve or reject, from its chat, a run it
-started that paused (:mod:`app.assistant_approvals`).
+started that paused (:mod:`app.assistant_approvals`). It also knows the platform around it: its
+instructions say that the ``ixora`` CLI and the web UI exist, and a tool
+searches the Ixora documentation site for the command to give
+(:mod:`app.assistant_platform`).
 
 Ixora Assistant keeps notes for each person apart (:func:`assistant_notes`): an
 agno ``FileSystem`` on the OS database in the namespace
@@ -70,6 +73,7 @@ from app.assistant_approvals import (
     APPROVAL_TOOLS,
     AssistantTeam,
 )
+from app.assistant_platform import DOCS_TOOLS, PLATFORM_INSTRUCTIONS
 from app.assistant_decisions import install_assistant_decisions
 from app.company_access import install_company_access
 from config import settings
@@ -113,7 +117,7 @@ def company_options() -> dict[str, Any]:
             name=MANAGER_NAME,
             model=get_model(),
             access_docs=False,
-            tools=list(APPROVAL_TOOLS),
+            tools=[*APPROVAL_TOOLS, *DOCS_TOOLS],
             notes=notes,
             # agno's manager prompt names itself "Super Agent"; extra
             # instructions are appended after it.
@@ -121,6 +125,8 @@ def company_options() -> dict[str, Any]:
                 f"Your name is {MANAGER_NAME}, not Super Agent. Use that name "
                 "whenever you introduce or refer to yourself.\n\n"
                 + APPROVAL_INSTRUCTIONS
+                + "\n\n"
+                + PLATFORM_INSTRUCTIONS
             ),
         ),
         # Served on agno's /filesystem routes, each person's own partition.
