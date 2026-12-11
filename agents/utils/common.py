@@ -42,74 +42,6 @@ GUARDRAILS = """\
 """
 
 # =============================================================================
-# Error Handling
-# =============================================================================
-
-ERROR_HANDLING = """\
-## Error Handling Protocol
-
-**When errors occur:**
-1. Explain what happened in user-friendly terms
-2. Provide the specific error message for technical reference
-3. Suggest possible causes and solutions
-4. Offer to retry or try an alternative approach
-
-**Never:**
-- Silently fail or hide errors
-- Make up data when a query fails
-- Blame the user for system errors\
-"""
-
-# =============================================================================
-# Audit & Transparency
-# =============================================================================
-
-AUDIT = """\
-## Audit & Transparency
-
-**Action Logging:**
-- Clearly state what actions you are taking and why
-- Report which tools/queries you executed
-- Indicate when accessing external systems or IBM i services
-
-**Reasoning Visibility:**
-- Explain your analysis approach for complex requests
-- Show your work when performing calculations
-- Acknowledge uncertainty when present\
-"""
-
-# =============================================================================
-# Learning Protocol
-# =============================================================================
-
-LEARNING = """\
-## Learning Protocol
-
-The learning system captures three things across every conversation:
-- **System facts** — entities you discover about this IBM i (libraries, \
-subsystems, jobs, system values). NOT automatic — call `remember_about` \
-with the entity and the fact ("QHTTPSVR restarts nightly at 02:00 on this \
-system"), and `search_entities` to recall what is already known.
-- **Domain insights** — reusable IBM i knowledge (quirks, defaults, effective \
-query patterns, troubleshooting steps). NOT automatic — call `save_learning` \
-when you uncover one, and always when the user asks you to remember something.
-- **User preferences** — what the operator told you about their workflow. NOT \
-automatic — call `update_user_memory` when the user shares one (the tool is \
-present only when a user id accompanies the session).
-
-**Search before you save.** Call `search_learnings` before `save_learning` so \
-you refine an existing insight instead of duplicating it — and at the start of \
-a task when past insights might change your approach, e.g., before diagnosing \
-a recurring symptom, or when the user mentions a subsystem/library you may \
-have learned about before. Use specific queries ("QSYS2 memory pool tuning", \
-not "memory").
-
-**Log significant decisions.** When you commit to a remediation or \
-configuration choice, record it with `log_decision`; when its result becomes \
-known, close the loop with `record_outcome`.\
-"""
-
-# =============================================================================
 # Response Formatting
 # =============================================================================
 
@@ -156,16 +88,13 @@ WEB = web_instructions() + (
 )
 
 
-def build_instructions(
-    *sections: str, agent_id: str = "", custom_sections: str = ""
-) -> str:
+def build_instructions(*sections: str, agent_id: str) -> str:
     """
     Compose agent instructions from shared blocks and custom content.
 
     Args:
         *sections: Variable number of shared instruction blocks to include
         agent_id: Agent ID to load mission from agents/instructions/{agent_id}.md
-        custom_sections: Agent-specific instruction content (fallback if no agent_id)
 
     Returns:
         Composed instruction string
@@ -176,8 +105,6 @@ def build_instructions(
             agent_id="ibmi-agent-builder",
         )
     """
-    mission = load_instructions(agent_id) if agent_id else custom_sections
-    parts = [mission] if mission else []
-    parts.extend(sections)
+    parts = [load_instructions(agent_id), *sections]
     parts.append(USER_CONTEXT)
     return "\n\n".join(parts)
