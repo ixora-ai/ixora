@@ -62,10 +62,12 @@ from auth.audit import BOOT, CONTAINER_EXEC, record
 from auth.context import current_principal
 from auth.passwords import check_strength, hash_password, verify_password
 from auth.roles import (
+    SCHEDULER_ROLE,
     grouping,
     lock_roles,
     no_role,
     principal_role_slug,
+    refuse_scheduler_role,
     role_exists,
     role_name,
     role_not_found,
@@ -1295,6 +1297,7 @@ class PrincipalService:
                     )
             if not role_exists(role):
                 raise role_not_found(role)
+            refuse_scheduler_role(role)
             principal_id = tx.execute(
                 insert(principals)
                 .values(id=uuid4(), name=name, created_by=created_by)
@@ -1331,6 +1334,7 @@ class PrincipalService:
             row = self._row(tx, name)
             if not role_exists(role):
                 raise role_not_found(role)
+            refuse_scheduler_role(role)
             if role != "admin":
                 _refuse_last_admin(tx, row, name)
             _gate_control_plane_admin(tx, row.id, role)
@@ -1485,6 +1489,11 @@ class PrincipalService:
             if not role_exists(role):
                 roles = [r for slug in store.list_roles() if (r := role_name(slug))]
                 raise ValueError(f"no role {role!r}. Roles: {', '.join(roles)}")
+            if role == SCHEDULER_ROLE:
+                raise ValueError(
+                    f"the {SCHEDULER_ROLE} role belongs to the scheduler's own "
+                    "service account and cannot be given to a user"
+                )
             created = tx.execute(
                 insert(principals)
                 .values(id=uuid4(), name=name)

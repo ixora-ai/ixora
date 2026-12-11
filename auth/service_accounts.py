@@ -15,6 +15,12 @@ An account without a role row was minted before roles: it keeps its stored
 scopes and never resyncs.
 
 A table that does not exist yet (nothing minted, nothing scheduled) has no rows.
+
+One account is the system's: ``scheduler-worker``, declared to agno as its
+scheduler account (:func:`scheduler_account`) and created by agno at startup.
+It has no owner and no row in ``ixora.service_account_roles``: agno decides
+its requests on the live ``scheduler`` role. No route revokes, re-roles or
+re-mints it.
 """
 
 from __future__ import annotations
@@ -25,6 +31,7 @@ import time
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cache
 from typing import Any
 from uuid import UUID
 
@@ -32,15 +39,64 @@ from agno.db.schemas.service_accounts import (
     SERVICE_ACCOUNT_PRINCIPAL_PREFIX,
     ServiceAccount,
 )
+from agno.os.authz import Role
+from agno.os.authz import ServiceAccount as DeclaredAccount
 from sqlalchemy import func, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Connection, Engine, Row
 
-from auth.roles import grouping, lock_roles, meet, role_name, role_scopes, role_slug
+from app.errors import ApiError
+from auth.roles import (
+    SCHEDULER_ROLE,
+    TEMPLATES,
+    grouping,
+    lock_roles,
+    meet,
+    role_name,
+    role_scopes,
+    role_slug,
+)
 from db.session import get_postgres_db
 from db.tables import LOCAL_PRINCIPAL_ID, SCHEMA, service_account_roles
 
 logger = logging.getLogger(__name__)
+
+# The scheduler's own service account (agno's default name).
+SCHEDULER_ACCOUNT = "scheduler-worker"
+
+
+@cache
+def scheduler_account() -> DeclaredAccount:
+    """The scheduler's account as declared to agno
+    (``Authorization(scheduler_service_account=...)``), holding the
+    ``scheduler`` role. agno creates its row at startup with a fixed id and
+    authorizes each scheduled request against the role as it is stored."""
+    template = TEMPLATES[SCHEDULER_ROLE]
+    return DeclaredAccount(
+        SCHEDULER_ACCOUNT,
+        Role(
+            role_slug(SCHEDULER_ROLE),
+            scopes=[*template.scopes],
+            name=SCHEDULER_ROLE,
+            description=template.description,
+        ),
+    )
+
+
+def is_scheduler_account(account_id: object) -> bool:
+    """Whether ``account_id`` is the id of the scheduler's account."""
+    return account_id == scheduler_account()._id
+
+
+def scheduler_account_refusal() -> ApiError:
+    """``403 system_service_account``: no route mints, re-roles, rotates or
+    revokes the scheduler's account."""
+    return ApiError(
+        403,
+        "system_service_account",
+        f"{SCHEDULER_ACCOUNT} is the scheduler's own service account: it "
+        "cannot be minted, given another role, rotated or revoked.",
+    )
 
 
 @dataclass(frozen=True)

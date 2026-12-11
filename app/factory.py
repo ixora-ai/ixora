@@ -347,11 +347,19 @@ def authorization() -> Authorization:
     role and assignment changes, and the decision trail of each request
     (:mod:`auth.audit`, :mod:`auth.decisions`). It also has AgentOS serve
     ``GET /authz/audit`` and ``GET /authz/decisions``, which ixora's route
-    policy leaves to admins."""
+    policy leaves to admins.
+
+    ``scheduler_service_account`` is the account agno's scheduler sends its
+    requests as (:func:`auth.service_accounts.scheduler_account`). agno
+    creates its row at startup, once, and refuses startup when its role is
+    missing; the boot creates that role first, from the ``scheduler``
+    template. With ``IXORA_SCHEDULER`` off the row is still created and
+    nothing uses it."""
     from auth import issuer
     from auth.audit import audit_sink
     from auth.roles import role_slug
     from auth.scopes import ADMIN_SCOPE, PUBLIC_PATHS
+    from auth.service_accounts import scheduler_account
 
     authz = Authorization(
         db=get_postgres_db(),
@@ -363,6 +371,7 @@ def authorization() -> Authorization:
         excluded_route_paths=list(PUBLIC_PATHS),
         trust_token_scopes=True,
         audit=audit_sink(),
+        scheduler_service_account=scheduler_account(),
     )
     authz.define_role(role_slug("admin"), [ADMIN_SCOPE], name="admin")
     return authz
