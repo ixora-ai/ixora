@@ -8,11 +8,14 @@ Run:
     uvicorn app.main:app --host 0.0.0.0 --port 8000
 """
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 import app._instance_secrets as _instance_secrets  # noqa: F401  # Secrets → env
-from app._boot import boot, warn_pinned_jobs
+from app._boot import boot, check_scheduler_account, warn_pinned_jobs
 from app.body_limit import install_body_limit
 from app.cors import add_cors, restore_cors
 from app.factory import create_agent_os, ixora_base_app, ungate_filesystem_paths
@@ -84,6 +87,19 @@ agent_os, _deployment = create_agent_os(
 # One Slack interface per stored bot (interfaces.slack); get_app() mounts them.
 slack_bots.mount(agent_os)
 app = agent_os.get_app()
+# After agno's startup, which creates the scheduler's service account: say
+# when that account cannot send scheduled requests (app._boot).
+_agno_lifespan = app.router.lifespan_context
+
+
+@asynccontextmanager
+async def _lifespan(started: Any) -> AsyncIterator[Any]:
+    async with _agno_lifespan(started) as state:
+        await check_scheduler_account(agent_os)
+        yield state
+
+
+app.router.lifespan_context = _lifespan
 # Knowledge bases created from now on join agent_os's knowledge list and
 # registry (knowledge.bases).
 attach_knowledge_bases(agent_os)
