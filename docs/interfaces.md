@@ -14,7 +14,7 @@ Each bot has its own bot token and signing secret, stored in the vault as instan
 
 | Do this | Route | CLI |
 |---|---|---|
-| Add or replace a bot | `PUT /interfaces/slack/{agent\|team}/{id}` with `{token, signing_secret, default_role?}` | `ixora interfaces add slack --agent <id>` |
+| Add or replace a bot | `PUT /interfaces/slack/{agent\|team}/{id}` with `{token, signing_secret, default_role?, reply_to_thread_after_mention?}` | `ixora interfaces add slack --agent <id>` |
 | List bots and their status | `GET /interfaces` | `ixora interfaces list` |
 | Remove a bot | `DELETE /interfaces/slack/{agent\|team}/{id}` | `ixora interfaces remove slack --agent <id>` |
 
