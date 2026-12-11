@@ -797,6 +797,70 @@ def test_an_inline_cloud_identity_source_is_for_admins(env) -> None:
     check_applier(compiled, ROOT)
 
 
+_GATEWAY = "is the container host's gateway, which reaches this instance's own services"
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "host.docker.internal",
+        "HOST.CONTAINERS.INTERNAL.",
+        "gateway.docker.internal",
+        "10.89.30.1",  # the default route's gateway
+        "::ffff:10.89.30.1",
+    ],
+)
+def test_the_container_hosts_gateway_is_refused(
+    env, monkeypatch, tmp_path, host: str
+) -> None:
+    """A member's source, and an instance connection, may not reach the
+    container host's gateway, by name or by address; an admin's personal
+    source may."""
+    import toolkits.ssrf as ssrf
+    from sources.service import check_document
+
+    route = tmp_path / "route"
+    route.write_text(
+        "Iface\tDestination\tGateway\tFlags\neth0\t00000000\t011E590A\t0003\n"
+    )
+    monkeypatch.setattr(ssrf, "ROUTE_FILE", route)
+    doc = {**PG, "host": host}
+    for who, scope in ((ADAM, "personal"), (ROOT, "instance")):
+        with pytest.raises(ApiError) as caught:
+            check_document("postgres", doc, who, scope, where="sources.shop")
+        assert caught.value.status_code == 400
+        assert caught.value.error_id == "source_host_refused"
+        assert _GATEWAY in caught.value.detail
+    check_document("postgres", doc, ROOT, "personal", where="sources.shop")
+
+
+def test_the_gateway_names_addresses_are_the_gateway(monkeypatch, tmp_path) -> None:
+    """The addresses Docker and Podman give the host's names count as the
+    gateway, and as this stack's own, beside the default route's."""
+    import ipaddress
+    import socket
+
+    import toolkits.ssrf as ssrf
+
+    route = tmp_path / "route"
+    route.write_text(
+        "Iface\tDestination\tGateway\tFlags\neth0\t00000000\t011E590A\t0003\n"
+    )
+    monkeypatch.setattr(ssrf, "ROUTE_FILE", route)
+    table = {"host.containers.internal": "192.168.127.254"}
+
+    def getaddrinfo(host: str, port: Any, *args: Any, **kwargs: Any) -> Any:
+        if host not in table:
+            raise socket.gaierror(socket.EAI_NONAME, "no such host")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (table[host], 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    gateway = {ipaddress.ip_address(a) for a in ("192.168.127.254", "10.89.30.1")}
+    assert sources_mod._gateway_addresses() == gateway
+    assert gateway <= sources_mod._stack_addresses()
+    assert sources_mod._host_refusal("192.168.127.254", "adam") == _GATEWAY
+
+
 @pytest.mark.parametrize(
     "source",
     [

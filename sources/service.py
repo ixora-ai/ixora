@@ -436,14 +436,12 @@ def _addresses(host: str, person: str) -> set[_Address]:
     return found
 
 
-def _stack_addresses() -> set[_Address]:
-    """The addresses of this stack's own services and of this container,
-    each name looked up at once (one that does not resolve is skipped)."""
+def _looked_up(names: Iterable[str]) -> set[_Address]:
+    """The addresses ``names`` resolve to, each looked up at once (one that
+    does not resolve, or not in time, is skipped)."""
     from concurrent.futures import ThreadPoolExecutor, wait
 
-    from toolkits.ssrf import _stack_hosts
-
-    names = sorted({*_stack_hosts(), socket.gethostname()})
+    names = sorted(set(names))
     pool = ThreadPoolExecutor(max_workers=len(names))
     try:
         futures = [pool.submit(socket.getaddrinfo, name, None) for name in names]
@@ -458,6 +456,23 @@ def _stack_addresses() -> set[_Address]:
                 for i in future.result()
             }
     return found
+
+
+def _gateway_addresses() -> set[_Address]:
+    """The container host's gateway: this container's default-route gateway
+    and the addresses of the names Docker and Podman give the host."""
+    from toolkits.ssrf import GATEWAY_HOSTS, gateway_address
+
+    gateway = gateway_address()
+    return _looked_up(GATEWAY_HOSTS) | (set() if gateway is None else {gateway})
+
+
+def _stack_addresses() -> set[_Address]:
+    """The addresses of this stack's own services, of this container and of
+    the container host's gateway."""
+    from toolkits.ssrf import _stack_hosts
+
+    return _looked_up({*_stack_hosts(), socket.gethostname()}) | _gateway_addresses()
 
 
 def _carried(address: _Address) -> list[_Address]:
@@ -475,13 +490,14 @@ def _carried(address: _Address) -> list[_Address]:
 
 
 _NOT_ONE_HOST = "is not a single host name or IP address"
+_GATEWAY = "is the container host's gateway, which reaches this instance's own services"
 
 
 def _host_refusal(host: str, person: str) -> str | None:
     """Why a non-admin's source may not connect to ``host``, else None: it is
     not one host name or IP address, it does not resolve, or an address it
-    resolves to is loopback, unspecified, link-local, or one of this
-    stack's own services or of this container."""
+    resolves to is loopback, unspecified, link-local, the container host's
+    gateway, or one of this stack's own services or of this container."""
     name = host.strip()
     bracketed = name.startswith("[") and name.endswith("]")
     if bracketed:
@@ -492,19 +508,24 @@ def _host_refusal(host: str, person: str) -> str | None:
         if bracketed or not _HOST_NAME.fullmatch(name):
             return _NOT_ONE_HOST
     name = name.lower().rstrip(".")
-    from toolkits.ssrf import _stack_hosts
+    from toolkits.ssrf import GATEWAY_HOSTS, _stack_hosts
 
+    if name in GATEWAY_HOSTS:
+        return _GATEWAY
     if name in _stack_hosts():
         return "is this instance's own service"
     try:
         addresses = _addresses(name, person)
     except LookupError:
         return "does not resolve"
+    gateway = _gateway_addresses()
     internal = _stack_addresses()
     for address in addresses:
         for ip in _carried(address):
             if ip.is_loopback or ip.is_unspecified or ip.is_link_local:
                 return f"resolves to {ip}, a loopback or local address"
+            if ip in gateway:
+                return _GATEWAY
             if ip in internal:
                 return f"resolves to {ip}, an address of this instance"
     return None

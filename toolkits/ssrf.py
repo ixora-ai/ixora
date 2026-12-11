@@ -5,7 +5,11 @@ For a toolkit whose owner is not an admin, that URL must be https and every
 address its host resolves to must be public: never loopback, private (RFC 1918,
 fc00::/7, site-local fec0::/10), link-local (169.254/16 with the cloud
 metadata address, fe80::/10), CGNAT (100.64/10), unspecified, multicast, or
-reserved; and the host must not be one of this stack's own services. An IPv6
+reserved; and the host must not be one of this stack's own services or a name
+of the container host's gateway (``host.docker.internal``,
+``host.containers.internal``, ``gateway.docker.internal``), nor resolve to
+the gateway's address (:func:`gateway_address`), which reaches the services
+the host publishes, this instance's own among them. An IPv6
 address that carries an IPv4 address (IPv4-mapped, IPv4-translated,
 IPv4-compatible, NAT64, 6to4, Teredo) is public only when that IPv4 address is. An admin's toolkit may use any http(s) URL.
 
@@ -27,6 +31,9 @@ IPv6 metadata address ``fd00:ec2::254``.
 from __future__ import annotations
 
 import ipaddress
+import socket
+import struct
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -45,6 +52,14 @@ STACK_HOSTS: tuple[str, ...] = (
     "api",
     "ui",
 )
+# The names Docker and Podman give the container host, whose published ports
+# include this instance's own.
+GATEWAY_HOSTS: tuple[str, ...] = (
+    "host.docker.internal",
+    "host.containers.internal",
+    "gateway.docker.internal",
+)
+ROUTE_FILE = Path("/proc/net/route")
 
 
 class UrlRefused(ValueError):
@@ -58,7 +73,26 @@ class UrlRefused(ValueError):
 def _stack_hosts() -> set[str]:
     from config import settings
 
-    return {*STACK_HOSTS, settings.database.host.lower()}
+    return {*STACK_HOSTS, *GATEWAY_HOSTS, settings.database.host.lower()}
+
+
+def gateway_address() -> ipaddress.IPv4Address | None:
+    """The container's default-route gateway (the container host), read from
+    :data:`ROUTE_FILE`; None when the file is absent or names none."""
+    try:
+        lines = ROUTE_FILE.read_text().splitlines()[1:]
+    except OSError:
+        return None
+    for line in lines:
+        fields = line.split()
+        # Iface Destination Gateway Flags ...; RTF_GATEWAY is 0x2.
+        try:
+            if fields[1] == "00000000" and int(fields[3], 16) & 0x2:
+                packed = struct.pack("<L", int(fields[2], 16))
+                return ipaddress.IPv4Address(socket.inet_ntoa(packed))
+        except (IndexError, ValueError, struct.error):
+            continue
+    return None
 
 
 # IPv6 forms that carry an IPv4 address in their last 32 bits. Python's
@@ -176,6 +210,8 @@ def check_url(
         return host
     if parts.scheme != "https":
         raise UrlRefused("https is required")
+    if host.rstrip(".") in GATEWAY_HOSTS:
+        raise UrlRefused(f"{host} is the container host's gateway")
     if host.rstrip(".") in _stack_hosts():
         raise UrlRefused(f"{host} is a service of this stack")
     public_addresses(host, port or 443, person)
@@ -190,4 +226,7 @@ def public_addresses(host: str, port: int, person: str) -> list[str]:
     addresses = [str(info[4][0]) for info in _resolve(host, port, person)]
     if not all(_public(address) for address in addresses):
         raise UrlRefused(f"{host} resolves to a private address")
+    gateway = gateway_address()
+    if any(ipaddress.ip_address(a.split("%", 1)[0]) == gateway for a in addresses):
+        raise UrlRefused(f"{host} resolves to the container host's gateway")
     return list(dict.fromkeys(addresses))

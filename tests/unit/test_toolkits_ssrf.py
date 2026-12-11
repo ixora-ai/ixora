@@ -496,3 +496,68 @@ def test_a_finished_lookup_frees_its_person_before_answering(dns) -> None:
             check_url("https://api.example/mcp", person="alice", allow_private=False)
     finally:
         sys.setswitchinterval(interval)
+
+
+def _route_file(tmp_path: Any, gateway_hex: str) -> Any:
+    """A /proc/net/route with a default route through ``gateway_hex``."""
+    path = tmp_path / "route"
+    path.write_text(
+        "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+        f"eth0\t00000000\t{gateway_hex}\t0003\t0\t0\t100\t00000000\t0\t0\t0\n"
+        "eth0\t001E590A\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n"
+    )
+    return path
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["host.docker.internal", "host.containers.internal", "gateway.docker.internal"],
+)
+def test_the_container_hosts_names_are_refused(dns, host: str) -> None:
+    """Refused by name, before any lookup; an admin's toolkit still may."""
+    with pytest.raises(UrlRefused, match="is the container host's gateway"):
+        check_url(f"https://{host}/mcp", person="alice", allow_private=False)
+    assert check_url(f"http://{host}/mcp", person="root", allow_private=True) == host
+
+
+def test_an_address_of_the_container_hosts_gateway_is_refused(
+    dns, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """Podman's host network can make the gateway a public address: a name
+    resolving to it is still refused."""
+    import toolkits.ssrf as ssrf
+
+    monkeypatch.setattr(ssrf, "ROUTE_FILE", _route_file(tmp_path, "22D8B85D"))
+    assert str(ssrf.gateway_address()) == _PUBLIC_V4
+    dns["mcp.example.com"] = [_PUBLIC_V4]
+    with pytest.raises(UrlRefused, match="resolves to the container host's gateway"):
+        check_url("https://mcp.example.com/mcp", person="alice", allow_private=False)
+
+
+@pytest.mark.parametrize(
+    ("text", "gateway"),
+    [
+        (None, None),  # no file (not Linux, or no /proc)
+        ("garbled\n\x00\x01", None),
+        ("Iface\tDestination\tGateway\tFlags\neth0\t001E590A\t00000000\t0001\n", None),
+        (
+            "Iface\tDestination\tGateway\tFlags\neth0\t00000000\tZZZZ\t0003\n"
+            "eth1\t00000000\t011E590A\t0003\n",
+            "10.89.30.1",
+        ),
+    ],
+)
+def test_the_gateway_is_the_default_route_of_the_route_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    text: str | None,
+    gateway: str | None,
+) -> None:
+    import toolkits.ssrf as ssrf
+
+    path = tmp_path / "route"
+    if text is not None:
+        path.write_text(text)
+    monkeypatch.setattr(ssrf, "ROUTE_FILE", path)
+    found = ssrf.gateway_address()
+    assert (None if found is None else str(found)) == gateway

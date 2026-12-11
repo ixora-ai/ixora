@@ -93,10 +93,21 @@ STACK_ADDRESSES = ("10.89.30.4", "10.89.30.5")
 
 def fake_source_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     """Source host checks (:mod:`sources.service`) resolve through
-    :data:`SOURCE_DNS`; any other name does not resolve."""
+    :data:`SOURCE_DNS`; any other name does not resolve. The container
+    host's gateway is the default route of ``toolkits.ssrf.ROUTE_FILE``,
+    which names none until a test writes one."""
     import ipaddress
+    from pathlib import Path
 
     import sources.service as sources_mod
+    import toolkits.ssrf as ssrf
+
+    monkeypatch.setattr(ssrf, "ROUTE_FILE", Path("/nonexistent/route"))
+    monkeypatch.setattr(
+        sources_mod,
+        "_gateway_addresses",
+        lambda: {a for a in (ssrf.gateway_address(),) if a is not None},
+    )
 
     def addresses(host: str, person: str) -> set[Any]:
         try:
