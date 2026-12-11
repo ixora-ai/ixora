@@ -12,8 +12,8 @@ Company tables in SQLite.
 - Loading: a manifest agent gets the toolkit unless its manifest says
   ``company: false`` or Company is off; a Studio agent never does.
 - Boot: each pack agent gets one toolkit while Company is on, and none while
-  it is off; team leaders, ``ibmi-team``'s members (copies of the pack
-  agents) and the agents agno builds get none.
+  it is off; team leaders, team members that are copies of pack agents,
+  and the agents agno builds get none.
 - End to end: a member's chat with an agent that carries the toolkit proposes
   a Backlog Task owned by the member.
 """
@@ -378,9 +378,9 @@ def test_each_pack_agent_gets_one_toolkit_while_company_is_on(
     import runtime.models as models_mod
 
     monkeypatch.setattr(models_mod, "_followers", [])
-    agents = [_pack("ibmi-agent"), _pack("ibmi-sysadmin-agent")]
-    member = _pack("ibmi-team-member")
-    team = Team(id="ibmi-team", name="ibmi-team", members=[member], tools=[])
+    agents = [_pack("ops-agent"), _pack("audit-agent")]
+    member = _pack("ops-team-member")
+    team = Team(id="ops-team", name="ops-team", members=[member], tools=[])
     build(agents=agents, teams=[team], **COMPANY)
     agent_os = _os(build(agents=agents, teams=[team], **COMPANY))
 

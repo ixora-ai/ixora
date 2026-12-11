@@ -133,7 +133,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         )
 
     monkeypatch.setattr(guard_mod, "stored_agent", stored_agent)
-    monkeypatch.setattr(guard_mod, "_builtin_refusal", lambda *a: None)
+    monkeypatch.setattr(guard_mod, "_conversion_refusal", lambda *a: None)
     # The Toolbox lease step: records what the guard asks it for, and
     # answers ``state["toolbox"]`` (no refusal and no lease by default).
     state["toolbox"] = (None, {})

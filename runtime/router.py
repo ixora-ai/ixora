@@ -17,8 +17,7 @@ get. The instance default approval mode
 changed with ``config:write`` (``auth/scopes.py``), as the default model
 (:mod:`runtime.approvals`).
 
-The runtime view shows ``runnable`` (a code agent: ``ibmi-agent`` is applied
-when it has IBM i tools; a manifest agent: it is ixora/v3 and every source's
+The runtime view shows ``runnable`` (a code agent: always; a manifest agent: it is ixora/v3 and every source's
 connection exists with its owner enabled; a Studio agent: it has no IBM i
 tools), ``approval`` (the approval mode and whether the agent's own setting
 or the instance default chose it), ``schedules`` (the caller's own that run
@@ -85,7 +84,6 @@ from runtime.agents import (
     NotAgentOwner,
     StoredAgent,
     code_components,
-    copied_agent,
     personal_toolkits,
     require_owner,
     stored_agent,
@@ -385,9 +383,6 @@ def put_approval_mode(
         # A team takes no setting of its own: each member has its own, and
         # the leader's tools follow the instance default.
         raise _agent_not_found(agent_id)
-    if copied_agent(agent_id):
-        # A built-in agent's team-member copy runs with that agent's mode.
-        raise _agent_not_found(agent_id)
     _require_owner(agent_id, definition, scoped_user_id)
     wiring = approval_modes.get_approval_wiring()
     if body.mode is None:
@@ -431,30 +426,19 @@ def clear_default_approval_mode(
 
 
 def _runnable(definitions: Mapping[str, Definition]) -> dict[str, bool]:
-    """Whether each agent runs as it is (module docs): the built-in
-    connection and the sources' connections read once for all of them."""
+    """Whether each agent runs as it is (module docs): the sources'
+    connections read once for all of them."""
     from uuid import UUID
 
     from connections.service import get_connections_service
-    from runtime.agents import ConnectionRequired, ixora_metadata
-    from sources.service import builtin_connection
+    from runtime.agents import ixora_metadata
     from toolbox.runtime import needs_apply
 
-    applied: bool | None = None
     ids: dict[str, list[UUID | None]] = {}
     out: dict[str, bool] = {}
     for agent_id, definition in definitions.items():
         if not isinstance(definition, StoredAgent):
-            if any(c.carries_ibmi for c in definition):
-                if applied is None:
-                    try:
-                        builtin_connection()
-                        applied = True
-                    except ConnectionRequired:
-                        applied = False
-                out[agent_id] = applied
-            else:
-                out[agent_id] = True
+            out[agent_id] = True
         elif not definition.from_manifest:
             out[agent_id] = not definition.carries_ibmi
         elif ixora_metadata(definition.config).get("manifest") != "ixora/v3" or (
@@ -489,10 +473,8 @@ def _runtime_views(
     order: its connections, models and schedules read once for all of them."""
     runnable = _runnable(definitions)
     models = _models(definitions)
-    # A team-member copy shows the mode of the agent it copies.
-    mode_ids = {a: copied_agent(a) or a for a in definitions}
     approvals = approval_modes.get_approval_wiring().modes_of(
-        set(mode_ids.values()), _run_user_id(principal)
+        set(definitions), _run_user_id(principal)
     )
     schedules = _schedules(definitions, scoped_user_id)
     stores, attached = _file_stores(definitions, scoped_user_id)
@@ -509,7 +491,7 @@ def _runtime_views(
             definition,
             runnable[agent_id],
             models[agent_id],
-            approvals[mode_ids[agent_id]],
+            approvals[agent_id],
             schedules.get(agent_id, []),
             filesystem_view(
                 agent_id,

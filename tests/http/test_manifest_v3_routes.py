@@ -30,7 +30,6 @@ from tests.http.test_runtime_router import (  # noqa: F401 (fixtures)
     conns,
     drafts,
     received,
-    runners,
     served,
     stored_schedules,
     wiring,

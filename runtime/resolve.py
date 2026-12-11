@@ -1,11 +1,7 @@
 """Resolve the connection one IBM i tool call runs on.
 
-A code-defined component (the built-in IBM i team, its members, and every
-other code component of the ibmi-core pack) runs on source ``system`` of the
-manifest agent ``ibmi-agent``, which an admin applies
-(:func:`sources.service.builtin_connection`), capped by that source's stored
-access; without it the call is refused (:class:`ConnectionRequired`). A
-stored agent, team or workflow that no manifest defines has no connection
+Only a manifest agent's call has a connection. A code-defined agent, and a
+stored agent, team or workflow that no manifest defines, has none
 (:class:`AgentNeedsConversion`).
 
 A manifest agent's call runs on a source, read from the calling agent object
@@ -108,8 +104,9 @@ class ConnectionOwnerDisabled(Exception):
 
 
 class AgentNeedsConversion(Exception):
-    """A stored agent, team or workflow with IBM i tools that no manifest
-    defines (one built in Studio): it has no connection to run on."""
+    """An agent, team or workflow with IBM i tools that no manifest defines
+    (one built in Studio, or a code-defined one): it has no connection to run
+    on."""
 
     def __init__(self, agent_id: str) -> None:
         self.agent_id = agent_id
@@ -263,22 +260,18 @@ def resolve_target(
     override marker in its metadata.
 
     Raises :class:`ShadowedAgent` when a stored component shares a code
-    component's id, :class:`AgentNeedsConversion` for a stored component no
-    manifest defines, :class:`SourceConnectionGone` when the tool's source
+    component's id, :class:`AgentNeedsConversion` for an agent no manifest
+    defines, :class:`SourceConnectionGone` when the tool's source
     has no connection, :class:`ConnectionOwnerDisabled` when that
     connection's owner is disabled, and :class:`runtime.override.
     OverrideConnectionGone` when an overridden run has no record of its
-    connections or one of them was removed. A code component runs on the
-    built-in connection (:func:`_builtin`) and never takes an override.
+    connections or one of them was removed.
     """
     from runtime.override import OverrideConnectionGone, run_overrides
 
     agent_id = str(agent.id)
-    code = bool(code_components(agent_id))
-    if code and stored_component_exists(agent_id):
+    if code_components(agent_id) and stored_component_exists(agent_id):
         raise ShadowedAgent(agent_id)
-    if code:
-        return _builtin(agent_id, run_id)
     if not loaded_from_manifest(agent):
         raise AgentNeedsConversion(agent_id)
     dependencies = getattr(agent, "dependencies", None)
@@ -306,25 +299,6 @@ def resolve_target(
         target = read_only_target(target)
     _touch_last_used(connection_id)
     return Resolved(target, via, source, connection_id)
-
-
-def _builtin(agent_id: str, run_id: str | None) -> Resolved:
-    """The built-in connection a code component's call runs on, capped by
-    the access ``ibmi-agent``'s ``system`` source was applied with.
-
-    Raises :class:`ConnectionRequired` when ``ibmi-agent`` is not applied,
-    and :class:`~connections.service.OwnerDisabled` when its connection's
-    owner is disabled."""
-    from sources.service import builtin_connection
-
-    row = builtin_connection()
-    target = get_connections_service().target(
-        row.connection_id, agent_id=agent_id, run_id=run_id, actor=acting_principal()
-    )
-    if row.access == "read_only":
-        target = read_only_target(target)
-    _touch_last_used(row.connection_id)
-    return Resolved(target, "agent")
 
 
 def _touch_last_used(connection_id: UUID) -> None:

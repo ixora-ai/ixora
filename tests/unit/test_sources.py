@@ -1278,61 +1278,6 @@ def test_rollback_rules(env) -> None:
     assert caught.value.error_id == "sources_changed"
 
 
-def test_the_lend_of_ibmi_agents_system_source_names_the_teams_runners() -> None:
-    """The built-in IBM i team runs on source system of ibmi-agent: lending
-    a personal connection there lends it to the team's runners too."""
-    from sources.service import _lend
-
-    conn = SimpleNamespace(id=uuid4(), name="mine", type="ibmi")
-    assert _lend("ibmi-agent", "system", conn).runners == (  # type: ignore[arg-type]
-        "every member with agents:ibmi-agent:run and every member with "
-        "teams:ibmi-team:run"
-    )
-    assert _lend("ibmi-agent", "other", conn).runners == (  # type: ignore[arg-type]
-        "every member with agents:ibmi-agent:run"
-    )
-    assert _lend("sales", "system", conn).runners == (  # type: ignore[arg-type]
-        "every member with agents:sales:run"
-    )
-
-
-@pytest.mark.parametrize(
-    ("applied", "rows", "found"),
-    [
-        (None, {}, False),  # not applied
-        ("studio", {"system": "ibmi"}, False),  # not a manifest agent
-        ("manifest", {}, False),  # no source system
-        ("manifest", {"system": "postgres"}, False),
-        ("manifest", {"system": "ibmi"}, True),
-    ],
-)
-def test_the_built_in_connection_is_ibmi_agents_system_source(
-    monkeypatch, applied: str | None, rows: dict[str, str], found: bool
-) -> None:
-    import runtime.agents as agents_mod
-    import sources.service as sources_mod
-    from runtime.agents import MANAGED_BY, ConnectionRequired, StoredAgent
-
-    stored = None
-    if applied is not None:
-        stamp = {"managed_by": MANAGED_BY} if applied == "manifest" else {}
-        stored = StoredAgent(
-            id="ibmi-agent", name="IBM i Assistant", version=1, config={}, ixora=stamp
-        )
-    monkeypatch.setattr(agents_mod, "stored_agent", lambda agent_id: stored)
-    source_rows = {name: _row(name, {"type": kind}, {}) for name, kind in rows.items()}
-    monkeypatch.setattr(
-        sources_mod,
-        "get_sources_service",
-        lambda: SimpleNamespace(rows=lambda agent_id: source_rows),
-    )
-    if found:
-        assert sources_mod.builtin_connection() is source_rows["system"]
-    else:
-        with pytest.raises(ConnectionRequired):
-            sources_mod.builtin_connection()
-
-
 @pytest.mark.parametrize(
     "params",
     [

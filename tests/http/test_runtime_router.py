@@ -245,9 +245,7 @@ def agents(monkeypatch: pytest.MonkeyPatch, drafts: set[str]) -> dict[str, Any]:
         found = registry.get(agent_id)
         return found if isinstance(found, list) else []
 
-    # The router and the run guard read the same registry.
     monkeypatch.setattr(router_mod, "code_components", code_components)
-    monkeypatch.setattr(guard_mod, "code_components", code_components)
     monkeypatch.setattr(router_mod, "stored_agent", stored_agent)
     # The guard and the Toolbox refusal read the agent that runs too.
     monkeypatch.setattr(guard_mod, "stored_agent", stored_agent)
@@ -262,18 +260,6 @@ def agents(monkeypatch: pytest.MonkeyPatch, drafts: set[str]) -> dict[str, Any]:
 def received() -> list[tuple[dict[str, Any], Any]]:
     """What each run reached agno with: its form fields and the run model."""
     return []
-
-
-@pytest.fixture
-def runners(monkeypatch: pytest.MonkeyPatch) -> dict[tuple[str, str], list[str]]:
-    """(kind, id) → the IBM i agents a code team or workflow runs."""
-    known: dict[tuple[str, str], list[str]] = {}
-    monkeypatch.setattr(
-        guard_mod,
-        "code_ibmi_runners",
-        lambda kind, component_id: known.get((kind, component_id)),
-    )
-    return known
 
 
 @pytest.fixture
@@ -297,7 +283,6 @@ def client(
     wiring: _Wiring,
     agents: dict[str, Any],
     callers: Callers,
-    runners: dict[tuple[str, str], list[str]],
     stored_schedules: list[dict[str, Any]],
     received: list[tuple[dict[str, Any], Any]],
 ) -> TestClient:
@@ -419,16 +404,15 @@ def test_a_null_model_clears_and_reports_what_the_agent_resolves_to(
     assert wiring.overrides == {}
 
     code_agent = SimpleNamespace(name="IBM i", model=None)
-    agents["ibmi-agent"] = [
+    agents["code-agent"] = [
         CodeComponent(
             obj=code_agent,  # type: ignore[arg-type]
             default_model=SimpleNamespace(provider="Anthropic", id="claude-code"),
-            carries_ibmi=True,
         )
     ]
-    wiring.overrides["ibmi-agent"] = "openai:gpt-x"
+    wiring.overrides["code-agent"] = "openai:gpt-x"
     _call_as(client, callers, ADMIN)  # a code agent's default model is admin-only
-    resp = client.put("/agents/ibmi-agent/model", json={"model": None})
+    resp = client.put("/agents/code-agent/model", json={"model": None})
     assert resp.json() == {"model": "anthropic:claude-code", "rule": "default"}
 
 
@@ -436,7 +420,6 @@ _CODE_AGENT = [
     CodeComponent(
         obj=SimpleNamespace(name="IBM i", model=None),  # type: ignore[arg-type]
         default_model=SimpleNamespace(provider="Anthropic", id="claude-code"),
-        carries_ibmi=True,
     )
 ]
 
@@ -444,15 +427,15 @@ _CODE_AGENT = [
 @pytest.mark.parametrize(
     ("agent_id", "principal", "allowed"),
     [
-        # order-holds is adam's; shared has no owner; ibmi-agent is code.
+        # order-holds is adam's; shared has no owner; code-agent is code.
         ("order-holds", ADAM, True),
         ("order-holds", EVE, False),
         ("order-holds", ADAM_SA, False),
         ("order-holds", ADMIN, True),
         ("shared", ADAM, False),
         ("shared", ADMIN, True),
-        ("ibmi-agent", ADAM, False),
-        ("ibmi-agent", ADMIN, True),
+        ("code-agent", ADAM, False),
+        ("code-agent", ADMIN, True),
     ],
 )
 def test_only_the_owner_or_an_admin_changes_the_default_model(
@@ -465,7 +448,7 @@ def test_only_the_owner_or_an_admin_changes_the_default_model(
     allowed: bool,
 ) -> None:
     agents["shared"] = replace(MANIFEST_AGENT, id="shared", owner=None)
-    agents["ibmi-agent"] = _CODE_AGENT
+    agents["code-agent"] = _CODE_AGENT
     _call_as(client, callers, principal, ["components:write"])
     for model in ("openai:gpt-x", None):
         resp = client.put(f"/agents/{agent_id}/model", json={"model": model})
@@ -480,16 +463,16 @@ def test_only_the_owner_or_an_admin_changes_the_default_model(
 def test_a_refusal_names_the_owner(
     client: TestClient, agents: dict[str, Any], callers: Callers
 ) -> None:
-    agents["ibmi-agent"] = _CODE_AGENT
+    agents["code-agent"] = _CODE_AGENT
     _call_as(client, callers, EVE)
     resp = client.put("/agents/order-holds/model", json={"model": "openai:gpt-x"})
     assert resp.json() == {
         "detail": "order-holds is owned by adam: only its owner or an admin may change it",
         "error_id": "not_agent_owner",
     }
-    resp = client.put("/agents/ibmi-agent/model", json={"model": "openai:gpt-x"})
+    resp = client.put("/agents/code-agent/model", json={"model": "openai:gpt-x"})
     assert resp.json()["detail"] == (
-        "ibmi-agent is shared (it has no owner): only an admin may change it"
+        "code-agent is shared (it has no owner): only an admin may change it"
     )
 
 
@@ -603,28 +586,23 @@ def test_runtime_view_of_a_code_agent(
     client: TestClient,
     agents: dict[str, Any],
     wiring: _Wiring,
-    builtin: dict[str, Any],
 ) -> None:
-    agents["ibmi-agent"] = [
+    agents["code-agent"] = [
         CodeComponent(
-            obj=SimpleNamespace(name="IBM i Agent"),  # type: ignore[arg-type]
+            obj=SimpleNamespace(name="Code Agent"),  # type: ignore[arg-type]
             default_model=SimpleNamespace(provider="Anthropic", id="claude-code"),
-            carries_ibmi=True,
         )
     ]
-    wiring.overrides["ibmi-agent"] = "openai:gpt-x"
+    wiring.overrides["code-agent"] = "openai:gpt-x"
 
-    view = client.get("/agents/ibmi-agent/runtime").json()
+    view = client.get("/agents/code-agent/runtime").json()
 
     assert (view["source"], view["version"]) == ("code", None)
-    assert view["name"] == "IBM i Agent"
-    # It runs on source system of the applied ibmi-agent: none yet.
-    assert view["runnable"] is False
+    assert view["name"] == "Code Agent"
+    # A code agent has no sources, so nothing keeps it from running.
+    assert view["runnable"] is True
     assert view["model"] == {"id": "openai:gpt-x", "rule": "override"}
     assert view["filesystem"] == {"company": "none", "store": None}
-
-    builtin["row"] = SimpleNamespace(connection_id=uuid4(), access="read_only")
-    assert client.get("/agents/ibmi-agent/runtime").json()["runnable"] is True
 
 
 def _with_files(agent: StoredAgent, marker: dict[str, Any]) -> StoredAgent:
@@ -727,7 +705,6 @@ def test_a_code_agent_on_the_default_reports_the_stored_default(
     wiring: _Wiring,
     callers: Callers,
     monkeypatch: pytest.MonkeyPatch,
-    builtin: dict[str, Any],
 ) -> None:
     """After ``PUT /models/default``, the view and a clear name the model the
     agent now runs, not the environment default it was built with."""
@@ -735,21 +712,20 @@ def test_a_code_agent_on_the_default_reports_the_stored_default(
 
     built = SimpleNamespace(provider="Anthropic", id="claude-env")
     setattr(built, base.ON_DEFAULT, True)
-    agents["ibmi-agent"] = [
+    agents["code-agent"] = [
         CodeComponent(
-            obj=SimpleNamespace(name="IBM i Agent", model=built),  # type: ignore[arg-type]
+            obj=SimpleNamespace(name="Code Agent", model=built),  # type: ignore[arg-type]
             default_model=built,
-            carries_ibmi=True,
         )
     ]
     monkeypatch.setattr(base, "_stored_default", "anthropic:claude-stored")
 
-    view = client.get("/agents/ibmi-agent/runtime").json()
+    view = client.get("/agents/code-agent/runtime").json()
     assert view["model"] == {"id": "anthropic:claude-stored", "rule": "default"}
 
-    wiring.overrides["ibmi-agent"] = "openai:gpt-x"
+    wiring.overrides["code-agent"] = "openai:gpt-x"
     _call_as(client, callers, ADMIN)
-    resp = client.put("/agents/ibmi-agent/model", json={"model": None})
+    resp = client.put("/agents/code-agent/model", json={"model": None})
     assert resp.json() == {"model": "anthropic:claude-stored", "rule": "default"}
 
 
@@ -852,15 +828,14 @@ def test_inspect_a_code_agent(
     client: TestClient, agents: dict[str, Any], wiring: _Wiring
 ) -> None:
     model = Claude(id="claude-code", api_key="sk-ant-not-shown", temperature=0.2)
-    agents["ibmi-agent"] = [
+    agents["code-agent"] = [
         CodeComponent(
-            obj=Agent(id="ibmi-agent", name="IBM i Agent", model=model, markdown=True),
+            obj=Agent(id="code-agent", name="Code Agent", model=model, markdown=True),
             default_model=model,
-            carries_ibmi=True,
         )
     ]
 
-    resp = client.get("/agents/ibmi-agent/inspect")
+    resp = client.get("/agents/code-agent/inspect")
 
     view = resp.json()
     assert (view["source"], view["version"]) == ("code", None)
@@ -882,8 +857,8 @@ def test_inspect_a_code_agent(
     assert settings["model"]["value"]["temperature"] == 0.2
     assert "sk-ant-not-shown" not in resp.text
 
-    wiring.overrides["ibmi-agent"] = "openai:gpt-x"
-    settings = _settings(client.get("/agents/ibmi-agent/inspect").json())
+    wiring.overrides["code-agent"] = "openai:gpt-x"
+    settings = _settings(client.get("/agents/code-agent/inspect").json())
     assert settings["model"]["source"] == "override"
 
 
@@ -893,9 +868,7 @@ def test_inspect_of_no_agent_is_404(
 ) -> None:
     """An unknown id, or one only a code-defined team carries."""
     agents["ops-team"] = [
-        CodeComponent(
-            obj=Team(id="ops-team", members=[]), default_model=None, carries_ibmi=False
-        )
+        CodeComponent(obj=Team(id="ops-team", members=[]), default_model=None)
     ]
 
     resp = client.get(f"/agents/{agent_id}/inspect")
@@ -932,7 +905,6 @@ def _code_agent(name: str) -> list[CodeComponent]:
         CodeComponent(
             obj=SimpleNamespace(name=name),  # type: ignore[arg-type]
             default_model=SimpleNamespace(provider="Anthropic", id="claude-code"),
-            carries_ibmi=True,
         )
     ]
 
@@ -940,15 +912,14 @@ def _code_agent(name: str) -> list[CodeComponent]:
 @pytest.fixture
 def listed(
     served: dict[str, list[str]],
-    builtin: dict[str, Any],
     agents: dict[str, Any],
     drafts: set[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A code agent both instances serve (ibmi-agent is applied), adam's
+    """A code agent both instances serve, adam's
     manifest agent, eve's, a shared Studio agent with no IBM i tools, and
     adam's unpublished draft; one schedule."""
-    agents["ibmi-agent"] = _code_agent("IBM i Agent")
+    agents["code-agent"] = _code_agent("Code Agent")
     agents["eve-agent"] = replace(MANIFEST_AGENT, id="eve-agent", owner="eve")
     agents["studio"] = StoredAgent(
         "studio", "Studio", 1, {"description": "Built in Studio"}, {}, owner=None
@@ -956,8 +927,7 @@ def listed(
     agents["holds-draft"] = StoredAgent("holds-draft", "Draft", 1, {}, {}, owner="adam")
     drafts.add("holds-draft")
     for ids in served.values():
-        ids.append("ibmi-agent")
-    builtin["row"] = SimpleNamespace(connection_id=uuid4(), access="read_only")
+        ids.append("code-agent")
     schedule = {
         "id": "daily",
         "name": "daily",
@@ -973,9 +943,9 @@ def listed(
     ("principal", "ids"),
     [
         # Every published agent, and the caller's own draft.
-        (ADAM, ["ibmi-agent", "order-holds", "eve-agent", "studio", "holds-draft"]),
-        (EVE, ["ibmi-agent", "order-holds", "eve-agent", "studio"]),
-        (ADMIN, ["ibmi-agent", "order-holds", "eve-agent", "studio", "holds-draft"]),
+        (ADAM, ["code-agent", "order-holds", "eve-agent", "studio", "holds-draft"]),
+        (EVE, ["code-agent", "order-holds", "eve-agent", "studio"]),
+        (ADMIN, ["code-agent", "order-holds", "eve-agent", "studio", "holds-draft"]),
     ],
 )
 def test_the_bulk_view_is_each_listed_agents_single_view(
@@ -1001,7 +971,7 @@ def test_the_bulk_view_is_per_caller(
     """Whether each agent runs, its model and the caller's own schedules."""
     by_id = {v["id"]: v for v in client.get("/agents:runtime").json()}
 
-    code, mine, studio = by_id["ibmi-agent"], by_id["order-holds"], by_id["studio"]
+    code, mine, studio = by_id["code-agent"], by_id["order-holds"], by_id["studio"]
     assert (code["source"], code["runnable"]) == ("code", True)
     assert (mine["source"], mine["runnable"]) == ("manifest", True)
     assert mine["model"] == {"id": "anthropic:claude-x", "rule": "manifest"}
@@ -1015,14 +985,13 @@ def test_the_bulk_view_is_per_caller(
     by_id = {v["id"]: v for v in client.get("/agents:runtime").json()}
     assert by_id["order-holds"]["runnable"] is False
     assert by_id["eve-agent"]["runnable"] is False
-    assert by_id["ibmi-agent"]["runnable"] is True
+    assert by_id["code-agent"]["runnable"] is True
 
 
 def test_the_bulk_view_lists_the_code_agents_its_instance_serves(
     client: TestClient,
     served: dict[str, list[str]],
     agents: dict[str, Any],
-    builtin: dict[str, Any],
 ) -> None:
     agents["other"] = _code_agent("Other")
     served["/full"].append("other")
@@ -1037,10 +1006,10 @@ def test_the_bulk_view_lists_the_code_agents_its_instance_serves(
     ("scopes", "ids"),
     [
         (["agents:studio:read"], ["studio"]),
-        (["agents:studio:read", "agents:ibmi-agent:run"], ["studio"]),
-        (["agents:studio:read", "agents:ibmi-agent:read"], ["ibmi-agent", "studio"]),
-        (["agents:*:read"], ["ibmi-agent", "order-holds", "eve-agent", "studio"]),
-        (["agents:read"], ["ibmi-agent", "order-holds", "eve-agent", "studio"]),
+        (["agents:studio:read", "agents:code-agent:run"], ["studio"]),
+        (["agents:studio:read", "agents:code-agent:read"], ["code-agent", "studio"]),
+        (["agents:*:read"], ["code-agent", "order-holds", "eve-agent", "studio"]),
+        (["agents:read"], ["code-agent", "order-holds", "eve-agent", "studio"]),
         # adam's published agent: his account reads it.
         (["agents:order-holds:read"], ["order-holds"]),
         # adam's draft is his alone, not his account's (sa:ci-nightly).
@@ -1279,52 +1248,6 @@ def test_a_scheduled_run_runs_on_the_agents_connections(
         409,
         "source_connection_gone",
     )
-
-
-@pytest.fixture
-def builtin(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """Whether ibmi-agent is applied with an ibmi source ``system``:
-    ``row`` set to its source row, or None (``connection_required``)."""
-    import sources.service as sources_mod
-    from runtime.agents import ConnectionRequired
-
-    state: dict[str, Any] = {"row": None}
-
-    def builtin_connection() -> Any:
-        if state["row"] is None:
-            raise ConnectionRequired()
-        return state["row"]
-
-    monkeypatch.setattr(sources_mod, "builtin_connection", builtin_connection)
-    return state
-
-
-def test_a_code_team_runs_only_once_ibmi_agent_is_applied(
-    client: TestClient,
-    callers: Callers,
-    runners: dict[tuple[str, str], list[str]],
-    builtin: dict[str, Any],
-) -> None:
-    """The built-in team runs on source system of the applied ibmi-agent:
-    with none, every run is 409 connection_required, scheduled or not; with
-    one, no binding is asked for."""
-    runners[("teams", "ibmi-team")] = ["ibmi-team", "ibm-i-agent"]
-    for principal in (ADAM, SCHEDULER_PRINCIPAL):
-        _call_as(client, callers, principal)
-        resp = client.post("/teams/ibmi-team/runs", data={"message": "hello"})
-        assert (resp.status_code, resp.json()["error_id"]) == (
-            409,
-            "connection_required",
-        )
-        assert (
-            "ixora agents apply examples/ibmi-agents/ibmi-agent"
-            in resp.json()["detail"]
-        )
-    builtin["row"] = SimpleNamespace(connection_id=uuid4(), access="read_only")
-    for principal in (ADAM, SCHEDULER_PRINCIPAL):
-        _call_as(client, callers, principal)
-        resp = client.post("/teams/ibmi-team/runs", data={"message": "hello"})
-        assert resp.json() == {"ran": "ibmi-team"}
 
 
 def test_a_version_pinned_run_is_checked_on_the_version_it_loads(
@@ -1606,24 +1529,6 @@ def test_a_malformed_schedule_body_is_left_to_agno(client: TestClient) -> None:
     assert resp.json() == {"unparsed": "{not json"}
 
 
-def test_team_and_workflow_schedules_need_ibmi_agent_applied(
-    client: TestClient,
-    runners: dict[tuple[str, str], list[str]],
-    builtin: dict[str, Any],
-) -> None:
-    runners[("teams", "ibmi-team")] = ["ibmi-team"]
-    runners[("workflows", "no-ibmi")] = []
-
-    resp = client.post("/schedules", json=_schedule("/teams/ibmi-team/runs"))
-    assert (resp.status_code, resp.json()["error_id"]) == (409, "connection_required")
-    # No IBM i agents, or a stored team (members known only when it runs).
-    for endpoint in ("/workflows/no-ibmi/runs", "/teams/stored-team/runs"):
-        assert client.post("/schedules", json=_schedule(endpoint)).status_code == 200
-    builtin["row"] = SimpleNamespace(connection_id=uuid4(), access="read_only")
-    resp = client.post("/schedules", json=_schedule("/teams/ibmi-team/runs"))
-    assert resp.status_code == 200
-
-
 def test_any_runner_picks_a_run_model(
     client: TestClient,
     callers: Callers,
@@ -1706,8 +1611,8 @@ def test_the_approval_mode_is_known_or_null(client: TestClient, body: dict) -> N
         ("order-holds", ADMIN, True),
         ("shared", ADAM, False),
         ("shared", ADMIN, True),
-        ("ibmi-agent", ADAM, False),
-        ("ibmi-agent", ADMIN, True),
+        ("code-agent", ADAM, False),
+        ("code-agent", ADMIN, True),
     ],
 )
 def test_only_the_owner_or_an_admin_changes_the_approval_mode(
@@ -1720,7 +1625,7 @@ def test_only_the_owner_or_an_admin_changes_the_approval_mode(
     allowed: bool,
 ) -> None:
     agents["shared"] = replace(MANIFEST_AGENT, id="shared", owner=None)
-    agents["ibmi-agent"] = _CODE_AGENT
+    agents["code-agent"] = _CODE_AGENT
     _call_as(client, callers, principal, ["components:write"])
     resp = client.put(f"/agents/{agent_id}/approval-mode", json={"mode": "bypass"})
     if allowed:
@@ -1754,7 +1659,7 @@ def test_the_runtime_view_shows_the_approval_mode(
     assert view["approval"] == {"mode": "confirm", "rule": "override"}
     views = {v["id"]: v["approval"] for v in client.get("/agents:runtime").json()}
     assert views["order-holds"] == {"mode": "confirm", "rule": "override"}
-    assert views["ibmi-agent"] == {"mode": "bypass", "rule": "default"}
+    assert views["code-agent"] == {"mode": "bypass", "rule": "default"}
     assert views["studio"] == {"mode": "bypass", "rule": "default"}
 
 
@@ -1797,39 +1702,11 @@ def test_approval_mode_of_a_team_is_404(
 ) -> None:
     """The mode applies to agents; a team leader's tools are not covered."""
     agents["ops-team"] = [
-        CodeComponent(
-            obj=Team(id="ops-team", members=[]), default_model=None, carries_ibmi=False
-        )
+        CodeComponent(obj=Team(id="ops-team", members=[]), default_model=None)
     ]
     resp = client.put("/agents/ops-team/approval-mode", json={"mode": "bypass"})
     assert (resp.status_code, resp.json()["error_id"]) == (404, "agent_not_found")
     assert approval_modes.modes == {}
-
-
-def test_a_team_member_copy_shows_its_agents_mode_and_takes_none(
-    client: TestClient,
-    agents: dict[str, Any],
-    approval_modes: FakeApprovals,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """ibmi-team's ``ibm-i-agent`` runs with ``ibmi-agent``'s mode."""
-    import runtime.agents as agents_mod
-
-    monkeypatch.setattr(agents_mod, "_team_member_of", {"ibm-i-agent": "ibmi-agent"})
-    agents["ibm-i-agent"] = [
-        CodeComponent(
-            obj=Agent(id="ibm-i-agent"), default_model=None, carries_ibmi=False
-        )
-    ]
-    approval_modes.modes["ibmi-agent"] = "bypass"
-
-    resp = client.put("/agents/ibm-i-agent/approval-mode", json={"mode": "confirm"})
-    assert (resp.status_code, resp.json()["error_id"]) == (404, "agent_not_found")
-    assert approval_modes.modes == {"ibmi-agent": "bypass"}
-    assert client.get("/agents/ibm-i-agent/runtime").json()["approval"] == {
-        "mode": "bypass",
-        "rule": "override",
-    }
 
 
 def test_an_owners_bypass_applies_to_the_owners_runs_only(

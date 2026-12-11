@@ -626,7 +626,7 @@ def test_members_of_a_team_the_caller_may_not_see_is_404(client, store) -> None:
         owner="bob",
         private=True,
     )
-    for team_id in ("private-team", "ibmi-team", "nothing"):
+    for team_id in ("private-team", "ops-team", "nothing"):
         resp = client.get(f"/teams/{team_id}/members")
         assert (resp.status_code, resp.json()["error_id"]) == (404, "team_not_found")
 

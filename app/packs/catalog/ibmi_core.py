@@ -1,30 +1,20 @@
-"""IBM i Core pack — the coordinating IBM i team and the knowledge bases.
+"""IBM i Core pack — the knowledge bases the IBM i agents use.
 
-The four standalone IBM i agents are example manifests
-(``examples/ibmi-agents/``); the team keeps its code-defined members and runs on source
-``system`` of the applied ``ibmi-agent`` (``runtime.resolve``). The
-security-assessment workflow is kept in-tree but not deployed; its entry is
-commented out below.
+The IBM i agents and the IBM i team are example manifests
+(``examples/ibmi-agents/``). The security-assessment workflow is kept in-tree
+but not deployed; its entry is commented out below.
 """
 
 from __future__ import annotations
 
-from app.packs import Pack, knowledge, team
+from app.packs import Pack, knowledge
 
 IBMI_CORE = Pack(
     id="ibmi-core",
     name="IBM i Core",
     description=(
-        "The coordinating IBM i team and the shared knowledge bases; the IBM i "
-        "agents are example manifests in examples/ibmi-agents."
-    ),
-    teams=(
-        team(
-            "ibmi-team",
-            "teams.ibmi_team:ibmi_team",
-            label="IBM i Team",
-            description="Coordinates the four IBM i specialists into one surface.",
-        ),
+        "The shared knowledge bases; the IBM i agents and the IBM i team are "
+        "example manifests in examples/ibmi-agents."
     ),
     workflows=(
         # workflow(

@@ -24,24 +24,18 @@ class TestPackResolution:
         ids, source_path = read_selection(None)
         plan = resolve_selection(ids)
         assert "ibmi-core" in plan.selected_packs
-        assert "ibmi-team" in plan.selected_keys["teams"]
-        # The IBM i agents are example manifests, not pack agents.
-        assert "ibmi-security-agent" not in plan.selected_keys["agents"]
+        # The IBM i agents and team are example manifests, not pack components.
+        assert plan.selected_keys["agents"] == []
+        assert plan.selected_keys["teams"] == []
         assert "ibmi-knowledge" in plan.selected_keys["knowledge"]
         assert source_path is None
 
     def test_full_yaml_matches_all_packs(self) -> None:
         ids, _ = read_selection("app/config/deployments/full.yaml")
         plan = resolve_selection(ids)
-        # `packs: all` reproduces the full deployment set (the multi-system
-        # security team is gated out of ibmi-core).
-        assert not {
-            "ibmi-agent",
-            "ibmi-security-agent",
-            "ibmi-sysadmin-agent",
-            "ibmi-knowledge-agent",
-        } & set(plan.selected_keys["agents"])
-        assert plan.selected_keys["teams"] == ["ibmi-team"]
+        # `packs: all` reproduces the full deployment set: knowledge bases only.
+        assert plan.selected_keys["agents"] == []
+        assert plan.selected_keys["teams"] == []
 
 
 class TestComponentLoading:
@@ -53,5 +47,5 @@ class TestComponentLoading:
         dep = load_deployment(config)
         assert isinstance(dep, Deployment)
         assert len(dep.agents) == 0
-        assert len(dep.teams) == 1
+        assert len(dep.teams) == 0
         assert len(dep.knowledge) == 3

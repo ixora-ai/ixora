@@ -23,13 +23,12 @@ fallback). A process reads the stored value through a snapshot at most
 :data:`DEFAULT_MODEL_TTL` seconds old. A change applies without a restart
 (:func:`sync_default_model`): the writing process at once, every other one
 from its lifespan poller (:func:`poll_default_model`). Every holder built from
-the default follows it: code-defined agents, team members and leaders with no
+the default follows it: code-defined agents and team members with no
 override, the shared learning machine, the web-context sub-agent, and agno's
 built-in OS Manager (Ixora Assistant), Platform Builder and Mini Agent
 (:func:`follow_default`).
 Pinned
-models (a per-agent YAML model, ``IXORA_TEAM_MODEL``, ``IXORA_LEADER_MODEL``,
-``IXORA_LEARNING_MODEL``, ``IXORA_CONTEXT_PROVIDER_MODEL``) and overrides do
+models (``IXORA_TEAM_MODEL``, ``IXORA_LEARNING_MODEL``, ``IXORA_CONTEXT_PROVIDER_MODEL``) and overrides do
 not. A run in flight finishes on the model it started with.
 
 A manifest agent is resolved each time agno loads it (``app._agent_load``), so
@@ -163,13 +162,9 @@ class CatalogEntry:
 
 
 def _default_model_ids() -> list[str]:
-    from agents.config import (
-        DEFAULT_LEADER_MODEL_ID,
-        DEFAULT_MODEL_ID,
-        DEFAULT_TEAM_MODEL_ID,
-    )
+    from agents.config import DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID
 
-    return [DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID, DEFAULT_LEADER_MODEL_ID]
+    return [DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID]
 
 
 def _environment_source(model: str) -> str | None:
@@ -178,8 +173,8 @@ def _environment_source(model: str) -> str | None:
 
     if model in _default_model_ids():
         return (
-            "an instance default (IXORA_AGENT_MODEL, IXORA_TEAM_MODEL, "
-            "IXORA_LEADER_MODEL or agent_models.yaml)"
+            "an instance default (IXORA_AGENT_MODEL, IXORA_TEAM_MODEL "
+            "or agent_models.yaml)"
         )
     if model in configured_model_ids():
         return "IXORA_MODELS"

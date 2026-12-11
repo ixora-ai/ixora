@@ -20,7 +20,6 @@ from runtime.agents import (
     NotAgentOwner,
     StoredAgent,
     code_components,
-    code_ibmi_runners,
     definition_surface,
     is_manifest_managed,
     ixora_metadata,
@@ -36,7 +35,6 @@ pytestmark = pytest.mark.usefixtures("environment_default")
 @pytest.fixture(autouse=True)
 def _empty_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(agents_mod, "_code_components", {})
-    monkeypatch.setattr(agents_mod, "_code_workflows", {})
     yield
 
 
@@ -66,11 +64,11 @@ def test_registers_agents_team_members_and_workflow_step_agents() -> None:
     register_code_components([plain, member], [leader], [workflow])
 
     assert [c.obj for c in code_components("member")] == [member]  # once
-    assert code_components("team")[0].carries_ibmi
+    assert code_components("team")[0].obj is leader
     assert code_components("rescan")[0].obj is rescanner
     # An agent built without an id gets the one agno derives from its name.
     assert code_components("security-researcher")[0].obj is scanner
-    assert not code_components("plain")[0].carries_ibmi
+    assert code_components("plain")[0].obj is plain
     assert code_components("nope") == []
 
 
@@ -182,35 +180,6 @@ def test_is_manifest_managed_reads_the_stamp() -> None:
 def test_from_manifest_reads_the_stamp() -> None:
     assert _stored({}, {"managed_by": "manifest"}).from_manifest
     assert not _stored({}).from_manifest
-
-
-def test_the_ibmi_agents_a_code_team_or_workflow_runs() -> None:
-    """A scheduled team or workflow needs each of these bound."""
-    member = _agent("member", ibmi=True)
-    web = _agent("web")
-    leader = Team(id="team", name="Team", members=[member, web], tools=[IBMiToolkit()])
-    plain_team = Team(id="plain-team", name="Plain", members=[web])
-    scanner = _agent(None, ibmi=True, name="Security Researcher")
-    workflow = Workflow(
-        id="flow",
-        name="Flow",
-        steps=[Step(name="scan", agent=scanner), Step(name="team", team=leader)],
-    )
-    register_code_components([member, web], [leader, plain_team], [workflow])
-
-    # A team leader's own IBM i tools run on the team's slot.
-    assert code_ibmi_runners("teams", "team") == ["team", "member"]
-    assert code_ibmi_runners("workflows", "flow") == [
-        "security-researcher",
-        "team",
-        "member",
-    ]
-    assert code_ibmi_runners("teams", "plain-team") == []
-    # Stored teams and workflows are resolved only when they run.
-    assert code_ibmi_runners("teams", "stored") is None
-    assert code_ibmi_runners("workflows", "team") is None
-    assert code_ibmi_runners("teams", "member") is None  # an agent, not a team
-    assert code_ibmi_runners("agents", "member") is None
 
 
 def test_a_stored_team_carries_no_stamp() -> None:

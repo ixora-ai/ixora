@@ -87,7 +87,7 @@ def test_a_finished_background_run_gets_a_report_in_the_same_conversation(
     monkeypatch.setattr(os_utils, "enter_run_route", entered)
     # Who the run guard saw for each run of Ixora Assistant, and its answer.
     guarded: list[tuple[Principal | None, Any]] = []
-    refusal = guard._builtin_refusal
+    refusal = guard._conversion_refusal
 
     def seen(kind: str, component_id: str, scope: Any) -> Any:
         answer = refusal(kind, component_id, scope)
@@ -95,7 +95,7 @@ def test_a_finished_background_run_gets_a_report_in_the_same_conversation(
             guarded.append((scope["state"].get("principal"), answer))
         return answer
 
-    monkeypatch.setattr(guard, "_builtin_refusal", seen)
+    monkeypatch.setattr(guard, "_conversion_refusal", seen)
 
     team = Team(
         id="order-desk",

@@ -4,19 +4,11 @@
     {
       "id": "ibmi-core",
       "name": "IBM i Core",
-      "version": "9ac0aafb6efb",
-      "description": "The coordinating IBM i team and the shared knowledge bases; the IBM i agents are example manifests in examples/ibmi-agents.",
+      "version": "56ad85671d35",
+      "description": "The shared knowledge bases; the IBM i agents and the IBM i team are example manifests in examples/ibmi-agents.",
       "depends_on": [],
       "gated_by": null,
       "components": [
-        {
-          "id": "ibmi-team",
-          "kind": "teams",
-          "label": "IBM i Team",
-          "description": "Coordinates the four IBM i specialists into one surface.",
-          "needs": [],
-          "gated_by": null
-        },
         {
           "id": "ibmi-knowledge",
           "kind": "knowledge",

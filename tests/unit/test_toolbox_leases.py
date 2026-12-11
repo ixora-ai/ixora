@@ -446,7 +446,7 @@ def test_the_guard_publishes_its_leases_and_releases_the_unadopted(
         "run_refusal",
         lambda *a: (None, {"sales": lease("adopted"), "crm": lease("left")}),
     )
-    monkeypatch.setattr(guard_mod, "_builtin_refusal", lambda *a: None)
+    monkeypatch.setattr(guard_mod, "_conversion_refusal", lambda *a: None)
     monkeypatch.setattr(guard_mod, "get_scoped_user_id", lambda request: "adam")
 
     async def ran(request: Any) -> Any:

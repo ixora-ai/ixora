@@ -10,8 +10,9 @@ The agent ``ibmi-agent`` has a confirmation-required tool, ``run_sql``.
   the scheduler fires as a Routine's owner), a team member's run, and a
   child run Ixora Assistant starts with ``run_agent``. The run record carries
   the marker; under ``confirm`` the same runs pause.
-- ibmi-team's leader, which holds the IBM i toolkit itself, follows the
-  instance default when Ixora Assistant runs the team with ``run_team``.
+- A code-defined team whose leader holds a confirmation-required tool
+  follows the instance default when Ixora Assistant runs the team with
+  ``run_team``.
 - Ixora Assistant's own ``continue_paused_run`` and Platform Builder's
   ``archive_component`` keep pausing with the instance default at
   ``bypass``.
@@ -291,7 +292,7 @@ def test_a_team_member_follows_its_own_mode(
 
 
 @pytest.mark.parametrize("default", ["confirm", "bypass"])
-def test_ibmi_team_leader_ixora_assistant_runs_follows_the_default(
+def test_a_code_team_leader_ixora_assistant_runs_follows_the_default(
     build: Callable[..., FastAPI],
     callers: Callers,
     run_sql: Any,
@@ -300,15 +301,15 @@ def test_ibmi_team_leader_ixora_assistant_runs_follows_the_default(
     monkeypatch: pytest.MonkeyPatch,
     default: str,
 ) -> None:
-    """ibmi-team's leader holds the IBM i toolkit itself. Ixora Assistant
+    """A code-defined team's leader holds a confirmation-required tool. Ixora Assistant
     runs the team with ``run_team``: under an instance default of ``bypass``
     the leader's SQL runs without pausing and Ixora Assistant has no
     ``continue_paused_run`` to ask; under ``confirm`` the team pauses."""
     monkeypatch.setattr(models_mod, "_followers", [])
     team = Team(
-        id="ibmi-team",
-        name="ibmi-team",
-        members=[Agent(id="ibm-i-agent", name="ibm-i-agent")],
+        id="ops-team",
+        name="ops-team",
+        members=[Agent(id="ops-agent", name="ops-agent")],
         tools=[run_sql],
         model=_Driven(_call()),
     )
@@ -318,7 +319,7 @@ def test_ibmi_team_leader_ixora_assistant_runs_follows_the_default(
     manager = _os(app)._manager
     assert manager is not None
     manager.team.model = model = _Driven(
-        [[("run_team", {"team_id": "ibmi-team", "message": "read the orders"})]]
+        [[("run_team", {"team_id": "ops-team", "message": "read the orders"})]]
     )
 
     out = _chat(app, callers.headers(MEMBER))
@@ -331,7 +332,7 @@ def test_ibmi_team_leader_ixora_assistant_runs_follows_the_default(
     assert out["status"] == "COMPLETED", out
     assert child["status"] == "COMPLETED", child
     assert ran == [STATEMENT]
-    [served] = [t for t in _os(app).teams or [] if t.id == "ibmi-team"]
+    [served] = [t for t in _os(app).teams or [] if t.id == "ops-team"]
     stored = served.get_run_output(  # type: ignore[union-attr]
         run_id=child["run_id"], session_id=child["session_id"]
     )

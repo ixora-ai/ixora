@@ -1,11 +1,8 @@
 """Refuse runs that cannot run, and schedules that could not.
 
-IBM i without a connection (:func:`_builtin_refusal`), first on a run, a
+IBM i without a connection (:func:`_conversion_refusal`), first on a run, a
 continue and a schedule create or retarget, for agents, teams and workflows:
-a code-defined component with IBM i tools (the built-in team, its members)
-runs on source ``system`` of the manifest agent ``ibmi-agent``, so while no
-admin has applied it the run is refused with 409 ``connection_required``; a
-stored agent with IBM i tools that no manifest defines, or a stored team or
+a stored agent with IBM i tools that no manifest defines, or a stored team or
 workflow that carries the IBM i toolkit or runs such an agent, has no
 connection and is refused with 409 ``agent_needs_conversion``.
 
@@ -92,8 +89,8 @@ caller also holds ``agents:<id>:run`` for every stored agent the team runs
 run another agent through a team over REST (a team run over ``/mcp``, A2A or
 Ixora Assistant does not pass this middleware). The scopes are the ones the caller acts
 with (:func:`auth.context.caller_scopes`): a scheduled run's are its owner's.
-A code-defined team (the built-in IBM i team) and agno's manager team
-(Ixora Assistant, ``superagent``) are not checked here.
+agno's manager team (Ixora Assistant, ``superagent``) has no stored row and
+is not checked here.
 
 Refusals of an agent carry ``agent``. Paths may carry a mount prefix, for an
 app mounted under a path prefix. Whatever passes here, each tool call still
@@ -128,10 +125,6 @@ from app.errors import ApiError
 from auth.context import caller_scopes
 from db.session import get_postgres_db
 from runtime.agents import (
-    ConnectionRequired,
-    code_carries_ibmi,
-    code_components,
-    code_ibmi_runners,
     is_manifest_managed,
     ixora_metadata,
     stored_agent,
@@ -199,7 +192,7 @@ class RunGuardMiddleware:
             if runs is not None:
                 kind, component_id = runs.groups()
                 refusal = await run_in_threadpool(
-                    _builtin_refusal, kind, component_id, scope
+                    _conversion_refusal, kind, component_id, scope
                 )
                 if kind == "agents":
                     body, receive = await buffered(receive)
@@ -283,7 +276,7 @@ class RunGuardMiddleware:
                     )
                 else:
                     refusal = await run_in_threadpool(
-                        _builtin_refusal, kind, component_id, scope
+                        _conversion_refusal, kind, component_id, scope
                     )
                 if refusal is None and kind == "agents":
                     refusal, route = await run_in_threadpool(
@@ -347,55 +340,31 @@ def _scoped_user(scope: Scope) -> tuple[bool, str | None]:
         return False, None
 
 
-def _builtin_refusal(kind: str, component_id: str, scope: Scope) -> ApiError | None:
+def _conversion_refusal(kind: str, component_id: str, scope: Scope) -> ApiError | None:
     """The IBM i refusal of a run or continue (module docs)."""
     known, user_id = _scoped_user(scope)
     if not known:
         return None
-    return builtin_refusal(kind, component_id, user_id)
+    return conversion_refusal(kind, component_id, user_id)
 
 
-def builtin_refusal(
+def conversion_refusal(
     kind: str, component_id: str, user_id: str | None
 ) -> ApiError | None:
-    """409 ``connection_required`` when ``/{kind}/{component_id}`` is a
-    code-defined component with IBM i tools and ``ibmi-agent`` is not
-    applied; 409 ``agent_needs_conversion`` when it is, or runs, a stored
-    component with IBM i tools that no manifest defines; else None.
-    ``user_id`` is agno's scoped user id: a component that caller may not
-    see passes, and agno answers 404."""
-    from sources.service import builtin_connection
-
-    runners: list[str] | None
-    if kind == "agents":
-        code = code_components(component_id)
-        runners = [component_id for c in code if c.carries_ibmi] if code else None
-    else:
-        runners = code_ibmi_runners(kind, component_id)
-    if runners is not None:
-        if not runners:
-            return None
-        try:
-            builtin_connection()
-        except ConnectionRequired as exc:
-            return ApiError(409, "connection_required", str(exc))
-        return None
+    """409 ``agent_needs_conversion`` when ``/{kind}/{component_id}`` is,
+    or runs, a stored component with IBM i tools that no manifest defines;
+    else None. ``user_id`` is agno's scoped user id: a component that caller
+    may not see passes, and agno answers 404."""
     unconverted = _unconverted(kind, component_id, user_id)
     if unconverted is None:
         return None
-    if unconverted != component_id and code_carries_ibmi(unconverted):
-        detail = (
-            f"{kind[:-1].capitalize()} {component_id} runs the built-in "
-            f"{unconverted}, which uses IBM i tools; a stored team or workflow "
-            "cannot run a built-in IBM i component. Name an applied manifest "
-            "agent in its place."
-        )
-    else:
-        detail = (
-            f"Agent {unconverted} uses IBM i tools without a sources: block. "
-            "Write it as an ixora/v3 manifest and apply it."
-        )
-    return ApiError(409, "agent_needs_conversion", detail, agent=unconverted)
+    return ApiError(
+        409,
+        "agent_needs_conversion",
+        f"Agent {unconverted} uses IBM i tools without a sources: block. "
+        "Write it as an ixora/v3 manifest and apply it.",
+        agent=unconverted,
+    )
 
 
 def _member_refusal(
@@ -432,19 +401,12 @@ def member_refusal(
     """403 ``member_run_denied`` when the stored team ``team_id``, at
     ``version`` (None: its current one), runs a stored agent the caller may
     not run: ``scopes`` (the caller's, :func:`auth.context.caller_scopes`)
-    do not hold ``agents:<id>:run`` for it. None for a code-defined team
-    (the built-in IBM i team), for agno's manager team, which has no stored
-    row, and for a team the caller may not see (agno answers 404)."""
-    from agno.team import Team
-
+    do not hold ``agents:<id>:run`` for it. None for a team with no stored
+    row (agno's manager team, Ixora Assistant) and for a team the caller may
+    not see (agno answers 404)."""
     from auth.scopes import holds
     from toolbox.runtime import runs_agents
 
-    # Only a code-defined *team* runs in place of a stored row: a stored team
-    # whose id matches a code-defined agent (a built-in team's member copy,
-    # ``ibm-i-agent``) is loaded from the store and is checked like any other.
-    if any(isinstance(c.obj, Team) for c in code_components(team_id)):
-        return None
     db = get_postgres_db()
     team = db.get_component(team_id, user_id=user_id)
     if team is None or team.get("component_type") != "team":
@@ -452,7 +414,7 @@ def member_refusal(
     for agent_id, _ in runs_agents(team_id, version):
         member = db.get_component(agent_id)
         if member is None or member.get("component_type") != "agent":
-            continue  # a code-defined component, refused or run as built in
+            continue  # not a stored agent: agno refuses or runs it
         if not holds(scopes, f"agents:{agent_id}:run"):
             return ApiError(
                 403,
@@ -494,8 +456,6 @@ def _unconverted(kind: str, component_id: str, user_id: str | None) -> str | Non
         return component_id
     for agent_id, _ in runs_agents(component_id):
         current = stored_agent(agent_id)
-        if current is None and code_carries_ibmi(agent_id):
-            return agent_id
         if current is not None and current.carries_ibmi and not current.from_manifest:
             return agent_id
     return None
@@ -732,7 +692,7 @@ def _schedule_refusal(
         return None
     from toolbox.runtime import schedule_refusal
 
-    refusal: ApiError | None = builtin_refusal(
+    refusal: ApiError | None = conversion_refusal(
         kind, component_id, user_id
     ) or schedule_refusal(kind, component_id, user_id)
     return refusal
@@ -741,7 +701,7 @@ def _schedule_refusal(
 def connection_refusal(agent_id: str, config: Any) -> ApiError | None:
     """The refusal of running the stored agent ``agent_id`` at ``config``,
     the version that runs (module docs), else None: for a config no manifest
-    defines (:func:`builtin_refusal` judges those) and for one that runs."""
+    defines (:func:`conversion_refusal` judges those) and for one that runs."""
     from runtime.resolve import ConnectionOwnerDisabled, SourceConnectionGone
     from toolbox.runtime import needs_apply, needs_apply_refusal
 

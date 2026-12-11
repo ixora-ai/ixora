@@ -174,58 +174,32 @@ def test_an_unowned_schedule_runs_with_the_scheduler_token(client, callers) -> N
     assert resp.status_code == 200, resp.text
 
 
-def test_code_defined_and_manager_teams_are_not_checked(
+def test_the_manager_team_is_not_checked(client, callers, roles) -> None:
+    """agno's manager team (Ixora Assistant) has no stored row: the team's
+    run scope is all it needs."""
+    runner = _runner(roles, [*ONE_MEMBER, "teams:superagent:run"])
+    resp = _post(client, callers, runner, "/teams/superagent/runs")
+    assert resp.status_code == 200, resp.text
+
+
+def test_a_stored_team_under_a_code_components_id_is_checked(
     client, callers, roles, store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The built-in IBM i team is code-defined (a stored row with its id
-    never runs), and agno's manager team has no stored row."""
-    store.put(
-        "ibmi-team",
-        "team",
-        _team("ibmi-team", [SUPPORT]),
-        links=_links([SUPPORT]),
-    )
-    from types import SimpleNamespace
-
+    """A code-defined team or agent with the same id does not exempt a
+    stored team: every team with a stored row is checked."""
+    from agno.agent import Agent
     from agno.team import Team
 
-    code_team = SimpleNamespace(obj=Team(id="ibmi-team", members=[]))
-    monkeypatch.setattr(
-        guard_mod,
-        "code_components",
-        lambda i: [code_team] if i == "ibmi-team" else [],
+    monkeypatch.setattr(agents_mod, "_code_components", {})
+    agents_mod.register_code_components(
+        [Agent(id="ops-agent")], [Team(id="ops-team", members=[])], []
     )
-    runner = _runner(roles, [*ONE_MEMBER, "teams:ibmi-team:run"])
-    for team_id in ("ibmi-team", "superagent"):
+    for team_id in ("ops-team", "ops-agent"):
+        store.put(team_id, "team", _team(team_id, [SUPPORT]), links=_links([SUPPORT]))
+        runner = _runner(roles, [*ONE_MEMBER, f"teams:{team_id}:run"])
         resp = _post(client, callers, runner, f"/teams/{team_id}/runs")
-        assert resp.status_code == 200, (team_id, resp.text)
-
-
-def test_a_stored_team_under_a_code_agents_id_is_checked(
-    client, callers, roles, store, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A code-defined agent's id (a built-in team's member copy) does not
-    exempt a stored team that took it: agno loads that team from the store."""
-    from types import SimpleNamespace
-
-    from agno.agent import Agent
-
-    store.put(
-        "ibm-i-agent",
-        "team",
-        _team("ibm-i-agent", [SUPPORT]),
-        links=_links([SUPPORT]),
-    )
-    code_agent = SimpleNamespace(obj=Agent(id="ibm-i-agent"))
-    monkeypatch.setattr(
-        guard_mod,
-        "code_components",
-        lambda i: [code_agent] if i == "ibm-i-agent" else [],
-    )
-    runner = _runner(roles, [*ONE_MEMBER, "teams:ibm-i-agent:run"])
-    resp = _post(client, callers, runner, "/teams/ibm-i-agent/runs")
-    assert resp.status_code == 403, resp.text
-    assert resp.json()["error_id"] == "member_run_denied"
+        assert resp.status_code == 403, (team_id, resp.text)
+        assert resp.json()["error_id"] == "member_run_denied"
 
 
 def test_a_team_the_caller_may_not_see_is_left_to_agno(

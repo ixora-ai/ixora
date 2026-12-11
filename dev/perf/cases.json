@@ -6,7 +6,7 @@
     {"id": "agents-get",         "args": ["agents", "get", "system-status"],          "tags": ["agents"]},
     {"id": "agents-versions",    "args": ["agents", "versions", "system-status"],     "tags": ["agents"]},
     {"id": "teams-list",         "args": ["teams", "list"],                           "tags": ["agents"]},
-    {"id": "teams-get",          "args": ["teams", "get", "ibmi-team"],               "tags": ["agents"]},
+    {"id": "teams-get",          "args": ["teams", "get", "superagent"],               "tags": ["agents"]},
     {"id": "components-list",    "args": ["components", "list"],                      "tags": ["agents"]},
     {"id": "whoami",             "args": ["whoami"],                                  "tags": ["identity"]},
     {"id": "users-list",         "args": ["users", "list"],                           "tags": ["identity"]},

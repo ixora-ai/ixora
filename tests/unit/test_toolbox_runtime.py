@@ -573,7 +573,7 @@ def test_the_guard_checks_new_and_continued_runs(
         "stamped_version",
         lambda kind, run_id, session_id, user_id: stamps[run_id],
     )
-    monkeypatch.setattr(guard_mod, "_builtin_refusal", lambda *a: None)
+    monkeypatch.setattr(guard_mod, "_conversion_refusal", lambda *a: None)
     monkeypatch.setattr(guard_mod, "_override_continue", lambda *a: (None, None))
     monkeypatch.setattr(guard_mod, "get_scoped_user_id", lambda request: "adam")
     seen: list[bytes] = []
@@ -792,7 +792,7 @@ def test_a_schedule_of_an_agent_that_needs_an_apply_is_refused(
         "schedule_refusal",
         lambda kind, component_id, user_id: ApiError(409, "agent_needs_apply", "x"),
     )
-    monkeypatch.setattr(guard_mod, "builtin_refusal", lambda *a: None)
+    monkeypatch.setattr(guard_mod, "conversion_refusal", lambda *a: None)
     body = b'{"endpoint": "/agents/sales/runs", "method": "POST"}'
     refusal = guard_mod._schedule_refusal(body, None, SimpleNamespace(app=None))
     assert refusal is not None and refusal.error_id == "agent_needs_apply"
@@ -811,49 +811,6 @@ def test_a_pinned_version_must_run_on_the_current_connections(
     monkeypatch.setattr(runtime, "get_supervisor", lambda: _Recorder())
     refusal = _refusal("agents", "sales", 1)
     assert refusal is not None and refusal.error_id == "sources_changed"
-
-
-@pytest.mark.parametrize("linked", [True, False])
-@pytest.mark.parametrize("kind", ["teams", "workflows"])
-def test_a_stored_component_that_nests_a_built_in_ibmi_team_is_refused(
-    monkeypatch: pytest.MonkeyPatch, kind: str, linked: bool
-) -> None:
-    """agno loads a member or step with no stored row from the code
-    registry, so a stored team or workflow could run the built-in IBM i
-    team on ibmi-agent's connection, past a role without its run scope and
-    past the conversion refusal. The guard and a schedule refuse it."""
-    import runtime.agents as agents_mod
-    from runtime.guard import builtin_refusal
-
-    monkeypatch.setattr(
-        agents_mod, "code_carries_ibmi", lambda component_id: component_id == "core"
-    )
-    monkeypatch.setattr(
-        "runtime.guard.code_carries_ibmi", lambda component_id: component_id == "core"
-    )
-    key = "members" if kind == "teams" else "steps"
-    crew = {key: [{"type": "team", "team_id": "core"}]}
-    db = _stored(
-        monkeypatch,
-        _Db(
-            {"crew": {1: crew}},
-            {"crew": 1},
-            links={("crew", 1): [_member("core", None)] if linked else []},
-            types={"crew": kind[:-1]},
-        ),
-    )
-    import runtime.guard
-
-    monkeypatch.setattr(runtime.guard, "get_postgres_db", lambda: db)
-    monkeypatch.setattr(runtime.guard, "stored_agent", agents_mod.stored_agent)
-    refusal = builtin_refusal(kind, "crew", None)
-    assert refusal is not None
-    assert (refusal.status_code, refusal.error_id) == (409, "agent_needs_conversion")
-    assert "runs the built-in core" in refusal.detail
-    # A built-in without IBM i tools is not refused.
-    monkeypatch.setattr("runtime.guard.code_carries_ibmi", lambda component_id: False)
-    monkeypatch.setattr(agents_mod, "code_carries_ibmi", lambda component_id: False)
-    assert builtin_refusal(kind, "crew", None) is None
 
 
 @pytest.mark.parametrize(

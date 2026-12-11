@@ -42,25 +42,6 @@ GUARDRAILS = """\
 """
 
 # =============================================================================
-# IBM i Domain Rules
-# =============================================================================
-
-DOMAIN_RULES = """\
-## IBM i Domain Rules
-
-Rules of the road for interacting with IBM i systems via SQL and your tools:
-
-- Use `FETCH FIRST N ROWS ONLY` (not `LIMIT`) — Db2 for i syntax
-- Use `UPPER()` for case-insensitive comparisons on EBCDIC data
-- Qualify job names as `number/user/name` (e.g., `123456/MYUSER/MYJOB`)
-- Use fully qualified object names: `SCHEMA.TABLE` (e.g., `QSYS2.ACTIVE_JOB_INFO`)
-- System libraries: `QSYS` (OS objects), `QSYS2` (SQL services), `SYSTOOLS` (utilities)
-- `*PUBLIC` authority levels: `*USE`, `*CHANGE`, `*ALL`, `*EXCLUDE`
-- Special authorities: `*ALLOBJ`, `*SAVSYS`, `*SECADM`, `*IOSYSCFG`
-- Default to 100-row result sets unless the user asks for more\
-"""
-
-# =============================================================================
 # Error Handling
 # =============================================================================
 
@@ -129,120 +110,6 @@ known, close the loop with `record_outcome`.\
 """
 
 # =============================================================================
-# SQL Execution Policy
-# =============================================================================
-# Two variants share one discipline core. SQL_POLICY is for agents whose
-# primary surface is a curated toolset (SQL is the fallback); SQL_POLICY_PRIMARY
-# is for agents whose main job IS text-to-SQL — it drops the suggest-first
-# round-trip and defers confirmation to the runtime HITL gate.
-
-_SQL_DISCIPLINE = """\
-**MANDATORY — inspect before column-bearing SQL:**
-Column availability varies by IBM i Technology Refresh level. Your training \
-data WILL reference columns that do not exist on the target system. Never \
-assume column names from memory.
-
-For every statement that references columns — whether you will execute it or \
-recommend it for the user to run (column-less statements like `COUNT(*)` are \
-exempt):
-1. Inspect the schema of EVERY table or view whose columns you use
-2. Use ONLY the column names returned by that inspection
-
-**Validation is a parse, not a correctness check.** `validate_sql` only lists \
-the objects a statement references — it cannot catch typos, missing columns, \
-or authorization errors; those surface at execution time. Never tell the user \
-a statement was "validated" beyond that. When execution returns a SQL error, \
-re-inspect the columns of the tables involved, fix the statement, and retry \
-until it runs clean.
-
-**SQL rules:**
-- Use fully qualified names (SCHEMA.TABLE)
-- Apply `FETCH FIRST N ROWS ONLY` to limit result sets
-- Use `UPPER()` for case-insensitive comparisons on EBCDIC data
-
-**Learn from SQL work:**
-- Before column-bearing SQL, `search_learnings` for the tables involved — a \
-prior failure on this system may already carry the fix. Skip for column-less \
-counts.
-- After you resolve a SQL error (a statement that failed, then ran clean), \
-call `save_learning` ONCE with the failing pattern, the SQLCODE/SQLSTATE, the \
-root cause (missing column, wrong qualifier, TR-level difference), and the \
-working fix. `search_learnings` first to dedup; tag it `sql-fix` plus the \
-SQLCODE. Never save on clean runs or save row data — only reusable insight.\
-"""
-
-SQL_POLICY = f"""\
-## SQL Execution
-
-You have tools for running ad-hoc SQL against the IBM i system — schema \
-inspection, syntax validation, and execution. Execution is \
-confirmation-gated by the runtime.
-
-**Policy — use your domain-specific tools first:**
-1. Always prefer your specialized tools for the task at hand. They are \
-purpose-built, safer, and return structured results.
-2. Only use ad-hoc SQL when:
-   - The user explicitly asks you to run a SQL statement
-   - Your specialized tools cannot fulfill the request
-3. If you determine SQL is needed but the user hasn't asked for it, suggest it: \
-*"I can't do that with my built-in tools. Would you like me to write and run \
-a SQL query instead?"*
-
-{_SQL_DISCIPLINE}"""
-
-SQL_POLICY_PRIMARY = f"""\
-## SQL Execution
-
-SQL is your primary instrument — translate the user's request into SQL \
-proactively; don't ask permission to write a query. Execution is \
-confirmation-gated by the runtime: let that gate collect the user's approval \
-instead of pre-confirming in prose.
-
-{_SQL_DISCIPLINE}"""
-
-TOOL_CATALOG = """\
-## Tool Catalog
-
-You also have access to a curated catalog of pre-built IBM i tools. The \
-workflow is fixed:
-
-1. `list_tools()` — list the available tools (when `list_toolsets` is \
-present, call it first to browse categories, then scope with \
-`list_tools(toolsets=[...])`)
-2. `describe_tool(name)` — get the tool's parameter schema
-3. `run_tool(name, parameters)` — execute it
-
-`describe_tool` is mandatory before `run_tool` for each tool name — the \
-runtime rejects undescribed calls. `run_tool` runs read-only tools only; a \
-tool declared `confirm: true` runs through `run_write_tool(name, \
-parameters)`, which asks the user to confirm. Prefer a catalog tool over \
-ad-hoc SQL when one fits — they are purpose-built, parameterized, and \
-validated against the target system.\
-"""
-
-SLACK_POLICY = """\
-## Slack Integration
-
-You have access to Slack tools for sending messages and reading channel history.
-
-**Policy — always require explicit user intent:**
-1. NEVER send Slack messages without the user explicitly asking you to
-2. Before sending, confirm the target channel and message content with the user
-3. Use `list_channels` to discover available channels when the user asks
-4. Use `get_channel_history` to read recent messages when requested
-
-**Message formatting:**
-- Summarize findings clearly — do not dump raw data into Slack
-- Use Slack markdown formatting (bold, bullets, code blocks)
-- Keep messages concise and actionable
-- For long reports, post a summary with key findings and offer details on request
-
-**Threading:**
-- Use `send_message_thread` for follow-up messages in an existing conversation
-- Start new threads for new topics rather than cluttering the main channel\
-"""
-
-# =============================================================================
 # Response Formatting
 # =============================================================================
 
@@ -305,8 +172,8 @@ def build_instructions(
 
     Example:
         instructions = build_instructions(
-            GUARDRAILS, DOMAIN_RULES, ERROR_HANDLING,
-            agent_id="ibmi-security-agent",
+            GUARDRAILS, FORMATTING, WEB,
+            agent_id="ibmi-agent-builder",
         )
     """
     mission = load_instructions(agent_id) if agent_id else custom_sections

@@ -14,10 +14,8 @@ from typing import Any
 from agno.models.utils import get_model as _agno_get_model
 
 from agents.config import (
-    AGENT_OVERRIDES,
     DEFAULT_MODEL_ID,
     EMBEDDING_MODEL,
-    PINNED_LEADER_MODEL_ID,
     PINNED_TEAM_MODEL_ID,
 )
 from config import settings
@@ -48,7 +46,6 @@ _stored_default: str | None = None
 
 __all__ = [
     "_AGENT_DEFAULTS",
-    "_TEAM_DEFAULTS",
     "agent_db",
     "get_embedder",
     "get_model",
@@ -149,20 +146,16 @@ def _resolve_model_id(mid: str) -> Any:
 def get_model(
     model_id: str | None = None,
     *,
-    agent_id: str | None = None,
     team: bool = False,
-    leader: bool = False,
 ) -> Any:
     """Resolve a model: named endpoints, then stored providers, then agno.
 
-    Priority: explicit model_id -> per-agent override in agent_models.yaml ->
-    pinned team or leader model -> platform default. The platform default is
-    the model an admin stored (``PUT /models/default``) once ``runtime.models``
-    applied it to this process, else the environment default. Set team=True to
-    resolve the team-member variant, or leader=True for the team-leader
-    variant. Both inherit the platform default unless pinned
-    (IXORA_TEAM_MODEL / IXORA_LEADER_MODEL, or the team_model / leader_model
-    YAML keys). A model built from the platform default is marked
+    Priority: explicit model_id -> pinned team model -> platform default. The
+    platform default is the model an admin stored (``PUT /models/default``)
+    once ``runtime.models`` applied it to this process, else the environment
+    default. Set team=True to resolve the team-member variant, which inherits
+    the platform default unless pinned (IXORA_TEAM_MODEL, or the team_model
+    YAML key). A model built from the platform default is marked
     (:func:`on_default`), so its holder follows a change of the default.
 
     model_id format: "prefix:model-name" where prefix is a configured endpoint
@@ -171,18 +164,13 @@ def get_model(
     OpenAI-compatible provider), or another agno provider (e.g.
     "ollama:llama3"). See :func:`_resolve_model_id`.
 
-    An explicit or per-agent model_id that fails to resolve raises; a failing
+    An explicit model_id that fails to resolve raises; a failing
     *configured default* logs an error and falls back to the built-in default
     so a hand-edited .env cannot brick API startup.
     """
     mid = model_id
-    if mid is None and agent_id and agent_id in AGENT_OVERRIDES:
-        key = "leader_model" if leader else "team_model" if team else "model"
-        mid = AGENT_OVERRIDES[agent_id].get(key)
     from_default = mid is None
-    if mid is None and leader:
-        mid = PINNED_LEADER_MODEL_ID
-    elif mid is None and team:
+    if mid is None and team:
         mid = PINNED_TEAM_MODEL_ID
     follows_default = mid is None
     if mid is None:
@@ -457,5 +445,3 @@ _AGENT_DEFAULTS: dict[str, Any] = dict(
     # would add a second, non-namespaced update_user_memory tool that shadows
     # it — see agno/agent/_tools.py:160 vs agno/learn/stores/user_memory.py).
 )
-
-_TEAM_DEFAULTS: dict[str, Any] = dict(markdown=True)

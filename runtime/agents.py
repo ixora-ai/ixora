@@ -2,10 +2,9 @@
 
 Code-defined agents and teams come from the deployment AgentOS serves. They are
 registered once at startup (:func:`register_code_components`) together with the
-model the code built them with and whether they carry the IBM i toolkit. Team
-members and the agents behind workflow steps are registered too: each runs its
-own tools. Stored agents (manifest or Studio)
-are agno components; :func:`stored_agent` reads the version that runs.
+model the code built them with. Team members and the agents behind workflow
+steps are registered too: each runs its own tools. Stored agents (manifest or
+Studio) are agno components; :func:`stored_agent` reads the version that runs.
 
 A stored agent's *surface* (:func:`definition_surface`) fingerprints what it can
 run on IBM i and where else it can send what it reads. agno stamps every agent
@@ -47,13 +46,6 @@ MANIFEST_KEY = "ixora_manifest"
 # The ``dependencies`` key ``app._agent_load`` sets on every team agno loads
 # from the store, replacing any value the config carries.
 STORED_TEAM_KEY = "ixora_stored_team"
-# The built-in IBM i team and the other code components of the ibmi-core
-# pack run on this source of the manifest agent ``ibmi-agent``
-# (``examples/ibmi-agents/ibmi-agent``), once an admin has applied it
-# (:func:`sources.service.builtin_connection`).
-BUILTIN_AGENT = "ibmi-agent"
-BUILTIN_SOURCE = "system"
-BUILTIN_TEAM = "ibmi-team"
 # The ids of the stored agents the built-in IBM i team depends on: it runs on
 # ``ibmi-agent``'s connection, and each member copy takes the approval mode of
 # the stored agent of its id (``app._approval_mode``). Only an admin creates
@@ -125,15 +117,9 @@ class CodeComponent:
     # the current platform default when the code built it from the default
     # (``runtime.models.code_model``).
     default_model: Any
-    carries_ibmi: bool
 
 
 _code_components: dict[str, list[CodeComponent]] = {}
-_code_workflows: dict[str, list[Any]] = {}
-# The team-member copy of a built-in agent has no id of its own, so agno
-# serves it under one derived from its name (``ibm-i-agent``): by that id, the
-# agent it copies (``ibmi-agent``), whose approval mode it runs with.
-_team_member_of: dict[str, str] = {}
 # agno's ``list_components`` page size when every stored agent is listed.
 _COMPONENT_PAGE = 100
 
@@ -144,28 +130,16 @@ def _component_id(obj: Any) -> str | None:
     return obj.id or (generate_id_from_name(name) if name else None)
 
 
-def _carries_ibmi(obj: Agent | Team) -> bool:
-    from agents.tools.ibmi import IBMiToolkit
-
-    tools = obj.tools if isinstance(obj.tools, list) else []
-    return any(isinstance(t, IBMiToolkit) for t in tools)
-
-
 def register_code_components(
     agents: Iterable[Any], teams: Iterable[Any], workflows: Iterable[Any]
 ) -> None:
-    """Record every agent and team a deployment runs, keyed by id, and each
-    workflow, so the agents it runs can be found.
+    """Record every agent and team a deployment runs, keyed by id: the
+    top-level ones, team members, and the agents and teams behind workflow
+    steps.
 
     Idempotent per object: several AgentOS apps built in one process from the
     same module-level components record them more than once.
     """
-    for workflow in workflows:
-        workflow_id = _component_id(workflow)
-        if workflow_id:
-            registered = _code_workflows.setdefault(workflow_id, [])
-            if not any(entry is workflow for entry in registered):
-                registered.append(workflow)
     for obj in _walk([*agents, *teams, *workflows], set()):
         component_id = _component_id(obj)
         if not component_id:
@@ -173,25 +147,7 @@ def register_code_components(
         components = _code_components.setdefault(component_id, [])
         if any(entry.obj is obj for entry in components):
             continue
-        components.append(
-            CodeComponent(
-                obj=obj, default_model=obj.model, carries_ibmi=_carries_ibmi(obj)
-            )
-        )
-
-
-def team_member_of(member: Agent, agent_id: str) -> Agent:
-    """Record ``member`` as the team-member copy of the code-defined agent
-    ``agent_id``; returns ``member``."""
-    member_id = _component_id(member)
-    if member_id:
-        _team_member_of[member_id] = agent_id
-    return member
-
-
-def copied_agent(agent_id: str) -> str | None:
-    """The agent a team-member copy (by its id) was made from, else ``None``."""
-    return _team_member_of.get(agent_id)
+        components.append(CodeComponent(obj=obj, default_model=obj.model))
 
 
 def code_components(agent_id: str) -> list[CodeComponent]:
@@ -202,43 +158,6 @@ def code_components(agent_id: str) -> list[CodeComponent]:
 def all_code_components() -> list[CodeComponent]:
     """Every registered code-defined agent and team."""
     return [c for components in _code_components.values() for c in components]
-
-
-def code_ibmi_runners(kind: str, component_id: str) -> list[str] | None:
-    """The ids of the agents and teams carrying the IBM i toolkit that a
-    code-defined team (``kind="teams"``, itself included: a team leader's own
-    tools run on the team's slot) or workflow (``kind="workflows"``) runs.
-
-    ``None`` when no code-defined component of that kind has the id: a stored
-    team or workflow names its members by reference, resolved only when it runs.
-    """
-    if kind == "teams":
-        roots: list[Any] = [
-            c.obj for c in code_components(component_id) if isinstance(c.obj, Team)
-        ]
-    elif kind == "workflows":
-        roots = list(_code_workflows.get(component_id, ()))
-    else:
-        return None
-    if not roots:
-        return None
-    ids: list[str] = []
-    for obj in _walk(roots, set()):
-        runner = _component_id(obj)
-        if runner and _carries_ibmi(obj) and runner not in ids:
-            ids.append(runner)
-    return ids
-
-
-def code_carries_ibmi(component_id: str) -> bool:
-    """Whether a code-defined agent, team or workflow with this id runs IBM
-    i tools (itself, or an agent or team it runs)."""
-    if any(c.carries_ibmi for c in code_components(component_id)):
-        return True
-    return bool(
-        code_ibmi_runners("teams", component_id)
-        or code_ibmi_runners("workflows", component_id)
-    )
 
 
 def _walk(nodes: Iterable[Any], seen: set[int]) -> Iterator[Agent | Team]:
@@ -271,19 +190,6 @@ def refuse_reserved(agent_id: str, is_admin: bool) -> None:
             "agent_id_reserved",
             f"{agent_id} is reserved for the built-in IBM i team, so only an "
             "admin applies an agent with this id. Choose another id.",
-        )
-
-
-class ConnectionRequired(Exception):
-    """The built-in IBM i team has no connection: the manifest agent
-    ``ibmi-agent`` is not applied, or has no ibmi source ``system``."""
-
-    def __init__(self) -> None:
-        super().__init__(
-            "The built-in IBM i team runs on the connection of agent ibmi-agent, "
-            "which is not applied. An admin applies it from the Ixora repository "
-            "with: ixora agents apply examples/ibmi-agents/ibmi-agent "
-            "--connection system=<connection>"
         )
 
 

@@ -503,7 +503,7 @@ def runs(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         return RunOutput(run_id="r1", status=RunStatus.completed, content="ok")
 
     # ixora's slot-binding check reads Postgres; a code agent has no slots.
-    monkeypatch.setattr(runtime.guard, "_builtin_refusal", lambda *a, **k: None)
+    monkeypatch.setattr(runtime.guard, "_conversion_refusal", lambda *a, **k: None)
     monkeypatch.setattr(Agent, "arun", arun)
     return started
 

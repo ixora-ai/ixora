@@ -62,7 +62,6 @@ from mapepire import (
     QueryResult,
     get_pool,
 )
-from runtime.agents import ConnectionRequired
 from runtime.audit import caller_name, record_call
 from runtime.override import OVERRIDE_MARKER, OverrideConnectionGone
 from runtime.resolve import (
@@ -651,7 +650,6 @@ class MapepireBackend(IBMiBackend):
             ConnectionsError,
             VaultError,
             SubmitterInactive,
-            ConnectionRequired,
             AgentNeedsConversion,
         ) as exc:
             return _error_envelope(

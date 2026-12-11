@@ -1967,42 +1967,13 @@ def refuse_unconfirmed(
 
 
 def _lend(agent_id: str, source: str, connection: Connection) -> Lend:
-    from runtime.agents import BUILTIN_AGENT, BUILTIN_SOURCE, BUILTIN_TEAM
-
-    runners = f"every member with agents:{agent_id}:run"
-    if (agent_id, source) == (BUILTIN_AGENT, BUILTIN_SOURCE):
-        # The built-in team runs on this source too (builtin_connection).
-        runners += f" and every member with teams:{BUILTIN_TEAM}:run"
     return Lend(
         source=source,
         connection=connection.name,
         connection_id=str(connection.id),
         type=connection.type,
-        runners=runners,
+        runners=f"every member with agents:{agent_id}:run",
     )
-
-
-def builtin_connection() -> SourceRow:
-    """The ``agent_sources`` row the built-in IBM i team and the other code
-    components of the ibmi-core pack run on: source ``system`` of the
-    manifest agent ``ibmi-agent``. Its ``access`` is their cap.
-
-    Raises :class:`ConnectionRequired` when ``ibmi-agent`` is not stored, is
-    not manifest-managed, or has no ibmi source named ``system``."""
-    from runtime.agents import (
-        BUILTIN_AGENT,
-        BUILTIN_SOURCE,
-        ConnectionRequired,
-        stored_agent,
-    )
-
-    stored = stored_agent(BUILTIN_AGENT)
-    if stored is None or not stored.from_manifest:
-        raise ConnectionRequired()
-    row = get_sources_service().rows(BUILTIN_AGENT).get(BUILTIN_SOURCE)
-    if row is None or row.type != IBMI:
-        raise ConnectionRequired()
-    return row
 
 
 @dataclass(frozen=True)

@@ -613,7 +613,7 @@ def bindings(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
     it lacks."""
     import runtime.guard
 
-    monkeypatch.setattr(runtime.guard, "_builtin_refusal", lambda *_: None)
+    monkeypatch.setattr(runtime.guard, "_conversion_refusal", lambda *_: None)
     return {}
 
 
@@ -654,37 +654,39 @@ def test_a_routine_fires_as_its_owner(
     )
 
 
-def test_a_routine_on_a_code_ibmi_agent_without_a_connection_is_refused(
+def test_a_routine_on_an_unconverted_ibmi_agent_is_refused(
     company: FastAPI, callers: Callers, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A code agent with IBM i tools runs on ibmi-agent's source system: a
-    Routine that fires while no ibmi-agent is applied is refused at the door."""
+    """A stored agent with IBM i tools that no manifest defines has no
+    connection: a Routine that fires on it is refused at the door."""
     import runtime.guard
-    import sources.service
-    from runtime.agents import ConnectionRequired
+    from agents.tools.ibmi_studio_shared import IBMI_TOOLKIT_NAME
+    from runtime.agents import StoredAgent
 
+    studio = StoredAgent(
+        id="studio-agent",
+        name="Studio",
+        version=1,
+        config={"tools": [{"toolkit": IBMI_TOOLKIT_NAME}]},
+        ixora={},
+    )
     monkeypatch.setattr(
         runtime.guard,
-        "code_components",
-        lambda agent_id: [SimpleNamespace(carries_ibmi=True)],
+        "stored_agent",
+        lambda agent_id, user_id=None: studio if agent_id == studio.id else None,
     )
-
-    def missing() -> Any:
-        raise ConnectionRequired()
-
-    monkeypatch.setattr(sources.service, "builtin_connection", missing)
     seen = _reached(company, "/agents/{agent_id}/runs")
     owner = Principal(ADMIN.id, "admin", "admin", False, via="__scheduler__")
 
     fired = TestClient(company).post(
-        "/agents/ibmi-agent/runs",
+        "/agents/studio-agent/runs",
         data={"message": "run", "stream": "false", "background": "true"},
         headers=callers.headers(owner),
     )
 
     assert (fired.status_code, fired.json()["error_id"]) == (
         409,
-        "connection_required",
+        "agent_needs_conversion",
     )
     assert seen == []
 
@@ -731,7 +733,7 @@ def test_a_background_run_in_the_queue_refuses_a_per_run_model(
     ``model`` on a queued background run would be dropped: it is refused."""
     import runtime.guard
 
-    monkeypatch.setattr(runtime.guard, "_builtin_refusal", lambda *args: None)
+    monkeypatch.setattr(runtime.guard, "_conversion_refusal", lambda *args: None)
     monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: ["anthropic:x"])
     seen = _reached(company, "/agents/{agent_id}/runs")
     client = TestClient(company)
@@ -767,7 +769,7 @@ def test_a_background_run_with_an_upload_keeps_its_model(
     queue, so its model is checked against the catalog, not refused."""
     import runtime.guard
 
-    monkeypatch.setattr(runtime.guard, "_builtin_refusal", lambda *args: None)
+    monkeypatch.setattr(runtime.guard, "_conversion_refusal", lambda *args: None)
     monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: ["anthropic:x"])
     _reached(company, "/agents/{agent_id}/runs")
     company.state.queue_worker = object()

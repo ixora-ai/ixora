@@ -22,7 +22,7 @@ import runtime.resolve as resolve_mod
 from auth.context import current_principal
 from auth.principals import LOCAL_PRINCIPAL, Principal, PrincipalService
 from connections.service import ConnectionNotFound, OwnerDisabled
-from runtime.agents import MANIFEST_KEY, SURFACE_KEY, ConnectionRequired
+from runtime.agents import MANIFEST_KEY, SURFACE_KEY
 from runtime.resolve import (
     AgentNeedsConversion,
     ConnectionOwnerDisabled,
@@ -210,57 +210,16 @@ def test_a_disabled_owners_connection_refuses(
     assert "--connection release=<name>" in str(info.value)
 
 
-@pytest.mark.parametrize(
-    ("applied", "access", "suffix"),
-    [("read_only", "read call", ":ro"), ("read_write", "all", "")],
-)
-def test_a_code_component_runs_on_ibmi_agents_system_source(
-    wired: tuple[_Connections, _Engine],
-    monkeypatch: pytest.MonkeyPatch,
-    applied: str,
-    access: str,
-    suffix: str,
-) -> None:
-    """The built-in team's leader and members run on the connection of
-    source system of the applied ibmi-agent, whoever calls, capped by the
-    access that source was applied with."""
-    import sources.service as sources_mod
-
-    connections, _ = wired
-    monkeypatch.setattr(resolve_mod, "code_components", lambda agent_id: [object()])
-    monkeypatch.setattr(resolve_mod, "stored_component_exists", lambda agent_id: False)
-    system = uuid4()
-    monkeypatch.setattr(
-        sources_mod,
-        "builtin_connection",
-        lambda: SimpleNamespace(connection_id=system, access=applied),
-    )
-    monkeypatch.setattr(connections, "target", _all_target)
-    for component in ("ibmi-team", "ibm-i-agent"):
-        with _as(EVE):
-            resolved = resolve_target(
-                SimpleNamespace(id=component, dependencies=None), None
-            )
-        assert (resolved.target.connection_id, resolved.via) == (system, "agent")
-        assert resolved.target.access == access
-        assert resolved.target.pool_key == f"conn:{system}:v1{suffix}"
-
-
-def test_a_code_component_without_an_applied_ibmi_agent_is_refused(
+def test_a_code_component_has_no_connection(
     wired: tuple[_Connections, _Engine], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import sources.service as sources_mod
-
+    """Only a manifest agent's call has a connection: a code-defined agent
+    or team leader with IBM i tools is refused, and no connection opens."""
     connections, _ = wired
     monkeypatch.setattr(resolve_mod, "code_components", lambda agent_id: [object()])
     monkeypatch.setattr(resolve_mod, "stored_component_exists", lambda agent_id: False)
-
-    def missing() -> Any:
-        raise ConnectionRequired()
-
-    monkeypatch.setattr(sources_mod, "builtin_connection", missing)
-    with pytest.raises(ConnectionRequired, match="examples/ibmi-agents/ibmi-agent"):
-        resolve_target(SimpleNamespace(id="ibmi-team"), None)
+    with pytest.raises(AgentNeedsConversion, match="ops-team"):
+        resolve_target(SimpleNamespace(id="ops-team", dependencies=None), None)
     assert connections.calls == []
 
 
@@ -530,26 +489,6 @@ def test_a_disabled_override_owner_refuses(
     _ROWS["run-1"] = _row(release=MINE)
     with pytest.raises(ConnectionOwnerDisabled, match="bob is disabled"):
         resolve_target(AGENT, "release_hold", run_id="run-1", marked=True)
-
-
-def test_a_code_component_never_takes_an_override(
-    wired: tuple[_Connections, _Engine], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import sources.service as sources_mod
-
-    system = uuid4()
-    monkeypatch.setattr(resolve_mod, "code_components", lambda agent_id: [object()])
-    monkeypatch.setattr(resolve_mod, "stored_component_exists", lambda agent_id: False)
-    monkeypatch.setattr(
-        sources_mod,
-        "builtin_connection",
-        lambda: SimpleNamespace(connection_id=system, access="read_write"),
-    )
-    _ROWS["run-1"] = override_mod._Row("ibmi-team", {"system": MINE})
-    resolved = resolve_target(
-        SimpleNamespace(id="ibmi-team", dependencies=None), None, run_id="run-1"
-    )
-    assert (resolved.target.connection_id, resolved.via) == (system, "agent")
 
 
 def test_the_run_cache_holds_at_most_its_size() -> None:
