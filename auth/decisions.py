@@ -4,8 +4,8 @@ agno records ``access.allowed`` and ``access.denied`` to the sink on
 ``app.state.authz_audit`` (:func:`auth.audit.audit_sink`, set by AgentOS from
 ``Authorization(audit=...)``) at its route gate and its MCP tool gate, for a
 JWT. It writes nothing for a route it maps to no scope, for what ixora refuses
-after its gate, or for a service-account or scheduler request. Two writers of
-ixora's fill that in, so every authenticated request has a row:
+after its gate, or for a service-account request. Two writers of ixora's fill
+that in, so every authenticated request has a row:
 
 - :class:`~auth.caller.CallerMiddleware` records each request it handles when
   the response starts, with :func:`record_decision`: allowed unless the
@@ -13,6 +13,15 @@ ixora's fill that in, so every authenticated request has a row:
 - :class:`UnreachedRecorder` sits outside agno's ``AuthMiddleware`` and
   records the 401 and 403 that agno answers itself for a service account it
   verified or the scheduler, which never reach the caller middleware.
+
+A scheduler request (agno's scheduler token, :mod:`auth.service_accounts`)
+also gets agno's own row: agno decides it on the scheduler account's role and
+records the decision with ``sa:scheduler-worker`` as the principal (reason
+``scheduler_account_allowed`` or ``scheduler_account_denied``). The caller
+middleware's row for the same request names the schedule's owner as the
+principal, so an allowed scheduled request has two rows: the scheduler's
+dispatch and the owner's. A request agno refuses there has agno's row alone,
+because agno answers before it sets ``user_id``.
 
 Ixora Assistant's schedule tools change schedules and Routines without a
 request; :mod:`app.assistant_decisions` writes their rows.
@@ -28,7 +37,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID
+from urllib.parse import unquote
+
+from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID, SCHEDULE_OWNER_HEADER
 from agno.os.authz.audit import arecord_decision, resolve_audit_sink
 from starlette._utils import get_route_path
 from starlette.datastructures import Headers
@@ -55,20 +66,31 @@ def required_scopes(policy: Policy) -> list[str]:
     return list(policy.scopes)
 
 
+def scheduled_owner(scope: Scope) -> str | None:
+    """The owner of the schedule a scheduler request fires
+    (``X-Schedule-Owner``, decoded); ``None`` for any other request and for an
+    unowned schedule."""
+    if scope.get("state", {}).get("user_id") != INTERNAL_SCHEDULER_USER_ID:
+        return None
+    raw = Headers(scope=scope).get(SCHEDULE_OWNER_HEADER)
+    return unquote(raw) if raw else None
+
+
 async def record_decision(
     scope: Scope, *, allowed: bool, required: Sequence[str], reason: str | None = None
 ) -> None:
     """Write one decision row for the request in ``scope`` and mark it
     recorded. The principal, scopes and token reference come from what agno's
-    middleware left on ``scope["state"]``. A write that fails is logged by the
-    sink and never refuses the request."""
+    middleware left on ``scope["state"]``; a scheduled request's principal is
+    the schedule's owner (:func:`scheduled_owner`). A write that fails is
+    logged by the sink and never refuses the request."""
     state = scope.setdefault("state", {})
     state[RECORDED] = True
     await arecord_decision(
         Request(scope),
         allowed=allowed,
         target=f"{scope['method']} {get_route_path(scope)}",
-        principal=state.get("user_id"),
+        principal=scheduled_owner(scope) or state.get("user_id"),
         required_scopes=list(required),
         scopes=state.get("scopes"),
         claims=state.get("claims"),
