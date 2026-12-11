@@ -36,7 +36,7 @@ ixora teams run ibmi-team 'Give me an overview of this system: health, security 
 
 Each apply of the team pins every member at its current version, so after you apply an agent again, apply the team again for it to run the new version. Whoever applies the team needs the run scope of each member (`agents:<id>:run`), and so does everyone who runs it.
 
-The ids in these manifests are ordinary ids that belong to whoever applies them first, and when an admin applies over an agent or team that someone else owns, `apply` and `diff` name the owner and warn that the owner stays theirs.
+The ids in these manifests are ordinary ids, and whoever applies one first owns it. A member who applies over an id someone else owns is refused with `403 not_agent_owner`. When an admin's `apply` or `diff` changes an agent or team that someone else owns, it names the owner and warns that the owner stays theirs.
 
 The team differs from the built-in IBM i team it replaces in three ways:
 

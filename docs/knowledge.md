@@ -79,11 +79,10 @@ knowledge/security/
 ├── paths.py              # KNOWLEDGE_DIR and subdirectories
 ├── scripts/
 │   └── load_knowledge.py # loader CLI
-├── knowledge/            # source JSON, loaded into the vector table
-│   ├── attack_vectors/   # 12 files, one per attack vector
-│   ├── rules/            # compliance, IBM i security concepts, severity
-│   └── services/         # audit journal, security, and supporting SQL services
-└── context/              # the same JSON as prompt strings (not loaded)
+└── knowledge/            # source JSON, loaded into the vector table
+    ├── attack_vectors/   # 12 files, one per attack vector
+    ├── rules/            # compliance, IBM i security concepts, severity
+    └── services/         # audit journal, security, and supporting SQL services
 ```
 
 The source JSON reaches agents through vector search. After the loader runs, the Security Agent retrieves entries with `search_knowledge_base`. Without the loader, the base is empty. The agent still works: its severity criteria are in its mission file and skills.

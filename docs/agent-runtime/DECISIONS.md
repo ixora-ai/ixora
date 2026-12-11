@@ -284,8 +284,7 @@ Duplicates, each folded into its canonical item: S6-9 into sweep-studio-pointers
   credential-named key masks unrelated substrings in Toolbox's text; a host written as a
   `${NAME}` reference whose value is an IP literal prints as the resolved address in the
   refusal; an IPv6-shaped hex string in a `host` field prints in the CLI's TARGET, and
-  TARGET leaves out `port`; the CLI's explore footer does not print the schema-filter
-  `meta.note`; `cloud-sql-postgres` and `alloydb-postgres` keep the driver's pool size;
+  TARGET leaves out `port`; `cloud-sql-postgres` and `alloydb-postgres` keep the driver's pool size;
   ClickHouse `explore tables` needs a database argument; `mongodb+srv` passes the host
   check on the SRV name. Phase 4 adds: a sync run on a thread with a running event loop
   leaves a pending Toolbox start that refuses the instance's next run; fastmcp logs a
