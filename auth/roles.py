@@ -496,10 +496,7 @@ def reconcile_templates(engine: Engine) -> None:
     """Bring the shipped roles into agno's role store, at boot.
 
     A template never applied creates its role (unless a role of that name
-    already holds scopes: a boot that stopped between the two writes). A
-    ``scheduler`` role that already holds other scopes than the template's
-    was made by an admin before the name was reserved, and stops the boot
-    with an error that names its holders. One
+    already holds scopes: a boot that stopped between the two writes). One
     applied at an earlier version adds only the scopes its later versions add
     (:meth:`Template.additions`), to a role that still exists: an admin's
     removals stick, and a deleted role stays deleted.
@@ -522,12 +519,6 @@ def reconcile_templates(engine: Engine) -> None:
             slug = role_slug(template.name)
             current = store.get_role_scopes(slug)
             if version is None:
-                if (
-                    template.name == SCHEDULER_ROLE
-                    and current
-                    and set(current) != set(template.scopes)
-                ):
-                    raise _scheduler_role_taken(tx, current)
                 if not current:
                     grants: list[ScopeInput] = [*template.scopes]
                     store.set_role_scopes(
@@ -546,28 +537,6 @@ def reconcile_templates(engine: Engine) -> None:
                     store.set_role_scopes(slug, widened, actor=BOOT)
                     _log_applied(template, sorted(new - set(current)))
             record_template(tx, template)
-
-
-def _scheduler_role_taken(tx: Connection, current: Sequence[str]) -> RuntimeError:
-    """The boot error for a ``scheduler`` role an admin made before this
-    release reserved the name: its scopes differ from the template's, so the
-    boot does not adopt it as the scheduler's role."""
-    from auth.service_accounts import holders  # it imports this module
-
-    users = role_users(tx).get(SCHEDULER_ROLE, [])
-    accounts = holders(tx).get(SCHEDULER_ROLE, [])
-    held = ", ".join(
-        [f"user {name}" for name in users]
-        + [f"service account {name}" for name in accounts]
-    )
-    return RuntimeError(
-        f"A role named '{SCHEDULER_ROLE}' already exists with scopes "
-        f"({', '.join(sorted(current))}) that differ from the built-in "
-        f"{SCHEDULER_ROLE} role this release creates. It is held by "
-        f"{held or 'no one'}. Start the previous release, move the holders to "
-        f"another role, delete the role (`ixora roles delete {SCHEDULER_ROLE}`), "
-        "then upgrade again."
-    )
 
 
 def _log_applied(template: Template, added: Sequence[str]) -> None:

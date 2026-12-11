@@ -499,66 +499,6 @@ def test_a_boot_that_stopped_between_its_writes_records_the_version(
         )
 
 
-def test_an_admins_scheduler_role_stops_the_boot(bound_engine: Engine) -> None:
-    """A role named ``scheduler`` an admin made before the name was reserved,
-    with other scopes: the boot neither adopts nor changes it, and names its
-    holders."""
-    from tests.integration.conftest import add_principal
-
-    with bound_engine.begin() as conn:
-        conn.execute(
-            role_templates.delete().where(role_templates.c.role == "scheduler")
-        )
-        add_principal(conn, uuid4(), "alice", None)
-        conn.execute(
-            insert(grouping()).values(subject="alice", role=role_slug("scheduler"))
-        )
-    store = role_store()
-    slug = role_slug("scheduler")
-    store.set_role_scopes(slug, ["agents:read", "connections:write"], actor="admin")
-
-    with pytest.raises(RuntimeError, match="held by user alice") as raised:
-        reconcile_templates(bound_engine)
-
-    assert "Start the previous release" in str(raised.value)
-    assert store.get_role_scopes(slug) == ["agents:read", "connections:write"]
-    with bound_engine.connect() as conn:
-        assert (
-            conn.scalar(
-                select(role_templates.c.version).where(
-                    role_templates.c.role == "scheduler"
-                )
-            )
-            is None
-        )
-
-
-def test_a_scheduler_role_with_the_templates_scopes_is_adopted(
-    bound_engine: Engine,
-) -> None:
-    """The scheduler role holds exactly the template's scopes and has no
-    version row: a boot that stopped between its two writes."""
-    with bound_engine.begin() as conn:
-        conn.execute(
-            role_templates.delete().where(role_templates.c.role == "scheduler")
-        )
-
-    reconcile_templates(bound_engine)
-
-    assert role_store().get_role_scopes(role_slug("scheduler")) == (
-        TEMPLATES["scheduler"].scopes
-    )
-    with bound_engine.connect() as conn:
-        assert (
-            conn.scalar(
-                select(role_templates.c.version).where(
-                    role_templates.c.role == "scheduler"
-                )
-            )
-            == TEMPLATES["scheduler"].version
-        )
-
-
 def _role_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.name == "auth.roles"]
 
