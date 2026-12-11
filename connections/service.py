@@ -657,12 +657,15 @@ def _admin_required(what: str) -> ApiError:
     return ApiError(403, "admin_required", f"Only an admin {what}")
 
 
-def _refuse_admin_only(principal: Principal, type_: str, name: str) -> None:
+def _refuse_admin_only(
+    principal: Principal, type_: str, config: Mapping[str, Any], name: str
+) -> None:
     """Refuse a non-admin a connection only an admin adds, changes, checks,
-    explores or names: a SQLite file (403 ``sqlite_admin_only``), or a type
+    explores or names: a SQLite file (403 ``sqlite_admin_only``), or one
     that signs in as the instance's own cloud identity
-    (``toolbox.render.CLOUD_IDENTITY_TYPES``; 403 ``source_admin_only``)."""
-    from toolbox.render import CLOUD_IDENTITY_TYPES
+    (``toolbox.render.cloud_identity`` of its type and document; 403
+    ``source_admin_only``)."""
+    from toolbox.render import cloud_identity
 
     if principal.is_admin:
         return
@@ -674,11 +677,12 @@ def _refuse_admin_only(principal: Principal, type_: str, name: str) -> None:
             "checks or explores one. A SQLite file has no login, so a statement "
             "can create and write any file the instance can write.",
         )
-    if type_ in CLOUD_IDENTITY_TYPES:
+    cloud = cloud_identity(type_, config)
+    if cloud is not None:
         raise ApiError(
             403,
             "source_admin_only",
-            f"Connection '{name}' is a {type_} source: only an admin adds, "
+            f"Connection '{name}' is {cloud}: only an admin adds, "
             "changes, checks or explores one, because it signs in as the "
             "instance's own cloud identity.",
         )
@@ -1271,7 +1275,7 @@ class ConnectionsService:
             raise ConnectionNotOwned(
                 f"Connection '{ref}' belongs to {row.owner}; only its owner changes it"
             )
-        _refuse_admin_only(principal, row.type, row.name)
+        _refuse_admin_only(principal, row.type, row.config, row.name)
 
     @staticmethod
     def _may_use(principal: Principal, row: Row[Any], ref: str, verb: str) -> None:
@@ -1282,7 +1286,7 @@ class ConnectionsService:
             raise ConnectionNotOwned(
                 f"Connection '{ref}' belongs to {row.owner}; only its owner {verb}s it"
             )
-        _refuse_admin_only(principal, row.type, row.name)
+        _refuse_admin_only(principal, row.type, row.config, row.name)
 
     # -- public API ----------------------------------------------------------
 
@@ -1336,7 +1340,7 @@ class ConnectionsService:
             raise _admin_required("adds an instance connection")
         doc, warnings = self._normalized(document)
         type_ = str(doc["type"])
-        _refuse_admin_only(owner, type_, name)
+        _refuse_admin_only(owner, type_, doc, name)
         values = self._values(type_, _references(doc), secrets or {}, {})
         self._check_document(owner, scope, doc, values)
         if type_ == IBMI:
@@ -1534,7 +1538,7 @@ class ConnectionsService:
                 connection=name,
             )
         row = next((r for r in rows if r.scope == "personal"), rows[0])
-        _refuse_admin_only(principal, row.type, row.name)
+        _refuse_admin_only(principal, row.type, row.config, row.name)
         return _to_connection(row)
 
     def source_values(

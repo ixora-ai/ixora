@@ -194,6 +194,35 @@ CLOUD_IDENTITY_TYPES = frozenset(
     }
 )
 
+# The source types outside CLOUD_IDENTITY_TYPES whose driver signs in as the
+# instance's cloud identity when a field is set, and that field. With
+# `useGCPIAM: true`, the Toolbox v1.19.0 redis and valkey drivers send a
+# Google access token taken from Application Default Credentials as the AUTH
+# password to whatever address the document names. Every other driver in
+# internal/sources was read and none imports a cloud SDK.
+CLOUD_IDENTITY_FIELDS = {"redis": "useGCPIAM", "valkey": "useGCPIAM"}
+
+
+def cloud_identity(type_: str, document: Mapping[str, Any]) -> str | None:
+    """Why a source of ``type_`` with ``document`` signs in as the
+    instance's own cloud identity (a phrase for a refusal), else None. Any
+    value of a CLOUD_IDENTITY_FIELDS field except ``false`` counts, a
+    ``${NAME}`` reference included, and the field name is matched without
+    regard to case."""
+    if type_ in CLOUD_IDENTITY_TYPES:
+        return f"a {type_} source"
+    field = CLOUD_IDENTITY_FIELDS.get(type_)
+    if field is None:
+        return None
+    for key, value in document.items():
+        if (
+            str(key).lower() == field.lower()
+            and value is not None
+            and value is not False
+        ):
+            return f"a {type_} source with {field}"
+    return None
+
 
 class PrebuiltInvalid(ValueError):
     """A ``prebuilt`` entry or a tool name the manifest cannot have."""

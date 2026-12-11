@@ -642,6 +642,11 @@ def test_a_v2_manifest_is_refused_through_the_routes(
         ({"type": "sqlite", "database": "/data/inv.db"}, "sqlite_admin_only", 403),
         ({**PG, "host": "agentos-db"}, "source_host_refused", 400),
         ({"type": "bigquery", "project": "acmedev-project"}, "source_admin_only", 403),
+        (
+            {"type": "redis", "address": ["203.0.113.10:6379"], "useGCPIAM": True},
+            "source_admin_only",
+            403,
+        ),
         ({**PG, "host": "host.docker.internal"}, "source_host_refused", 400),
         (
             {"type": "oracle", "user": "u", "password": "${P}", "tnsAlias": "x"},

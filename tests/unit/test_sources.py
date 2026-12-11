@@ -786,6 +786,56 @@ def test_cloud_identity_sources_are_for_admins(env, type_: str) -> None:
     check_document(type_, doc, ROOT, "instance", where="sources.gcp")
 
 
+@pytest.mark.parametrize("type_", ["redis", "valkey"])
+@pytest.mark.parametrize("on", [True, "true", "${IAM}"])
+def test_gcp_iam_on_redis_and_valkey_is_for_admins(env, type_: str, on: Any) -> None:
+    """useGCPIAM makes the redis and valkey drivers send the instance's
+    Google access token as the AUTH password to the document's address, so
+    any value but false is an admin's, a reference and another key case
+    included."""
+    from sources.service import check_document
+    from toolbox.render import cloud_identity
+
+    plain = {"type": type_, "address": ["203.0.113.10:6379"]}
+    assert cloud_identity(type_, plain) is None
+    assert cloud_identity(type_, {**plain, "useGCPIAM": False}) is None
+    assert cloud_identity(type_, {**plain, "useGCPIAM": None}) is None
+    for key in ("useGCPIAM", "usegcpiam"):
+        doc = {**plain, key: on}
+        with pytest.raises(ApiError) as caught:
+            check_document(type_, doc, ADAM, "personal", where="sources.cache")
+        assert (caught.value.status_code, caught.value.error_id) == (
+            403,
+            "source_admin_only",
+        )
+        assert caught.value.detail == (
+            f"sources.cache: only an admin may declare a {type_} source with "
+            "useGCPIAM. It signs in as the instance's own cloud identity, not "
+            "as a login the source names."
+        )
+        check_document(type_, doc, ROOT, "personal", where="sources.cache")
+    check_document(type_, plain, ADAM, "personal", where="sources.cache")
+
+
+def test_an_inline_redis_source_with_gcp_iam_is_for_admins(env) -> None:
+    from sources.service import check_applier
+
+    bundle = _bundle(
+        {
+            "cache": {
+                "type": "redis",
+                "address": ["203.0.113.10:6379"],
+                "useGCPIAM": True,
+            }
+        }
+    )
+    compiled = compile_bundle(bundle)
+    with pytest.raises(ApiError) as caught:
+        check_applier(compiled, ADAM)
+    assert caught.value.error_id == "source_admin_only"
+    check_applier(compiled, ROOT)
+
+
 def test_an_inline_cloud_identity_source_is_for_admins(env) -> None:
     from sources.service import check_applier
 

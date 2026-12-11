@@ -1468,21 +1468,36 @@ def test_sqlite_and_instance_scope_are_for_admins(
     assert toolbox.loads == []
 
 
-@pytest.mark.parametrize("type_", ["bigquery", "cloud-sql-postgres", "spanner"])
+@pytest.mark.parametrize(
+    ("document", "what"),
+    [
+        ({"type": t, "project": "acmedev-project"}, f"a {t} source")
+        for t in ("bigquery", "cloud-sql-postgres", "spanner")
+    ]
+    + [
+        (
+            {"type": t, "address": ["203.0.113.10:6379"], "useGCPIAM": True},
+            f"a {t} source with useGCPIAM",
+        )
+        for t in ("redis", "valkey")
+    ],
+)
 def test_cloud_identity_types_are_for_admins(
     service: ConnectionsService,
     toolbox: FakeToolbox,
     people: dict[str, Principal],
     bound_engine: Engine,
-    type_: str,
+    document: dict[str, Any],
+    what: str,
 ) -> None:
-    """A type that signs in as the instance's own cloud identity is refused
-    to a member at each of the four sites (add, change, check and explore,
-    and a manifest naming it), and an admin's is accepted."""
+    """A source that signs in as the instance's own cloud identity (by its
+    type, or by redis's and valkey's useGCPIAM) is refused to a member at
+    each of the four sites (add, change, check and explore, and a manifest
+    naming it), and an admin's is accepted."""
     member, admin = people["adam"], people["root"]
-    document = {"type": type_, "project": "acmedev-project"}
+    type_ = document["type"]
     said = (
-        f"Connection 'gcp' is a {type_} source: only an admin adds, changes, "
+        f"Connection 'gcp' is {what}: only an admin adds, changes, "
         "checks or explores one, because it signs in as the instance's own "
         "cloud identity."
     )
@@ -1521,6 +1536,31 @@ def test_cloud_identity_types_are_for_admins(
     refused(lambda: service.update(member, "gcp", scope="personal", document=document))
     refused(lambda: service.remove(member, "gcp", scope="personal"))
     refused(lambda: service.check(member, "gcp", scope="personal"))
+
+
+def test_a_member_may_not_turn_on_gcp_iam_for_redis(
+    service: ConnectionsService,
+    toolbox: FakeToolbox,
+    people: dict[str, Principal],
+) -> None:
+    """useGCPIAM off (absent or false) is any member's; a change that turns
+    it on, also through a reference, is refused before anything loads."""
+    member = people["adam"]
+    plain = {"type": "redis", "address": ["203.0.113.10:6379"]}
+    service.add(member, name="cache", document=plain)
+    service.add(member, name="cache2", document={**plain, "useGCPIAM": False})
+    loads = len(toolbox.loads)
+    for on in (True, "${IAM}"):
+        with pytest.raises(service_mod.ApiError) as caught:
+            service.update(
+                member,
+                "cache",
+                scope="personal",
+                document={**plain, "useGCPIAM": on},
+                secrets={"IAM": SecretStr("true")} if isinstance(on, str) else None,
+            )
+        assert caught.value.error_id == "source_admin_only"
+    assert len(toolbox.loads) == loads
 
 
 def test_every_reference_needs_a_value(
