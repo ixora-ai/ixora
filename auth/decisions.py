@@ -51,6 +51,11 @@ from auth.scopes import ADMIN_SCOPE, Policy, route_policy
 # ``scope["state"]`` key: a decision row exists for this request.
 RECORDED = "decision_recorded"
 
+# ``scope["state"]`` key: the schedule owner's scopes, which decided a
+# scheduled request. They go on the owner's decision row only: agno leaves
+# ``state["scopes"]`` empty for a scheduled request on purpose.
+DECISION_SCOPES = "ixora_decision_scopes"
+
 
 def bearer_token(scope: Scope) -> str | None:
     """The bearer token of the request, if it sends one."""
@@ -82,7 +87,8 @@ async def record_decision(
     """Write one decision row for the request in ``scope`` and mark it
     recorded. The principal, scopes and token reference come from what agno's
     middleware left on ``scope["state"]``; a scheduled request's principal is
-    the schedule's owner (:func:`scheduled_owner`). A write that fails is
+    the schedule's owner (:func:`scheduled_owner`), and its scopes the
+    owner's (:data:`DECISION_SCOPES`). A write that fails is
     logged by the sink and never refuses the request."""
     state = scope.setdefault("state", {})
     state[RECORDED] = True
@@ -92,7 +98,7 @@ async def record_decision(
         target=f"{scope['method']} {get_route_path(scope)}",
         principal=scheduled_owner(scope) or state.get("user_id"),
         required_scopes=list(required),
-        scopes=state.get("scopes"),
+        scopes=state.get(DECISION_SCOPES, state.get("scopes")),
         claims=state.get("claims"),
         token=bearer_token(scope),
         reason=reason,

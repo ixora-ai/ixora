@@ -86,6 +86,7 @@ from app.cors import LOOPBACK_ORIGIN
 from app.errors import ApiError
 from auth.context import client_ip, current_principal
 from auth.decisions import (
+    DECISION_SCOPES,
     RECORDED,
     bearer_token,
     record_decision,
@@ -409,12 +410,14 @@ class CallerMiddleware:
     ) -> tuple[Principal, list[str]]:
         """The caller, and the scopes ixora's route policy checks: the token's,
         or for a person who is not an admin their role's, which also go on
-        ``state["scopes"]`` for agno's gates downstream."""
+        ``state["scopes"]`` for agno's gates downstream. A schedule owner's
+        go on the decision row only (``DECISION_SCOPES``)."""
         if state.get("user_id") == INTERNAL_SCHEDULER_USER_ID:
             owner, owner_scopes = self._scheduled(
                 headers.get(SCHEDULE_OWNER_HEADER), policy, route
             )
             if owner_scopes is not None:
+                state[DECISION_SCOPES] = owner_scopes
                 return owner, owner_scopes
             # agno's scheduler token leaves no scopes on the request (its
             # account's role decided agno's gate); its internal token leaves

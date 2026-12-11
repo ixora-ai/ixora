@@ -31,7 +31,7 @@ from auth import issuer
 from auth.bootstrap import bootstrap_auth
 from auth.context import current_principal
 from auth.principals import Principal
-from auth.roles import MEMBER_V1, MEMBER_V4, TEMPLATES, missing
+from auth.roles import MEMBER_V1, MEMBER_V4, TEMPLATES, missing, role_scopes
 from auth.scopes import ADMIN_SCOPE
 from auth.service_accounts import Owner
 from tests.http.conftest import INTERNAL_TOKEN as INTERNAL
@@ -1313,6 +1313,22 @@ def test_a_scheduled_run_is_the_owners_row(
             None,
         )
     ]
+
+
+def test_a_scheduled_runs_row_holds_the_owners_scopes(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    """The owner's scopes decided the request, so the row records them."""
+    client, sink = trail
+    store.person("bob")
+    headers = {"Authorization": f"Bearer {INTERNAL}", "X-Schedule-Owner": "bob"}
+
+    response = client.post("/agents/a/runs", headers=headers)
+
+    assert response.status_code == 200
+    [row] = [e for e in sink.events if e.action == "access.allowed"]
+    assert row.actor == "bob"
+    assert row.metadata["scopes"] == role_scopes("member")
 
 
 @pytest.mark.parametrize(
