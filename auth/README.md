@@ -657,15 +657,21 @@ caller middleware checks a schedule owner against them. `DELETE
   | Action | A member may when |
   |---|---|
   | Create a Goal; create a Project or Task in any Goal or in none | always |
-  | Update, archive or restore a Goal; write its wiki; add, archive or restore its Sources; create a Routine in it | they own the Goal |
+  | Update, archive or restore a Goal; write its wiki; add, edit (`PATCH /company/sources/{id}`), archive or restore its Sources; create a Routine in it | they own the Goal |
   | Archive a Goal or Project | they own it and every live Project and Task in it (archiving takes those down too) |
   | Restore a Goal or Project | they own it and every Project and Task its archive took down (restoring brings those back too); otherwise `409 not_owner`, and an admin restores it |
   | Apply company setup (`POST /company/setup`, `ixora company apply`) | no Goal exists yet, or they own the `company-setup` Goal |
-  | Update, pause, resume, cancel, trigger, archive or restore a Routine | they own the Routine |
+  | Update, pause, resume, cancel, trigger, archive or restore a Routine, also from Ixora Assistant (`run_routine` triggers it) | they own the Routine |
   | Update, archive, restore or transition (approve, complete, cancel) a Project | they own the Project |
   | Update, archive, restore or transition (accept, review, cancel) a Task; attach or remove its context; start or cancel its run; write a file in its folder (`tasks/<task-id>/`) | they own the Task |
   | Write the company wiki; `DELETE /company/routines/{id}` | never (admin) |
-  | Add or restore a Source read from the API server's disk (any markdown Source, or a git Source that is not an `https://` URL), also through `POST /company/setup` | never (admin) |
+  | Add, edit or restore a Source read from the API server's disk (any markdown Source, or a git Source that is not an `https://` URL), also through `POST /company/setup`; edit a Source so that it reads from the disk | never (admin) |
+  | Add, edit or restore a GitHub or Slack Source, also through `POST /company/setup` | never (admin): `403 not_owner`, "Only an admin may add, edit or restore a GitHub or Slack Source." |
+
+  No one, an admin included, binds a Routine to a service account: a
+  Routine create or update, or a `POST /company/setup` Routine, that sets
+  `service_account` is refused with `422 routine_service_account`. A Routine
+  runs as its owner.
 
   An admin's local Source is readable in full by every caller with
   `sources:read`, which every member holds: the Company tools read the
@@ -683,9 +689,13 @@ caller middleware checks a schedule owner against them. `DELETE
   - A Routine's run writes its own Goal's wiki whoever owns the Goal.
     A Task's run writes its own folder whoever it acts for.
   - A member's Sources are the ones agno fetches over the network: a website,
-    or a git `https://` URL (sandbox checkout only). agno reads every other
-    Source from the API server's own disk, and Ixora Assistant's
-    `read_goal_source` would read any file the API can.
+    or a git `https://` URL (sandbox checkout only). agno reads a markdown or
+    other git Source from the API server's own disk, and Ixora Assistant's
+    `read_goal_source` would read any file the API can. A GitHub Source can
+    name any environment variable of the API process as its token, and a
+    Slack Source reads any channel one of the instance's Slack bots is in, so
+    both are an admin's. An edit is checked against the stored Source and
+    against the reference it sets.
   - A Project or Task an agent proposes is owned by the run's person (the
     chatting caller, or the Routine's owner), never by the agent, so that
     person approves or accepts it.
@@ -737,12 +747,11 @@ caller middleware checks a schedule owner against them. `DELETE
   approved here: agno refuses to continue a run the durable queue ran from
   inside a chat turn, so the person continues it through its continue route
   with `background=true`, and it still runs on bindings only.
-- **`notes/` is shared and writable by every caller.** Ixora Assistant keeps
-  one `notes/` folder for everyone who chats with it. Anyone who can run it,
-  members included, can read, write and delete files there (`wiki/` and
-  `goals/` need `wiki:write`). Ixora Assistant reads `notes/` in every
-  caller's chat, an admin's included, so a member's note reaches a run that
-  holds the admin's scopes. Treat `notes/` as untrusted input.
+- **Ixora Assistant keeps a notebook per person.** Its notes are an agno
+  `FileSystem` with `user_scoped=True` in the namespace `assistant/notes`
+  (`app/company.py`). A run reads and writes only the notebook of the person
+  it runs for, and a member browses only their own on `/filesystem`. An
+  admin can browse every person's notebook. Treat notes as untrusted input.
 
 ## Audit trail
 

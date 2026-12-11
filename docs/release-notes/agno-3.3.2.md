@@ -16,12 +16,14 @@ Nobody changes the account or the role through the API:
 - Minting an account named `scheduler-worker`, giving it another role, rotating its token or revoking it is refused with `403 system_service_account`.
 - Giving the `scheduler` role to a person or to another service account is refused with `409 role_reserved`.
 
+The decision log now has two rows for a scheduled request: agno's row for the dispatch, with `sa:scheduler-worker` as the principal, and the row for the schedule's owner. A request agno refuses at the dispatch has agno's row alone.
+
 When the account is not active, agno refuses every schedule and Routine. The boot then logs an error that says why and how to fix it. The boot also logs an error when the `scheduler` role no longer holds the scopes it ships with; `ixora roles reset scheduler` restores them.
 
 ### Company
 
 - **Editing a Source.** agno adds `PATCH /company/sources/{source_id}`, which changes a Source's reference or settings in place. It follows the same rules as adding a Source: only the Goal's owner or an admin edits a Source, and only an admin edits a Source read from the API server's disk or moves a Source onto the disk.
-- **GitHub and Slack Sources.** agno adds the Source types `github` and `slack`. Only an admin adds, edits or restores one, because a GitHub Source can name any environment variable of the API process as its token, and a Slack Source reads any channel one of the instance's Slack bots is in. A member gets `403` with the message "Only an admin may add, edit or restore a GitHub or Slack Source."
+- **GitHub and Slack Sources.** agno adds the Source types `github` and `slack`. Only an admin adds, edits or restores one, because a GitHub Source can name any environment variable of the API process as its token, and a Slack Source reads any channel one of the instance's Slack bots is in. A member gets `403 not_owner` with the message "Only an admin may add, edit or restore a GitHub or Slack Source."
 - **Attention items and counts.** agno adds `GET /company/attention/items` and `GET /company/attention/counts`. Each needs `tasks:read`, which members hold.
 - **Routines run as their owner.** agno 3.3.2 can bind a Routine to a service account. Ixora refuses that for everyone: a Routine create, update or `POST /company/setup` Routine that sets `service_account` answers `422 routine_service_account`.
 - **Task questions.** A Mini Agent Task run can end with a question for a person. The Task then waits in review, and the person answers it by moving the Task back to Ready. Only the Task's owner or an admin answers it.
@@ -32,7 +34,7 @@ When the account is not active, agno refuses every schedule and Routine. The boo
 - **A notebook per person.** Ixora Assistant now keeps notes in a notebook for each person. A run reads and writes only the notebook of the person it runs for: the signed-in user, a Slack member, a service account, or a schedule's owner. A person reads their own notebook with `ixora filesystems` or on the Filesystem page of os.agno.com, where it is listed as `assistant/notes`. An admin can read every person's notebook there.
 - **Old notes.** The shared `notes/` folder that Ixora Assistant used on agno 3.3.0 is not carried over. agno no longer reads it, and its files stay in the `fs.agno_fs` table under the `company` namespace.
 - **"Remember this."** Ixora Assistant keeps a personal detail, such as a preference, in the person's own notebook, and other things, such as a fact or a link, in a note. A standing rule for the company goes to `wiki/rules.md` through `save_company_page`, which only an admin may confirm.
-- **Running a Routine from the chat.** Ixora Assistant has a new `run_routine` tool. Only the Routine's owner or an admin runs it, as over REST, and each call is recorded in the decision log.
+- **Running a Routine from the chat.** Ixora Assistant has a new `run_routine` tool. Only the Routine's owner or an admin runs it, as over REST. Each call is recorded in the decision log as `POST /company/routines/<id>/trigger [Ixora Assistant]`, with the person as the actor, and a call refused for a missing scope or for another person's Routine is recorded too.
 
 ### Schedules
 
