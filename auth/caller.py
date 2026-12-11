@@ -1,8 +1,10 @@
 """The caller middleware: who each request acts for, and ixora's route policy.
 
 It runs inside agno's ``AuthMiddleware``, which has already verified the
-credential (an access JWT, a service-account ``agno_pat_`` token, or agno's
-internal scheduler token) and enforced agno's own route scopes. This
+credential (an access JWT, a service-account ``agno_pat_`` token, the
+scheduler token of the scheduler's own service account, or agno's internal
+token, which agno's in-process callers send) and enforced agno's own route
+scopes. This
 middleware then:
 
 - resolves the ixora :class:`~auth.principals.Principal`, with one indexed

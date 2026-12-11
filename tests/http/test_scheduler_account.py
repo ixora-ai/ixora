@@ -63,14 +63,23 @@ def started(
     """``started(**kwargs)``: a context manager that builds the app with the
     scheduler on (``kwargs`` go to ``build``) and runs its lifespan, giving
     the app and a client. The poller finds no due schedule and sends
-    nothing, and agno's telemetry stays off."""
-    from contextlib import contextmanager
+    nothing. agno's launch telemetry and Ixora's own lifespan (the web
+    search backend, the default-model poller and the trail prune, which reach
+    outside the test) stay off."""
+    from contextlib import asynccontextmanager, contextmanager
 
     import agno.api.os
+
+    import app.factory as factory
+
+    @asynccontextmanager
+    async def _quiet(app: FastAPI) -> Any:
+        yield
 
     monkeypatch.setattr(models_mod, "_followers", [])
     monkeypatch.setenv("AGNO_TELEMETRY", "false")
     monkeypatch.setattr(agno.api.os, "log_os_telemetry", lambda launch: None)
+    monkeypatch.setattr(factory, "_context_provider_lifespan", _quiet)
 
     @contextmanager
     def _started(**kwargs: Any) -> Iterator[tuple[FastAPI, TestClient]]:
@@ -208,6 +217,11 @@ def _errors(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.name == "app._boot"]
 
 
+def _rows_of(sink: RecordingSink) -> list[tuple[str, str | None, str | None]]:
+    """``(action, actor, reason)`` of each decision row."""
+    return [(action, actor, reason) for action, actor, _, _, reason in sink.decisions()]
+
+
 def _wait(client: TestClient, path: str, session_id: str, headers: Any) -> Any:
     for _ in range(200):
         got = client.get(path, params={"session_id": session_id}, headers=headers)
@@ -244,21 +258,54 @@ def test_a_members_schedule_runs_and_polls_as_the_member(
     assert polled.json()["user_id"] == "alice"
 
 
-def test_a_schedule_on_ixora_assistant_runs(
+def test_a_schedule_on_ixora_assistant_runs_and_polls(
     started: Callable[..., Any], callers: Callers
 ) -> None:
-    """The built-in team: the scheduler's role names it, and the member's
-    saved authority and role both reach it."""
+    """The built-in team: the scheduler's role names it (run, and read for
+    the poll), and the member's saved authority and role both reach it."""
     with started(company=True) as (app, client):
         app.state.test_agent_os._manager.team.model = _Scripted([])
+        scheduled = callers.scheduled(
+            app, ALICE, saved=["teams:superagent:run", "teams:superagent:read"]
+        )
         ran = client.post(
             "/teams/superagent/runs",
             data={"message": "go", "stream": "false"},
-            headers=callers.scheduled(app, ALICE, saved=["teams:superagent:run"]),
+            headers=scheduled,
+        )
+        assert ran.status_code == 200, ran.text
+        out = ran.json()
+        polled = _wait(
+            client,
+            f"/teams/superagent/runs/{out['run_id']}",
+            out["session_id"],
+            scheduled,
         )
 
-    assert ran.status_code == 200, ran.text
-    assert ran.json()["status"] == "COMPLETED"
+    assert out["status"] == "COMPLETED"
+    assert polled.status_code == 200, polled.text
+    assert polled.json()["status"] == "COMPLETED"
+
+
+def test_a_schedule_on_platform_builder_passes_both_checks(
+    started: Callable[..., Any], callers: Callers
+) -> None:
+    """The scheduler's role and the owner's reach Platform Builder; agno
+    then serves it only inside Ixora Assistant, so its run route answers
+    itself."""
+    with started(company=True) as (app, client):
+        ran = client.post(
+            "/agents/platform-builder/runs",
+            data={"message": "go", "stream": "false"},
+            headers=callers.scheduled(
+                app, ALICE, saved=["agents:platform-builder:run"]
+            ),
+        )
+
+    assert (ran.status_code, ran.json()["error_id"]) == (
+        422,
+        "component_rehydration_error",
+    )
 
 
 def test_the_owners_scopes_decide_an_ixora_route(
@@ -270,6 +317,9 @@ def test_the_owners_scopes_decide_an_ixora_route(
     with started() as (app, client):
         scheduled = callers.scheduled(app, ALICE)
         assert client.get("/toolsets", headers=scheduled).status_code == 200
+        # An unowned schedule runs on agno's internal scopes, as before 3.3.2.
+        unowned = client.get("/toolsets", headers=callers.scheduled(app, None))
+        assert unowned.status_code == 200, unowned.text
 
         member = TEMPLATES["member"].scopes
         roles.set_role_scopes(
@@ -286,10 +336,15 @@ def test_the_owners_scopes_decide_an_ixora_route(
 def test_an_owner_without_the_scope_is_refused(
     started: Callable[..., Any], callers: Callers, roles: Authorization
 ) -> None:
-    """The scheduler's role still reaches the agent; the owner's does not."""
+    """The scheduler's role still reaches the agent, so agno's dispatch check
+    passes; the owner's role does not, so agno's owner check refuses. agno
+    writes both rows. (In app.main, ``UnreachedRecorder`` adds a third, the
+    owner's denial again, as it did before agno 3.3.2.)"""
     roles.set_role_scopes(role_slug("reader"), ["agents:read"], name="reader")
     reader = Principal(uuid4(), "bob", "reader", False, credential_id=str(uuid4()))
     with started() as (app, client):
+        sink = RecordingSink()
+        app.state.authz_audit = sink
         refused = client.post(
             "/agents/reporter/runs",
             data={"message": "go", "stream": "false"},
@@ -297,12 +352,20 @@ def test_an_owner_without_the_scope_is_refused(
         )
 
     assert refused.status_code == 403
+    assert "X-Agno-Scheduler-Denied" not in refused.headers
+    assert _rows_of(sink) == [
+        ("access.allowed", "sa:scheduler-worker", "scheduler_account_allowed"),
+        ("access.denied", "bob", "schedule_owner_denied"),
+    ]
 
 
 def test_a_revoked_account_cannot_dispatch(
     started: Callable[..., Any], callers: Callers
 ) -> None:
+    """agno refuses before it names a user, so its row is the only one."""
     with started() as (app, client):
+        sink = RecordingSink()
+        app.state.authz_audit = sink
         _db().update_service_account(scheduler_account()._id, revoked_at=1)
         refused = client.post(
             "/agents/reporter/runs",
@@ -312,6 +375,9 @@ def test_a_revoked_account_cannot_dispatch(
 
     assert refused.status_code == 403
     assert refused.headers["X-Agno-Scheduler-Denied"] == "1"
+    assert _rows_of(sink) == [
+        ("access.denied", "sa:scheduler-worker", "scheduler_account_denied")
+    ]
 
 
 def test_a_scheduled_request_has_the_owners_row_and_agnos(
