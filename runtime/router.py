@@ -267,8 +267,15 @@ def _definition(agent_id: str, scoped_user_id: str | None) -> Definition:
 def _require_owner(
     agent_id: str, definition: Definition, scoped_user_id: str | None
 ) -> None:
-    """403 unless the caller is the agent's owner or an admin."""
-    owner = definition.owner if isinstance(definition, StoredAgent) else None
+    """403 unless the caller is the agent's owner or an admin. An id a
+    code-defined component has (a team member, say, beside a stored agent
+    agno serves) is admin-only: a setting kept by the id reaches the code
+    component too."""
+    owner = (
+        definition.owner
+        if isinstance(definition, StoredAgent) and not code_components(agent_id)
+        else None
+    )
     try:
         require_owner(agent_id, owner, scoped_user_id)
     except NotAgentOwner as exc:

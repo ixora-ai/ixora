@@ -25,6 +25,7 @@ from runtime.agents import (
     ixora_metadata,
     loaded_surface,
     register_code_components,
+    served_components,
     require_owner,
 )
 
@@ -70,6 +71,40 @@ def test_registers_agents_team_members_and_workflow_step_agents() -> None:
     assert code_components("security-researcher")[0].obj is scanner
     assert code_components("plain")[0].obj is plain
     assert code_components("nope") == []
+
+
+def test_only_top_level_agents_and_teams_are_served() -> None:
+    """agno serves the lists passed to AgentOS ahead of a stored row; a team
+    member or a step agent is not served at /agents/{id} or /teams/{id}."""
+    inner = _agent("inner")
+    sub = Team(id="sub", name="Sub", members=[])
+    leader = Team(id="team", name="Team", members=[inner, sub])
+    step = _agent("step")
+    workflow = Workflow(id="flow", name="Flow", steps=[Step(name="s", agent=step)])
+
+    register_code_components([_agent("plain")], [leader], [workflow])
+
+    assert [c.obj.id for c in served_components("agents", "plain")] == ["plain"]
+    assert [c.obj for c in served_components("teams", "team")] == [leader]
+    for kind, component_id in [
+        ("teams", "plain"),
+        ("agents", "team"),
+        ("agents", "inner"),
+        ("teams", "sub"),
+        ("agents", "step"),
+        ("workflows", "flow"),
+    ]:
+        assert served_components(kind, component_id) == []
+    assert code_components("inner") and code_components("sub")
+
+
+def test_a_code_teams_ibmi_check_walks_its_members() -> None:
+    inner = Team(id="sub", name="Sub", members=[_agent("deep", ibmi=True)])
+    register_code_components([], [Team(id="team", name="T", members=[inner])], [])
+    [team] = served_components("teams", "team")
+    assert team.carries_ibmi
+    register_code_components([], [Team(id="clean", name="C", members=[])], [])
+    assert not served_components("teams", "clean")[0].carries_ibmi
 
 
 def test_registration_is_idempotent_and_keeps_the_code_model() -> None:

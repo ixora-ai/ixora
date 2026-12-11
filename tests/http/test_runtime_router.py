@@ -465,6 +465,34 @@ def test_only_the_owner_or_an_admin_changes_the_default_model(
     assert wiring.overrides == {}  # set, then cleared; or never touched
 
 
+def test_a_stored_agents_owner_may_not_change_a_code_member_that_shares_its_id(
+    client: TestClient,
+    callers: Callers,
+    approval_modes: FakeApprovals,
+    wiring: _Wiring,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The model and approval mode are kept by id, so they reach a code team
+    member with the agent's id as well: only an admin sets them, even though
+    agno serves adam's stored agent at ``/agents/order-holds``."""
+    from agno.agent import Agent
+
+    member = [CodeComponent(obj=Agent(id="order-holds"), default_model=None)]
+    monkeypatch.setattr(
+        router_mod,
+        "code_components",
+        lambda agent_id: list(member) if agent_id == "order-holds" else [],
+    )
+    _call_as(client, callers, ADAM, ["components:write"])
+    for path, body in (
+        ("model", {"model": "openai:gpt-x"}),
+        ("approval-mode", {"mode": "bypass"}),
+    ):
+        resp = client.put(f"/agents/order-holds/{path}", json=body)
+        assert (resp.status_code, resp.json()["error_id"]) == (403, "not_agent_owner")
+    assert (wiring.overrides, approval_modes.modes) == ({}, {})
+
+
 def test_a_refusal_names_the_owner(
     client: TestClient, agents: dict[str, Any], callers: Callers
 ) -> None:
