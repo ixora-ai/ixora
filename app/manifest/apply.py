@@ -170,10 +170,13 @@ def owner_notice(
     action: str,
 ) -> str | None:
     """The warning an admin's apply or diff gets when it changes an agent or
-    team (``noun``) that someone else owns; the owner stays the same."""
+    team (``noun``) that someone else owns; the owner stays the same. None
+    when the caller's own owner id (``creator``) is unknown, since nothing
+    then says the owner is someone else."""
     if (
         scoped_user_id is not None
         or owner is None
+        or creator is None
         or owner == creator
         or action == "unchanged"
     ):
