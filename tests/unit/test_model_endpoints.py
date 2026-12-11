@@ -338,47 +338,6 @@ def test_bad_default_model_falls_back_instead_of_raising(
     assert "falling back" in caplog.text
 
 
-def test_bad_default_team_model_falls_back(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.setattr(settings.models, "endpoints", {})
-    monkeypatch.setattr(base, "PINNED_TEAM_MODEL_ID", "bogus-model")
-
-    model = base.get_model(team=True)
-
-    assert model.id == base._FALLBACK_MODEL_ID.split(":", 1)[1]
-    assert "falling back" in caplog.text
-
-
-# ---------------------------------------------------------------------------
-# Resolver: the team-member variant
-# ---------------------------------------------------------------------------
-
-
-def test_team_inherits_base_by_default() -> None:
-    """One configured model flows to everything: with no override set, the
-    team-member default equals the base model."""
-    import os
-
-    from agents.config import DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID
-
-    # These constants are computed at import; only meaningful when no override
-    # env is active (the CI default). Skip if one is exported locally.
-    if not os.environ.get("IXORA_TEAM_MODEL"):
-        assert DEFAULT_TEAM_MODEL_ID == DEFAULT_MODEL_ID
-
-
-def test_get_model_team_uses_the_pinned_team_model(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(settings.models, "endpoints", {})
-    monkeypatch.setattr(base, "PINNED_TEAM_MODEL_ID", "anthropic:claude-haiku-4-5")
-
-    model = base.get_model(team=True)
-
-    assert model.id == "claude-haiku-4-5"
-
-
 # ---------------------------------------------------------------------------
 # The platform default: which models follow it, and the stored default
 # ---------------------------------------------------------------------------
@@ -391,24 +350,15 @@ def stored_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(base, "_stored_default", None)
 
 
-def test_only_models_built_from_the_default_follow_it(
-    stored_default: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(base, "PINNED_TEAM_MODEL_ID", "anthropic:claude-team")
-
+def test_only_models_built_from_the_default_follow_it(stored_default: None) -> None:
     assert base.on_default(base.get_model())
-    assert not base.on_default(base.get_model(team=True))  # pinned
     assert not base.on_default(base.get_model("anthropic:claude-env"))
 
 
-def test_a_stored_default_builds_every_unpinned_default(
-    stored_default: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(base, "PINNED_TEAM_MODEL_ID", "anthropic:claude-team")
+def test_a_stored_default_builds_the_default(stored_default: None) -> None:
     base.use_stored_default("anthropic:claude-stored")
 
     assert base.get_model().id == "claude-stored"
-    assert base.get_model(team=True).id == "claude-team"
 
     base.use_stored_default(None)
 

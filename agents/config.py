@@ -39,14 +39,6 @@ DEFAULT_MODEL_ID = (
     or _DEFAULTS.get("model")
     or "anthropic:claude-sonnet-4-6"
 )
-# Team members inherit the base model unless explicitly overridden — one
-# configured model flows to everything by default. A cheaper team-member model
-# is opt-in (IXORA_TEAM_MODEL, or the team_model YAML key). A pinned variant
-# keeps its model when the platform default changes.
-PINNED_TEAM_MODEL_ID: str | None = (
-    settings.models.team_model or _DEFAULTS.get("team_model") or None
-)
-DEFAULT_TEAM_MODEL_ID = PINNED_TEAM_MODEL_ID or DEFAULT_MODEL_ID
 # Model used by ContextProvider sub-agents. When None (the default), each
 # provider inherits the calling agent's model. Set IXORA_CONTEXT_PROVIDER_MODEL
 # to pin every provider's sub-agent to a single model (e.g. Haiku for cost).

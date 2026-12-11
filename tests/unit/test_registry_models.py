@@ -15,22 +15,13 @@ def fake_get_model(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Replace the resolver seam with a recorder; returns the call log.
 
     Mirrors ``agents.base.get_model``'s signature: ``model_id=None`` resolves
-    the default for the requested variant (the real default path never raises
-    — its built-in fallback is unit-tested in test_model_endpoints.py).
+    the default (the real default path never raises — its built-in fallback
+    is unit-tested in test_model_endpoints.py).
     """
     calls: list[str] = []
 
-    def _fake(
-        model_id: str | None = None,
-        *,
-        team: bool = False,
-    ) -> SimpleNamespace:
-        mid = model_id
-        if mid is None:
-            if team:
-                mid = models_mod.DEFAULT_TEAM_MODEL_ID
-            else:
-                mid = models_mod.DEFAULT_MODEL_ID
+    def _fake(model_id: str | None = None) -> SimpleNamespace:
+        mid = model_id if model_id is not None else models_mod.DEFAULT_MODEL_ID
         calls.append(mid)
         if mid.startswith("bogus:"):
             raise ValueError(f"unknown provider in {mid!r}")
@@ -79,11 +70,10 @@ def test_create_model_entries_appends_configured_models(
 ) -> None:
     _set_configured(monkeypatch, "openai:gpt-y")
     monkeypatch.setattr(models_mod, "DEFAULT_MODEL_ID", "anthropic:claude-a")
-    monkeypatch.setattr(models_mod, "DEFAULT_TEAM_MODEL_ID", "anthropic:claude-b")
 
     entries = models_mod.create_model_entries()
 
-    assert [entry.id for entry in entries] == ["claude-a", "claude-b", "gpt-y"]
+    assert [entry.id for entry in entries] == ["claude-a", "gpt-y"]
 
 
 def test_create_model_entries_dedupes_against_defaults(
@@ -91,11 +81,10 @@ def test_create_model_entries_dedupes_against_defaults(
 ) -> None:
     _set_configured(monkeypatch, "anthropic:claude-a,openai:gpt-y,openai:gpt-y")
     monkeypatch.setattr(models_mod, "DEFAULT_MODEL_ID", "anthropic:claude-a")
-    monkeypatch.setattr(models_mod, "DEFAULT_TEAM_MODEL_ID", "anthropic:claude-b")
 
     entries = models_mod.create_model_entries()
 
-    assert [entry.id for entry in entries] == ["claude-a", "claude-b", "gpt-y"]
+    assert [entry.id for entry in entries] == ["claude-a", "gpt-y"]
     assert fake_get_model.count("anthropic:claude-a") == 1
 
 
@@ -104,21 +93,7 @@ def test_create_model_entries_skips_malformed_configured_entries(
 ) -> None:
     _set_configured(monkeypatch, "bogus:nope,openai:gpt-y")
     monkeypatch.setattr(models_mod, "DEFAULT_MODEL_ID", "anthropic:claude-a")
-    monkeypatch.setattr(models_mod, "DEFAULT_TEAM_MODEL_ID", "anthropic:claude-b")
 
     entries = models_mod.create_model_entries()
 
-    assert [entry.id for entry in entries] == ["claude-a", "claude-b", "gpt-y"]
-
-
-def test_create_model_entries_registers_a_team_model_equal_to_the_default_once(
-    monkeypatch: pytest.MonkeyPatch, fake_get_model: list[str]
-) -> None:
-    """A team-member model that inherits the default is one entry."""
-    _set_configured(monkeypatch, None)
-    monkeypatch.setattr(models_mod, "DEFAULT_MODEL_ID", "anthropic:claude-a")
-    monkeypatch.setattr(models_mod, "DEFAULT_TEAM_MODEL_ID", "anthropic:claude-a")
-
-    entries = models_mod.create_model_entries()
-
-    assert [entry.id for entry in entries] == ["claude-a"]
+    assert [entry.id for entry in entries] == ["claude-a", "gpt-y"]

@@ -16,7 +16,6 @@ from agno.models.utils import get_model as _agno_get_model
 from agents.config import (
     DEFAULT_MODEL_ID,
     EMBEDDING_MODEL,
-    PINNED_TEAM_MODEL_ID,
 )
 from config import settings
 from config.models import EndpointConfig
@@ -143,19 +142,13 @@ def _resolve_model_id(mid: str) -> Any:
     return _agno_get_model(model=mid)
 
 
-def get_model(
-    model_id: str | None = None,
-    *,
-    team: bool = False,
-) -> Any:
+def get_model(model_id: str | None = None) -> Any:
     """Resolve a model: named endpoints, then stored providers, then agno.
 
-    Priority: explicit model_id -> pinned team model -> platform default. The
-    platform default is the model an admin stored (``PUT /models/default``)
-    once ``runtime.models`` applied it to this process, else the environment
-    default. Set team=True to resolve the team-member variant, which inherits
-    the platform default unless pinned (IXORA_TEAM_MODEL, or the team_model
-    YAML key). A model built from the platform default is marked
+    Priority: explicit model_id -> platform default. The platform default is
+    the model an admin stored (``PUT /models/default``) once
+    ``runtime.models`` applied it to this process, else the environment
+    default. A model built from the platform default is marked
     (:func:`on_default`), so its holder follows a change of the default.
 
     model_id format: "prefix:model-name" where prefix is a configured endpoint
@@ -168,13 +161,8 @@ def get_model(
     *configured default* logs an error and falls back to the built-in default
     so a hand-edited .env cannot brick API startup.
     """
-    mid = model_id
-    from_default = mid is None
-    if mid is None and team:
-        mid = PINNED_TEAM_MODEL_ID
-    follows_default = mid is None
-    if mid is None:
-        mid = _stored_default or DEFAULT_MODEL_ID
+    from_default = model_id is None
+    mid = (_stored_default or DEFAULT_MODEL_ID) if model_id is None else model_id
 
     try:
         model = _resolve_model_id(mid)
@@ -187,7 +175,7 @@ def get_model(
             _FALLBACK_MODEL_ID,
         )
         model = _resolve_model_id(_FALLBACK_MODEL_ID)
-    if follows_default:
+    if from_default:
         setattr(model, ON_DEFAULT, True)
     return model
 

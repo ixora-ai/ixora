@@ -28,7 +28,7 @@ override, the shared learning machine, the web-context sub-agent, and agno's
 built-in OS Manager (Ixora Assistant), Platform Builder and Mini Agent
 (:func:`follow_default`).
 Pinned
-models (``IXORA_TEAM_MODEL``, ``IXORA_LEARNING_MODEL``, ``IXORA_CONTEXT_PROVIDER_MODEL``) and overrides do
+models (``IXORA_LEARNING_MODEL``, ``IXORA_CONTEXT_PROVIDER_MODEL``) and overrides do
 not. A run in flight finishes on the model it started with.
 
 A manifest agent is resolved each time agno loads it (``app._agent_load``), so
@@ -162,9 +162,9 @@ class CatalogEntry:
 
 
 def _default_model_ids() -> list[str]:
-    from agents.config import DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID
+    from agents.config import DEFAULT_MODEL_ID
 
-    return [DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID]
+    return [DEFAULT_MODEL_ID]
 
 
 def _environment_source(model: str) -> str | None:
@@ -172,10 +172,7 @@ def _environment_source(model: str) -> str | None:
     from registry.models import configured_model_ids
 
     if model in _default_model_ids():
-        return (
-            "an instance default (IXORA_AGENT_MODEL, IXORA_TEAM_MODEL "
-            "or agent_models.yaml)"
-        )
+        return "an instance default (IXORA_AGENT_MODEL or agent_models.yaml)"
     if model in configured_model_ids():
         return "IXORA_MODELS"
     return None
