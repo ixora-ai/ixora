@@ -14,11 +14,14 @@ behind ``auth.caller.get_principal_service``.
 :class:`~auth.principals.Principal`: it wraps the app in token-mode auth and
 issues the credential that the caller middleware resolves to exactly that
 principal (an access JWT, a service-account token, or the scheduler's
-internal token).
+internal token). On an app ``build`` made with ``scheduler=True``,
+``callers.scheduled`` sends what agno 3.3.2's scheduler sends instead: the
+scheduler token of the scheduler's service account.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +41,7 @@ from agno.os.authz import Authorization
 from agno.os.middleware.jwt import AuthMiddleware, build_jwt_middleware_kwargs
 from agno.os.scopes import get_default_scope_mappings
 from agno.os.service_accounts import ServiceAccountVerification, VerificationStatus
+from agno.run.authorization import AUTHORIZATION_HEADER
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
@@ -301,6 +305,35 @@ class Callers:
             sid, None, principal.id, principal.name, principal.role, None, None, scopes
         )
         return {"Authorization": f"Bearer {token}"}
+
+    def scheduled(
+        self,
+        app: FastAPI,
+        owner: Principal | None,
+        saved: list[str] | None = None,
+    ) -> dict[str, str]:
+        """What agno's scheduler sends when it fires a schedule of ``owner``
+        (none: an unowned one) on ``app``, an app ``build`` made with
+        ``scheduler=True`` whose lifespan runs: the scheduler token AgentOS
+        put on ``app.state``, which authenticates as the scheduler's service
+        account, and the owner's name. ``saved`` is the scopes of the
+        authority saved with the schedule, when the owner saved one (agno
+        asks for it on a built-in component)."""
+        headers = {"Authorization": f"Bearer {app.state.scheduler_token}"}
+        if owner is None:
+            return headers
+        self.store.set_role(owner.name, owner.role, owner.id)
+        headers[SCHEDULE_OWNER_HEADER] = quote(owner.name)
+        if saved is not None:
+            snapshot = {
+                "context": {"principal_id": owner.name, "scopes": saved},
+                "service_account": False,
+                "enforce_tools": True,
+                "scheduled": True,
+                "saved": True,
+            }
+            headers[AUTHORIZATION_HEADER] = json.dumps(snapshot)
+        return headers
 
 
 @pytest.fixture

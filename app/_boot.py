@@ -210,13 +210,14 @@ async def check_scheduler_account(agent_os: Any) -> None:
     account = getattr(agent_os, "_scheduler_account", None)
     if account is None:
         return
-    db = get_postgres_db()
+    # Where agno created the account: the main database.
+    db = agent_os._service_account_db
     status = await account._status(db)
     if status != "active":
         row = await _call(
             db, "get_service_account_by_name", SCHEDULER_ACCOUNT, include_revoked=True
         )
-        table = f"{db.db_schema}.{db.service_accounts_table_name}"
+        table = f"the {db.service_accounts_table_name} table"
         if row is None:
             fix = "The API did not create it: see the warnings above."
         elif row["id"] != account._id:

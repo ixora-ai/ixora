@@ -1,0 +1,420 @@
+"""The scheduler's service account on agno 3.3.2, on the app
+``app.factory.create_agent_os`` builds in token mode with the scheduler on,
+with its lifespan run (so agno creates the account), over the ``roles``
+SQLite database.
+
+agno's scheduler sends each request with the scheduler token AgentOS puts on
+``app.state``; agno authorizes it as ``scheduler-worker`` on the live
+``scheduler`` role, and Ixora's caller middleware then checks the schedule's
+owner. The service-account routes refuse to change the account.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Callable, Iterator
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from agno.agent import Agent
+from agno.os.authz import Authorization
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import runtime.models as models_mod
+from app._boot import check_scheduler_account
+from auth.principals import Principal
+from auth.roles import SCHEDULER_ROLE, TEMPLATES, role_slug
+from auth.service_accounts import SCHEDULER_ACCOUNT, scheduler_account
+from tests.fakes.audit_sink import RecordingSink
+from tests.http.conftest import Callers
+from tests.unit.test_approval_mode import _Scripted
+
+ALICE = Principal(uuid4(), "alice", "member", False, credential_id=str(uuid4()))
+ADMIN = Principal(uuid4(), "admin", "admin", True, credential_id=str(uuid4()))
+# alice's schedule, as the caller middleware resolves it.
+ALICE_SCHEDULED = Principal(ALICE.id, "alice", "member", False, via="__scheduler__")
+
+
+@pytest.fixture(autouse=True)
+def no_slots(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The run guard finds no profile slots to bind: these agents carry no
+    IBM i toolkit."""
+    import runtime.guard
+
+    monkeypatch.setattr(
+        runtime.guard,
+        "get_bindings_service",
+        lambda: SimpleNamespace(
+            bindings=lambda agent_id, user_id=None: {},
+            for_caller=lambda agent_id, principal, user_id=None: None,
+        ),
+    )
+
+
+@pytest.fixture
+def started(
+    build: Callable[..., FastAPI],
+    callers: Callers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[..., Any]:
+    """``started(**kwargs)``: a context manager that builds the app with the
+    scheduler on (``kwargs`` go to ``build``) and runs its lifespan, giving
+    the app and a client. The poller finds no due schedule and sends
+    nothing, and agno's telemetry stays off."""
+    from contextlib import contextmanager
+
+    import agno.api.os
+
+    monkeypatch.setattr(models_mod, "_followers", [])
+    monkeypatch.setenv("AGNO_TELEMETRY", "false")
+    monkeypatch.setattr(agno.api.os, "log_os_telemetry", lambda launch: None)
+
+    @contextmanager
+    def _started(**kwargs: Any) -> Iterator[tuple[FastAPI, TestClient]]:
+        reporter = Agent(id="reporter", name="reporter", model=_Scripted([]))
+        app = build(
+            agents=[reporter],
+            scheduler=True,
+            scheduler_base_url="http://127.0.0.1:9",
+            **kwargs,
+        )
+        with TestClient(app) as client:
+            yield app, client
+
+    return _started
+
+
+def _db() -> Any:
+    import auth.roles
+
+    return auth.roles.get_postgres_db()  # the fixture's SQLite database
+
+
+def _rows() -> list[dict[str, Any]]:
+    accounts, _ = _db().get_service_accounts(include_revoked=True, limit=100)
+    return [a for a in accounts if a["name"] == SCHEDULER_ACCOUNT]
+
+
+# --------------------------------------------------------------------------
+# The account
+# --------------------------------------------------------------------------
+
+
+def test_startup_creates_the_account_once(started: Callable[..., Any]) -> None:
+    """The first startup creates the account on the ``scheduler`` role; the
+    next one finds it and changes nothing."""
+    account = scheduler_account()
+    with started() as (app, _):
+        assert app.state.scheduler_account == account
+        assert account.role.id == role_slug(SCHEDULER_ROLE)
+        [row] = _rows()
+        assert (row["id"], row["user_id"], row["created_by"]) == (
+            account._id,
+            None,
+            "deployment",
+        )
+        assert asyncio.run(account._status(_db())) == "active"
+
+    with started():
+        assert _rows() == [row]
+        assert asyncio.run(account._status(_db())) == "active"
+
+
+def test_the_role_is_the_shipped_template(roles: Authorization) -> None:
+    """It holds agno's scheduler scopes and Ixora Assistant's and Platform
+    Builder's, and nothing agno's own default scheduler role lacks besides."""
+    from agno.os.authz import SCHEDULER
+
+    shipped = set(TEMPLATES[SCHEDULER_ROLE].scopes)
+    assert set(SCHEDULER) <= shipped
+    assert shipped - set(SCHEDULER) == {
+        "agents:platform-builder:read",
+        "agents:platform-builder:run",
+        "teams:superagent:read",
+        "teams:superagent:run",
+    }
+    assert sorted(roles.get_role_scopes(role_slug(SCHEDULER_ROLE))) == sorted(shipped)
+    assert TEMPLATES[SCHEDULER_ROLE].locked
+
+
+def test_the_boot_check_logs_an_account_that_cannot_dispatch(
+    started: Callable[..., Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    with started() as (app, _):
+        agent_os = app.state.test_agent_os
+        with caplog.at_level(logging.ERROR, logger="app._boot"):
+            asyncio.run(check_scheduler_account(agent_os))
+        assert not _errors(caplog)
+
+        _db().update_service_account(scheduler_account()._id, revoked_at=1)
+        with caplog.at_level(logging.ERROR, logger="app._boot"):
+            asyncio.run(check_scheduler_account(agent_os))
+    [error] = _errors(caplog)
+    assert "scheduler-worker is revoked" in error
+
+
+def test_an_account_minted_under_the_name_keeps_the_scheduler_out(
+    started: Callable[..., Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A member's account named ``scheduler-worker``, minted before this
+    release: agno does not create the scheduler's, and the boot check says
+    which row to remove."""
+    from agno.db.schemas.service_accounts import ServiceAccount
+
+    _db().create_service_account(
+        ServiceAccount(
+            id=str(uuid4()),
+            name=SCHEDULER_ACCOUNT,
+            token_hash="hash-old",
+            token_prefix="agno_pat_old",
+            scopes=["agents:run"],
+            user_id="alice",
+            created_by="alice",
+        ).to_dict()
+    )
+    with started() as (app, _):
+        with caplog.at_level(logging.ERROR, logger="app._boot"):
+            asyncio.run(check_scheduler_account(app.state.test_agent_os))
+
+    [error] = _errors(caplog)
+    assert "is unavailable" in error
+    assert "Another service account holds its name" in error
+
+
+def test_the_boot_check_is_quiet_without_the_scheduler(
+    build: Callable[..., FastAPI],
+    callers: Callers,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """With ``IXORA_SCHEDULER`` off agno sends no scheduler token, so the
+    account is not checked."""
+    app = build()
+    assert getattr(app.state, "scheduler_token", None) is None
+    with caplog.at_level(logging.ERROR, logger="app._boot"):
+        asyncio.run(check_scheduler_account(app.state.test_agent_os))
+    assert not _errors(caplog)
+
+
+# --------------------------------------------------------------------------
+# Scheduled requests
+# --------------------------------------------------------------------------
+
+
+def _errors(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "app._boot"]
+
+
+def _wait(client: TestClient, path: str, session_id: str, headers: Any) -> Any:
+    for _ in range(200):
+        got = client.get(path, params={"session_id": session_id}, headers=headers)
+        if got.status_code != 200 or got.json().get("status") in (
+            "COMPLETED",
+            "ERROR",
+        ):
+            return got
+        time.sleep(0.05)
+    return got
+
+
+def test_a_members_schedule_runs_and_polls_as_the_member(
+    started: Callable[..., Any], callers: Callers
+) -> None:
+    with started() as (app, client):
+        scheduled = callers.scheduled(app, ALICE)
+        ran = client.post(
+            "/agents/reporter/runs",
+            data={"message": "go", "stream": "false"},
+            headers=scheduled,
+        )
+        assert ran.status_code == 200, ran.text
+        out = ran.json()
+        polled = _wait(
+            client,
+            f"/agents/reporter/runs/{out['run_id']}",
+            out["session_id"],
+            scheduled,
+        )
+
+    assert polled.status_code == 200, polled.text
+    assert polled.json()["status"] == "COMPLETED"
+    assert polled.json()["user_id"] == "alice"
+
+
+def test_a_schedule_on_ixora_assistant_runs(
+    started: Callable[..., Any], callers: Callers
+) -> None:
+    """The built-in team: the scheduler's role names it, and the member's
+    saved authority and role both reach it."""
+    with started(company=True) as (app, client):
+        app.state.test_agent_os._manager.team.model = _Scripted([])
+        ran = client.post(
+            "/teams/superagent/runs",
+            data={"message": "go", "stream": "false"},
+            headers=callers.scheduled(app, ALICE, saved=["teams:superagent:run"]),
+        )
+
+    assert ran.status_code == 200, ran.text
+    assert ran.json()["status"] == "COMPLETED"
+
+
+def test_the_owners_scopes_decide_an_ixora_route(
+    started: Callable[..., Any], callers: Callers, roles: Authorization
+) -> None:
+    """The scheduler token leaves no scopes on the request; the caller
+    middleware asks the owner's role, so ``agents:read`` passes GET /toolsets
+    and its loss refuses it."""
+    with started() as (app, client):
+        scheduled = callers.scheduled(app, ALICE)
+        assert client.get("/toolsets", headers=scheduled).status_code == 200
+
+        member = TEMPLATES["member"].scopes
+        roles.set_role_scopes(
+            role_slug("member"), [s for s in member if s != "agents:read"]
+        )
+        refused = client.get("/toolsets", headers=scheduled)
+
+    assert (refused.status_code, refused.json()["error_id"]) == (
+        403,
+        "schedule_owner_denied",
+    )
+
+
+def test_an_owner_without_the_scope_is_refused(
+    started: Callable[..., Any], callers: Callers, roles: Authorization
+) -> None:
+    """The scheduler's role still reaches the agent; the owner's does not."""
+    roles.set_role_scopes(role_slug("reader"), ["agents:read"], name="reader")
+    reader = Principal(uuid4(), "bob", "reader", False, credential_id=str(uuid4()))
+    with started() as (app, client):
+        refused = client.post(
+            "/agents/reporter/runs",
+            data={"message": "go", "stream": "false"},
+            headers=callers.scheduled(app, reader),
+        )
+
+    assert refused.status_code == 403
+
+
+def test_a_revoked_account_cannot_dispatch(
+    started: Callable[..., Any], callers: Callers
+) -> None:
+    with started() as (app, client):
+        _db().update_service_account(scheduler_account()._id, revoked_at=1)
+        refused = client.post(
+            "/agents/reporter/runs",
+            data={"message": "go", "stream": "false"},
+            headers=callers.scheduled(app, ALICE),
+        )
+
+    assert refused.status_code == 403
+    assert refused.headers["X-Agno-Scheduler-Denied"] == "1"
+
+
+def test_a_scheduled_request_has_the_owners_row_and_agnos(
+    started: Callable[..., Any], callers: Callers
+) -> None:
+    """agno records the scheduler account's dispatch; the caller middleware
+    records the owner's request."""
+    with started() as (app, client):
+        sink = RecordingSink()
+        app.state.authz_audit = sink
+        assert (
+            client.get("/toolsets", headers=callers.scheduled(app, ALICE)).status_code
+            == 200
+        )
+
+    assert sink.decisions() == [
+        (
+            "access.allowed",
+            "sa:scheduler-worker",
+            "GET /toolsets",
+            ["schedules:run"],
+            "scheduler_account_allowed",
+        ),
+        ("access.allowed", "alice", "GET /toolsets", ["agents:read"], None),
+    ]
+
+
+# --------------------------------------------------------------------------
+# The account is the system's
+# --------------------------------------------------------------------------
+
+
+def test_the_listing_marks_the_account_as_the_systems(
+    started: Callable[..., Any],
+    callers: Callers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import auth.sa_router
+
+    with started() as (app, client):
+        row = _rows()[0]
+        monkeypatch.setattr(
+            auth.sa_router.sa,
+            "listing",
+            lambda conn, owner, include_revoked: [{**row, "account_role": None}],
+        )
+        monkeypatch.setattr(
+            auth.sa_router, "get_engine", lambda: SimpleNamespace(connect=_nothing)
+        )
+        listed = client.get(
+            "/auth/service-accounts", headers=callers.headers(ADMIN)
+        ).json()
+
+    [view] = listed
+    assert (view["name"], view["role"], view["system"], view["clamped"]) == (
+        SCHEDULER_ACCOUNT,
+        SCHEDULER_ROLE,
+        True,
+        False,
+    )
+
+
+def _nothing() -> Any:
+    from contextlib import nullcontext
+
+    return nullcontext()
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("DELETE", "/service-accounts/{id}", None),
+        ("PATCH", "/auth/service-accounts/scheduler-worker", {"role": "member"}),
+        (
+            "POST",
+            "/auth/service-accounts",
+            {"name": "scheduler-worker", "role": "member"},
+        ),
+    ],
+    ids=["revoke", "set-role", "mint"],
+)
+def test_no_route_changes_the_account(
+    started: Callable[..., Any],
+    callers: Callers,
+    method: str,
+    path: str,
+    body: dict[str, str] | None,
+) -> None:
+    """Not even an admin revokes, re-roles or re-mints it; a rotation, a
+    revoke and a mint, is refused at its first step."""
+    with started() as (_, client):
+        refused = client.request(
+            method,
+            path.format(id=scheduler_account()._id),
+            json=body,
+            headers=callers.headers(ADMIN),
+        )
+        [row] = _rows()
+
+    assert (refused.status_code, refused.json()["error_id"]) == (
+        403,
+        "system_service_account",
+    )
+    assert row["revoked_at"] is None
