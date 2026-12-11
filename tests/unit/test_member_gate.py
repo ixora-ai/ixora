@@ -150,13 +150,18 @@ async def test_code_members_and_teams_without_stored_members_are_not_checked(
 
 
 async def test_building_a_team_is_never_refused(scopes: Any) -> None:
-    """Only agno's run and continue entry points are checked, so building or
-    copying a team (as a load for inspect, apply or boot does) is not."""
+    """Only agno's run and continue entry points are checked. Initialising,
+    copying and serialising a team with a stored member (what a load for
+    inspect, apply or boot does after ``Team.from_dict``) pass with no member
+    scope at all."""
     scopes([])
     team = _team(_stored(SUPPORT))
+    team.initialize_team()
     copy = team.deep_copy()
-    assert run_member_refusal(copy) is not None  # a run would be refused
-    assert copy.id == "shop-team"
+    copy.initialize_team()
+    assert copy.to_dict()["members"] == [{"type": "agent", "agent_id": SUPPORT}]
+    with pytest.raises(ApiError):  # while a run of the same team is refused
+        await copy.arun("hi")
 
 
 async def test_a_run_with_no_caller_scopes_is_refused(

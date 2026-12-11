@@ -202,9 +202,34 @@ def test_an_unowned_request_may_not_run_a_stored_agent_team_or_task(
             "detail": OWNER_REQUIRED,
             "error_id": "run_owner_required",
         }
-    # A Task run needs tasks:write, which the internal token never holds.
+    # Outside agno's Company tick the internal token holds no tasks:write.
     resp = _post(client, callers, SCHEDULER_PRINCIPAL, "/company/tasks/t1/runs")
     assert resp.status_code == 403
+
+
+async def test_the_company_tick_may_not_start_a_task_nobody_accepted(
+    client, callers
+) -> None:
+    """agno's Company tick starts an accepted Task's run over its internal
+    token, with tasks:write and the person who accepted it as the owner. A
+    Task with no acceptor has no owner, so its run is refused."""
+    import httpx
+    from agno.company.execution import _automatic_task
+
+    token = _automatic_task.set({"id": "t1"})
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=client.app), base_url="http://test"
+        ) as tick:
+            resp = await tick.post(
+                "/company/tasks/t1/runs",
+                json={"attempt": 1},
+                headers=callers.headers(SCHEDULER_PRINCIPAL, None),
+            )
+    finally:
+        _automatic_task.reset(token)
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["error_id"] == "run_owner_required"
 
 
 def test_an_unowned_request_that_runs_nothing_stored_passes(client, callers) -> None:

@@ -201,18 +201,23 @@ def _within_roles(name: str, row: Owner, scopes: list[str]) -> None:
         )
 
 
-# The paths that run or continue an agent or team (a mount prefix may come
-# first). A Company Task's run needs tasks:write, which agno's internal token
-# never holds, so agno refuses an ownerless one before this check.
+# The paths that run or continue an agent or team, and a Company Task's run
+# (a mount prefix may come first). agno's Company tick starts an accepted
+# Task's run on that route with its internal token, naming the person who
+# accepted the Task as the owner (none when nobody did).
 _RUN_PATH = re.compile(r"/(agents|teams)/([^/]+)/runs(?:/[^/]+/continue)?/?$")
+_TASK_RUN_PATH = re.compile(r"/company/tasks/[^/]+/runs/?$")
 
 
 def _runs_stored(route: str) -> bool:
     """Whether ``route`` (``"METHOD /path"``) runs or continues a stored
-    agent or team (not one a top-level code component with its id serves)."""
+    agent or team (not one a top-level code component with its id serves),
+    or runs a Company Task, which always runs an agent or team."""
     method, _, path = route.partition(" ")
     if method != "POST":
         return False
+    if _TASK_RUN_PATH.search(path):
+        return True
     found = _RUN_PATH.search(path)
     if found is None:
         return False
