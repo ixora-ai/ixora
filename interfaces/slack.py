@@ -124,9 +124,7 @@ def bots(vault: Vault) -> list[Bot]:
             kind=s.bound["kind"],
             target_id=s.bound["target_id"],
             default_role=s.bound.get("default_role"),
-            reply_to_thread_after_mention=bool(
-                s.bound.get("reply_to_thread_after_mention", False)
-            ),
+            reply_to_thread_after_mention=s.bound["reply_to_thread_after_mention"],
             created_at=s.created_at,
             updated_at=s.updated_at,
         )

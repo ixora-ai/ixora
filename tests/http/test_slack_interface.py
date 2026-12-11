@@ -338,15 +338,6 @@ def test_mount_passes_thread_follow_ups_only_when_stored(
     assert all(ctx.reply_to_mentions_only for ctx in by_prefix.values())
 
 
-def test_a_bot_stored_without_the_option_has_it_off(vault: FakeVault) -> None:
-    """A bot stored before the option existed has no key in its bound dict."""
-    _add(vault)
-    for ref, _ in vault.rows.values():
-        ref.bound.pop("reply_to_thread_after_mention")
-    (bot,) = slack.bots(vault)  # type: ignore[arg-type]
-    assert bot.reply_to_thread_after_mention is False
-
-
 def test_ixora_assistant_has_no_proactive_threads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
