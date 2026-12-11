@@ -68,8 +68,7 @@ class Resolved:
 
     target: ConnectionTarget
     via: Via
-    # The source the call runs on, and its connection's id (None for a
-    # code component's call, which runs on the built-in connection).
+    # The source the call runs on, and its connection's id.
     source: str | None = None
     connection_id: UUID | None = None
 

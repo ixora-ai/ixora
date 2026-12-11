@@ -36,6 +36,8 @@ ixora teams run ibmi-team 'Give me an overview of this system: health, security 
 
 Each apply of the team pins every member at its current version, so after you apply an agent again, apply the team again for it to run the new version. Whoever applies the team needs the run scope of each member (`agents:<id>:run`), and so does everyone who runs it.
 
+The ids in these manifests are ordinary ids, and the instance reserves none of them. Whoever applies an agent or team with an id first owns it, and afterwards only that owner or an admin may apply to it. When an admin applies over an agent that a member owns, the apply writes a new version but the member stays the owner and can apply their own definition again at any time, and the team runs whichever version was current when the team was last applied. So before you apply these examples for everyone, run `ixora agents list` and `ixora teams list` and check that each of the five ids is either absent or yours. If someone else already holds one, apply the examples under other ids and change the team's `members` to match.
+
 The team differs from the built-in IBM i team it replaces in three ways:
 
 - **The leader has no tools.** The built-in leader carried IBM i tools for small lookups. This leader only delegates, so every IBM i call runs in a member, on that member's own source and under its own approval mode.

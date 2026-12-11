@@ -143,8 +143,8 @@ def app_with_tools(
     monkeypatch.setattr(
         mp_mod, "resolve_target", lambda *a, **k: Resolved(target, "agent")
     )
-    # No built-in connection or source to check: the target above stands in
-    # for the agent's connection.
+    # No source to check: the target above stands in for the agent's
+    # connection.
     monkeypatch.setattr(guard_mod, "conversion_refusal", lambda *a, **k: None)
     monkeypatch.setattr(guard_mod, "_conversion_refusal", lambda *a, **k: None)
     monkeypatch.setattr(guard_mod, "_toolbox_refusal", lambda *a, **k: (None, {}))

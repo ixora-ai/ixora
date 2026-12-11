@@ -106,6 +106,18 @@ class CodeComponent:
     # (``runtime.models.code_model``).
     default_model: Any
 
+    @property
+    def carries_ibmi(self) -> bool:
+        """Whether its own tools include ``IBMiToolkit``. Such a component has
+        no connection to run IBM i calls on (:class:`runtime.resolve.
+        AgentNeedsConversion`)."""
+        from agents.tools.ibmi import IBMiToolkit
+
+        tools = getattr(self.obj, "tools", None)
+        return isinstance(tools, list) and any(
+            isinstance(t, IBMiToolkit) for t in tools
+        )
+
 
 _code_components: dict[str, list[CodeComponent]] = {}
 # agno's ``list_components`` page size when every stored agent is listed.

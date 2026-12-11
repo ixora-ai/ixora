@@ -246,6 +246,7 @@ def agents(monkeypatch: pytest.MonkeyPatch, drafts: set[str]) -> dict[str, Any]:
         return found if isinstance(found, list) else []
 
     monkeypatch.setattr(router_mod, "code_components", code_components)
+    monkeypatch.setattr(guard_mod, "code_components", code_components)
     monkeypatch.setattr(router_mod, "stored_agent", stored_agent)
     # The guard and the Toolbox refusal read the agent that runs too.
     monkeypatch.setattr(guard_mod, "stored_agent", stored_agent)
@@ -603,6 +604,47 @@ def test_runtime_view_of_a_code_agent(
     assert view["runnable"] is True
     assert view["model"] == {"id": "openai:gpt-x", "rule": "override"}
     assert view["filesystem"] == {"company": "none", "store": None}
+
+
+def test_a_code_agent_with_ibmi_tools_is_not_runnable_and_needs_conversion(
+    client: TestClient, agents: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A code agent's IBM i calls have no connection to run on, so the view
+    says it cannot run and the guard refuses its runs up front. A stored row
+    with the same id does not change that: agno serves the code agent."""
+    from agno.agent import Agent
+
+    from agents.tools.ibmi import IBMiToolkit
+
+    agents["code-ibmi"] = [
+        CodeComponent(
+            obj=Agent(id="code-ibmi", tools=[IBMiToolkit()]), default_model=None
+        )
+    ]
+    assert client.get("/agents/code-ibmi/runtime").json()["runnable"] is False
+    resp = client.post("/agents/code-ibmi/runs", data={"message": "hi"})
+    assert (resp.status_code, resp.json()["error_id"]) == (
+        409,
+        "agent_needs_conversion",
+    )
+    assert resp.json()["agent"] == "code-ibmi"
+
+    # A Studio row with IBM i tools stored under the id of a code agent
+    # without them is not what runs, so it does not refuse the code agent.
+    agents["code-agent"] = [
+        CodeComponent(obj=Agent(id="code-agent"), default_model=None)
+    ]
+    shadow = StoredAgent(
+        id="code-agent",
+        name="Shadow",
+        version=1,
+        config={"tools": [{"name": "validate_and_run_sql", "toolkit": "ibmi"}]},
+        ixora={},
+        owner="eve",
+    )
+    monkeypatch.setattr(guard_mod, "stored_agent", lambda *_a, **_k: shadow)
+    resp = client.post("/agents/code-agent/runs", data={"message": "hi"})
+    assert resp.status_code == 200, resp.text
 
 
 def _with_files(agent: StoredAgent, marker: dict[str, Any]) -> StoredAgent:

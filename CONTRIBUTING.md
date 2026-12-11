@@ -17,7 +17,7 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 | `agentos-api` | 8000 | FastAPI/AgentOS backend. Runs every IBM i tool call in-process over Mapepire, and starts an MCP Toolbox child process for an agent's other sources |
 | `carbon-ui` | 3000 | Next.js 16 chat UI (IBM Carbon Design System) |
 
-- Agents are `ixora/v3` manifests that users apply with `ixora agents apply`; the instance stores each one as a versioned component. The code-defined components (the IBM i team and the knowledge bases) are declared as packs under `app/packs/catalog/`, and `app/factory.py` loads the selected packs at startup.
+- Agents are `ixora/v3` manifests that users apply with `ixora agents apply`; the instance stores each one as a versioned component. The code-defined components (in the default deployment, only the knowledge bases) are declared as packs under `app/packs/catalog/`, and `app/factory.py` loads the selected packs at startup.
 - An `ibmi` source's tools run through `IBMiToolkit` (`agents/tools/ibmi/`). Its Mapepire backend (`agents/tools/ibmi/backends/mapepire.py`, wire client in `mapepire/`) opens jobs on the IBM i.
 - Every other source type runs through MCP Toolbox for Databases: the API starts one Toolbox child process for the agent and stops it when it is idle (`toolbox/`).
 - Each tool call runs on the stored connection of the agent's source (`runtime/`, `connections/`, `sources/`). Its secrets come from the vault (`vault/`).

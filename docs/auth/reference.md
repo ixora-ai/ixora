@@ -328,7 +328,7 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 | `model_not_in_catalog` | 400 | `PUT /agents/{id}/model` or a run's `model` form field names a model not in the instance catalog. |
 | `model_unavailable` | 400 | The named model cannot be built. |
 | `model_not_overridable` | 409 | The agent was built in Studio; its model is part of its definition. |
-| `RUNTIME_CONNECTION_UNAVAILABLE` | tool envelope | The source's connection is gone, its owner is disabled, its password does not decrypt, or a code component's call runs while no `ibmi-agent` is applied. |
+| `RUNTIME_CONNECTION_UNAVAILABLE` | tool envelope | The source's connection is gone, its owner is disabled, its password does not decrypt, or the calling agent has no source (an agent that no `ixora/v3` manifest defines). |
 | `PREFLIGHT_TOOL_NOT_IN_SCOPE` | tool envelope | The tool is outside the agent's configured toolset scope. |
 
 ### Vault

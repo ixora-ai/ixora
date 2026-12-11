@@ -43,7 +43,7 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 
 | Doc | Covers |
 |---|---|
-| [Agents](agents.md) | Ixora Assistant, the IBM i example agents, the code modules the IBM i team uses, approval mode |
+| [Agents](agents.md) | Ixora Assistant, the IBM i example agents, code-defined agents, approval mode |
 | [Agent design](AGENT_DESIGN.md) | Where knowledge goes, tool allocation, when to add an agent or team |
 | [Building agents](agent-builder.md) | Manifest agents: format, database sources, apply, versions, SQL tool YAML |
 | [SQL services](sql-services.md) | Snapshot of IBM i SQL services and which tools use them |

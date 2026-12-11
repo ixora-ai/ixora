@@ -454,8 +454,7 @@ def create_agent_os(
         len(deployment.knowledge),
     )
 
-    # Runtime wiring for the code-defined agents: which carry the IBM i toolkit
-    # (they run on ibmi-agent's source), their persisted model
+    # Runtime wiring for the code-defined agents: their persisted model
     # overrides, and the default model an admin stored.
     register_code_components(deployment.agents, deployment.teams, deployment.workflows)
     get_model_wiring().apply_overrides()
@@ -529,8 +528,8 @@ def create_agent_os(
         from app.company_tools import add_company_tools
 
         kwargs.update(company_options())
-        # The pack agents only: their team-member copies, the team leaders
-        # and the agents agno builds get none.
+        # The packs' top-level agents only: team members, team leaders and
+        # the agents agno builds get none.
         add_company_tools(deployment.agents)
         off = [
             flag

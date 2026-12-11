@@ -2,9 +2,12 @@
 
 IBM i without a connection (:func:`_conversion_refusal`), first on a run, a
 continue and a schedule create or retarget, for agents, teams and workflows:
-a stored agent with IBM i tools that no manifest defines, or a stored team or
-workflow that carries the IBM i toolkit or runs such an agent, has no
-connection and is refused with 409 ``agent_needs_conversion``.
+a stored agent with IBM i tools that no manifest defines, a stored team or
+workflow that carries the IBM i toolkit or runs such an agent, and a
+code-defined agent or team whose own tools include ``IBMiToolkit`` have no
+connection and are refused with 409 ``agent_needs_conversion``. agno serves a
+code-defined agent or team ahead of a stored row with its id, so the code
+component is the one judged.
 
 A manifest agent's version (:func:`connection_refusal`), on a run, a continue
 and a schedule, at the version that runs (the pinned one, the one a continued
@@ -89,8 +92,9 @@ caller also holds ``agents:<id>:run`` for every stored agent the team runs
 run another agent through a team over REST (a team run over ``/mcp``, A2A or
 Ixora Assistant does not pass this middleware). The scopes are the ones the caller acts
 with (:func:`auth.context.caller_scopes`): a scheduled run's are its owner's.
-agno's manager team (Ixora Assistant, ``superagent``) has no stored row and
-is not checked here.
+A code-defined team, which agno serves ahead of any stored row with its id,
+and agno's manager team (Ixora Assistant, ``superagent``), which has no
+stored row, are not checked here.
 
 Refusals of an agent carry ``agent``. Paths may carry a mount prefix, for an
 app mounted under a path prefix. Whatever passes here, each tool call still
@@ -125,6 +129,7 @@ from app.errors import ApiError
 from auth.context import caller_scopes
 from db.session import get_postgres_db
 from runtime.agents import (
+    code_components,
     is_manifest_managed,
     ixora_metadata,
     stored_agent,
@@ -352,8 +357,8 @@ def conversion_refusal(
     kind: str, component_id: str, user_id: str | None
 ) -> ApiError | None:
     """409 ``agent_needs_conversion`` when ``/{kind}/{component_id}`` is,
-    or runs, a stored component with IBM i tools that no manifest defines;
-    else None. ``user_id`` is agno's scoped user id: a component that caller
+    or runs, a component with IBM i tools that no manifest defines (module
+    docs); else None. ``user_id`` is agno's scoped user id: a component that caller
     may not see passes, and agno answers 404."""
     unconverted = _unconverted(kind, component_id, user_id)
     if unconverted is None:
@@ -401,12 +406,15 @@ def member_refusal(
     """403 ``member_run_denied`` when the stored team ``team_id``, at
     ``version`` (None: its current one), runs a stored agent the caller may
     not run: ``scopes`` (the caller's, :func:`auth.context.caller_scopes`)
-    do not hold ``agents:<id>:run`` for it. None for a team with no stored
-    row (agno's manager team, Ixora Assistant) and for a team the caller may
-    not see (agno answers 404)."""
+    do not hold ``agents:<id>:run`` for it. None for a code-defined team,
+    which agno serves ahead of a stored row with its id, for a team with no
+    stored row (agno's manager team, Ixora Assistant) and for a team the
+    caller may not see (agno answers 404)."""
     from auth.scopes import holds
     from toolbox.runtime import runs_agents
 
+    if _code_team(team_id):
+        return None
     db = get_postgres_db()
     team = db.get_component(team_id, user_id=user_id)
     if team is None or team.get("component_type") != "team":
@@ -437,12 +445,26 @@ def _carries_ibmi(config: Any) -> bool:
     )
 
 
+def _code_team(team_id: str) -> list[Any]:
+    """The code-defined teams with this id, which agno serves ahead of a
+    stored row with it."""
+    from agno.team import Team
+
+    return [c for c in code_components(team_id) if isinstance(c.obj, Team)]
+
+
 def _unconverted(kind: str, component_id: str, user_id: str | None) -> str | None:
-    """The stored component with IBM i tools and no manifest that a run of
+    """The component with IBM i tools and no manifest that a run of
     ``/{kind}/{component_id}`` reaches (the component itself, or an agent of
-    its current version), else None."""
+    a stored team's or workflow's current version), else None. A code-defined
+    agent or team is judged by its own tools, not by a stored row with its
+    id."""
     from toolbox.runtime import runs_agents
 
+    if kind == "agents" and (code := code_components(component_id)):
+        return component_id if any(c.carries_ibmi for c in code) else None
+    if kind == "teams" and (teams := _code_team(component_id)):
+        return component_id if any(c.carries_ibmi for c in teams) else None
     if kind == "agents":
         current = stored_agent(component_id, user_id)
         if current is not None and current.carries_ibmi and not current.from_manifest:

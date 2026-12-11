@@ -75,8 +75,7 @@ Every investigation follows five steps. Do not skip steps.
    exploitable path, become CRITICAL). The knowledge base carries the same
    criteria as enrichment when seeded.
 
-5. **Persist and present** — Call `save_finding` for validated results.
-   Save reusable insights with `save_learning`; nothing is extracted
+5. **Present** — Save reusable insights with `save_learning`; nothing is extracted
    automatically. Present in scannable format with next steps.
 
 ## Core Behaviors

@@ -17,7 +17,8 @@ get. The instance default approval mode
 changed with ``config:write`` (``auth/scopes.py``), as the default model
 (:mod:`runtime.approvals`).
 
-The runtime view shows ``runnable`` (a code agent: always; a manifest agent: it is ixora/v3 and every source's
+The runtime view shows ``runnable`` (a code agent: it has no IBM i tools; a
+manifest agent: it is ixora/v3 and every source's
 connection exists with its owner enabled; a Studio agent: it has no IBM i
 tools), ``approval`` (the approval mode and whether the agent's own setting
 or the instance default chose it), ``schedules`` (the caller's own that run
@@ -438,7 +439,7 @@ def _runnable(definitions: Mapping[str, Definition]) -> dict[str, bool]:
     out: dict[str, bool] = {}
     for agent_id, definition in definitions.items():
         if not isinstance(definition, StoredAgent):
-            out[agent_id] = True
+            out[agent_id] = not any(c.carries_ibmi for c in definition)
         elif not definition.from_manifest:
             out[agent_id] = not definition.carries_ibmi
         elif ixora_metadata(definition.config).get("manifest") != "ixora/v3" or (

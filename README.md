@@ -239,7 +239,7 @@ After a Python edit, run `docker compose restart agentos-api`. Developer setup, 
 |---|---|
 | All platform docs | [docs/README.md](docs/README.md) |
 | Services and how they connect | [docs/architecture.md](docs/architecture.md) |
-| Ixora Assistant, the code-defined IBM i team and team manifests | [docs/agents.md](docs/agents.md), [docs/teams.md](docs/teams.md) |
+| Ixora Assistant, the IBM i example agents and team manifests | [docs/agents.md](docs/agents.md), [docs/teams.md](docs/teams.md) |
 | Define an agent in YAML | [docs/agent-builder.md](docs/agent-builder.md) |
 | Settings | [docs/config.md](docs/config.md) |
 | Sign-in and service accounts | [docs/auth/README.md](docs/auth/README.md) |

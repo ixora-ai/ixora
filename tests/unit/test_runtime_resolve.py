@@ -1,8 +1,7 @@
 """Which source a tool call runs on, and the connection that resolves to
 (rule 5.1): a YAML tool's own source, else the agent's default source, on
-the connection apply stored for it, whoever calls. A code component runs on
-source ``system`` of the applied ``ibmi-agent``, and a stored component no
-manifest defines is refused."""
+the connection apply stored for it, whoever calls. A code component, and a
+stored component no manifest defines, has no source and is refused."""
 
 from __future__ import annotations
 

@@ -182,24 +182,38 @@ def test_the_manager_team_is_not_checked(client, callers, roles) -> None:
     assert resp.status_code == 200, resp.text
 
 
-def test_a_stored_team_under_a_code_components_id_is_checked(
+def test_a_code_defined_team_is_not_judged_by_a_stored_row_with_its_id(
     client, callers, roles, store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A code-defined team or agent with the same id does not exempt a
-    stored team: every team with a stored row is checked."""
-    from agno.agent import Agent
+    """agno serves a code-defined team ahead of a stored row with its id, so
+    a row someone stored under that id neither refuses the team's runs for
+    members it names nor runs."""
     from agno.team import Team
 
     monkeypatch.setattr(agents_mod, "_code_components", {})
-    agents_mod.register_code_components(
-        [Agent(id="ops-agent")], [Team(id="ops-team", members=[])], []
+    agents_mod.register_code_components([], [Team(id="ops-team", members=[])], [])
+    store.put("ops-team", "team", _team("ops-team", [SUPPORT]), links=_links([SUPPORT]))
+    runner = _runner(roles, [*ONE_MEMBER, "teams:ops-team:run"])
+    resp = _post(client, callers, runner, "/teams/ops-team/runs")
+    assert resp.status_code == 200, resp.text
+
+
+def test_a_stored_team_under_a_code_agents_id_is_checked(
+    client, callers, roles, store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A code-defined agent's id does not exempt a stored team that took it:
+    agno loads that team from the store."""
+    from agno.agent import Agent
+
+    monkeypatch.setattr(agents_mod, "_code_components", {})
+    agents_mod.register_code_components([Agent(id="ops-agent")], [], [])
+    store.put(
+        "ops-agent", "team", _team("ops-agent", [SUPPORT]), links=_links([SUPPORT])
     )
-    for team_id in ("ops-team", "ops-agent"):
-        store.put(team_id, "team", _team(team_id, [SUPPORT]), links=_links([SUPPORT]))
-        runner = _runner(roles, [*ONE_MEMBER, f"teams:{team_id}:run"])
-        resp = _post(client, callers, runner, f"/teams/{team_id}/runs")
-        assert resp.status_code == 403, (team_id, resp.text)
-        assert resp.json()["error_id"] == "member_run_denied"
+    runner = _runner(roles, [*ONE_MEMBER, "teams:ops-agent:run"])
+    resp = _post(client, callers, runner, "/teams/ops-agent/runs")
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["error_id"] == "member_run_denied"
 
 
 def test_a_team_the_caller_may_not_see_is_left_to_agno(
