@@ -411,7 +411,9 @@ def test_only_an_admin_adds_a_source_read_from_the_servers_disk(
     for source in _disk_sources(tmp_path):
         refused = member.call("POST", "/sources", {"goal_id": goal, **source})
         assert _not_owner(refused), (source, refused.text)
-        assert refused.json()["detail"].startswith("Only an admin may add or restore")
+        assert refused.json()["detail"].startswith(
+            "Only an admin may add, edit or restore a Source read from the server's disk"
+        )
     assert member.call("GET", "/sources").json()["data"] == []
 
     for source in (

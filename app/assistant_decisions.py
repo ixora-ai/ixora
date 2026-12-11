@@ -1,8 +1,9 @@
 """Decision rows for the schedule changes Ixora Assistant makes from the chat.
 
 agno 3.3's ``ScheduleControlTools`` (``pause_schedule``, ``resume_schedule``,
-``delete_schedule``) and its Routine auto-accept tool change a schedule or a
-Company Routine by calling the API handlers agno publishes on the
+``delete_schedule``, ``run_routine``) and its Routine auto-accept tool change
+or run a schedule or a Company Routine by calling the API handlers agno
+publishes on the
 ``AgentOS`` (``_schedule_api_*``, ``_routine_api_*``) with a request built in
 the process, not over HTTP. No gate records those calls, while the same
 change over REST has its row (agno's route gate, or
@@ -15,7 +16,9 @@ call would have:
   403. The REST routes call the same handlers with their own request, which
   is already recorded, so those are left alone;
 - a change the tool refuses before any handler, for a scope the person lacks
-  or a Company schedule only an admin may change, records ``access.denied``.
+  or a Company schedule only an admin may change, records ``access.denied``,
+  and so does a Routine run that ``run_routine`` refuses for a scope the
+  person lacks.
   The Routine auto-accept tools check the person's scopes before they read
   the Routine (``CompanyTaskTools._named_routine``); that refusal records
   ``access.denied`` (``insufficient_scope``) for the Routine's ``PATCH``.
@@ -201,20 +204,51 @@ def _refusals_recorded(function: Callable[..., Any]) -> Callable[..., Any]:
             required, reason = list(denied), None
         else:
             return result  # a stale delete confirmation
-        context = getattr(caller.authority, "context", None)
-        await _record(
-            caller.app,
-            *route.method_path,
-            allowed=False,
-            principal=caller.user_id,
-            scopes=getattr(context, "scopes", None),
-            claims=getattr(context, "claims", None),
-            required=required,
-            reason=reason,
-        )
+        await _record_refusal(caller, route, required, reason)
         return result
 
     return change
+
+
+async def _record_refusal(
+    caller: Any, route: Any, required: list[str], reason: str | None
+) -> None:
+    """The ``access.denied`` row of a tool call refused before any handler."""
+    context = getattr(caller.authority, "context", None)
+    await _record(
+        caller.app,
+        *route.method_path,
+        allowed=False,
+        principal=caller.user_id,
+        scopes=getattr(context, "scopes", None),
+        claims=getattr(context, "claims", None),
+        required=required,
+        reason=reason,
+    )
+
+
+def _run_refusals_recorded(function: Callable[..., Any]) -> Callable[..., Any]:
+    """``ScheduleControlTools._run`` (``run_routine``), recording a run it
+    refuses before the handler because the person lacks a scope. The
+    handler's own call, owner refusal included, is recorded by
+    :func:`recorded`."""
+
+    @functools.wraps(function)
+    async def run(self: Any, *args: Any, **kwargs: Any) -> Any:
+        seen: dict[str, Any] = {}
+        token = _tool_call.set(seen)
+        try:
+            result = await function(self, *args, **kwargs)
+        finally:
+            _tool_call.reset(token)
+        if "found" not in seen or seen.get("reached") or not isinstance(result, str):
+            return result
+        caller, (_, route, _, denied) = seen["found"]
+        if denied:
+            await _record_refusal(caller, route, list(denied), None)
+        return result
+
+    return run
 
 
 def _scope_refusals_recorded(function: Callable[..., Any]) -> Callable[..., Any]:
@@ -273,7 +307,7 @@ def install_assistant_decisions() -> None:
         return
     missing = [
         f"ScheduleControlTools.{name}"
-        for name in ("_find", "_change")
+        for name in ("_find", "_change", "_run")
         if not inspect.iscoroutinefunction(getattr(ScheduleControlTools, name, None))
     ]
     if not inspect.iscoroutinefunction(
@@ -294,6 +328,7 @@ def install_assistant_decisions() -> None:
     os_app.get_schedule_router = _recorded_schedule_router(os_app.get_schedule_router)  # type: ignore[attr-defined]
     ScheduleControlTools._find = _found(ScheduleControlTools._find)  # type: ignore[method-assign]
     ScheduleControlTools._change = _refusals_recorded(ScheduleControlTools._change)  # type: ignore[method-assign]
+    ScheduleControlTools._run = _run_refusals_recorded(ScheduleControlTools._run)  # type: ignore[method-assign]
     CompanyTaskTools._named_routine = _scope_refusals_recorded(  # type: ignore[method-assign]
         CompanyTaskTools._named_routine
     )
