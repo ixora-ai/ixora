@@ -279,10 +279,13 @@ _IN_FLIGHT = ("PENDING", "RUNNING")
 def _in_flight_detail(run_id: str, status: str) -> str:
     return (
         f"Run {run_id} is stored as {status}, so its requirements cannot be "
-        "answered now. If a background continue of it is executing, read the "
-        "run when it finishes. If nothing is executing (the process that "
-        "continued it stopped), a continue with no answers finishes the run "
-        "without running its pending calls."
+        "answered now. If a continue of it is executing, read the run when it "
+        "finishes. If nothing is executing (the process that continued it "
+        "stopped), send a continue with no answers: it resumes the run from "
+        "its stored state and rejects each call still waiting for an answer. "
+        "A run that rode the durable queue resumes on a queue worker, and the "
+        "continue answers 202 with status PENDING when the run does not "
+        "finish within 30 seconds."
     )
 
 

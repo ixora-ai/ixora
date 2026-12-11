@@ -413,8 +413,8 @@ def test_answering_a_running_run_is_refused(
 ) -> None:
     """A run stored as RUNNING is refused answers, and the refusal names the
     way out when nothing is executing (the process of a background continue
-    stopped): a continue with no answers finishes it without running the
-    pending call."""
+    stopped): a continue with no answers resumes it and rejects the call
+    still waiting for an answer."""
     gate.open()
     member = callers.headers(MEMBER)
     paused = _paused_agent_run(app, member)
@@ -422,7 +422,7 @@ def test_answering_a_running_run_is_refused(
 
     refused = _confirm_agent(app, member, paused)()
     _refused(refused, "run_running")
-    assert "a continue with no answers finishes the run" in refused.json()["detail"]
+    assert "send a continue with no answers" in refused.json()["detail"]
     assert ran == []
 
     finished = TestClient(app).post(
