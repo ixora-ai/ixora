@@ -16,11 +16,16 @@ it in :data:`guard_leases`; the agent's pre-hook (:func:`lease_for_run`)
 adopts it, or takes its own (a background run, Slack, a run started inside
 the process), and stores it on the toolkit; when no process serves yet it
 leaves the start to :data:`start_hook`, a second pre-hook that agno awaits
-on the async paths (a sync run defers no start),
-which starts it off the event loop. ``connect`` only lists the tools on the
+on the async paths (a sync run defers no start and gets no Toolbox tools,
+because agno connects MCP tools only on the async paths),
+which starts it off the event loop. ``connect`` lists the tools on the
 stored lease: agno swallows an exception from ``connect`` and runs on
 without the toolkit, so every refusal comes from a pre-hook as an
-``InputCheckError``. A continue runs no pre-hook: ``connect`` adopts the
+``InputCheckError``. agno normalises an agent's hooks once, for the mode of
+its first run, so an agent run sync first keeps the start hook's sync check
+on its later async runs: ``connect`` then takes the deferred start itself,
+and a start that fails there leaves that run without the toolkit, with a
+warning. A continue runs no pre-hook: ``connect`` adopts the
 guard's lease, or takes its own. ``close`` (agno calls it in the run's
 ``finally``) releases the lease; a failed ``connect`` releases it at once.
 
@@ -157,12 +162,15 @@ class ToolboxMCPTools(MCPTools):
         if describing.get():
             return False
         if self.pending is not None:
-            # start_hook did not run: agno would run on without these tools.
-            logger.error(
-                "toolbox: the start of %s's process was never awaited", self.agent_id
-            )
-            self._release()
-            return False
+            # start_hook ran as its sync check: agno normalised this agent's
+            # hooks for a sync run first and keeps them for its async runs.
+            try:
+                await self.start_deferred()
+            except Exception as exc:  # noqa: BLE001 — agno would swallow it
+                logger.warning(
+                    "toolbox: no process for a run of %s: %s", self.agent_id, exc
+                )
+                return False
         if self.lease is None:
             try:
                 self.lease = await _shielded(
@@ -553,7 +561,9 @@ class _StartHook(BaseGuardrail):
     run with the refusal when the start fails. A guardrail, because agno's
     sync ``run()`` raises ``ValueError`` for a coroutine pre-hook; it calls
     :meth:`check` instead, which does nothing: a sync run defers no start
-    and takes no lease."""
+    and takes no lease. An agent agno normalised for a sync run first keeps
+    :meth:`check` for its async runs too, and ``connect`` takes the start
+    (module docs)."""
 
     def check(self, run_input: Any, agent: Any = None) -> None:
         return None

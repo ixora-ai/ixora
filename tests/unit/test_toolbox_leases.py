@@ -324,18 +324,55 @@ async def test_a_deferred_start_runs_through_agnos_hooks_off_the_loop(
     assert held[0].released
 
 
-async def test_connect_starts_no_deferred_process(
+async def test_connect_takes_a_start_the_hook_did_not_await(
     sup: Supervisor, stored: None, mcp: None
 ) -> None:
-    """A start the start hook did not await is not taken in connect(),
-    where agno would swallow its failure."""
+    """When the start hook ran as its sync check, connect() takes the
+    deferred start; one that fails there connects nothing and holds no
+    lease."""
     agent = _agent()
     _hook(agent)
     tools = toolbox_tools(agent)
     assert tools is not None and tools.pending is not None
-    assert await tools.connect() is False
+    assert await tools.connect() is True
+    assert tools.pending is None and tools.lease is not None
+    await tools.close()
+    assert sup.processes(lambda k: True)[0].leases == 0
+
+    sup._loader = _failing_loader(runtime.ToolboxUnavailable("port in use"))
+    sup.stop_all()
+    agent = _agent()
+    _hook(agent)
+    tools = toolbox_tools(agent)
+    assert tools is not None and await tools.connect() is False
     assert tools.lease is None and tools.pending is None
-    assert sup.processes(lambda k: True) == []
+
+
+async def test_an_agent_run_sync_first_gets_its_toolbox_tools_on_an_async_run(
+    sup: Supervisor, stored: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """agno normalises the hooks once, for the first run's mode: after a
+    sync run the start hook stays its sync check, and the async run still
+    connects its toolkit on a lease of a started process. The sync run
+    itself has no Toolbox tools (agno connects MCP tools only when async)."""
+    from agno.run.base import RunStatus
+
+    held: list[Any] = []
+
+    async def connect(self: Any, force: bool = False) -> bool:
+        held.append(self.lease)
+        return True
+
+    monkeypatch.setattr(runtime.MCPTools, "connect", connect)
+    agent = _loaded(monkeypatch)
+    # In a thread, as a sync run has no running event loop.
+    sync = await asyncio.to_thread(agent.run, "hi")
+    assert sync.status == RunStatus.completed
+    assert held == [] and sup.processes(lambda k: True) == []
+    assert runtime.start_hook.check in (agent.pre_hooks or [])
+    output = await agent.arun("hi")
+    assert output.status == RunStatus.completed
+    assert len(held) == 1 and held[0] is not None and held[0].released
 
 
 def test_a_sync_run_of_a_loaded_agent_runs(
