@@ -1,6 +1,6 @@
 # Agent runtime
 
-Agents run under IBM i user profiles stored on the instance, never under credentials in a manifest or the environment. This page covers the model, how one tool call picks its connection, exploration, runs and schedules, ownership, and toolkits. Why each rule exists: [DECISIONS.md](DECISIONS.md). Encryption and the threat model: [vault.md](vault.md). Operator procedures for connections and access: [docs/auth/](../auth/README.md).
+Agents run as database logins stored on the instance (an IBM i user profile, or the login of a Postgres, MySQL, SQLite or other MCP Toolbox source), never under credentials in the environment. This page covers the model, how one tool call picks its connection, exploration, runs and schedules, ownership, and toolkits. Why each rule exists: [DECISIONS.md](DECISIONS.md). Encryption and the threat model: [vault.md](vault.md). Operator procedures for connections and access: [docs/auth/](../auth/README.md).
 
 ```text
 ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
@@ -11,7 +11,8 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
                              ├─ manifest v3 apply and diff      app/manifest/
                              ├─ toolkits (external MCP servers) toolkits/ ─▶ the toolkit's host
                              ├─ model providers, model catalog  providers/, runtime/ ─▶ the provider's host
-                             └─ IBMiToolkit ─▶ the source's connection ─▶ IBM i
+                             ├─ IBMiToolkit ─▶ the source's connection ─▶ IBM i
+                             └─ Toolbox child process ─▶ the source's connection ─▶ other databases   toolbox/
 ```
 
 ## Terms
@@ -21,10 +22,11 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
 | principal | A person who signs in, with one role | `ixora.principals`; the role in agno's role store |
 | role | A named list of allow-only scopes. `admin` (locked) and `member` ship; admins create others. Edits apply on the next request | agno `ai.agno_authz_*` |
 | sign-in key | `ixp_…`, shown once, stored as SHA-256. Exchanged at `POST /auth/token` for a 15-minute access JWT | `ixora.sign_in_keys` |
-| service account | An agno machine identity (`agno_pat_…`), minted by a principal, holding a role that principal's own role covers. It runs as `sa:<name>` (its own sessions and traces), sees the published components its role reaches (its owner's included), and acts for its owner on IBM i | agno `agno_service_accounts` |
+| service account | An agno machine identity (`agno_pat_…`), minted by a principal, holding a role that principal's own role covers. It runs as `sa:<name>` (its own sessions and traces), sees the published components its role reaches (its owner's included), and its connection reveals are audited to its owner | agno `agno_service_accounts` |
 | owner | The principal (or `sa:<name>`) that first applied a stored agent: agno's `components.user_id`. Only the owner or an admin changes the agent. Code agents have no owner | agno `components` |
-| connection | One IBM i system, user profile, stored password, JDBC options and pinned certificate, owned by a principal | `ixora.connections`; password in `ixora.vault_secrets` |
-| source | A named entry in a manifest's `sources:` block. An `ibmi` source names a stored connection (`connection:`) or holds an inline document that the apply stores as a connection the agent owns. Its tools run on that connection for every caller and every schedule; `requires` is optional guidance for the authority they need | `ixora.agent_sources`; the component config |
+| connection | One login on one database, of a type (`ibmi` or a Toolbox source type), with its access and stored secrets. It is `personal` (its owner's), `instance` (added by an admin, for every member), or owned by an agent's inline source. An `ibmi` connection also holds its JDBC options and pinned certificate | `ixora.connections`; secrets in `ixora.vault_secrets` |
+| source | A named entry in a manifest's `sources:` block, of a type. It names a stored connection (`connection:`, or `ixora agents apply --connection <source>=<name>`) or holds an inline document that the apply stores as a connection the agent owns. Its tools run on that connection for every caller and every schedule; `requires` on an `ibmi` source is optional guidance for the authority they need | `ixora.agent_sources`; the component config |
+| run override | Another connection of the source's type that a person names for one run (`ixora agents run --connection <source>=<name>`), when the manifest sets `allow_override: true`. The calls run at the narrower of the two accesses | `ixora.run_overrides` |
 | wiring | The model override and the approval mode: instance state that survives applies | `ixora.agent_wiring` |
 | toolkit | An external MCP server stored on the instance, in a scope: `personal` (the principal who added it) or `instance` (added by an admin, for everyone). Its header values are vault secrets that every run of an agent using it sends | `ixora.toolkits`; header values in `ixora.vault_secrets` |
 | model provider | A named sign-on to a model API. Its name is the model-ID prefix; `anthropic`, `openai` and `google` are built in, agno's providers that take one API key (`deepseek`, `xai`, ...) are custom, any other name is an OpenAI-compatible server. Admin-only | `ixora.model_providers`; key in `ixora.vault_secrets` |
@@ -37,17 +39,19 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
 
 1. agno passes the calling `agent` to the toolkit method.
 2. The tool's source comes from the stored definition on that agent: `ibmi_tool_sources` for an `ibmi-sql` tool, else `ibmi_default_source` (the source of the manifest's `prebuilt` entry) for a built-in tool. Caller-supplied run `dependencies` cannot change it.
-3. The source runs on the connection the apply stored for it, whoever calls. A code-defined component runs on source `system` of the applied `ibmi-agent`. A source whose connection was removed refuses the call (`source_connection_gone`), and so does a personal or agent-owned connection whose owner is disabled (`connection_owner_disabled`).
+3. The source runs on the connection the apply stored for it, whoever calls, or on the run's override connection. A code-defined component runs on source `system` of the applied `ibmi-agent`. A source whose connection was removed refuses the call (`source_connection_gone`), and so does a personal or agent-owned connection whose owner is disabled (`connection_owner_disabled`).
 4. The password reveal is audited to the person the run acts for (for a service account, its owner), when there is one.
 5. The connections service returns a cached target: pinned TLS server, JDBC options, pool key `conn:<id>:v<credential_version>`. A cache miss decrypts the password and writes an audit row naming the principal, what acted for them (`via`: `sa:<name>` or `__scheduler__`), the agent and the run.
 6. The statement gate follows the connection's `access`: `read only` allows SELECT, WITH and VALUES; `read call` adds CALL; `all` has no lexical gate. `run_tool`, which asks no one, is the exception: it runs only SELECT, WITH and VALUES on every access.
-7. The result envelope records `ran_as: USER@SYSTEM`, the connection name, and `via: agent`.
+7. The result envelope records `ran_as: USER@SYSTEM`, the connection name, and `via` (`agent` or `override`).
+
+These steps are those of an `ibmi` source. A call on any other source type goes to the agent's MCP Toolbox child process, which holds the source's connection document and secrets ([toolbox/README.md](../../toolbox/README.md)).
 
 Tools declared `confirm: true` run only through `run_write_tool`, which pauses the run for approval. List paused runs with `ixora agents pending`; approve with `ixora agents continue <run> --confirm`.
 
 ## Exploration
 
-`ixora explore` (`POST /connections/{ref}/explore`) runs one toolkit operation as one of the caller's own connections, outside any agent run. Operations: `schemas`, `tables`, `columns`, `related`, `describe`, `validate`, `sql`, `services`, and `tool` (one SQL tool from a manifest).
+`ixora explore` (`POST /connections/{ref}/explore`) runs one operation as one of the caller's personal connections or an instance connection, outside any agent run. The rules below are those of an IBM i connection; on a Toolbox type, explore runs the type's own tools ([auth/connections.md](../auth/connections.md#exploration)). Operations: `schemas`, `tables`, `columns`, `related`, `describe`, `validate`, `sql`, `services`, and `tool` (one SQL tool from a manifest).
 
 - It uses the connection's profile, JDBC options and library list, with `access` capped at `read call`.
 - It has its own pool, `conn:<id>:v<n>:explore`: two jobs, and a 10-second wait for a free one.
@@ -164,11 +168,15 @@ Routes, scopes and error ids behind these commands: [docs/auth/reference.md](../
 | Command | Does |
 |---|---|
 | `ixora connections add \| list \| get \| check \| update \| remove` | Stored sign-ons. `add` shows the certificate and asks you to trust it |
-| `ixora agents init <dir>` | Create a starter agent folder: `agent.yaml`, `instructions.md`, `tools/system.yaml` |
-| `ixora agents apply \| diff <manifest \| dir>` | Send the definition; a new version only if it changed. Reports change classes and authority findings |
+| `ixora agents init <dir> [--source-type <type>]` | Create a starter agent folder: `agent.yaml` (one inline source, `main`, and one tool) and `instructions.md` |
+| `ixora agents apply \| diff <manifest \| dir> [--connection <source>=<name>]` | Send the definition; a new version only if it changed. Reports change classes and authority findings |
+| `ixora agents sources <agent>`, `ixora agents sources check <agent>` | Each source's connection, scope, access and state; connect to each now |
+| `ixora agents call <agent> <tool>` | Run one tool on the agent's own connection, without a model |
+| `ixora agents prebuilt [<type>]` | The Toolbox types and their prebuilt toolsets |
+| `ixora teams apply \| diff <manifest \| dir>` | Send a team manifest |
 | `ixora agents get \| versions \| rollback \| set-model` | Sources, resolved model, version history |
 | `ixora agents inspect [<agent>] [--all \| --changed]` | Every agno setting the agent runs with, its default and where it comes from |
-| `ixora agents run <agent> '<message>' [--model <provider:id>]` | Run an agent, optionally on another catalog model |
+| `ixora agents run <agent> '<message>' [--model <provider:id>] [--connection <source>=<name>]` | Run an agent, optionally on another catalog model or another connection |
 | `ixora agents pending \| continue` | Paused runs awaiting approval, and approving them |
 | `ixora login \| logout \| whoami \| ui` | Sign in (password or one-time code), sign out, show who you are, open the UI signed in |
 | `ixora users list \| invite \| role \| disable \| enable \| reset \| remove` | The people who sign in (admin). `remove` deletes a user and all their data for good |
@@ -181,7 +189,7 @@ Routes, scopes and error ids behind these commands: [docs/auth/reference.md](../
 | `ixora models default [<provider:id>] [--clear]` | Show, set or clear the default model (setting and clearing are admin-only). Agents on the default use a change on their next request |
 | `ixora models providers list \| add \| update \| check \| remove` | Model providers (admin). A new key applies on the next model call |
 | `ixora toolkits add \| list \| get \| update \| remove \| test` | External MCP servers agents can call. Header values are prompted, never on the command line |
-| `ixora explore [-c <connection>] schemas \| tables \| columns \| related \| describe \| validate \| sql \| services \| tool` | Read the IBM i as one of your connections (`-c`), read-only |
+| `ixora explore -c <connection> schemas \| tables \| columns \| related \| describe \| validate \| sql \| services \| tool` | Read a database as one of your connections or an instance connection (`-c`) |
 
 ## Known limits
 

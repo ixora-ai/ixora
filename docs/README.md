@@ -1,19 +1,19 @@
 # ixora platform docs
 
-ixora is a multi-agent platform for IBM i, built on [Agno AgentOS](https://docs.agno.com). These docs are for contributors and operators of the platform. To set up a local stack, start with [CONTRIBUTING.md](../CONTRIBUTING.md).
+ixora is an open source, self-hostable agent runtime for databases, including IBM i, built on [Agno AgentOS](https://docs.agno.com). These docs are for contributors and operators of the platform. To set up a local stack, start with [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## System overview
 
 ```text
 carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ IBM i
-                          │
+                          │   └── Toolbox child process ──▶ Postgres, MySQL, SQLite, …
                           ▼
                    agentos-db (:5432)
                    Postgres + pgvector
 ```
 
-- `agentos-api` loads agents, teams and workflows from the packs in `app/packs/`.
-- There is no MCP container. Every IBM i tool call runs inside the API process (`IBMiToolkit`, Mapepire client in `mapepire/`), on the stored connection bound to the agent's profile slot, or on the caller's default connection.
+- Agents are `ixora/v3` manifests stored on the instance. Each one names its database sources and the stored connection each source runs on. `agentos-api` also loads the code-defined IBM i team and the knowledge bases from the packs in `app/packs/`.
+- An IBM i tool call runs inside the API process (`IBMiToolkit`, Mapepire client in `mapepire/`). Every other source type runs in an MCP Toolbox child process that the API starts for the agent (`toolbox/`). Each call runs on the connection of the agent's source.
 
 ## Run and operate
 
@@ -23,7 +23,7 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 | [Configuration](config.md) | Every environment variable, and model selection |
 | [Architecture](architecture.md) | Services, IBM i execution, tool pipeline, storage, boot migration, auth flow |
 | [Deployment](deployment.md) | Pack selection and the deployable artifact index |
-| [Multiple systems and instances](federation.md) | Working across several IBM i systems or instances |
+| [Multiple systems and instances](federation.md) | Working across several databases or instances |
 | [RAG pipeline](rag-integration.md) | The optional OpenSearch documentation index (`rag` profile). No deployed agent uses it |
 | [Railway](railway.md) | Internal test deployment only |
 | [Upgrade to agno 3.3](release-notes/agno-3.3.md) | The one-way database migration, Product to Goal, the scope changes, and what to check after the upgrade |
@@ -35,7 +35,7 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 |---|---|
 | [Auth, connections and the vault](auth/README.md) | Start here: architecture, request flow, operations, security model, reference |
 | [Authentication](../auth/README.md) | Principals, roles, credentials, route scopes, refusals, the audit trails |
-| [Agent runtime](agent-runtime/README.md) | Connections, profile slots, bindings, default connections, exploration |
+| [Agent runtime](agent-runtime/README.md) | Connections, sources, one tool call, exploration, runs and schedules |
 | [Vault](agent-runtime/vault.md) | Encrypted secrets, the key file, rotation, backup, threat model |
 | [Decision log](agent-runtime/DECISIONS.md) | Why the agent runtime works the way it does |
 
@@ -43,11 +43,11 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 
 | Doc | Covers |
 |---|---|
-| [Agents](agents.md) | Agent pattern, shared instruction blocks, inventory |
+| [Agents](agents.md) | Ixora Assistant, the IBM i example agents, the code modules the IBM i team uses, approval mode |
 | [Agent design](AGENT_DESIGN.md) | Where knowledge goes, tool allocation, when to add an agent or team |
-| [Building agents](agent-builder.md) | Manifest agents: format, apply, versions, SQL tool YAML |
+| [Building agents](agent-builder.md) | Manifest agents: format, database sources, apply, versions, SQL tool YAML |
 | [SQL services](sql-services.md) | Snapshot of IBM i SQL services and which tools use them |
-| [Teams](teams.md) | Team coordination and routing |
+| [Teams](teams.md) | Team manifests and the code-defined IBM i team |
 | [Workflows](workflows.md) | Multi-step workflow pipelines |
 | [Registry](registry.md) | The Agno registry for DB-backed components |
 | [Platform skills](skills.md) | SKILL.md bundles stored on the instance: scopes (builtin, instance, personal), name resolution, secret scan |

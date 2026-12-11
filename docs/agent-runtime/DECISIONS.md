@@ -7,7 +7,7 @@ and one line of rationale. The spec they implement is
 repo). The SKILLS, TOOLKITS, SCOPES, OPEN SKILLS, OVERRIDE and MODELS rows record the
 owner decisions of 2026-09-24; a SCOPES, OPEN SKILLS or MODELS row supersedes the rows it
 names. The ROLES, SA ROLES, AUDIT and MCP rows record the agno 3.1 adoption of 2026-10-01. The AGNO 3.2 row records the agno 3.2 upgrade, and the AGNO 3.3 rows the agno 3.3 upgrade ([release note](../release-notes/agno-3.3.md)).
-How the runtime
+The `ixora/v3` sources have since replaced the manifest v2 profile slots, the bindings and the default connections these rows describe. How the runtime
 works today: [README.md](README.md).
 
 | # | Decision | Why |

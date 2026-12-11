@@ -8,9 +8,9 @@
   </a>
 </p>
 
-Ixora is a multi-agent runtime for IBM i, built on [Agno AgentOS](https://docs.agno.com/agent-os/introduction). Its agents query and manage an IBM i through Db2 for i, over [Mapepire](https://mapepire-ibmi.github.io/).
+Ixora is an open source, self-hostable agent runtime for databases, including IBM i, built on [Agno AgentOS](https://docs.agno.com/agent-os/introduction). An agent is a YAML manifest that names its database sources and the SQL tools it runs on them. An IBM i source runs inside the API over [Mapepire](https://mapepire-ibmi.github.io/). Every other source type, such as Postgres, MySQL or SQLite, runs through [MCP Toolbox for Databases](https://github.com/googleapis/genai-toolbox), which the API starts as a child process for the agent.
 
-The Ixora runtime is three services: the Agent API, the web UI and Postgres. Clients call the Agent API, and its agents reach the IBM i over Mapepire.
+The Ixora runtime is three services: the Agent API, the web UI and Postgres. Clients call the Agent API, and its agents reach each database through a connection stored on the instance.
 
 ```mermaid
 flowchart LR
@@ -27,7 +27,7 @@ flowchart LR
         ui["Web UI<br/>Chat in the browser"]
     end
 
-    ibmi["IBM i<br/>SQL and CL commands"]
+    dbs["Databases<br/>IBM i over Mapepire<br/>Postgres, MySQL, SQLite and others through MCP Toolbox"]
 
     cli --> api
     mcp --> api
@@ -35,19 +35,19 @@ flowchart LR
     api --> agents
     api --> db
     api --- ui
-    agents -- Mapepire --> ibmi
+    agents -- SQL tools --> dbs
 ```
 
 ## Quickstart
 
-Run a released version of Ixora on your machine. At the end you have a running instance and an agent that answers a question about your IBM i.
+Run a released version of Ixora on your machine. At the end you have a running instance and an agent that answers a question about one of your databases.
 
 ### What you need
 
 - **Docker Desktop or Podman Desktop**, installed and running. On Linux, Docker Engine with the compose plugin also works, and so does Podman with the `docker-compose` binary ([Podman setup](docs/docker-guide.md#podman)). The install script does not install either one.
 - **Node.js 22 or later**, for the `ixora` CLI. Without it, the install script starts the instance and tells you how to add the CLI.
 - An [Anthropic API key](https://console.anthropic.com/settings/keys)
-- An IBM i with the Mapepire server running (default port 8076), and a user profile to sign on with
+- A database the instance can reach, and a read-only login for it: a Postgres or MySQL database, or an IBM i with the Mapepire server running (default port 8076) and a user profile
 
 ### Install
 
@@ -116,27 +116,43 @@ After any of the three installs:
    ixora models providers add anthropic
    ```
 
-2. Store an IBM i connection. Replace the host and user with your own:
+2. Chat with Ixora Assistant, the agent every instance starts with:
 
    ```bash
-   ixora connections add --host acmedev.example.com --user DEVUSER
+   ixora chat
    ```
 
-3. Run an agent:
+3. Store a connection to your database. Replace the host, database and login with your own. The command prompts for the password:
 
    ```bash
-   ixora agents run ibmi-agent 'What tables are in ACMEDEV?'
+   ixora connections add shop --type postgres --host db.example.com --port 5432 --database shop --user agent_ro
    ```
 
-   The agent answers with a list of tables from your IBM i.
+   For an IBM i, name the type `ibmi` and the user profile. The command also shows the Mapepire server's certificate and asks you to trust it:
 
-4. Open the web UI, already signed in:
+   ```bash
+   ixora connections add acmedev --type ibmi --host db.example.com --user DEVUSER
+   ```
+
+4. Create a starter agent, apply it on your connection, and run it. `agents init` writes an `agent.yaml` with one source, `main`, and `--connection` runs that source on the connection you stored:
+
+   ```bash
+   ixora agents init my-agent --source-type postgres
+   ixora agents apply my-agent --connection main=shop
+   ixora agents run my-agent 'Which tables are in the database?'
+   ```
+
+   The agent answers with the tables of your database. For an IBM i, leave out `--source-type` and pass `--connection main=acmedev`.
+
+5. Open the web UI, already signed in:
 
    ```bash
    ixora ui
    ```
 
    The UI is at <http://localhost:13000>.
+
+To write your own agent, edit the starter's `agent.yaml` and apply it again ([docs/agent-builder.md](docs/agent-builder.md)). Complete example agents are in [`examples/toolbox`](examples/toolbox) (Postgres, MySQL, SQLite and a team) and [`examples/ibmi-agents`](examples/ibmi-agents) (four IBM i agents).
 
 ### Manual setup
 
@@ -205,7 +221,7 @@ For development, build and run the instance from a checkout. The `compose.yaml` 
    ixora instances add --id local --agentos-url http://localhost:8000 --invite
    ```
 
-5. Continue with steps 6 to 8 of the [Quickstart](#quickstart).
+5. Continue with steps 1 to 4 of [First steps](#first-steps).
 
 6. Open the web UI, already signed in:
 
@@ -223,11 +239,11 @@ After a Python edit, run `docker compose restart agentos-api`. Developer setup, 
 |---|---|
 | All platform docs | [docs/README.md](docs/README.md) |
 | Services and how they connect | [docs/architecture.md](docs/architecture.md) |
-| Built-in agents and teams | [docs/agents.md](docs/agents.md), [docs/teams.md](docs/teams.md) |
+| Ixora Assistant, the code-defined IBM i team and team manifests | [docs/agents.md](docs/agents.md), [docs/teams.md](docs/teams.md) |
 | Define an agent in YAML | [docs/agent-builder.md](docs/agent-builder.md) |
 | Settings | [docs/config.md](docs/config.md) |
 | Sign-in and service accounts | [docs/auth/README.md](docs/auth/README.md) |
-| IBM i connections | [docs/agent-runtime/README.md](docs/agent-runtime/README.md) |
+| Connections and sources | [docs/agent-runtime/README.md](docs/agent-runtime/README.md) |
 | Docker and Podman | [docs/docker-guide.md](docs/docker-guide.md) |
 
 ## License

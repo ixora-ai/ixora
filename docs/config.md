@@ -4,7 +4,7 @@ Every environment variable the API reads, and how a model is chosen.
 
 - Typed settings live in `config/*.py` and are read once at startup (`config.settings`). `example.env` is generated from them: after you change a field, run `make sync-env`.
 - A few variables are read by compose, the container entrypoint or uvicorn instead. Their rows say so.
-- IBM i host, user and password are never environment variables. Store them with `ixora connections add`.
+- A database's host, user and password, IBM i included, are never environment variables. Store them with `ixora connections add`, or in a manifest's source.
 
 ## Where settings come from
 
@@ -24,7 +24,7 @@ A model ID is `provider:model-id` (for example `anthropic:claude-sonnet-4-6`), o
 
 ### Resolution order
 
-A code-defined agent (the four built-in agents, team members, team leaders):
+A code-defined agent (the members and the leader of `ibmi-team`):
 
 1. The override set with `ixora agents set-model` (stored in `ixora.agent_wiring`; survives restarts).
 2. The agent's entry in `agent_models.yaml` (`agents.<id>.model`, `team_model`, or `leader_model`).
@@ -203,7 +203,7 @@ Read by `config/features.py` at startup. A change needs a container restart.
 
 | Variable | Default | Description |
 |---|---|---|
-| `IXORA_SCHEDULER` | `true` | Starts the schedule poller so schedules and Company Routines fire, and Company's automation tick runs. A schedule's run is attributed to its owner and uses bindings only (see [auth/README.md](../auth/README.md#scheduled-runs)) |
+| `IXORA_SCHEDULER` | `true` | Starts the schedule poller so schedules and Company Routines fire, and Company's automation tick runs. A schedule's run is attributed to its owner and uses the connections the agent's sources name (see [auth/README.md](../auth/README.md#scheduled-runs)) |
 | `IXORA_DURABLE_QUEUE` | `true` | agno's durable run queue on the main database. A background run (`background=true`) is stored as a row of `ai.agno_jobs` and runs in the API process's queue worker. With `stream=false` the request answers 202; agno's default, `stream=true`, answers with an event stream that stays open until the run ends. Company Tasks run only through it. See [Background runs](#background-runs) |
 | `IXORA_COMPANY` | `true` | Company OS (`/company/*`, Mini Agent) and Ixora Assistant with Platform Builder. With the scheduler or the queue off, the boot logs a warning: Routines never fire, or Tasks answer 503. See [deployment.md](deployment.md#company-os-and-ixora-assistant) |
 | `IXORA_SCHEDULER_BASE_URL` | `http://127.0.0.1:8000`, or `http://127.0.0.1:<IXORA_LOOPBACK_PORT>` when that is set | URL the poller calls, with agno's internal service token, to run a due schedule. Must be a loopback URL (`127.0.0.1`, `localhost` or `[::1]`; the boot refuses any other) at the internal uvicorn port, not a published port. Read by `config/runtime.py` |
@@ -224,7 +224,7 @@ With `IXORA_DURABLE_QUEUE` on, a run started with `background=true` is a row of 
 
 The worker runs outside the request that submitted the run:
 
-- IBM i tool calls resolve their connection for the person or service account that submitted the run, as an inline run does (`runtime/resolve.py`). This includes the runs a queued run starts: a team's members, workflow steps, and agents Ixora Assistant runs. A schedule's run, a Company Task or Routine run, and a run Ixora Assistant started in the background (`start_background_run`) use bindings only. Exception: under `IXORA_AUTH=none`, agno records nothing that marks a schedule's run, so in the worker it runs as `local` and can use `local`'s default connection.
+- Tool calls run on the connections the agent's sources name, as an inline run's do (`runtime/resolve.py`). This includes the runs a queued run starts: a team's members, workflow steps, and agents Ixora Assistant runs. A background run takes no per-run connection override. A connection's password reveal is audited to the person the run acts for (for a service account, its owner).
 - If the submitter is disabled, or their service account is revoked or expires, before the run reaches a tool call, the call is refused (`submitter_inactive`): it reveals no connection password and no toolkit header, as a request with that credential would be refused.
 - A per-run `model` is refused with `400 model_not_supported_in_background`. Run in the foreground to pick a model for one run. A background run that uploads files is not refused: agno runs it in the API process, not the queue, and the model applies. A schedule whose payload names a `model` for an agent run is refused with the same error when it is created or its payload changes, because the scheduler always submits background runs.
 - Each job carries the instance id (`IXORA_SYSTEM_ID`), and a worker claims only jobs with its own id or none. When several APIs share one database, each API's worker claims only its own jobs. If `IXORA_SYSTEM_ID` changes, or is unset, on a database that holds queued or paused jobs, those jobs keep the old id: no worker claims them, and later runs in their sessions wait behind them. A continue or a requeue keeps the old id too. The boot logs a warning for each such id. Restore the old `IXORA_SYSTEM_ID`, or cancel the runs.
@@ -276,8 +276,8 @@ Read by `config/system.py`.
 
 | Variable | Default | Description |
 |---|---|---|
-| `IXORA_SYSTEM_ID` | unset | Instance ID. When set, built-in agent IDs get the suffix `--<id>` (for example `ibmi-agent--prod`), the JWT audience becomes `ixora:<id>` (otherwise `ixora:default`), and background runs are stamped with it ([background runs](#background-runs)) |
-| `IXORA_SYSTEM_NAME` | unset | Display name. When set, built-in agent names get the suffix ` (<name>)` |
+| `IXORA_SYSTEM_ID` | unset | Instance ID. When set, the ids of code-defined components get the suffix `--<id>` (for example `ibmi-team--prod`), the JWT audience becomes `ixora:<id>` (otherwise `ixora:default`), and background runs are stamped with it ([background runs](#background-runs)) |
+| `IXORA_SYSTEM_NAME` | unset | Display name. When set, the names of code-defined components get the suffix ` (<name>)` |
 
 ## Runtime and server
 
@@ -329,7 +329,7 @@ What the API container receives:
 - Values `compose.yaml` sets, which win over `.env`: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_DATABASE`, `WAIT_FOR_DB`, `DATA_DIR=/data`, `RUNTIME_ENV=docker` and `IXORA_AUTH=token`.
 - Keys only compose reads: `IXORA_VERSION` (image tag; the release fills in its own), `IXORA_API_PORT`, `IXORA_UI_PORT`, `IXORA_DB_PORT`, `IXORA_PUBLISH_ADDRESS` (default `127.0.0.1`) and `IXORA_DB_IMAGE`.
 
-Models, provider keys, IBM i connections and integration secrets are not environment variables here. Add them with the CLI once it is connected: `ixora models providers add`, `ixora models default`, `ixora connections add`, `ixora secrets set`.
+Models, provider keys, database connections and integration secrets are not environment variables here. Add them with the CLI once it is connected: `ixora models providers add`, `ixora models default`, `ixora connections add`, `ixora secrets set`.
 
 Data lives in two volumes: `db-data` (the database) and `ixora-data` (the vault key the API generates on first boot). As Docker volumes they are named `ixora_db-data` and `ixora_ixora-data`. Back them up together. To upgrade, replace `compose.yaml` with the next release's copy, then run `docker compose pull && docker compose up -d`; migrations run at boot. Before an upgrade from a release on agno 3.2, read [the agno 3.3 upgrade notes](release-notes/agno-3.3.md).
 
@@ -388,4 +388,4 @@ Each release also attaches `setup.md`, the same steps written for a coding agent
 
 - **A variable has no effect (repo stack).** `docker compose restart` reuses the old environment. Run `docker compose up -d agentos-api`.
 - **A variable has no effect (release compose).** Run `docker compose up -d api` to recreate the container. Variables `compose.yaml` sets (listed above) cannot be changed from `.env`.
-- **Which IBM i user runs a tool call?** The user profile of the connection bound to the agent's profile slot, or of the caller's default connection. The tool envelope's `ran_as` shows it. See [agent-runtime/README.md](agent-runtime/README.md#one-tool-call).
+- **Which database login runs a tool call?** The login of the connection the agent's source names, or of the connection a person named for the run when the manifest sets `allow_override: true`. An IBM i tool envelope's `ran_as` shows it. See [agent-runtime/README.md](agent-runtime/README.md#one-tool-call).

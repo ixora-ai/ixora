@@ -1,8 +1,8 @@
 # Operating access
 
-Procedures for the access work done on a running instance: the first admin, people, roles, machines, MCP clients, IBM i connections and bindings, the audit trail, lockout and offboarding. Each procedure names the CLI command, the route it calls and what it changes. For the model behind them (principals, roles, credentials, the request lifecycle), see [authentication.md](authentication.md). The rules behind the connection steps are in [connections.md](connections.md). Auth refusal ids are listed in [auth/README.md → Refusals](../../auth/README.md#refusals); connection, runtime and vault ids in [reference.md → Error ids](reference.md#error-ids).
+Procedures for the access work done on a running instance: the first admin, people, roles, machines, MCP clients, connections and the agents that use them, the audit trail, lockout and offboarding. Each procedure names the CLI command, the route it calls and what it changes. For the model behind them (principals, roles, credentials, the request lifecycle), see [authentication.md](authentication.md). The rules behind the connection steps are in [connections.md](connections.md). Auth refusal ids are listed in [auth/README.md → Refusals](../../auth/README.md#refusals); connection, runtime and vault ids in [reference.md → Error ids](reference.md#error-ids).
 
-Every `/auth/users*` route needs an admin: members hold no `users:*` scope. Role writes need an admin signed in as a person (a service account gets `403 people_only`). The audit trail needs the admin role: an admin, or a service account holding the `admin` role. Connections are per person: members and admins add and manage their own.
+Every `/auth/users*` route needs an admin: members hold no `users:*` scope. Role writes need an admin signed in as a person (a service account gets `403 people_only`). The audit trail needs the admin role: an admin, or a service account holding the `admin` role. A connection is personal or instance: members and admins add and manage their own personal connections, and admins add and change the instance connections every member can use.
 
 ## Get the first admin
 
@@ -48,7 +48,7 @@ In token mode, the boot logs a warning when no enabled admin (other than `local`
 |---|---|---|
 | `ixora login [--invite <code>] [--user <name>] [--password-stdin] [--label <label>]` | `POST /auth/login` (`client: cli`) | Signs in with a password or a one-time code and stores a `cli` sign-in key (90 days) as `SYSTEM_<ID>_AGENTOS_KEY`. `--label` defaults to the hostname. |
 | `ixora logout` | `POST /auth/logout` | Revokes the sign-in key, drops its cached JWT and removes `SYSTEM_<ID>_AGENTOS_KEY` from `.env` (unless the key came from `--key`). |
-| `ixora whoami` | `GET /auth/me` | Shows user, kind, role, scopes, default connection and the credential in use. |
+| `ixora whoami` | `GET /auth/me` | Shows user, kind, role, scopes and the credential in use. |
 | `ixora ui [--ui-url <url>]` | `POST /auth/login-links` | Opens the web UI with a single-use login code valid for 60 seconds. |
 
 - `ixora login` needs a configured instance (`-i <id>`) and refuses `--url`. With `--invite`, it prompts for a new password when the code is an invite or reset code.
@@ -82,54 +82,58 @@ The per-command reference is `docs/runtime/access.md` in the ixora-cli repo.
    ```
 
    Or `ixora login -i acmedev --invite <code>` if the instance is already registered, or "Have an invite code?" on the UI sign-in page.
-4. They add their own IBM i connection: [Connect IBM i and bind an agent](#connect-ibm-i-and-bind-an-agent).
+4. They add their own connections: [Add a connection and use it in an agent](#add-a-connection-and-use-it-in-an-agent).
 
 A new invite or reset code for a user voids their earlier unused ones.
 
-## Connect IBM i and bind an agent
+## Add a connection and use it in an agent
 
-Each person signs on to IBM i with their own connection. An agent's owner, or an admin, binds agents so that every user and every schedule runs them on a chosen connection.
+A connection is a stored sign-on to one database. An agent runs each of its sources on the connection its manifest names, or on the one the apply maps to the source, for every caller and every schedule. Each person adds personal connections; an admin also adds instance connections (`--scope instance`), which every member can read, check, explore and name in a manifest.
 
-1. Get the Mapepire daemon's certificate fingerprint (`sha256:…`) from the IBM i administrator.
-2. Add the connection. The CLI probes the daemon, prints its certificate, asks you to trust it, and prompts for the password:
+1. For an IBM i, get the Mapepire daemon's certificate fingerprint (`sha256:…`) from the IBM i administrator.
+2. Add the connection. For an IBM i, the CLI probes the daemon, prints its certificate, asks you to trust it, and prompts for the password:
 
    ```bash
-   ixora connections add --host acmedev.example.com --user DEVUSER
+   ixora connections add acmedev --type ibmi --host db.example.com --user DEVUSER
    ```
 
    Compare the printed fingerprint with the one from step 1. Unattended, pass the expected fingerprint and the password on stdin; the add fails if the fingerprint differs:
 
    ```bash
-   printf '%s' "$IBMI_PASSWORD" | ixora connections add --host acmedev.example.com --user DEVUSER \
+   printf '%s' "$IBMI_PASSWORD" | ixora connections add acmedev --type ibmi --host db.example.com --user DEVUSER \
      --trust sha256:<fingerprint> --password-stdin
    ```
 
-   The server signs on before it stores anything. The connection is named `<user>@<system>` from the system name the IBM i reports, for example `devuser@acmedev`, unless you pass `--name`. Your first connection becomes your default connection.
-3. Confirm the sign-on and refresh the stored profile details at any time:
+   Another type takes its fields as flags, or a whole source document with `-f <file>`:
 
    ```bash
-   ixora connections check devuser@acmedev
+   ixora connections add shop --type postgres --host db.example.com --port 5432 --database shop --user agent_ro
    ```
 
-4. Choose your default connection when you have several: `ixora connections default devuser@acmedev`. It runs code-defined agents and the agents you applied, for you only.
-5. Bind an agent when other people or schedules must run it on this connection:
+   The server signs on before it stores anything.
+3. Confirm the sign-on at any time. For an IBM i, `check` also refreshes the stored profile details:
 
    ```bash
-   ixora agents bind order-status devuser@acmedev             # an agent with one slot
-   ixora agents bind order-status reports=devuser@acmedev     # a named slot
+   ixora connections check acmedev
    ```
 
-   Only your own connections can be bound. Add `--allow-override` to let each person run the slot on their own default connection instead.
-6. Read the authority findings the bind prints. A `missing` finding carries the command that grants the authority (`GRTOBJAUT`, `CHGUSRPRF`, `CHGFCNUSG` or `GRANT`). The bind succeeds either way.
-7. Check the result with `ixora agents get order-status`: it shows each slot, its connection and whether the agent is runnable and schedulable for you.
+4. Use the connection in an agent. Either the manifest's source names it (`sources: {system: {type: ibmi, connection: acmedev}}`), or the apply maps the source to it:
 
-When the IBM i certificate is renewed, `check` reports `certificate_mismatch`. Trust the new one with `ixora connections update devuser@acmedev --trust-new-certificate`. When the password changes on the IBM i, store it with `ixora connections update devuser@acmedev --password-stdin`.
+   ```bash
+   ixora agents apply examples/ibmi-agents/ibmi-agent --connection system=acmedev
+   ```
+
+   A name resolves to your personal connection of that name, else the instance one. An apply that puts your personal connection on an agent lends it: everyone who runs the agent, and every schedule, runs on it. The CLI asks you to confirm each lend, and `--yes` confirms without a prompt; the server refuses an unconfirmed lend with `409 lend_confirmation_required`.
+5. Read the authority findings the apply prints for an `ibmi` source that declares `requires`. A `missing` finding carries the command that grants the authority (`GRTOBJAUT`, `CHGUSRPRF`, `CHGFCNUSG` or `GRANT`). The apply succeeds either way.
+6. Check the result with `ixora agents sources <agent>`: it shows each source, its connection, its scope and access, and its state.
+
+When the IBM i certificate is renewed, `check` reports `certificate_mismatch`. Trust the new one with `ixora connections update acmedev --trust-new-certificate`. When the password changes on the database, store it with `ixora connections update acmedev --password-stdin`.
 
 To remove a connection:
 
-1. Run `ixora connections remove devuser@acmedev`. It is refused with `409 connection_in_use` while an agent is bound to it; the response lists the agents.
-2. Bind each listed agent to another connection with `ixora agents bind`. Only the agent's owner or an admin can do this, with a connection of their own.
-3. Run the remove again. It deletes the connection and its sealed password. Removing your default leaves you without one.
+1. Run `ixora connections remove acmedev`. It is refused with `409 connection_in_use` while an agent's source uses it; the response lists the agents.
+2. Apply each listed agent again with another connection (`--connection <source>=<name>`), or delete it. Only the agent's owner or an admin can do this.
+3. Run the remove again. It deletes the connection and its sealed secrets.
 
 ## Change a role
 
@@ -217,7 +221,7 @@ Rules:
 - A name stays with its first owner, including after revocation. Another owner gets `409 service_account_name_taken`; your own active account of that name gives `409 service_account_exists`.
 - On every request, the owner must be enabled (`401 service_account_owner_disabled`) and hold a role (`403 no_role`), and the owner's role and the account's role must still grant every scope the account stores (`401 service_account_exceeds_role`).
 - An account minted before roles shows no role. It keeps its scopes until its owner's role no longer grants one of them; then it is refused until you bind it: `ixora sa role <name> <role>`. `ixora sa rotate` needs that first.
-- The account runs as `sa:<name>`, with its own sessions, memories and traces. On IBM i it acts for its owner: the agent's bindings, or the owner's default connection for agents the owner applied or code-defined agents.
+- The account runs as `sa:<name>`, with its own sessions, memories and traces. Its runs use the connections the agent's sources name, as anyone's do, and it cannot name another connection for a run.
 - The account reads and runs the published agents, teams and workflows its role allows, its owner's included. It changes only the components it created. Its owner's drafts stay the owner's.
 - Schedules it owns stop firing when the account or its owner is inactive (`401 schedule_owner_inactive`), or when the account no longer holds the route's scopes (`403 schedule_owner_denied`).
 - `ixora sa rotate` works for the owner only. It revokes the account, then mints one with the same name, role and lifetime. If the mint fails, the CLI prints the `ixora sa create` command that recreates it.
@@ -248,7 +252,7 @@ Every instance serves MCP over streamable HTTP at `<api-url>/mcp`: agno's eight 
 
 - `mcp add` mints a service account (`mcp-<client>-<you>` unless `--name` is given) through `POST /auth/service-accounts` and prints the client's configuration on stdout, with the token inline. The token is shown once. Lifetime is as for any account: 90 days by default.
 - A role that holds `agent_os:admin` is refused: the configuration would hold a standing admin credential.
-- Each tool needs the scope of the REST route it stands for (`agents:run` for `run_agent`, and so on), within the account's role. IBM i tools run on the connection bound to the agent, else on the owner's default connection.
+- Each tool needs the scope of the REST route it stands for (`agents:run` for `run_agent`, and so on), within the account's role. Database tools run on the connections the agent's sources name.
 - Rotate or revoke the account like any other: `ixora sa rotate <name>`, `ixora sa revoke <name>`.
 - `GET <api-url>/mcp/server-card` is public. Its `title` is the server name, and its `remotes[0].url` should be the public `https` URL. Behind a proxy, uvicorn must trust the proxy's `X-Forwarded-Proto` (`FORWARDED_ALLOW_IPS`) or the card shows `http`.
 - A tool call shows in the decision trail as a `POST /mcp` row and a row for the REST route the tool stands for.
@@ -292,15 +296,15 @@ This calls `POST /auth/users/{name}:disable`. The CLI shows the plan and asks fo
 - voids their unused codes;
 - revokes their service accounts and evicts the tokens from the verifier cache;
 - keeps their connections and sealed passwords;
-- makes every binding on their connections refuse at the next tool call with `connection_owner_disabled`;
+- makes every agent source on their personal or agent-owned connections refuse with `connection_owner_disabled`, at the run guard and at the next tool call;
 - makes schedules owned by them or their service accounts refuse when they fire.
 
-The response gives the number of revoked sign-in keys and lists the revoked accounts, the user's connections, the bindings on them, and the schedule owners (the user and each `sa:<name>` that owns a schedule).
+The response gives the number of revoked sign-in keys and lists the revoked accounts, the user's connections, and the schedule owners (the user and each `sa:<name>` that owns a schedule).
 
-Rebind the listed agents to another connection. Only the agent's owner or an admin binds (`403 not_agent_owner`); code-defined agents are admin-only. Only an admin can take over a slot held by another person's connection (`409 profile_bound` otherwise), and the connection bound must be the caller's own, admins included (`403 connection_not_owned` otherwise):
+Apply the agents that use those connections again, with another connection for each affected source. Only the agent's owner or an admin applies (`403 not_agent_owner`):
 
 ```bash
-ixora agents bind <agent> <slot>=<connection>
+ixora agents apply <dir> --connection <source>=<connection>
 ```
 
 Disable is idempotent. The last active admin cannot be disabled (`409 last_admin`).
@@ -326,9 +330,9 @@ Removal deletes the user and everything stored for them, in one transaction, for
 
 What is deleted:
 
-- bindings on the user's connections and on their stored agents;
+- the sources of their stored agents;
 - model overrides of their stored agents;
-- their connections, including their default;
+- their connections;
 - their personal toolkits;
 - their vault secrets, each with a `vault_audit` row (purpose `user.remove`); the audit trail stays;
 - their sign-in keys and one-time codes;
@@ -336,7 +340,7 @@ What is deleted:
 - the spans of their traces;
 - every row keyed by the user's name, or by `sa:<name>` of any service account they ever owned, in each base table outside `pg_catalog`, `information_schema` and `ixora` that has a `text` or `varchar` `user_id` column. This covers sessions, memories, learnings, traces, schedules, service accounts and knowledge rows. The rule applies to whatever tables exist at runtime, not a fixed list.
 
-Other references to the user (who invited, bound or set something) become NULL. Instance toolkits the user added are reassigned to you, and their header values are sealed again under you.
+Other references to the user (who invited, applied or set something) become NULL. The response lists in `sources_forgotten` the other users' agents that had a source on one of the user's connections. Those sources are removed with the user, and a run of such an agent is refused with `409 source_connection_gone` until its owner applies it again with another connection. Instance toolkits the user added are reassigned to you, and their header values are sealed again under you.
 
 Refusals:
 
@@ -396,4 +400,4 @@ What stops working, with `409 auth_disabled`:
 - `/auth/users*`, `/auth/roles*` and `/auth/service-accounts*`: every `ixora users`, `ixora roles` and `ixora sa` command except `sa revoke`.
 - `DELETE /service-accounts*`: `ixora sa revoke` and `rotate`.
 
-Scheduled runs under `none` use bindings only, never a default connection. The name `local` is reserved and cannot be invited.
+The name `local` is reserved and cannot be invited.

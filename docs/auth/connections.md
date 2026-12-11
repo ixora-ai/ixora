@@ -1,14 +1,21 @@
 # Connection management
 
-A connection is a stored IBM i sign-on. Every IBM i tool call and every `ixora explore` request runs on one. This page covers a connection's lifecycle (probe, trust, add, check, update, re-trust, remove), how a tool call picks a connection, the run guard, authority checks, Mapepire pools and exploration.
+A connection is a stored sign-on to one database, of a type: `ibmi`, or an MCP Toolbox source type such as `postgres`, `mysql` or `sqlite`. Every database tool call and every `ixora explore` request runs on one. This page covers, for every type, a connection's scope and references, how a tool call picks a connection, the run guard and exploration. For an IBM i connection it also covers the lifecycle in detail (probe, trust, add, check, update, re-trust, remove), authority checks and Mapepire pools. How a Toolbox source document is checked and rendered is in [agent-builder.md → Database sources](../agent-builder.md#database-sources-ixorav3-prototype) and [toolbox/README.md](../../toolbox/README.md).
 
 [docs/agent-runtime/README.md](../agent-runtime/README.md) stays the home of the runtime model and its terms (source, wiring). The rationale for each rule is in [docs/agent-runtime/DECISIONS.md](../agent-runtime/DECISIONS.md). How the password is encrypted is in [vault.md](vault.md). Every route, refusal and variable is listed in [reference.md](reference.md).
 
-Code: `connections/` (service, routes, sign-on, exploration), `sources/` (the connections agents' sources hold), `runtime/` (resolution, run guard, authority checks), `mapepire/` (transport and pools).
+Code: `connections/` (service, routes, sign-on, exploration), `sources/` (the connections agents' sources hold), `runtime/` (resolution, run overrides, run guard, authority checks), `mapepire/` (IBM i transport and pools), `toolbox/` (the Toolbox child processes).
 
 ## What a connection is
 
-A row in `ixora.connections`, owned by one principal:
+A row in `ixora.connections`, owned by one principal. Every row has:
+
+- `type`: `ibmi` or a Toolbox source type.
+- `scope`: `personal` (its owner's) or `instance` (added by an admin; every member reads, checks and explores it, and admins change and remove it). A connection that an agent's inline source holds is agent-owned (`agent_id`, `agent_source`); it changes only through `ixora agents apply`.
+- `access`: `read_only` or `read_write`. On an `ibmi` row it mirrors the JDBC option `access` (`all` is `read_write`).
+- `config`: the source document, with `${NAME}` references left as text, and `secret_ids`: the vault secret of each reference.
+
+An `ibmi` row also has the IBM i columns:
 
 - `host`, and `port` (the Mapepire daemon port, default `8076`).
 - `user_profile`: the IBM i user profile, stored upper-cased.
@@ -19,15 +26,13 @@ A row in `ixora.connections`, owned by one principal:
 - Profile columns, refreshed by every sign-on: `system_name`, `release`, `special_authorities`, `group_profile`.
 - Timestamps: `created_at`, `updated_at`, `last_checked_at`, `last_used_at`.
 
-Constraints:
+A name is unique once among instance connections and once per owner among personal ones. An agent-owned connection is unique per agent and source, and is named by its id.
 
-- `(owner_id, name)` is unique (`connections_owner_name_key`).
-
-No IBM i credentials come from the environment. There is no `DB2i_HOST`, `DB2i_USER` or `DB2i_PASS` runtime setting. Every IBM i job runs as a stored connection.
+No database credentials come from the environment. There is no `DB2i_HOST`, `DB2i_USER` or `DB2i_PASS` runtime setting. Every IBM i job and every Toolbox call runs as a stored connection.
 
 ## Input rules
 
-Invalid input is refused with 422 `invalid_connection`.
+Invalid input is refused with 422 `invalid_connection`. The rules below are those of an IBM i connection; a Toolbox document is checked as [agent-builder.md → Database sources](../agent-builder.md#database-sources-ixorav3-prototype) describes.
 
 - User profile: stripped, upper-cased, and must match `[A-Z$#@][A-Z0-9$#@_]{0,9}` (up to 10 characters).
 - Name: must match `[A-Za-z0-9_$#@][A-Za-z0-9_$#@.-]{0,63}`. It cannot contain `/`, which separates `<owner>/<name>`, and it cannot parse as a UUID.
@@ -38,13 +43,15 @@ Invalid input is refused with 422 `invalid_connection`.
 
 ## Adding a connection (trust on first use)
 
-1. Run `ixora connections add --host acmedev.example.com --user DEVUSER`. The CLI calls `POST /connections/probe` with the host and port. The server opens a raw TLS connection to the daemon without verifying its certificate (10-second timeout for connect plus handshake), reads the certificate, and closes the transport without sending anything after the handshake. It returns `fingerprint`, `subject`, `issuer`, `not_after` and `self_signed`.
+An IBM i connection is added in these steps. Another type is added with its fields as flags (`ixora connections add shop --type postgres --host db.example.com --port 5432 --database shop --user agent_ro`) or a whole document (`-f <file>`); the server loads the document once in Toolbox before it stores anything, which connects it on most types; a type that connects only at its first call is checked only as far as Toolbox loads it. A refusal is 422 `toolbox_rejected` with Toolbox's text.
+
+1. Run `ixora connections add acmedev --type ibmi --host db.example.com --user DEVUSER`. The CLI calls `POST /connections/probe` with the host and port. The server opens a raw TLS connection to the daemon without verifying its certificate (10-second timeout for connect plus handshake), reads the certificate, and closes the transport without sending anything after the handshake. It returns `fingerprint`, `subject`, `issuer`, `not_after` and `self_signed`.
 2. Confirm the fingerprint out of band, for example with the IBM i administrator. The CLI prints the certificate and asks. Non-interactive alternatives:
    - `--trust sha256:<fp>` accepts the certificate only if its fingerprint matches.
    - `--yes` accepts whatever the probe saw.
 
    When the CLI cannot prompt (no terminal, or the password comes from `--password-stdin`) and neither flag is given, it stops and stores nothing.
-3. The CLI posts `POST /connections` with `host`, `port`, `user`, `fingerprint`, optional `name` and `options`, and the password. The password comes from a prompt or from `--password-stdin`.
+3. The CLI posts `POST /connections` with the name, the scope (`--scope`, `personal` by default; `instance` is admin-only), the source document (type `ibmi`, `host`, `port`, `user`, the confirmed `fingerprint` and the JDBC `options`, with `password: ${PASSWORD}`) and the password as the secret `PASSWORD`. The password comes from a prompt or from `--password-stdin`.
 4. The server gets the vault first, so an unavailable vault refuses the request (503 `vault_unavailable`) before any sign-on. It then signs on through the pin with the merged JDBC options and runs one SQL statement that reads:
    - the system name, from `QSYS2.SYSTEM_STATUS_INFO_BASIC.HOST_NAME` (the `CHGNETA` name, not `CURRENT SERVER`);
    - `CURRENT USER`;
@@ -55,7 +62,7 @@ Invalid input is refused with 422 `invalid_connection`.
 
 Naming and defaults:
 
-- The default name is `<user>@<system>` in lower case, using the system name the IBM i reports, for example `devuser@acmedev`. A name the owner already uses is 409 `connection_name_taken`.
+- The caller names the connection. A name already taken in its scope is 409 `connection_name_taken`.
 - `access=all` in `--option` prints a CLI warning: that connection's SQL runs without the read-only statement gate, limited only by the profile's authority. `run_tool` keeps the gate: it runs only one SELECT, WITH or VALUES statement on every connection.
 
 Sign-on failures:
@@ -87,13 +94,13 @@ What remains:
 
 ## Checking
 
-`ixora connections check <name>` calls `POST /connections/{ref}/check`. The server decrypts the stored password, signs on again through the stored pin and options, and refreshes `system_name`, `release`, `special_authorities`, `group_profile` and `last_checked_at`. It keeps `updated_at` and does not bump `credential_version`. The CLI exits 1 when the check fails.
+`ixora connections check <name>` calls `POST /connections/{ref}/check`. For another type, the server loads the document in Toolbox again with the stored secrets. For an IBM i connection, the server decrypts the stored password, signs on again through the stored pin and options, and refreshes `system_name`, `release`, `special_authorities`, `group_profile` and `last_checked_at`. It keeps `updated_at` and does not bump `credential_version`. The CLI exits 1 when the check fails.
 
 A password changed on the IBM i outside ixora is not detected until a sign-on fails: pooled jobs that are already open keep working, and new jobs fail. After that rejected sign-on, tool calls on the connection fail at once for 5 minutes (see [Pools and transport](#pools-and-transport)) unless the password is updated. Store the new password with `ixora connections update <name> --password-stdin`, or run `update` with no flags in a terminal to be prompted. After two `check`s in a row that the IBM i rejected, `update` is held too (see [Sign-on limits](#adding-a-connection-trust-on-first-use)), until 24 hours have passed or the API restarts; rejections in agents' tool calls do not hold it.
 
 ## Updating and changing certificate trust
 
-`PATCH /connections/{ref}` accepts `password`, `options`, `unset_options` and `fingerprint`. `ixora connections update <name>` maps `--password-stdin`, `--option key=value`, `--unset-option key` and `--trust-new-certificate` onto it.
+`PATCH /connections/{ref}` accepts a changed `document` (of the same type) and new `secrets`. For an IBM i connection, `ixora connections update <name>` builds them from `--password-stdin`, `--option key=value`, `--unset-option key` and `--trust-new-certificate`; for any type, from `-f <file>`, `--set`, `--unset` and `--secret <NAME>`. An agent-owned connection is refused with 409 `connection_managed`.
 
 When no password is given and the merged options and the pin equal the stored ones, the server returns the row without signing on. Otherwise:
 
@@ -119,8 +126,8 @@ Setting `access=all` prints the same CLI warning as on add. On agent tool calls,
 
 `ixora connections remove <name>` calls `DELETE /connections/{ref}`:
 
-1. The server refuses with 409 `connection_in_use` while any agent's source holds the connection. The body lists the agents in `agents`.
-2. In one transaction it deletes the connection row, then its vault secret.
+1. The server refuses with 409 `connection_in_use` while any agent's source holds the connection, and with 409 `connection_managed` for an agent-owned connection. The body lists the agents in `agents`.
+2. In one transaction it deletes the connection row, then its vault secrets.
 3. It retires the connection's pools.
 
 `agent_sources.connection_id` is a `RESTRICT` foreign key, so an apply that lands after the in-use check turns the delete into `connection_in_use`.
@@ -129,21 +136,24 @@ Setting `access=all` prints the same CLI warning as on add. On agent tool calls,
 
 A `ref` in a route or CLI command resolves as follows:
 
-- A bare name resolves only among the caller's own connections.
-- An id or `<owner>/<name>` reaches another owner's connection only for admins. For members it still resolves only among their own.
-- `GET /connections` lists the caller's own. `GET /connections?all=true` (`ixora connections list --all`) lists everyone's and is admin-only: 403 `admin_required`.
+- A bare name resolves to the caller's personal connection of that name, else the instance one. `?scope=personal|instance` (`--scope`) picks one when both exist.
+- An id or `<owner>/<name>` reaches another owner's personal connection only for admins. For members it still resolves only among their own and the instance's.
+- `GET /connections` lists the caller's personal connections and every instance one. `GET /connections?all=true` (`ixora connections list --all`) lists everyone's, agent-owned ones included, and is admin-only: 403 `admin_required`.
+- A credential written as literal text in a document is shown only to the connection's owner (an admin for an instance connection); everyone else sees `***`.
 
-`GET /connections` and `GET /connections/{ref}` add `used_by`, the agents whose sources hold the connection.
+`GET /connections` and `GET /connections/{ref}` add `used_by`, the agents whose sources hold the connection, among those the caller may read.
 
 ## How a tool call picks a connection
 
-A tool's source comes from the agent object's own `dependencies`, never from the run form: `ibmi_tool_sources[tool]` for an `ibmi-sql` tool, else `ibmi_default_source` for a built-in tool. `runtime.resolve.resolve_target` runs the call on the connection the apply stored for that source (`via=agent`), whoever calls. A code-defined component runs on source `system` of the applied `ibmi-agent`.
+A tool's source comes from the agent object's own `dependencies`, never from the run form: `ibmi_tool_sources[tool]` for an `ibmi-sql` tool, else `ibmi_default_source` for a built-in tool. `runtime.resolve.resolve_target` runs the call on the connection the apply stored for that source (`via=agent`), whoever calls. When the manifest sets `allow_override: true` and a person named another connection of the source's type for the run (`ixora agents run <agent> '…' --connection <source>=<name>`), the call runs on that connection instead (`via=override`), at the narrower of the source's access and the connection's. A code-defined component runs on source `system` of the applied `ibmi-agent`.
+
+A Toolbox source's calls run in the agent's Toolbox child process, which loads the source's connection document and secrets. A run override runs them in a separate process for that run.
 
 - A source whose connection was removed refuses the call with `source_connection_gone`.
 - A personal or agent-owned connection whose owner is disabled refuses the call with `connection_owner_disabled`.
 - A connection whose password cannot be revealed (it no longer decrypts, or the vault is unavailable) returns `RUNTIME_CONNECTION_UNAVAILABLE`.
 
-Each result envelope carries `meta.ran_as` (`USER@SYSTEM`, or the host when the system name is unknown), `meta.connection` (the connection name) and `meta.via` (`agent`). A resolved call updates `connections.last_used_at` at most once every 300 seconds per connection.
+Each IBM i result envelope carries `meta.ran_as` (`USER@SYSTEM`, or the host when the system name is unknown), `meta.connection` (the connection name) and `meta.via` (`agent` or `override`). A resolved call updates `connections.last_used_at` at most once every 300 seconds per connection.
 
 For the full walk-through, including the statement gate and the vault audit row, see [docs/agent-runtime/README.md#one-tool-call](../agent-runtime/README.md#one-tool-call).
 
@@ -151,7 +161,7 @@ For the full walk-through, including the statement gate and the vault audit row,
 
 `RunGuardMiddleware` (`runtime/guard.py`) refuses runs that cannot run before agno loads the component:
 
-- `POST /agents/{id}/runs`, a continue, a run from the scheduler loopback, `POST /schedules`, and `PATCH /schedules/{id}` that sets `endpoint` or `method` are refused when the version that would run cannot: 409 `agent_needs_conversion` (an ixora/v2 version), `agent_needs_apply`, `source_connection_gone` or `connection_owner_disabled`. A run pinned to a version is checked on that version. The schedule endpoint is percent-decoded first. The agent and the stored schedule are read as the caller may see them, so another caller's draft or schedule passes, and agno answers.
+- `POST /agents/{id}/runs`, a continue, a run from the scheduler loopback, `POST /schedules`, and `PATCH /schedules/{id}` that sets `endpoint` or `method` are refused when the version that would run cannot: 409 `agent_needs_conversion` (an ixora/v2 version), `agent_needs_apply`, `source_connection_gone` or `connection_owner_disabled`. A run of a code-defined team or workflow while no `ibmi-agent` is applied is refused with 409 `connection_required`. A run that names connections is checked against the manifest's `allow_override` and the caller ([reference.md → Runtime](reference.md#runtime)). A run pinned to a version is checked on that version. The schedule endpoint is percent-decoded first. The agent and the stored schedule are read as the caller may see them, so another caller's draft or schedule passes, and agno answers.
 
 `GET /agents/{id}/runtime` reports `runnable` and each source's connection and state.
 
@@ -168,7 +178,7 @@ At diff and apply, the server checks each `ibmi` source's declared `requires` as
 
 A check that fails to run for any reason (an older release, a refused job) is `unknown`, never an error.
 
-When the bound profile has `*ALLOBJ`, the response adds a note: every object check passes for it, so the findings prove nothing about least privilege. Check under a profile without `*ALLOBJ`.
+When the source's user profile has `*ALLOBJ`, the response adds a note: every object check passes for it, so the findings prove nothing about least privilege. Check under a profile without `*ALLOBJ`.
 
 ## Pools and transport
 
@@ -198,9 +208,10 @@ Transport:
 
 ## Exploration
 
-`ixora explore [-c <connection>] <op>` calls `POST /connections/{ref}/explore` (scope `connections:run`).
+`ixora explore -c <connection> <op>` calls `POST /connections/{ref}/explore` (scope `connections:run`).
 
-- Own connections only: an admin who names another owner's connection gets 403 `connection_not_owned`.
+- One of the caller's personal connections or an instance connection: an admin who names another owner's personal connection gets 403 `connection_not_owned`.
+- On Postgres, MySQL and SQLite, explore runs `schemas` (on MySQL the databases; not on SQLite), `tables`, `columns` and `sql` (through `execute_sql`, which runs whatever the login's grants allow). Another Toolbox type gets the ops its prebuilt tools cover: `sql` on its read-only execute tool when it has one, `tables` and `schemas`. `related`, `describe`, `validate` and `services` are IBM i only (400 `explore_ibmi_only`). The rules below are those of an IBM i connection.
 - Operations: `schemas`, `tables`, `columns`, `related`, `describe`, `validate`, `sql`, `services`, `tool` (one SQL tool from a manifest, resolved as apply resolves it).
 - The job keeps the connection's JDBC options, but `access=all` is lowered to `read call`.
 - Caller SQL (`sql`, and the statement a `tool` runs) must pass `require_explore_sql`: one SELECT, WITH or VALUES statement; no CALL; no data-change table reference; no `U&"..."` identifiers; no `NEXT VALUE FOR`; none of the deny-listed side-effect routines. The list is in [docs/agent-runtime/README.md#exploration](../agent-runtime/README.md#exploration).
@@ -217,7 +228,7 @@ The read-only rule guards a building assistant against its own mistakes. It is n
 
 ## Several systems
 
-- One instance can reach several IBM i systems through one connection per system, each named by an agent's source. See [docs/federation.md](../federation.md).
+- One instance can reach several databases through one connection each, each named by an agent's source. See [docs/federation.md](../federation.md).
 
 ## Related
 

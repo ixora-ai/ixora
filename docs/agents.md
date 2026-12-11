@@ -1,12 +1,38 @@
 # Agents
 
-This page covers the agents defined in code: the four IBM i agents the `ibmi-core` pack deploys, how their modules are built, and how to add one. Agents that users build from a manifest are stored components, not code; see [agent-builder.md](agent-builder.md).
+An agent on an Ixora instance is an `ixora/v3` manifest that a user applies with `ixora agents apply`; the instance stores it as a versioned component ([agent-builder.md](agent-builder.md)). A new instance has one agent ready to use, Ixora Assistant, and no database agent until someone applies one.
 
-## Inventory
+This page covers Ixora Assistant and the other components agno serves, the four IBM i example agents, the code modules that the code-defined IBM i team copies, the approval mode, and the Company tools.
 
-<!-- When adding an agent, add a row here and a section under "Agent details". -->
+## Ixora Assistant
 
-These four agents are no longer registered by the `ibmi-core` pack. Each is an example `ixora/v3` manifest under [`examples/ibmi-agents/<id>/`](../examples/ibmi-agents) that an admin applies with `ixora agents apply examples/ibmi-agents/<id> --connection system=<connection>`. The IBM i Team keeps copies of their code modules as members and runs on source `system` of the applied `ibmi-agent`, so only an admin applies an agent with one of these four ids (`403 agent_id_reserved`). The table lists the modules the members copy:
+With `IXORA_COMPANY` on (the default), `app.main` serves agno's built-in components ([deployment.md](deployment.md#company-os-and-ixora-assistant)). They are not in a pack and have no database tools of their own.
+
+| ID | Kind | What it does |
+|---|---|---|
+| `superagent` | team | Ixora Assistant: chats with a person, runs any agent, team or workflow the caller may run, and holds the Company tools. Its tools act under the chatting caller's scopes. When an agent or team it runs pauses for a confirmation, it asks the person in the same chat (`continue_paused_run` in `app/assistant_approvals.py`); when the person rejects it, the server rejects the paused run's calls |
+| `platform-builder` | Ixora Assistant's member | Creates agents, teams and workflows as stored components under the caller's `components:write`, next to manifests. It writes no `metadata.ixora` and edits no manifest agent (`app/company.py`) |
+| `miniagent` | agent | Runs Company Routines and accepted Tasks. Never listed; a direct run is refused |
+
+`ixora chat` opens Ixora Assistant, and `ixora teams run superagent '<message>'` runs it once. They run on the platform default model and follow a change of it. `ixora agents set-model` and the approval mode do not apply to them.
+
+A Routine or Task run of a manifest agent runs on the connections its sources name, whoever owns them, the same connections a member reaches by running the agent directly ([auth/README.md](../auth/README.md#company-os-and-ixora-assistant)).
+
+## IBM i example agents
+
+The four IBM i agents are example `ixora/v3` manifests in [`examples/ibmi-agents/<id>/`](../examples/ibmi-agents), not built-in agents. An admin applies one on a stored IBM i connection:
+
+```bash
+ixora agents apply examples/ibmi-agents/ibmi-agent --connection system=acmedev
+```
+
+`ibmi-knowledge-agent` has no IBM i source and is applied without `--connection`. The folder's [README](../examples/ibmi-agents/README.md) lists what each agent needs from the instance.
+
+The code-defined IBM i Team (`ibmi-team`, [teams.md](teams.md)) still uses code copies of these agents as members, and it runs on source `system` of the applied `ibmi-agent`. So only an admin applies an agent with one of the four ids; anyone else gets `403 agent_id_reserved`. A member can apply an example after changing its `id:`.
+
+<!-- When adding an agent module, add a row here and a section under "Agent details". -->
+
+The code modules the team's members copy:
 
 | Agent ID | Name | Object | IBM i tools | Skills | Knowledge base |
 |---|---|---|---|---|---|
@@ -15,7 +41,7 @@ These four agents are no longer registered by the `ibmi-core` pack. Each is an e
 | `ibmi-sysadmin-agent` | IBM i Sys Admin Agent | `agents.ibmi_sysadmin_agent:sysadmin_agent` | yes | `sysadmin` | none |
 | `ibmi-knowledge-agent` | IBM i Knowledge Agent | `agents.ibmi_knowledge_agent:knowledge_agent` | no | none | User Documents |
 
-When `IXORA_SYSTEM_ID` is set, every id gets the suffix `--<id>`. The release compose file leaves it unset; an operator who sets `IXORA_SYSTEM_ID=prod` gets `ibmi-agent--prod`. `IXORA_SYSTEM_NAME` adds ` (<name>)` to display names.
+When `IXORA_SYSTEM_ID` is set, the ids of code-defined components get the suffix `--<id>`. The release compose file leaves it unset; an operator who sets `IXORA_SYSTEM_ID=prod` gets `ibmi-team--prod`. `IXORA_SYSTEM_NAME` adds ` (<name>)` to their display names. Manifest agents keep the id their manifest names.
 
 ## How an agent module is built
 
@@ -65,7 +91,7 @@ security_assistant_team_member = team_member_of(
 
 Each agent exists in two variants:
 
-- **Main agent**: registered in AgentOS under `AGENT_ID` and served by the API.
+- **Main agent**: the module's `Agent`, under `AGENT_ID`. No pack registers it today, so the API does not serve it.
 - **Team member**: a `deep_copy()` with the team-member model, `role` set to `DESCRIPTION`, and no id, so agno serves it under an id derived from its name (`ibm-i-agent` for `ibmi-agent`). It keeps every tool and instruction of the main agent. `runtime.agents.team_member_of` records which agent it copies, and it runs with that agent's approval mode. The IBM i Team uses these copies; see [teams.md](teams.md).
 
 ### Models
@@ -77,7 +103,7 @@ Each agent exists in two variants:
 
 Team members use `IXORA_TEAM_MODEL` or `defaults.team_model` when set, and the default model otherwise. An agent on the default model follows a change of it with no restart. The full resolution order is in [config.md](config.md#model-selection).
 
-On a running instance, an admin can change a code-defined agent's model with `ixora agents set-model <agent_id> <provider:model-id>`. The override persists across restarts. `ixora agents run <agent_id> '<message>' --model <provider:model-id>` picks a catalog model for one run.
+On a running instance, an admin changes one team member's model with `ixora teams set-model ibmi-team --member <member_id> <provider:model-id>`, until the instance restarts ([teams.md](teams.md)). An applied example agent's model is set as any manifest agent's ([agent-builder.md](agent-builder.md#ownership-versions-and-wiring)).
 
 ### Defaults
 
@@ -138,11 +164,13 @@ How to write a mission: [writing-agent-instructions.md](writing-agent-instructio
 
 `validate_and_run_sql`, `run_cl`, and `run_write_tool` pause the run for the user's confirmation, unless the agent's approval mode is `bypass` ([Approval mode](#approval-mode)). `run_tool` refuses a YAML tool marked `confirm: true`; that tool runs only through `run_write_tool`. `run_tool` runs only one SELECT, WITH or VALUES statement, whatever the connection's access: a tool that calls a procedure or changes data must be declared `confirm: true`. The package [README](../agents/tools/ibmi/README.md) documents each function and the security invariants.
 
-Tool calls run in-process over Mapepire, as the stored connection that the agent's `ibmi` source names in its manifest (`sources:`), for every caller and for schedules. A connection opens jobs with `access=read call` by default, so write SQL and write tools fail on it. Its owner allows writes with `ixora connections update <name> --option access=all`. Design and threat model: [agent-runtime/DECISIONS.md](agent-runtime/DECISIONS.md).
+Tool calls run in-process over Mapepire. A manifest agent's call runs on the stored connection of its `ibmi` source (`sources:`), for every caller and for schedules. A call of the IBM i team, its leader's or a member's, runs on source `system` of the applied `ibmi-agent`. A connection opens jobs with `access=read call` by default, so write SQL and write tools fail on it. Its owner allows writes with `ixora connections update <name> --option access=all`. Design and threat model: [agent-runtime/DECISIONS.md](agent-runtime/DECISIONS.md).
 
 `query_web` is a web-research sub-agent over Parallel.ai. It works without a key; `PARALLEL_API_KEY` is used when set.
 
 ## Agent details
+
+Each section describes a code module. The example manifest of the same id declares the same toolsets, skills and knowledge base, except where a section says otherwise.
 
 ### IBM i Agent
 
@@ -168,7 +196,7 @@ Investigates security posture across the 12 attack vectors in `knowledge/securit
 
 - **Instructions:** `SQL_POLICY` (curated tools first, ad-hoc SQL on request or as a fallback).
 - **Toolsets:** `library_list_all` (8 tools) and `security_all` (17 tools). Two `security_all` tools write (`repopulate_special_authority_detail`, `execute_impersonation_lockdown`) and run only through `run_write_tool`.
-- **Other tools:** `introspect_security` (prebuilt SQL for system values and attack surface), `save_finding` (writes to the security knowledge base), `search_knowledge_base` (IBM i Security Knowledge; see [knowledge.md](knowledge.md)).
+- **Other tools:** `introspect_security` (prebuilt SQL for system values and attack surface), `save_finding` (writes to the security knowledge base), `search_knowledge_base` (IBM i Security Knowledge; see [knowledge.md](knowledge.md)). The example manifest has `search_knowledge_base` but not `introspect_security` or `save_finding`, which exist only in the code module.
 - **Skills:** `authority-exposure`, `attack-vectors`, `system-audit`, `audit-journal-analysis` (all in `.skills/`).
 
 ### IBM i Sys Admin Agent
@@ -212,7 +240,7 @@ The mode applies to code-defined agents and stored agents (manifest and Studio) 
 
 The setting is stored in the database (`ixora.agent_wiring.approval_mode` and `approval_for`, and `ixora.runtime_settings` key `approval_mode` for the default). It is read when a run starts or continues, so a change applies to the next run in every process, with no restart. `ixora agents get`, `ixora status` and `GET /agents/{id}/runtime` show the mode the caller's runs get and whether the agent's setting or the instance default chose it (`approval.rule`: `override` or `default`). Deleting an agent drops its own setting, and `ixora components restore` does not bring it back: the restored agent uses the instance default until its setting is made again.
 
-The mode is enforced on the server, so it holds for every way a run starts: the REST run route (streamed or not), background runs, schedules, Company Routines and Tasks, team members, workflow steps, child runs Ixora Assistant starts with `run_agent` or `run_team`, MCP and the chat client. A team member uses its own agent's mode. The members of `ibmi-team` are copies of the built-in agents (`ibm-i-agent` and the others) and run with the mode of the agent each copies (`ibmi-agent` and the others); their own ids take no mode (404). Under `bypass`, a child agent run Ixora Assistant starts completes without pausing, so Ixora Assistant has no `continue_paused_run` to ask.
+The mode is enforced on the server, so it holds for every way a run starts: the REST run route (streamed or not), background runs, schedules, Company Routines and Tasks, team members, workflow steps, child runs Ixora Assistant starts with `run_agent` or `run_team`, MCP and the chat client. A team member uses its own agent's mode. The members of `ibmi-team` are copies of the IBM i agent modules (`ibm-i-agent` and the others) and run with the mode of the stored agent whose id each copies (the applied `ibmi-agent` and the others); their own ids take no mode (404). Under `bypass`, a child agent run Ixora Assistant starts completes without pausing, so Ixora Assistant has no `continue_paused_run` to ask.
 
 A team leader's own tools follow the instance default, with rule `default`, for the teams Ixora knows: the code-defined teams (`ibmi-team`) and stored teams. The leader of `ibmi-team` holds the IBM i toolkit itself, so under an instance default of `bypass` its SQL runs without pausing. A team run records it as an agent run does (`metadata.ixora_approval`, and log lines with the team id in `agent=`). Ixora Assistant (`superagent`) is a team agno builds itself, not one Ixora knows, so its own tools keep pausing whatever the default.
 
@@ -232,7 +260,7 @@ Under `bypass`, these calls run without a person seeing them first, including in
 - `run_cl` on an agent built with `cl_read_only=False`.
 - An external MCP tool on a toolkit's `confirm` list.
 
-To keep an agent under `bypass` to reads, bind it to a connection with access `read only`.
+To keep an IBM i agent under `bypass` to reads, run its source on a connection with access `read only`.
 
 Each run under `bypass` records it:
 
@@ -242,23 +270,9 @@ Each run under `bypass` records it:
 
 The run-time code is `app/_approval_mode.py` ([architecture.md](architecture.md#agno-patches)); the service and routes are `runtime/approvals.py` and `runtime/router.py`.
 
-## Built-in agno agents
-
-With `IXORA_COMPANY` on (the default), `app.main` also serves agno's built-in agents. They are not in a pack and have no IBM i tools ([deployment.md](deployment.md#company-os-and-ixora-assistant)).
-
-| ID | Kind | What it does |
-|---|---|---|
-| `superagent` | team | Ixora Assistant (the team `superagent`): chats with a person, runs any agent, team or workflow the caller may run, and holds the Company tools. Its tools act under the chatting caller's scopes. When an agent or team it runs pauses for a confirmation, it asks the person in the same chat (`continue_paused_run` in `app/assistant_approvals.py`); when the person rejects it, the server rejects the paused run's calls |
-| `platform-builder` | Ixora Assistant's member | Creates agents, teams and workflows as stored components under the caller's `components:write`, next to manifests. It writes no `metadata.ixora` and edits no manifest agent (`app/company.py`) |
-| `miniagent` | agent | Runs Company Routines and accepted Tasks. Never listed; a direct run is refused |
-
-They run on the platform default model and follow a change of it. `ixora agents set-model` and the approval mode do not apply to them.
-
-A Routine or Task run of an IBM i agent runs on the connections its sources name, whoever owns them, the same connections a member reaches by running the agent directly ([auth/README.md](../auth/README.md#company-os-and-ixora-assistant)).
-
 ## Company tools
 
-With `IXORA_COMPANY` on, every manifest agent gets `IxoraCompanyTools` (`app/company_tools.py`) when it loads (`app/_agent_load.py`), unless its manifest says `company: false`. Every pack agent (`ibmi-agent`, `ibmi-security-agent`, `ibmi-sysadmin-agent`, `ibmi-knowledge-agent`) gets it at boot (`app/factory.py`); a pack agent has no opt-out. The members of `ibmi-team` are separate copies of the pack agents and do not get it, nor do team leaders, Ixora Assistant, Platform Builder and Mini Agent.
+With `IXORA_COMPANY` on, every manifest agent gets `IxoraCompanyTools` (`app/company_tools.py`) when it loads (`app/_agent_load.py`), unless its manifest says `company: false`. No pack registers an agent today, so `add_company_tools` in `app/factory.py` has nothing to add at boot, and the IBM i example agents get the tools as manifest agents. The members of `ibmi-team` are copies of the code modules and do not get them, nor do team leaders, Ixora Assistant, Platform Builder and Mini Agent.
 
 | Tool | What it does |
 |---|---|
@@ -274,7 +288,7 @@ With `IXORA_COMPANY` on, every manifest agent gets `IxoraCompanyTools` (`app/com
 - **Routine runs.** agno refuses `propose_company_task` in a Routine run (it accepts only a proposal backed by a Source). A Routine run proposes a Project, which agno does not create twice under one name.
 - **Task input.** A Task's executor receives the Task's brief, its evidence and the context attached to the Task. Since agno 3.3 it receives no wiki page and no Goal page unless the Task's owner or an admin attached it as context (`POST /company/tasks/{id}/context`, or through Ixora Assistant).
 - **Task result.** The agent's final reply in a Task run is saved as the Task's result. There is no tool for it.
-- **Connections.** The tools make no IBM i call.
+- **Connections.** The tools make no database call.
 
 ## Agents in the tree that are not deployed
 

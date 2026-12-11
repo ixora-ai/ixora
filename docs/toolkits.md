@@ -1,13 +1,13 @@
 # Toolkits
 
-A toolkit is an external service an agent calls: an MCP server stored on the instance, like `claude mcp add`, or one of two built-ins: `web`, and `slack` when the instance has a Slack token. Manifest agents list toolkits under `tools.toolkits`, and every call an agent makes through one sends data to the toolkit's host, outside the instance.
+A toolkit is an external service an agent calls: an MCP server stored on the instance, like `claude mcp add`, or one of two built-ins: `web`, and `slack` when the instance has a Slack token. Manifest agents list toolkits under `toolkits`, and every call an agent makes through one sends data to the toolkit's host, outside the instance.
 
 Two manifest keys name tools, and they are different things:
 
 | Key | What it names | Where calls run |
 |---|---|---|
-| `tools.toolsets` | Curated IBM i SQL bundles shipped with the platform (`ixora agents toolsets list`) | On the IBM i, through the connection bound to the agent's profile slot |
-| `tools.toolkits` | External MCP servers stored on the instance (`ixora toolkits list`) | On the toolkit's host, outside the instance |
+| `prebuilt` | Ready-made database tools for a source: the curated IBM i SQL toolsets (`ixora agents toolsets list`), or a Toolbox type's prebuilt toolsets (`ixora agents prebuilt <type>`) | On the database, through the connection of the source |
+| `toolkits` | External MCP servers stored on the instance (`ixora toolkits list`) | On the toolkit's host, outside the instance |
 
 Code: `toolkits/` (`service.py` rules and storage, `router.py` routes, `ssrf.py` URL guard, `runtime.py` the agno `MCPTools` agents carry). Table: `ixora.toolkits`. Tests: `tests/unit/test_toolkits_ssrf.py`, `tests/http/test_toolkits_router.py`, `tests/tools/test_toolkits_runtime.py`, `tests/integration/test_toolkits_service.py`, `tests/integration/test_toolkits_attach.py`.
 
@@ -61,14 +61,14 @@ An agent may use its applier's personal toolkits, instance toolkits, and the bui
 
 ## Credentials: runs use the stored header values
 
-Every run sends the toolkit's stored header values, whoever runs the agent. This is the same model as bindings, where every run of an agent uses the bound connection's stored password. So:
+Every run sends the toolkit's stored header values, whoever runs the agent. This is the same model as a source's connection, where every run of an agent uses that connection's stored password. So:
 
 - A personal toolkit in an agent you apply calls the server with your credential when anyone runs that agent. Every member can run every agent.
 - An instance toolkit's values belong to the instance. Disabling the admin who added it does not stop it.
 
 Put a personal toolkit in an agent others run only when your credential may act for them. The vault audit (`ixora.vault_audit`, purpose `toolkit.header`) records each reveal with the calling principal and the agent: one row per header per run. It does not record the run id: agno opens the MCP handshake, which needs the values, before a run context reaches the toolkit, and moving the reveal to the first tool call would take a second reveal per run.
 
-A disabled owner's personal toolkit does not run, as a binding on a disabled owner's connection refuses:
+A disabled owner's personal toolkit does not run, as a source on a disabled owner's connection refuses:
 
 - Its header values are never revealed.
 - Agents that list it load without it (a WARNING names the agent, the toolkit, and the owner), and their runs go on without its tools.
@@ -166,17 +166,17 @@ An unreachable server is 400 `toolkit_unreachable`, like a connection's unreacha
 ## In a manifest
 
 ```yaml
-tools:
-  toolsets: [daily_health]            # IBM i SQL, runs on the profile slot's connection
-  toolkits:
-    - web
-    - name: github
-      include_tools: [search_issues, create_issue]
-      confirm: [create_issue]
-    - {name: jira, scope: instance}   # only this scope
-    - name: slack                     # needs SLACK_TOKEN on the instance
-      exclude_tools: [upload_file, download_file]
-      confirm: [send_message]
+prebuilt:
+  - {source: system, toolsets: [daily_health]}   # IBM i SQL, runs on the source's connection
+toolkits:
+  - web
+  - name: github
+    include_tools: [search_issues, create_issue]
+    confirm: [create_issue]
+  - {name: jira, scope: instance}   # only this scope
+  - name: slack                     # needs SLACK_TOKEN on the instance
+    exclude_tools: [upload_file, download_file]
+    confirm: [send_message]
 ```
 
 Each name resolves for the applier: their personal toolkit, then the instance one, then the built-in one, or only `scope`. A reference only narrows the stored toolkit:
@@ -189,7 +189,7 @@ Compile refuses (400 `manifest_invalid`) an unknown name (another person's perso
 
 Apply stores the references as `dependencies.toolkits: [{id, name, scope, owner?, include_tools, exclude_tools, confirm}]`, with `owner` for a personal toolkit (`web` is `{id: "builtin:web", name: "web", scope: "builtin"}`; `slack` has `id: "builtin:slack"`). It never stores the URL or header values there.
 
-The toolkits, with the scope each resolved to, are part of the definition's digest and of its tool surface. A binding covers the surface its connection's owner agreed to. When anyone but a bound connection's owner adds a toolkit, switches which one a name resolves to, or changes its filters, that slot reads as unbound until the connection's owner binds it again: the agent could now send what it reads on that connection to another host. Diff classes toolkit changes as `surface`, for example `+ toolkit web (builtin)` or `toolkit github (personal: alice) → (instance)`.
+The toolkits, with the scope each resolved to, are part of the definition's digest and of its tool surface. Diff classes toolkit changes as `surface`, for example `+ toolkit web (builtin)` or `toolkit github (personal: alice) → (instance)`.
 
 Apply and diff report each toolkit of the definition that runs (diff: the would-be one) as `toolkits: [{name, scope, owner, host, builtin}]`. The CLI prints one line per toolkit, for example `toolkit    github (personal: alice) sends data to api.githubcopilot.com, outside this instance` or `toolkit    slack (builtin) sends data to slack.com, outside this instance`.
 

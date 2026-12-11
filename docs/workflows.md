@@ -38,7 +38,7 @@ The researcher's instructions embed `SECURITY_MODEL_STR`, the attack-vector mode
 - API: `POST /workflows/{workflow_id}/runs`.
 - Python: `from workflows.security_assessment import security_assessment`.
 
-Each step agent that carries IBM i tools (the researcher and the re-scanner) has its own `default` profile slot, like a team member. A scheduled run needs every slot bound; see [teams.md](teams.md#ibm-i-connections-in-a-team-run).
+Each step agent that carries IBM i tools (the researcher and the re-scanner) runs its calls on source `system` of the applied `ibmi-agent`, like a member of the code-defined team; see [teams.md](teams.md#ibm-i-connections-in-a-team-run).
 
 ## Archived workflows
 

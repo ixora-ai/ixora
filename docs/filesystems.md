@@ -106,6 +106,6 @@ The routes are read-only. `ixora filesystems` in the CLI drives them.
 
 Apply compiles the key into `dependencies.filesystem` of the stored config. The agent's config never carries agno's own `filesystem` key, which stays refused for every stored component ([agent-builder.md](agent-builder.md#ownership-versions-and-wiring)), because a stored `filesystem` could name files on the API host. When agno builds a manifest agent, the load hook (`app/_agent_load.py`) reads `dependencies.filesystem` and attaches the tools that `filesystems.attach.file_tools` builds, on the instance database. A failure there is logged and the agent loads without the tools.
 
-`filesystem` is part of the agent's surface. A change to it is a surface change in `agents diff` and `agents apply`, and the owners of the agent's other bindings are asked again, as for a change of tools.
+`filesystem` is part of the agent's surface. A change to it is a surface change in `agents diff` and `agents apply`, as a change of tools is.
 
 agno writes the files through the database engine directly, so `db.redacted` does not mask them ([architecture.md](architecture.md#redaction)).

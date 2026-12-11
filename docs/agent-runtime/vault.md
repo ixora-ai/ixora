@@ -2,7 +2,7 @@
 
 The vault stores the secrets an ixora instance needs when nobody is at a terminal:
 
-- the passwords of stored IBM i connections;
+- the passwords of stored IBM i connections, and the secrets of other stored connections and of agents' inline sources;
 - the header values of toolkits (external MCP servers; kind `toolkit.header`, see [toolkits.md](../toolkits.md));
 - the keys of model providers (kind `model.credential`, see [Model provider keys](#model-provider-keys));
 - instance secrets, such as integration keys.
