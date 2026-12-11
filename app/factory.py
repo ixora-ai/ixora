@@ -42,8 +42,10 @@ logger = logging.getLogger(__name__)
 MCP_INSTRUCTIONS = (
     "Ixora runs AI agents and teams that work on IBM i. "
     "Call get_agentos_config first: it lists the agents, teams and workflows you can run, with their ids. "
-    "run_agent and run_team wait for the reply. If your client times out a call sooner than a run takes, "
-    "start it with run_agent_async or run_team_async, poll get_run_status, then call get_run_result. "
+    "run_agent and run_team wait for the reply. A run whose call times out or disconnects keeps running: "
+    "read its result with get_session_runs, or stop it with cancel_run; do not start it again. "
+    "If your client times out sooner than a run takes, start it with run_agent_async or run_team_async, "
+    "poll get_run_status, then call get_run_result. "
     "A run that returns PAUSED waits for a decision on a tool call: resolve its requirements and call continue_run. "
     "IBM i tools run on the connection bound to the agent, else on the default connection of the person who owns your token."
 )
