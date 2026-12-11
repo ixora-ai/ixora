@@ -711,6 +711,46 @@ def test_a_members_sitemap_entries_are_not_fetched(
     assert "SECRET" not in " ".join(served.stored)
 
 
+def test_a_members_page_with_a_chunker_is_read_alone_and_chunked(
+    served: Served, dns: Any, web: Web, bs4: None
+) -> None:
+    """With a chunker, agno sets its website reader on the upload before the
+    load; a member's page is still read alone, with the member's chunker."""
+    web.pages[("public.example", "/start")] = (
+        200,
+        HTML,
+        b'<p>Hello</p><a href="https://inside.public.example/secret">more</a>',
+    )
+    web.pages[("inside.public.example", "/secret")] = (200, HTML, b"<p>SECRET</p>")
+
+    _upload(served, MEMBER, "https://public.example/start", chunker="FixedSizeChunker")
+
+    assert web.private() == []
+    assert "Hello" in " ".join(served.stored)
+    assert web.sent == [(PUBLIC_IP, "public.example", "/start")]
+
+
+def test_a_members_sitemap_with_a_chunker_fetches_no_entries(
+    served: Served, dns: Any, web: Web, bs4: None
+) -> None:
+    """With a chunker, agno sets its sitemap reader on the upload; a member's
+    sitemap is still fetched once, as a file, and its entries are not."""
+    web.pages[("public.example", "/sitemap.xml")] = (
+        200,
+        {"content-type": "application/xml"},
+        b"<urlset><url><loc>https://www.public.example/secret</loc></url></urlset>",
+    )
+    web.pages[("www.public.example", "/secret")] = (200, HTML, b"<p>SECRET</p>")
+
+    _upload(
+        served, MEMBER, "https://public.example/sitemap.xml", chunker="FixedSizeChunker"
+    )
+
+    assert web.private() == []
+    assert web.sent == [(PUBLIC_IP, "public.example", "/sitemap.xml")]
+    assert "SECRET" not in " ".join(served.stored)
+
+
 @pytest.mark.parametrize(
     "reader_id",
     ["website", "sitemap", "llms_txt", "web_search", "firecrawl", "Website Reader"],
