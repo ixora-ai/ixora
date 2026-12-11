@@ -52,6 +52,10 @@ def _agent(agent_id: str, instructions: str = "Answer from your tools.") -> dict
             "name": agent_id.replace("-", " ").title(),
             "instructions": instructions,
             "company": False,
+            # These tests load the team without a registry, which cannot
+            # resolve the shared learning machine a default agent references.
+            "learning": False,
+            "filesystem": {"company": "none", "store": "none"},
         }
     }
 
