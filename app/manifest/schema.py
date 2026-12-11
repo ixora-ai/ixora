@@ -561,7 +561,10 @@ class AgentManifestV3(_Strict):
     prebuilt: list[SourceName | PrebuiltRef] = Field(
         default_factory=list,
         max_length=MAX_NAMED,
-        description="Ready-made tools: a source name, or {source, toolsets, exclude, confirm}.",
+        description=(
+            "Ready-made tools: a source name, or {source, toolsets, exclude, "
+            "confirm, offload}."
+        ),
     )
     toolkits: list[Name | ToolkitRef] = Field(
         default_factory=list,

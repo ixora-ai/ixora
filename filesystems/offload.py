@@ -21,8 +21,10 @@ returning it unchanged.
 
 **Masking.** agno writes the payload through ``FileSystem.write`` (or
 ``awrite``), which :mod:`filesystems.masking` masks with the credential shapes
-and the instance's own values. The store first masks it with what the run's
-own row is masked with (:mod:`db.redacted`): the run's sensitive values too.
+and the instance's own values. The store first masks it as
+:mod:`db.redacted` masks the index row: the run's ``sensitive: true`` values
+too, those known when the result is stored. A value the run passes later is
+masked in the run row, not in a payload stored before it.
 """
 
 from __future__ import annotations

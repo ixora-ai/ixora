@@ -223,3 +223,18 @@ def test_a_team_member_keeps_its_store_under_a_leader_without_one(
 
     assert team.result_store is None
     assert isinstance(store, ManifestResultStore) and store.db is db
+
+
+def test_the_names_the_store_reads_are_the_ones_the_toolkits_give() -> None:
+    """The runners take the YAML tool's name as ``tool_name``, and Toolbox
+    tools reach agno under their manifest names (no prefix)."""
+    import inspect
+
+    from agents.tools.ibmi import IBMiToolkit
+    from filesystems.offload import RUNNERS
+    from toolbox.runtime import ToolboxMCPTools
+
+    functions = IBMiToolkit(name="ibmi").functions
+    for name in RUNNERS:
+        assert "tool_name" in inspect.signature(functions[name].entrypoint).parameters
+    assert ToolboxMCPTools("sales", confirm=[]).tool_name_prefix is None

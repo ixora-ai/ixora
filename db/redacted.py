@@ -37,7 +37,8 @@ cancel of a paused run) masks the run it stored. Sessions (state, summary, metad
 on every write, and so is the index row of an offloaded **tool result** (its
 preview), with the values of the run that stored it. The offloaded payload
 itself goes through agno's ``FileSystem``, past this class:
-:mod:`filesystems.offload` masks it as this class masks the index row, and
+:mod:`filesystems.offload` masks it as this class masks the index row (with
+the run's values known when it is stored), and
 :mod:`filesystems.masking` masks it as every file. **Learnings** are masked with
 :func:`skills.secret_scan.redact` alone.
 """

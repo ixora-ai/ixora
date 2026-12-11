@@ -48,7 +48,7 @@ DEFAULT = "data"
 
 # Ixora keys stripped from the documents Toolbox gets.
 _SOURCE_KEYS = ("access",)
-_TOOL_KEYS = ("confirm",)
+_TOOL_KEYS = ("confirm", "offload")
 _PREBUILT_KEYS = {"source", "toolsets", "exclude", "confirm", "offload"}
 
 # Source types on which ``access: read_only`` writes a session setting.

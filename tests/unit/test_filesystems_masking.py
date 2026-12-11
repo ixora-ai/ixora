@@ -27,11 +27,14 @@ PLAIN = "acmedev nightly backup ran at 02:00 on ACMEDEV.\n"
 
 
 @pytest.fixture(autouse=True)
-def installed() -> Iterator[None]:
+def installed(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """The masking installed for one test, and agno's methods put back after."""
     saved = {name: FileSystem.__dict__[name] for name in masking._METHODS}
     masking.install()
     yield
+    # A test's own patches of FileSystem come off first, so they cannot put
+    # the masked methods or the flag back after this teardown.
+    monkeypatch.undo()
     for name, method in saved.items():
         setattr(FileSystem, name, method)
     if hasattr(FileSystem, masking._PATCHED):  # a test may have taken it off
@@ -129,9 +132,7 @@ def test_install_runs_once() -> None:
 def test_install_fails_loudly_when_a_wrapped_method_is_gone(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Not through monkeypatch: its undo would set the flag back after the
-    # fixture took the masking off, and a later test would find it installed.
-    delattr(FileSystem, masking._PATCHED)
+    monkeypatch.delattr(FileSystem, masking._PATCHED)
     monkeypatch.delattr(FileSystem, name)
 
     with pytest.raises(RuntimeError, match=f"FileSystem.{name}"):
@@ -141,9 +142,7 @@ def test_install_fails_loudly_when_a_wrapped_method_is_gone(
 def test_install_fails_loudly_when_a_signature_changed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Not through monkeypatch: its undo would set the flag back after the
-    # fixture took the masking off, and a later test would find it installed.
-    delattr(FileSystem, masking._PATCHED)
+    monkeypatch.delattr(FileSystem, masking._PATCHED)
     monkeypatch.setattr(FileSystem, "write", lambda self, content, path: None)
 
     with pytest.raises(RuntimeError, match="FileSystem.write"):
