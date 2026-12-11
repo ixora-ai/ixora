@@ -350,6 +350,41 @@ def test_a_member_restores_a_goal_or_project_only_when_its_archive_took_only_the
     assert member.call("POST", f"/goals/{goal}/restore").status_code == 200
 
 
+def test_a_goal_archive_takes_its_routines_whoever_owns_them(
+    company: FastAPI, callers: Callers
+) -> None:
+    """Archiving a Goal archives its Routines, and restoring it brings them
+    back, whoever owns them: the Goal's owner check is the only check. A
+    scheduled Routine comes back paused, and an on-demand one as it was."""
+    member = _Company(company, callers, MEMBER)
+    admin = _Company(company, callers, ADMIN)
+    goal = member.made("/goals", {"name": "Order desk"})["id"]
+    scheduled = admin.made(
+        "/routines",
+        {
+            "goal_id": goal,
+            "name": "daily",
+            "template": "summary",
+            "cron_expr": "0 9 * * *",
+        },
+    )["id"]
+    on_demand = admin.made(
+        "/routines", {"goal_id": goal, "name": "weekly", "template": "summary"}
+    )["id"]
+    for routine in (scheduled, on_demand):
+        assert admin.call("GET", f"/routines/{routine}").json()["enabled"] is True
+
+    assert member.call("DELETE", f"/goals/{goal}").status_code == 204
+    for routine in (scheduled, on_demand):
+        assert admin.call("GET", f"/routines/{routine}").status_code == 404
+        archived = admin.call("GET", f"/routines/{routine}?include_deleted=true")
+        assert archived.json()["enabled"] is False
+
+    assert member.call("POST", f"/goals/{goal}/restore").status_code == 200
+    assert admin.call("GET", f"/routines/{scheduled}").json()["enabled"] is False
+    assert admin.call("GET", f"/routines/{on_demand}").json()["enabled"] is True
+
+
 _SETUP = {
     "name": "ACMEDEV operations",
     "sources": [{"type": "website", "reference": "https://www.ibm.com/docs/en/i"}],

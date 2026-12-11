@@ -11,7 +11,10 @@ changes any record; anyone else only their own:
   live Projects and Tasks in it, so a non-admin archives one only when each
   of those is theirs too; restoring one restores what its archive took down,
   so a non-admin restores one only when each of those is theirs (``409
-  not_owner`` otherwise);
+  not_owner`` otherwise). agno also archives a Goal's Routines with it and
+  restores them with it, whoever owns them, and Ixora checks only the Goal's
+  owner for that: a scheduled Routine comes back paused, so a restore starts
+  nothing on its own;
 - updating, pausing, resuming, cancelling, triggering, archiving, restoring
   or deleting a Routine: the Routine's owner (its schedule's ``user_id``);
 - updating, archiving, restoring or transitioning a Project: its owner;
@@ -87,7 +90,8 @@ is an admin's (the Default Project is one). Reads are not checked.
   (:mod:`app.assistant_decisions`);
 - ``agno.db.sql.company._archive_children`` and ``_restore_children``: the
   Projects and Tasks a Goal's or Project's archive takes down or restore
-  brings back, in its own transaction;
+  brings back, in its own transaction (a Goal's Routines are archived and
+  restored outside these, and are not checked);
 - ``agno.company.bootstrap.arehydrate_goal``: the Sources of
   ``POST /company/setup``, which it writes outside the manager (the boot's
   own declarations have no actor, and pass);

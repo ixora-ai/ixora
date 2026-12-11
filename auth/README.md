@@ -683,9 +683,11 @@ caller middleware checks a schedule owner against them. `DELETE
     and what its owner owns; its owner owns what it created, whichever
     credential they call with. A revoked account's records are left to
     admins.
-  - Archiving a Goal pauses its Routines, whoever owns them. Restoring
-    the Goal leaves them paused: each Routine's owner, or an admin, resumes
-    it.
+  - Archiving a Goal archives its Routines, whoever owns them, and
+    restoring the Goal brings them back: the Goal's owner check is the only
+    check. A scheduled Routine comes back paused, and its owner, or an
+    admin, resumes it. An on-demand Routine comes back as it was. A Routine
+    someone archived before the Goal stays archived.
   - A Routine's run writes its own Goal's wiki whoever owns the Goal.
     A Task's run writes its own folder whoever it acts for.
   - A member's Sources are the ones agno fetches over the network: a website,
