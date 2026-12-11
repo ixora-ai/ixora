@@ -673,7 +673,9 @@ async def test_an_overridden_call_records_override_in_meta_and_on_the_span(
                 run_context=SimpleNamespace(
                     run_id="run-1", user_id=None, metadata={OVERRIDE_MARKER: True}
                 ),
-                agent=AGENT,
+                agent=SimpleNamespace(
+                    id="order-holds", dependencies=None, team_id="ops-team"
+                ),
             )
     finally:
         current_principal.reset(token)
@@ -687,6 +689,8 @@ async def test_an_overridden_call_records_override_in_meta_and_on_the_span(
         "ixora.ran_as": "OHINSPECT@ACMEDEV",
         "ixora.via": "override",
         "ixora.caller": "devuser",
+        "ixora.agent": "order-holds",
+        "ixora.team": "ops-team",
     }
 
 

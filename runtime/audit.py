@@ -12,7 +12,11 @@ line ``tool.call`` with the same fields:
 - ``ixora.via``: ``agent`` (the agent's own connection), ``override`` (a
   connection the run's caller named) or ``explore``;
 - ``ixora.caller``: the acting principal's name, ``sa:<name>`` for a service
-  account, ``__scheduler__`` for a schedule.
+  account, ``__scheduler__`` for a schedule;
+- ``ixora.agent``: the id of the agent that made the call (empty for
+  ``explore``);
+- ``ixora.team``: for a member of a team, the id of the team it runs in
+  (agno's ``team_id`` on the member), else empty.
 
 agno's trace routes show only a few span attributes, so :func:`install`
 adds every ``ixora.*`` attribute of a span to the ``extra_data`` of its
@@ -67,10 +71,13 @@ def record_call(
     ran_as: str,
     via: str,
     caller: str | None,
+    agent: Any = None,
 ) -> None:
-    """Stamp the current span and log the call (module docs)."""
+    """Stamp the current span and log the call (module docs). ``agent`` is
+    the agno agent that made the call, None for ``explore``."""
     from opentelemetry import trace
 
+    team = getattr(agent, "team_id", None)
     fields: dict[str, str] = {
         "source": source or "",
         "connection": connection,
@@ -78,13 +85,16 @@ def record_call(
         "ran_as": ran_as,
         "via": via,
         "caller": caller or "",
+        "agent": str(getattr(agent, "id", None) or ""),
+        "team": team if isinstance(team, str) else "",
     }
     span = trace.get_current_span()
     if span.is_recording():
         for key, value in fields.items():
             span.set_attribute(PREFIX + key, value)
     logger.info(
-        "tool.call source=%s connection=%s connection_id=%s ran_as=%s via=%s caller=%s",
+        "tool.call source=%s connection=%s connection_id=%s ran_as=%s via=%s "
+        "caller=%s agent=%s team=%s",
         *fields.values(),
     )
 

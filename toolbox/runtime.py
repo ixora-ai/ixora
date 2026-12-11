@@ -273,7 +273,7 @@ class ToolboxMCPTools(MCPTools):
         supervisor = get_supervisor()
         proc = await self._slot(supervisor, lease, run_context)
         try:
-            self._record(proc, lease.key)
+            self._record(proc, lease.key, agent)
             try:
                 async with supervisor.session(proc) as session:
                     yield session
@@ -313,7 +313,7 @@ class ToolboxMCPTools(MCPTools):
             raise ToolboxError(refusal)
         return get_supervisor().begin_call(lease, wait=0)
 
-    def _record(self, proc: Any, key: ProcessKey) -> None:
+    def _record(self, proc: Any, key: ProcessKey, agent: Any) -> None:
         from runtime.audit import caller_name, record_call
 
         names = [name for name, _, _ in key.sources]
@@ -336,6 +336,7 @@ class ToolboxMCPTools(MCPTools):
             found.ran_as,
             _via(key, source, self.config),
             caller_name(),
+            agent,
         )
 
 

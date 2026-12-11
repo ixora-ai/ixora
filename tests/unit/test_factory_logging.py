@@ -8,6 +8,7 @@ Mapepire pool lines were dropped in the running API.
 from __future__ import annotations
 
 import io
+from types import SimpleNamespace
 import logging
 
 import pytest
@@ -115,9 +116,14 @@ def test_a_tool_call_prints_its_audit_line(stream: io.StringIO) -> None:
         ran_as="devuser",
         via="agent",
         caller="devuser",
+        agent=SimpleNamespace(id="postgres-sales", team_id="shop-team"),
     )
+    record_call("explore", "shop-ro", None, "devuser", "explore", "devuser")
 
     assert stream.getvalue() == (
         "INFO runtime.audit: tool.call source=shop connection=shop-ro "
-        "connection_id= ran_as=devuser via=agent caller=devuser\n"
+        "connection_id= ran_as=devuser via=agent caller=devuser "
+        "agent=postgres-sales team=shop-team\n"
+        "INFO runtime.audit: tool.call source=explore connection=shop-ro "
+        "connection_id= ran_as=devuser via=explore caller=devuser agent= team=\n"
     )

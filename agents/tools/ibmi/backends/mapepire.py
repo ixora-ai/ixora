@@ -663,6 +663,7 @@ class MapepireBackend(IBMiBackend):
             _ran_as(target),
             resolved.via,
             await asyncio.to_thread(caller_name),
+            agent,
         )
         # Read-only floor on the SQL that will actually run (the raw statement
         # for ``run_sql``, the bound YAML statement for the YAML tools — an
