@@ -755,7 +755,9 @@ caller middleware checks a schedule owner against them. `DELETE
   `FileSystem` with `user_scoped=True` in the namespace `assistant/notes`
   (`app/company.py`). A run reads and writes only the notebook of the person
   it runs for, and a member browses only their own on `/filesystem`. An
-  admin can browse every person's notebook. Treat notes as untrusted input.
+  admin's file listing and search there show every person's notes; reading
+  one person's note needs `GET /filesystem/content` with that person's
+  `user_id`. Treat notes as untrusted input.
 
 ## Audit trail
 
