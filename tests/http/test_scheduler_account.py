@@ -133,15 +133,13 @@ def test_startup_creates_the_account_once(started: Callable[..., Any]) -> None:
 
 
 def test_the_role_is_the_shipped_template(roles: Authorization) -> None:
-    """It holds agno's scheduler scopes and Ixora Assistant's and Platform
-    Builder's, and nothing agno's own default scheduler role lacks besides."""
+    """It holds agno's scheduler scopes and Ixora Assistant's, and nothing
+    agno's own default scheduler role lacks besides."""
     from agno.os.authz import SCHEDULER
 
     shipped = set(TEMPLATES[SCHEDULER_ROLE].scopes)
     assert set(SCHEDULER) <= shipped
     assert shipped - set(SCHEDULER) == {
-        "agents:platform-builder:read",
-        "agents:platform-builder:run",
         "teams:superagent:read",
         "teams:superagent:run",
     }
@@ -287,12 +285,12 @@ def test_a_schedule_on_ixora_assistant_runs_and_polls(
     assert polled.json()["status"] == "COMPLETED"
 
 
-def test_a_schedule_on_platform_builder_passes_both_checks(
+def test_the_scheduler_does_not_reach_platform_builder(
     started: Callable[..., Any], callers: Callers
 ) -> None:
-    """The scheduler's role and the owner's reach Platform Builder; agno
-    then serves it only inside Ixora Assistant, so its run route answers
-    itself."""
+    """agno refuses a schedule on Platform Builder ("Schedule Super Agent
+    instead"), so the scheduler's role does not name it, and agno refuses a
+    scheduled request to it even for an owner who holds the scope."""
     with started(company=True) as (app, client):
         ran = client.post(
             "/agents/platform-builder/runs",
@@ -302,10 +300,8 @@ def test_a_schedule_on_platform_builder_passes_both_checks(
             ),
         )
 
-    assert (ran.status_code, ran.json()["error_id"]) == (
-        422,
-        "component_rehydration_error",
-    )
+    assert ran.status_code == 403
+    assert "scheduler-worker" in ran.json()["detail"]
 
 
 def test_the_owners_scopes_decide_an_ixora_route(

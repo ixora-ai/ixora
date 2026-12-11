@@ -93,8 +93,8 @@ The shipped roles:
   scopes (read and run on agents, teams, workflows and Mini Agent,
   `schedules:read`, `schedules:run`, `goals:read`, `projects:read` and
   `:write`, `tasks:read` and `:write`, `wiki:read`) plus read and run on Ixora
-  Assistant (`teams:superagent`) and Platform Builder
-  (`agents:platform-builder`). It is locked.
+  Assistant (`teams:superagent`). It does not name Platform Builder, because
+  agno refuses a schedule on it. It is locked.
 - `member` is the default role for invites. It holds:
   - `config:read`;
   - read and run on agents, teams and workflows;
@@ -575,8 +575,8 @@ scheduler's own service account, `scheduler-worker`: `app.factory.authorization(
 declares it to agno (`Authorization(scheduler_service_account=...)`) holding
 the locked `scheduler` role, and agno creates its row at startup, once, after
 the boot has created the role. agno decides each scheduled request on that
-role as it is stored, per resource, so the role names Ixora Assistant and
-Platform Builder, and then leaves no scopes on the request. After startup the
+role as it is stored, per resource, so the role names Ixora Assistant, and
+then leaves no scopes on the request. After startup the
 API logs an error when the account is not active (revoked, or its name held
 by an account minted earlier) or the role does not hold its shipped scopes
 (`app._boot.check_scheduler_account`); agno refuses every scheduled request

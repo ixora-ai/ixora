@@ -12,7 +12,7 @@ This release reserves the role name `scheduler` for the scheduler's own service 
 
 agno's scheduler now sends each scheduled request as a service account instead of with an internal token. Ixora declares that account itself: it is named `scheduler-worker` and holds the role `scheduler`. agno creates the account at startup, and the boot creates the role from a locked template.
 
-The `scheduler` role holds agno's scheduler scopes and read and run on Ixora Assistant and Platform Builder, so the schedules that ran on agno 3.3.0 keep running. A scheduled run still runs as the schedule's owner: the owner's scopes decide what the run may do, as before.
+The `scheduler` role holds agno's scheduler scopes and read and run on Ixora Assistant, so the schedules that ran on agno 3.3.0 keep running. It does not hold Platform Builder's scopes, because agno refuses a schedule on Platform Builder. A scheduled run still runs as the schedule's owner: the owner's scopes decide what the run may do, as before.
 
 Nobody changes the account or the role through the API:
 

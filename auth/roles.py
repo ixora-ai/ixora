@@ -394,8 +394,9 @@ MEMBER_V5: tuple[str, ...] = (
 
 
 # The scheduler role, version 1: agno's SCHEDULER scopes (``agno.os.authz``)
-# plus read and run on Ixora Assistant and Platform Builder, so a schedule on
-# either keeps firing as it did when the scheduler used agno's internal token.
+# plus read and run on Ixora Assistant, so a schedule on it keeps firing as it
+# did when the scheduler used agno's internal token. agno refuses a schedule on
+# Platform Builder ("Schedule Super Agent instead"), so the role does not name it.
 # Only the scheduler's own service account holds it (auth.service_accounts);
 # each firing is still limited to what the schedule's owner holds.
 SCHEDULER_V1: tuple[str, ...] = (
@@ -407,8 +408,6 @@ SCHEDULER_V1: tuple[str, ...] = (
     "workflows:run",
     "agents:miniagent:read",
     "agents:miniagent:run",
-    "agents:platform-builder:read",
-    "agents:platform-builder:run",
     "teams:superagent:read",
     "teams:superagent:run",
     "schedules:read",
