@@ -561,7 +561,8 @@ agno re-checks only an owner who holds a stored role, on a schedule that saved
 no authority, so this check is the one for service-account owners, ixora's
 routes and the owner's active state. The principal is then
 that person with `via="__scheduler__"` and no admin reach; an unowned schedule
-runs as `__scheduler__`. A schedule created before its owner (person or
+runs as `__scheduler__`, and may not run or continue a stored agent or team
+(`403 run_owner_required`). A schedule created before its owner (person or
 service account) was never fires: the attempt fails before agno calls the
 endpoint (`app/_schedule_owner.py`), because the owner is only a name and a
 removed user's name can be given again. Under `IXORA_AUTH=none` the loopback also runs as
@@ -580,7 +581,8 @@ Company runs take the same path:
   Task with `POST /company/tasks/{id}/runs`, as the person who accepted it,
   who must still hold `tasks:write` and `wiki:read` (else `403
   schedule_owner_denied`) and own the Task or be an admin (else `403
-  not_owner`); the Task then goes back to the backlog.
+  not_owner`); the Task then goes back to the backlog. A Task that nobody
+  accepted has no owner, and its run is refused (`403 run_owner_required`).
 - **Every Task start**, from REST, the tick or Ixora Assistant (the team
   `superagent`), then calls the executor's run route in-process as the
   Task's owner. The run guard treats it as a scheduled run. A Company run uses the
