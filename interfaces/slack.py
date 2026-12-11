@@ -34,10 +34,11 @@ a thread where it was mentioned or has posted (agno's option of the same
 name): agno quotes the recent thread to the run and gives it a ``skip_reply``
 tool, so the agent may stay silent on a reply not meant for it. agno does so
 only for an ``Agent`` or ``Team`` instance, which :class:`StoredAgent` passes
-as. Each such reply is authorized as its sender, as a mention is. The Slack app then needs the bot invited to the conversation and
-the message event and history scope for its type: ``message.channels`` with
-``channels:history``, ``message.groups`` with ``groups:history``, or
-``message.mpim`` with ``mpim:history``.
+as. Each such reply is authorized as its sender, as a mention is. The Slack
+app then needs the bot invited to the conversation and the message event and
+history scope for its type: ``message.channels`` with ``channels:history``,
+``message.groups`` with ``groups:history``, or ``message.mpim`` with
+``mpim:history``.
 
 Which agents. A code-defined agent or team, and Ixora Assistant, are the
 objects the AgentOS holds. A manifest agent (``ixora agents apply``) is a row,
