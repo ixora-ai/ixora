@@ -1487,7 +1487,11 @@ class PrincipalService:
         with self._engine.begin() as tx:
             lock_roles(tx)
             if not role_exists(role):
-                roles = [r for slug in store.list_roles() if (r := role_name(slug))]
+                roles = [
+                    r
+                    for slug in store.list_roles()
+                    if (r := role_name(slug)) and r != SCHEDULER_ROLE
+                ]
                 raise ValueError(f"no role {role!r}. Roles: {', '.join(roles)}")
             if role == SCHEDULER_ROLE:
                 raise ValueError(

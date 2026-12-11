@@ -1303,7 +1303,8 @@ def test_python_m_auth_invite(
 
     assert auth_cli.main(["invite", "Bad Name", "--role", "member"]) == 1
     assert auth_cli.main(["invite", "ops", "--role", "owner"]) == 1
-    assert "error: no role 'owner'. Roles: admin, member" in capsys.readouterr().err
+    # The scheduler role exists but is nobody's to give, so it is not listed.
+    assert "error: no role 'owner'. Roles: admin, member\n" in capsys.readouterr().err
     with pytest.raises(SystemExit):
         auth_cli.main(["invite", "x", "--role", "member", "--expires-in-hours", "0"])
 
