@@ -109,6 +109,7 @@ that actually runs.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -179,6 +180,8 @@ def _drop_caller_run_ids() -> None:
 
 
 _drop_caller_run_ids()
+
+logger = logging.getLogger(__name__)
 
 _RUNS = re.compile(r"/(agents|teams|workflows)/([^/]+)/runs/?$")
 _CONTINUE = re.compile(r"/(agents|teams|workflows)/([^/]+)/runs/([^/]+)/continue/?$")
@@ -429,15 +432,157 @@ def member_refusal(
         if member is None or member.get("component_type") != "agent":
             continue  # not a stored agent: agno refuses or runs it
         if not holds(scopes, f"agents:{agent_id}:run"):
-            return ApiError(
-                403,
-                "member_run_denied",
-                f"Team {team_id} runs agent {agent_id}, which you may not run: "
-                f"running the team needs agents:{agent_id}:run as well as the "
-                "team's run scope.",
-                agent=agent_id,
-            )
+            return _member_denied("Team", team_id, agent_id)
     return None
+
+
+def _member_denied(kind: str, component_id: str, agent_id: str) -> ApiError:
+    return ApiError(
+        403,
+        "member_run_denied",
+        f"{kind} {component_id} runs agent {agent_id}, which you may not run: "
+        f"running the {kind.lower()} needs agents:{agent_id}:run as well as the "
+        f"{kind.lower()}'s run scope.",
+        agent=agent_id,
+    )
+
+
+def _stored_agents_run_by(root: Any) -> list[str]:
+    """The ids of the stored agents a run of team or workflow ``root``
+    reaches, as agno loaded them for it: members at any depth, and the
+    agents, teams and workflows behind workflow steps, conditions, loops and
+    routers. A stored agent is one agno loaded from the store
+    (:data:`runtime.agents.SURFACE_KEY`)."""
+    from agno.agent import Agent
+    from agno.team import Team
+    from agno.workflow import Workflow
+
+    from runtime.agents import SURFACE_KEY
+
+    found: list[str] = []
+    stack, seen = [root], set()
+    while stack:
+        node = stack.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        dependencies = getattr(node, "dependencies", None)
+        if (
+            isinstance(node, Agent)
+            and isinstance(dependencies, dict)
+            and SURFACE_KEY in dependencies
+            and node.id
+            and node.id not in found
+        ):
+            found.append(node.id)
+        for attr in ("members", "steps", "else_steps", "choices"):
+            children = getattr(node, attr, None)
+            if isinstance(children, list | tuple):
+                stack.extend(reversed(children))
+        for attr in ("agent", "team", "workflow"):
+            child = getattr(node, attr, None)
+            if isinstance(child, Agent | Team | Workflow):
+                stack.append(child)
+    return found
+
+
+def run_member_refusal(component: Any) -> ApiError | None:
+    """403 ``member_run_denied`` when a run of the team or workflow
+    ``component`` (the object agno is about to run or continue) reaches a
+    stored agent its caller may not run: the scopes the caller acts with
+    (:func:`auth.caller.run_scopes`) do not hold ``agents:<id>:run`` for it.
+    Scopes that cannot be found hold nothing, so such a run is refused."""
+    from agno.team import Team
+
+    from auth.caller import run_scopes
+    from auth.scopes import holds
+
+    agents = _stored_agents_run_by(component)
+    if not agents:
+        return None
+    scopes = run_scopes()
+    if scopes is None:
+        logger.warning(
+            "member check: no caller scopes for a run of %s; refusing it",
+            getattr(component, "id", None),
+        )
+    for agent_id in agents:
+        if not holds(scopes or [], f"agents:{agent_id}:run"):
+            kind = "Team" if isinstance(component, Team) else "Workflow"
+            return _member_denied(kind, str(component.id), agent_id)
+    return None
+
+
+def _gated(original: Any) -> Any:
+    """``original`` (agno's run or continue of a team or workflow), refusing
+    first when :func:`run_member_refusal` refuses the component."""
+    import functools
+    import inspect
+
+    if inspect.iscoroutinefunction(original):
+
+        @functools.wraps(original)
+        async def gated_async(component: Any, *args: Any, **kwargs: Any) -> Any:
+            if (refusal := run_member_refusal(component)) is not None:
+                raise refusal
+            return await original(component, *args, **kwargs)
+
+        return gated_async
+
+    @functools.wraps(original)
+    def gated(component: Any, *args: Any, **kwargs: Any) -> Any:
+        if (refusal := run_member_refusal(component)) is not None:
+            raise refusal
+        return original(component, *args, **kwargs)
+
+    return gated
+
+
+# agno's run and continue entry points of a team (``agno.team._run``, which
+# ``Team.run``, ``arun``, ``continue_run`` and ``acontinue_run`` call through
+# the module) and of a workflow (``Workflow``'s methods).
+TEAM_ENTRIES = (
+    "run_dispatch",
+    "arun_dispatch",
+    "continue_run_dispatch",
+    "acontinue_run_dispatch",
+)
+WORKFLOW_ENTRIES = ("run", "arun", "continue_run", "acontinue_run")
+
+
+def _install_member_gate() -> None:
+    """Check every run and continue of a team or workflow, whatever started
+    it, before agno runs it (module docs). Stops the boot when an entry
+    point is gone."""
+    import inspect
+
+    from agno.team import _run as team_run
+    from agno.team import team as team_module
+    from agno.workflow import Workflow
+
+    source = inspect.getsource(team_module.Team)
+    for name in TEAM_ENTRIES:
+        if not callable(getattr(team_run, name, None)) or f"_run.{name}(" not in source:
+            raise RuntimeError(
+                f"agno's Team no longer runs through agno.team._run.{name}: a team "
+                "run would skip the member check (runtime.guard)"
+            )
+    for name in WORKFLOW_ENTRIES:
+        if not callable(getattr(Workflow, name, None)):
+            raise RuntimeError(
+                f"agno's Workflow.{name} is gone: a workflow run would skip the "
+                "member check (runtime.guard)"
+            )
+    if getattr(team_run, "_ixora_member_gate", False):
+        return
+    for name in TEAM_ENTRIES:
+        setattr(team_run, name, _gated(getattr(team_run, name)))
+    for name in WORKFLOW_ENTRIES:
+        setattr(Workflow, name, _gated(getattr(Workflow, name)))
+    team_run._ixora_member_gate = True  # type: ignore[attr-defined]
+
+
+_install_member_gate()
 
 
 def _carries_ibmi(config: Any) -> bool:

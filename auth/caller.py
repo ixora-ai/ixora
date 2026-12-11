@@ -82,7 +82,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.cors import LOOPBACK_ORIGIN
 from app.errors import ApiError
-from auth.context import CALLER_SCOPES, client_ip, current_principal
+from auth.context import CALLER_SCOPES, acting_scopes, client_ip, current_principal
 from auth.decisions import (
     RECORDED,
     bearer_token,
@@ -197,6 +197,91 @@ def _within_roles(name: str, row: Owner, scopes: list[str]) -> None:
         )
 
 
+# The paths that run or continue an agent or team (a mount prefix may come
+# first). A Company Task's run needs tasks:write, which agno's internal token
+# never holds, so agno refuses an ownerless one before this check.
+_RUN_PATH = re.compile(r"/(agents|teams)/([^/]+)/runs(?:/[^/]+/continue)?/?$")
+
+
+def _runs_stored(route: str) -> bool:
+    """Whether ``route`` (``"METHOD /path"``) runs or continues a stored
+    agent or team (not one a top-level code component with its id serves)."""
+    method, _, path = route.partition(" ")
+    if method != "POST":
+        return False
+    found = _RUN_PATH.search(path)
+    if found is None:
+        return False
+    from db.session import get_postgres_db
+    from runtime.agents import served_components
+
+    kind, component_id = found.groups()
+    if served_components(kind, component_id):
+        return False
+    stored = get_postgres_db().get_component(component_id)
+    return stored is not None and stored.get("component_type") == kind[:-1]
+
+
+def _acting(principals: Any, name: str) -> tuple[Principal, list[str]] | None:
+    """The active principal agno's user id ``name`` names (a person, or
+    ``sa:<account>`` acting for its owner) and the scopes it acts with: a
+    person's role scopes, an account's stored scopes within its roles
+    (``401 service_account_exceeds_role`` otherwise). None when it is not
+    active."""
+    if name.startswith(SERVICE_ACCOUNT_PRINCIPAL_PREFIX):
+        account = name.removeprefix(SERVICE_ACCOUNT_PRINCIPAL_PREFIX)
+        row = principals.service_account_owner(account)
+        if (
+            row is None
+            or row.expired()
+            or row.owner_id is None
+            or row.owner_name is None
+            or row.role is None
+            or row.disabled_at is not None
+        ):
+            return None
+        _within_roles(account, row, row.scopes)
+        return Principal(row.owner_id, row.owner_name, row.role, False), row.scopes
+    person = principals.get(name)
+    return None if person is None else (person, role_scopes(person.role))
+
+
+def run_scopes() -> list[str] | None:
+    """The scopes the caller of the current run acts with, else None.
+
+    In a request, the ones this middleware put on it
+    (:data:`auth.context.acting_scopes`). Outside one (agno's durable queue
+    worker runs every background run, schedule fire and Company Task, and
+    an MCP tool may run on a task of its own), the scopes of the identity
+    agno's run authority names, worked out now as this middleware works them
+    out for a request: a scheduled run's or Task's saved authority names the
+    person or account it acts for. None, so a check on them refuses, for a
+    chat interface's run, an authority that names nobody, a principal that
+    is no longer active, or a database error. ``IXORA_AUTH=none``: the
+    admin scope, as every request there is the local admin's."""
+    from agno.run.authorization import current_authorization
+
+    from auth.context import interface_origin
+
+    found = acting_scopes.get()
+    if found is not None:
+        return list(found)
+    if settings.auth.mode == "none":
+        return [ADMIN_SCOPE]
+    if interface_origin() is not None:
+        return None
+    authority = current_authorization()
+    name = getattr(getattr(authority, "context", None), "principal_id", None)
+    if not isinstance(name, str) or not name or name == INTERNAL_SCHEDULER_USER_ID:
+        return None
+    try:
+        acting = _acting(get_principal_service(), name)
+    except (ApiError, SQLAlchemyError):
+        logger.warning("No scopes for a run of %r", name, exc_info=True)
+        return None
+    return None if acting is None else list(acting[1])
+
+
 class CallerMiddleware:
     """Resolve the caller and apply ixora's route policy (see module docs)."""
 
@@ -269,6 +354,7 @@ class CallerMiddleware:
 
         state["principal"] = principal
         reset = current_principal.set(principal)
+        reset_scopes = acting_scopes.set(list(state[CALLER_SCOPES]))
         try:
             await self.app(scope, receive, send)
         except Exception:
@@ -278,6 +364,7 @@ class CallerMiddleware:
                 await self._decide(scope, policy, None)
             raise
         finally:
+            acting_scopes.reset(reset_scopes)
             current_principal.reset(reset)
 
     def _decided(self, scope: Scope, send: Send, policy: Policy) -> Send:
@@ -445,32 +532,22 @@ class CallerMiddleware:
         ``route`` is ``"METHOD /path"``. Returns the principal and the scopes
         it acts with: the owner's, never the scheduler token's."""
         if raw_owner is None:
+            if _runs_stored(route):
+                raise ApiError(
+                    403,
+                    "run_owner_required",
+                    "This run has no owner: a schedule or task must belong to a "
+                    "user or service account to run an agent or team.",
+                )
             return SCHEDULER_PRINCIPAL, token
         owner = unquote(raw_owner)
         via = INTERNAL_SCHEDULER_USER_ID
-        person: Principal | None = None
-        owner_scopes: list[str] = []
-        if owner.startswith(SERVICE_ACCOUNT_PRINCIPAL_PREFIX):
-            name = owner.removeprefix(SERVICE_ACCOUNT_PRINCIPAL_PREFIX)
-            row = self._principals.service_account_owner(name)
-            if (
-                row is not None
-                and not row.expired()
-                and row.owner_id is not None
-                and row.owner_name is not None
-                and row.role is not None
-                and row.disabled_at is None
-            ):
-                _within_roles(name, row, row.scopes)
-                person = Principal(row.owner_id, row.owner_name, row.role, False)
-                owner_scopes = row.scopes
-        else:
-            person = self._principals.get(owner)
-            owner_scopes = [] if person is None else role_scopes(person.role)
-        if person is None:
+        acting = _acting(self._principals, owner)
+        if acting is None:
             raise _unauthorized(
                 "schedule_owner_inactive", f"Schedule owner {owner!r} is not active"
             )
+        person, owner_scopes = acting
         if policy.kind in ("ixora", "agno") and (
             lacking := missing_scopes(
                 owner_scopes, policy.scopes, route.partition(" ")[2]
