@@ -46,7 +46,7 @@ ixora resolves every request to a `Principal` (`auth/principals.py`). The
 principal is the person. For a service account it is the account's owner; for
 a scheduled run it is the schedule's owner, or the built-in `__scheduler__`
 principal when the run names no owner. A request with no owner may not run or
-continue a stored agent or team (`403 run_owner_required`); agno's other
+continue a stored agent, team or workflow (`403 run_owner_required`); agno's other
 internal calls, such as the automation tick, still run as `__scheduler__`.
 
 - `Principal.via` names what acts for the person: `sa:<name>` for a service
@@ -157,7 +157,7 @@ agno starts the run, so the REST routes, the run queue (background runs,
 schedules, Company Tasks), `/mcp`, A2A and Ixora Assistant all pass it. A
 queued run is checked against the scopes of the user or service account it
 belongs to, and a run whose caller scopes cannot be found is refused. A schedule
-with no owner may not run a stored agent or team (`403 run_owner_required`).
+with no owner may not run a stored agent, team or workflow (`403 run_owner_required`).
 See [teams.md](../teams.md#runs).
 
 `GET /auth/scopes` returns the live matrix: for each resource and each action
