@@ -10,7 +10,7 @@ aiofiles==25.1.0
 aiohappyeyeballs==2.7.1
 aiohttp==3.14.5
 aioitertools==0.13.0
-aiologic==0.17.1
+aiologic==0.17.1 ; python_full_version < '3.13'
 aiosignal==1.4.0
 annotated-doc==0.0.4
 annotated-types==0.7.0
@@ -24,13 +24,14 @@ botocore==1.40.61
 cachetools==7.0.1
 caio==0.9.25
 certifi==2026.1.4
-cffi==2.0.0
+cffi==2.0.0 ; platform_python_implementation != 'PyPy'
 charset-normalizer==3.4.4
 click==8.3.1
 cohere==7.3.2
+colorama==0.4.6 ; sys_platform == 'win32'
 croniter==6.2.2
 cryptography==46.0.5
-culsans==0.11.0
+culsans==0.11.0 ; python_full_version < '3.13'
 cyclopts==4.5.3
 distro==1.9.0
 dnspython==2.8.0
@@ -43,7 +44,8 @@ fastapi==0.141.1
 fastapi-cli==0.0.32
 fastapi-cloud-cli==0.13.0
 fastar==0.12.0
-fastavro==1.13.1
+fastavro==1.12.2 ; platform_machine == 'ppc64le'
+fastavro==1.13.1 ; platform_machine != 'ppc64le'
 fastmcp==4.0.5
 fastmcp-slim==4.0.5
 filelock==4.3.2
@@ -57,13 +59,14 @@ greenlet==3.5.6
 griffelib==2.2.0
 h11==0.16.0
 h2==4.3.0
-hf-xet==1.8.0
+hf-xet==1.8.0 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
 hpack==4.1.0
 httpcore==1.0.9
-httpcore2==2.13.1
+httpcore2==2.13.1 ; sys_platform != 'emscripten'
 httptools==0.7.1
 httpx==0.28.1
 httpx2==2.13.1
+httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
 huggingface-hub==1.16.1
 hyperframe==6.1.0
 idna==3.20
@@ -71,6 +74,7 @@ importlib-metadata==8.7.1
 jaraco-classes==3.4.0
 jaraco-context==6.1.0
 jaraco-functools==4.4.0
+jeepney==0.9.0 ; sys_platform == 'linux'
 jinja2==3.1.6
 jiter==0.13.0
 jmespath==1.1.0
@@ -110,11 +114,11 @@ propcache==0.5.4
 proto-plus==1.27.1
 protobuf==6.33.6
 psycopg==3.3.3
-psycopg-binary==3.3.3
+psycopg-binary==3.3.3 ; implementation_name != 'pypy'
 py-key-value-aio==0.4.4
 pyasn1==0.6.3
 pyasn1-modules==0.4.2
-pycparser==3.0
+pycparser==3.0 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
 pydantic==2.12.5
 pydantic-core==2.41.5
 pydantic-extra-types==2.11.0
@@ -126,6 +130,8 @@ python-dateutil==2.9.0.post0
 python-dotenv==1.2.1
 python-multipart==0.0.32
 pytz==2026.2
+pywin32==312 ; sys_platform == 'win32'
+pywin32-ctypes==0.2.3 ; sys_platform == 'win32'
 pyyaml==6.0.3
 questionary==2.1.1
 referencing==0.36.2
@@ -137,6 +143,7 @@ rich-toolkit==0.19.4
 rignore==0.7.6
 rpds-py==0.30.0
 s3transfer==0.14.0
+secretstorage==3.5.0 ; sys_platform == 'linux'
 sentry-sdk==2.53.0
 shellingham==1.5.4
 six==1.17.0
@@ -149,15 +156,16 @@ starlette==1.6.0
 tenacity==9.1.4
 tokenizers==0.23.3
 tqdm==4.67.3
-truststore==0.10.4
+truststore==0.10.4 ; sys_platform != 'emscripten'
 typer==0.24.0
 types-requests==2.33.0.20261030
 typing-extensions==4.15.0
 typing-inspection==0.4.2
+tzdata==2026.6 ; sys_platform == 'win32'
 uncalled-for==0.4.0
 urllib3==2.6.3
 uvicorn==0.41.0
-uvloop==0.22.1
+uvloop==0.22.1 ; platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'
 watchfiles==1.1.1
 wcwidth==0.8.2
 websockets==16.0
