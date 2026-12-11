@@ -119,8 +119,7 @@ def _locked(name: str) -> ApiError | None:
         return ApiError(
             409,
             "role_locked",
-            f"The {name} role is built in and locked: it cannot be edited or "
-            "deleted.",
+            f"The {name} role is built in and locked: it cannot be edited or deleted.",
         )
     return None
 
