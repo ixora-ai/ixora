@@ -676,8 +676,11 @@ def test_an_mcp_continue_whose_client_left_keeps_its_claim(
     ran: list[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The tool keeps executing in the MCP session after its POST ends (a
-    client timeout, a dropped connection): a retry is still refused."""
+    """The continue keeps executing after its POST ends (a client timeout, a
+    dropped connection): since agno 3.3.2 the MCP tool awaits it in a task
+    agno shields from the call's cancellation, for a component that stores its
+    runs, as Ixora's do. The claim is held in that task, so a retry is still
+    refused."""
     monkeypatch.setattr(models_mod, "_followers", [])
     monkeypatch.setattr(runtime.guard, "_run_refusal", lambda *_: None)
     app = build(agents=[child])

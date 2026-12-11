@@ -443,14 +443,21 @@ async def test_get_run_result_paused_returns_requirements_for_continue_run():
     assert result["session_id"] == "s1"
     assert result["component_type"] == "agent"
     assert result["component_id"] == "a"
-    assert "continue_run" in result["hint"]
+    assert "hint" not in result
     (req,) = result["requirements"]
     exec_ = req["tool_execution"]
     assert exec_["tool_name"] == "validate_and_run_sql"
     assert exec_["requires_confirmation"] is True
     assert exec_["confirmed"] is None
-    # agno's serializer mirrors the answer under "content"; a paused run has none yet.
-    assert result["content"] == ""
+    # agno's paused notice opens the content (a paused run has no words of
+    # its own yet): the waiting call, that it has not run, and the
+    # continue_run call that answers it.
+    assert result["content"].startswith(
+        "This run is paused and waits for a yes or a no to: "
+    )
+    assert "validate_and_run_sql" in result["content"]
+    assert "not been made yet" in result["content"]
+    assert 'continue_run with run_id "r1", session_id "s1"' in result["content"]
 
 
 # ---------------------------------------------------------------------------

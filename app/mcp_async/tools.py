@@ -51,7 +51,7 @@ from agno.os.mcp import (
     _scoped_caller_user_id,
     _session_id_or_new,
 )
-from agno.os.mcp_results import trimmed_structured_content
+from agno.os.mcp_results import paused_notice, trimmed_structured_content
 from agno.run.agent import RunOutput
 from agno.run.base import RunStatus
 from agno.team import Team
@@ -198,26 +198,21 @@ def build_async_tools() -> Tuple[List[Function], Callable[["AgentOS"], None]]:
     ) -> Dict[str, Any]:
         """Return the full RunOutput of a background run once it is terminal
         (COMPLETED, ERROR, or CANCELLED). A PAUSED run returns its unresolved
-        requirements instead — resolve each one (e.g. set "confirmation": true)
-        and pass them to the built-in continue_run tool with this run_id,
-        session_id, and component id. Raises while the run is still executing
+        requirements instead, and its content opens with what it waits for —
+        resolve each one (e.g. set "confirmation": true) and pass them to the
+        built-in continue_run tool with this run_id, session_id, and component
+        id. Raises while the run is still executing
         so the client doesn't fetch a partial payload mid-flight."""
         run = await _load_run(_os(), run_id, session_id, component_type, component_id)
         if getattr(run, "is_paused", False):
-            # Same serialization the built-in run tools use for PAUSED results,
-            # so the requirements round-trip into continue_run unchanged.
+            # Same serialization and wording the built-in run tools use for
+            # PAUSED results: the requirements round-trip into continue_run
+            # unchanged, and agno's notice opens the content, naming each
+            # waiting call and the continue_run call that answers it.
             payload = trimmed_structured_content(run)
+            payload["content"] = f"{paused_notice(run)}\n\n{payload['content']}".strip()
             payload.update(
-                {
-                    "component_type": component_type,
-                    "component_id": component_id,
-                    "hint": (
-                        "Run paused for human-in-the-loop resolution. Resolve "
-                        "each requirement (e.g. set 'confirmation': true or "
-                        "false) and call continue_run with run_id, session_id, "
-                        f"{component_type}_id, and the resolved requirements."
-                    ),
-                }
+                {"component_type": component_type, "component_id": component_id}
             )
             return payload
         status = (
