@@ -29,10 +29,12 @@ is the Slack member id. ``default_role`` names the role agno checks a member's
 permissions with; Ixora Assistant, which runs other agents, needs one.
 
 Thread follow-ups. By default a bot answers in a channel only when a message
-mentions it. A bot stored with ``reply_to_thread_after_mention`` also answers
-an untagged reply in a thread where it was mentioned or has posted (agno's
-option of the same name). Each such reply is authorized as its sender, as a
-mention is. The Slack app then needs the bot invited to the conversation and
+mentions it. A bot stored with ``reply_to_thread_after_mention`` also follows
+a thread where it was mentioned or has posted (agno's option of the same
+name): agno quotes the recent thread to the run and gives it a ``skip_reply``
+tool, so the agent may stay silent on a reply not meant for it. agno does so
+only for an ``Agent`` or ``Team`` instance, which :class:`StoredAgent` passes
+as. Each such reply is authorized as its sender, as a mention is. The Slack app then needs the bot invited to the conversation and
 the message event and history scope for its type: ``message.channels`` with
 ``channels:history``, ``message.groups`` with ``groups:history``, or
 ``message.mpim`` with ``mpim:history``.
@@ -209,6 +211,14 @@ class StoredAgent:
             loaded = fresh
             self._loaded = (time.monotonic(), loaded)
         return loaded
+
+    @property  # type: ignore[misc]
+    def __class__(self) -> type:
+        """The loaded agent's class, so agno's ``isinstance(entity, Agent)``
+        checks treat this bot like a code-defined agent's: a thread follow-up
+        reads the thread and may skip, and a redelivered event is not run
+        twice. ``type()`` still answers ``StoredAgent``."""
+        return type(self._loaded[1])
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__"):

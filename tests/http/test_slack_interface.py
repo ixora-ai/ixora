@@ -556,6 +556,81 @@ def test_a_replayed_event_is_refused(
     assert seen == []
 
 
+def test_a_manifest_agent_bot_reads_the_thread_and_may_skip_a_reply(
+    vault: FakeVault,
+    build: Callable[..., FastAPI],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bot for a manifest agent gets agno's thread follow-up behavior, as a
+    code-defined agent's bot does: an untagged reply in a thread the bot was
+    mentioned in runs with the quoted thread and the ``skip_reply`` tool."""
+    thread = "1700000000.000100"
+
+    async def api_call(self: Any, api_method: str, **_: Any) -> dict[str, Any]:
+        if api_method == "conversations.replies":
+            return {
+                "ok": True,
+                "messages": [
+                    {"ts": thread, "user": "U2", "text": "<@UBOT> list open orders"},
+                    {"ts": "1700000000.000200", "user": "UBOT", "text": "Three."},
+                ],
+            }
+        return {
+            "ok": True,
+            "ts": "1.000001",
+            "channel": "C1",
+            "user_id": "UBOT",
+            "bot_id": "BBOT",
+            "user": {"id": "U1", "real_name": "A Member", "profile": {}},
+        }
+
+    monkeypatch.setattr(AsyncWebClient, "api_call", api_call)
+    runs: list[dict[str, Any]] = []
+    loaded = Agent(id="orders", name="Orders")
+
+    def arun(input: Any, **kwargs: Any) -> Any:
+        runs.append(kwargs)
+
+        async def events() -> Any:
+            return
+            yield
+
+        return events()
+
+    monkeypatch.setattr(loaded, "arun", arun)
+    monkeypatch.setattr(slack, "load_stored_agent", lambda agent_os, id: loaded)
+    slack.add(
+        vault,  # type: ignore[arg-type]
+        kind="agent",
+        target_id="orders",
+        token=SecretStr(BOT["token"]),
+        signing_secret=SecretStr(SIGNING_SECRET),
+        default_role=None,
+        reply_to_thread_after_mention=True,
+        actor="admin",
+    )
+    get_app = AgentOS.get_app
+
+    def mounted(self: AgentOS, *args: Any, **kwargs: Any) -> FastAPI:
+        slack.mount(self)
+        return get_app(self, *args, **kwargs)
+
+    monkeypatch.setattr(AgentOS, "get_app", mounted)
+    reply = _message("U1")
+    reply["event"].update(
+        channel_type="channel", channel="C1", thread_ts=thread, text="and yesterday?"
+    )
+    with TestClient(build(agents=[Agent(id="ibmi-agent", name="IBM i")])) as client:
+        sent = client.post("/slack/orders/events", **_signed(reply))
+        assert sent.status_code == 200, sent.text
+        _wait(runs)
+
+    (run,) = runs
+    assert [tool.name for tool in run["run_context"].client_tools] == ["skip_reply"]
+    quoted = run["dependencies"]["Slack thread context (quoted messages)"]
+    assert [m["text"] for m in quoted] == ["<@UBOT> list open orders", "Three."]
+
+
 def test_only_the_bots_two_routes_are_public(served: TestClient) -> None:
     # agno lets the whole prefix through; ixora's caller middleware only the
     # two exact paths.

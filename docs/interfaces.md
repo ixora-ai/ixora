@@ -62,7 +62,11 @@ Slack must reach the API over public HTTPS. In a channel, the bot answers messag
 
 ### Thread follow-ups
 
-By default a bot in a channel answers only a message that mentions it. A bot added with `--thread-follow-ups` (`reply_to_thread_after_mention` on `PUT /interfaces/slack/{kind}/{target_id}`) also answers an untagged reply in a thread where it was mentioned or has posted. Each such reply runs as its sender, as a mention does. The option is off unless it is given, and a change takes effect after a restart.
+By default a bot in a channel answers only a message that mentions it. A bot added with `--thread-follow-ups` (`reply_to_thread_after_mention` on `PUT /interfaces/slack/{kind}/{target_id}`) also follows the threads where it was mentioned or has posted. The option is off unless it is given, and a change takes effect after a restart.
+
+For an untagged reply in such a thread, agno gives the run the thread's opening message and its last eight replies, each cut to 800 characters, as quoted context. The run also gets a tool, `skip_reply`, that ends the turn without posting anything. The model decides: it answers a request to the agent, a correction or an answer to its own question, and calls `skip_reply` on a side conversation, thanks or a reply meant for someone else. A skipped turn is still stored as a completed run with one `skip_reply` call, so it appears in `ixora sessions` and `ixora traces`. A mention and a direct message are always answered, and an untagged reply with no text and no files is ignored. Each reply runs as its sender, as a mention does.
+
+Every bot gets this behavior: a bot for a built-in agent or team, for a manifest agent, and for Ixora Assistant. The quoted messages of other members are stored in the replying member's run.
 
 The Slack app then needs the bot invited to the conversation, and the message event and history scope for the conversation's type: `message.channels` with `channels:history` for a public channel, `message.groups` with `groups:history` for a private channel, or `message.mpim` with `mpim:history` for a group DM.
 

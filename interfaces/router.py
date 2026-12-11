@@ -36,8 +36,9 @@ class SlackBot(BaseModel):
     # The role a Slack member's permissions are checked with. Required for
     # Ixora Assistant, which runs other agents.
     default_role: str | None = None
-    # Also answer an untagged reply in a thread where the bot was mentioned or
-    # has posted. The Slack app needs the message event and history scope for
+    # Also follow a thread where the bot was mentioned or has posted: an
+    # untagged reply runs with the recent thread quoted, and the agent may
+    # skip it. The Slack app needs the message event and history scope for
     # the conversation type (see interfaces.slack).
     reply_to_thread_after_mention: bool = False
 
