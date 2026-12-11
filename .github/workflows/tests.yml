@@ -4,33 +4,33 @@ on:
   push:
     branches:
       - main
-    # Markdown, docs, the web UI and the example manifests need no test run.
-    # The folders listed last stay in, Markdown included: the agent prompts
-    # under agents/instructions/, the shipped skills and the test fixtures
-    # are Markdown that the tests read.
+    # Markdown, docs and the web UI need no test run. The folders listed
+    # last stay in, Markdown included: the agent prompts under
+    # agents/instructions/, the shipped skills, the test fixtures and the
+    # example manifests with their instructions files are read by the tests.
     paths:
       - "**"
       - "!docs/**"
       - "!**/*.md"
       - "!carbon-ui/**"
-      - "!examples/**"
       - "agents/**"
       - "tests/**"
+      - "examples/**"
       - ".skills/**"
       - ".agents/**"
   pull_request:
-    # Markdown, docs, the web UI and the example manifests need no test run.
-    # The folders listed last stay in, Markdown included: the agent prompts
-    # under agents/instructions/, the shipped skills and the test fixtures
-    # are Markdown that the tests read.
+    # Markdown, docs and the web UI need no test run. The folders listed
+    # last stay in, Markdown included: the agent prompts under
+    # agents/instructions/, the shipped skills, the test fixtures and the
+    # example manifests with their instructions files are read by the tests.
     paths:
       - "**"
       - "!docs/**"
       - "!**/*.md"
       - "!carbon-ui/**"
-      - "!examples/**"
       - "agents/**"
       - "tests/**"
+      - "examples/**"
       - ".skills/**"
       - ".agents/**"
 
