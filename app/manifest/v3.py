@@ -383,9 +383,8 @@ def _toolbox_source(
     if refusal is not None:
         raise ManifestError(f"{where}.{refusal}.")
     warnings = [
-        f"{where}.{path}: a credential written as literal text is stored with "
-        "the agent and shown to everyone who can read it; use a ${NAME} "
-        "reference."
+        f"{where}.{path}: a credential written as literal text is stored as "
+        "written; use a ${NAME} reference so the vault holds it."
         for path in credential_literals(doc)
     ]
     if type_ == "sqlite":

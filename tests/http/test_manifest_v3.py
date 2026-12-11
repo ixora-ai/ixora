@@ -352,9 +352,10 @@ def test_literal_credentials_and_sqlite_carry_warnings() -> None:
     )
     assert compiled.v3 is not None
     warnings = "\n".join(compiled.v3.warnings)
-    assert "sources.shop.queryParams.password: a credential written as literal" in (
-        warnings
-    )
+    assert (
+        "sources.shop.queryParams.password: a credential written as literal text "
+        "is stored as written; use a ${NAME} reference so the vault holds it."
+    ) in warnings
     assert "sources.docs.uri: a credential" in warnings
     assert "sslmode" not in warnings
     assert (
