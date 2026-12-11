@@ -1,8 +1,7 @@
 """IBM i Core pack — the knowledge bases the IBM i agents use.
 
 The IBM i agents and the IBM i team are example manifests
-(``examples/ibmi-agents/``). The security-assessment workflow is kept in-tree
-but not deployed; its entry is commented out below.
+(``examples/ibmi-agents/``).
 """
 
 from __future__ import annotations
@@ -15,14 +14,6 @@ IBMI_CORE = Pack(
     description=(
         "The shared knowledge bases; the IBM i agents and the IBM i team are "
         "example manifests in examples/ibmi-agents."
-    ),
-    workflows=(
-        # workflow(
-        #     "security-assessment-v2",
-        #     "workflows.security_assessment:security_assessment",
-        #     label="Security Assessment Workflow",
-        #     description="Researcher -> analyst -> devil's advocate assessment pipeline.",
-        # ),
     ),
     knowledge=(
         knowledge(

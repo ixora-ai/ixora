@@ -48,7 +48,6 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 | [Building agents](agent-builder.md) | Manifest agents: format, database sources, apply, versions, SQL tool YAML |
 | [SQL services](sql-services.md) | Snapshot of IBM i SQL services and which tools use them |
 | [Teams](teams.md) | Team manifests and the IBM i team example |
-| [Workflows](workflows.md) | Multi-step workflow pipelines |
 | [Registry](registry.md) | The Agno registry for DB-backed components |
 | [Platform skills](skills.md) | SKILL.md bundles stored on the instance: scopes (builtin, instance, personal), name resolution, secret scan |
 | [Interfaces](interfaces.md) | Slack bots: one per agent or team, who a Slack message runs as, setup |
