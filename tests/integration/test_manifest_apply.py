@@ -1361,7 +1361,7 @@ def test_a_name_resolves_to_the_appliers_own_connection_first(
             "connection": "crm",
             "connection_id": str(mine.id),
             "type": "postgres",
-            "runners": f"every member with agents:{AGENT}:run",
+            "runners": f"everyone with agents:{AGENT}:run, directly or through a team",
         }
     ]
     diff = apply(client, _v3({"crm": _named("crm")}), dry_run=True)

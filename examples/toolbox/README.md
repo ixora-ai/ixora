@@ -41,7 +41,7 @@ dev/ixora-tb/tb alice agents prebuilt postgres
 
 ### postgres-sales
 
-`alice` applies it. Its source `shop` runs on the instance connection `shop_ro`, and `shop_rw` on alice's personal connection `shop_rw`. Applying the agent makes alice's connection usable by everyone who may run the agent, so `apply` asks her to confirm that lend; `--yes` confirms it without the prompt.
+`alice` applies it. Its source `shop` runs on the instance connection `shop_ro`, and `shop_rw` on alice's personal connection `shop_rw`. Applying the agent makes alice's connection usable by everyone who may run the agent, directly or through a team or workflow, so `apply` asks her to confirm that lend; `--yes` confirms it without the prompt.
 
 ```bash
 dev/ixora-tb/tb alice agents diff examples/toolbox/postgres-sales

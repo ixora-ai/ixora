@@ -1109,7 +1109,9 @@ def test_a_named_source_lends_the_appliers_personal_connection(env) -> None:
     assert [(lend.source, lend.connection_id) for lend in lends] == [
         ("crm", str(mine.id))
     ]
-    assert lends[0].runners == "every member with agents:sales:run"
+    assert lends[0].runners == (
+        "everyone with agents:sales:run, directly or through a team"
+    )
     with pytest.raises(ApiError) as caught:
         refuse_unconfirmed("sales", lends, [])
     assert (caught.value.status_code, caught.value.error_id) == (
@@ -1118,7 +1120,7 @@ def test_a_named_source_lends_the_appliers_personal_connection(env) -> None:
     )
     assert caught.value.detail == (
         "Applying sales makes your personal connection mine usable by everyone "
-        "who may run the agent."
+        "who may run the agent, directly or through a team or workflow."
     )
     refuse_unconfirmed("sales", lends, [str(mine.id)])
     # A connection the agent holds now is not lent again.

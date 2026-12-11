@@ -1961,7 +1961,8 @@ def refuse_unconfirmed(
         "lend_confirmation_required",
         f"Applying {agent_id} makes your personal connection"
         f"{'s' if len({lend.connection for lend in lends}) > 1 else ''} {names} "
-        "usable by everyone who may run the agent.",
+        "usable by everyone who may run the agent, directly or through a team "
+        "or workflow.",
         lends=[lend.model_dump() for lend in lends],
     )
 
@@ -1972,7 +1973,7 @@ def _lend(agent_id: str, source: str, connection: Connection) -> Lend:
         connection=connection.name,
         connection_id=str(connection.id),
         type=connection.type,
-        runners=f"every member with agents:{agent_id}:run",
+        runners=f"everyone with agents:{agent_id}:run, directly or through a team",
     )
 
 

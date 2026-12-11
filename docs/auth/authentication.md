@@ -45,7 +45,9 @@ traces and the other per-user rows:
 ixora resolves every request to a `Principal` (`auth/principals.py`). The
 principal is the person. For a service account it is the account's owner; for
 a scheduled run it is the schedule's owner, or the built-in `__scheduler__`
-principal when the run names no owner.
+principal when the run names no owner. A request with no owner may not run or
+continue a stored agent or team (`403 run_owner_required`); agno's other
+internal calls, such as the automation tick, still run as `__scheduler__`.
 
 - `Principal.via` names what acts for the person: `sa:<name>` for a service
   account, `__scheduler__` for a scheduled run, `None` for the person
@@ -147,12 +149,16 @@ over a route's own agent, team or workflow is checked for that one resource
 `tests/integration/test_role_gate_drift.py` pins that ixora's check on a role's
 scopes decides as agno's role engine does.
 
-A team run over REST is also checked per member: a run or a continue of a
-stored team through `POST /teams/{id}/runs` needs `agents:<id>:run` for every
-stored agent it runs, as well as the team's own run scope (`403
-member_run_denied`, `runtime/guard.py`). A team run over `/mcp`, A2A or Ixora
-Assistant is not checked this way, and neither is a stored workflow. A scheduled run
-is checked against its owner's scopes. See [teams.md](../teams.md#runs).
+A team run is also checked per member: a run or a continue of a team needs
+`agents:<id>:run` for every stored agent it runs, as well as the team's own run
+scope (`403 member_run_denied`, `runtime/guard.py`), and a stored workflow
+needs it for the stored agents its steps run. The run guard checks this when
+agno starts the run, so the REST routes, the run queue (background runs,
+schedules, Company Tasks), `/mcp`, A2A and Ixora Assistant all pass it. A
+queued run is checked against the scopes of the user or service account it
+belongs to, and a run whose caller scopes cannot be found is refused. A schedule
+with no owner may not run a stored agent or team (`403 run_owner_required`).
+See [teams.md](../teams.md#runs).
 
 `GET /auth/scopes` returns the live matrix: for each resource and each action
 some route requires, the scope, whether granting it is privileged, whether it

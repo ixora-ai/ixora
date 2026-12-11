@@ -90,16 +90,25 @@ link pins such a version, or a version whose tools of any kind differ
 continue, is read and replayed to agno. An agent, team or workflow the caller
 may not see passes, and agno answers 404.
 
-Members (:func:`member_refusal`): a run or a continue of a stored team, at
-the version it loads, is refused with 403 ``member_run_denied`` unless the
-caller also holds ``agents:<id>:run`` for every stored agent the team runs
-(nested teams' members included), so a role limited to named agents cannot
-run another agent through a team over REST (a team run over ``/mcp``, A2A or
-Ixora Assistant does not pass this middleware). The scopes are the ones the caller acts
-with (:func:`auth.context.caller_scopes`): a scheduled run's are its owner's.
+Members: a team or workflow run, and every continue, is refused with 403
+``member_run_denied`` unless the caller also holds ``agents:<id>:run`` for
+every stored agent it runs (nested teams' members and workflow steps
+included), so a role limited to named agents cannot run another agent through
+a team or workflow. :func:`run_member_refusal` makes the check when agno
+starts the run: this module wraps agno's team run and continue dispatch and
+the Workflow run methods (:func:`_install_member_gate`), which every run path
+reaches (REST, the run queue's background runs, schedules and Company Tasks,
+``/mcp``, A2A, Ixora Assistant's ``run_team``). It judges the loaded object,
+so only agents agno loaded from the store count, and building a team (inspect,
+apply, boot) is never checked. The scopes come from
+:func:`auth.caller.run_scopes`: the request's, else those of the caller the
+run's agno authority names; a run whose scopes cannot be found is refused.
+This middleware also makes the check for a stored team on the REST run routes
+(:func:`member_refusal`), at the version the run loads, so a streamed or
+background run answers 403 instead of an error event or a failed queued run.
 A code-defined team, which agno serves ahead of any stored row with its id,
-and agno's manager team (Ixora Assistant, ``superagent``), which has no
-stored row, are not checked here.
+and Ixora Assistant (``superagent``), which has no stored row, are not checked
+by the middleware; the run-time check covers the stored agents they run.
 
 Refusals of an agent carry ``agent``. Paths may carry a mount prefix, for an
 app mounted under a path prefix. Whatever passes here, each tool call still

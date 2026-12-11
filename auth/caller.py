@@ -12,14 +12,18 @@ middleware then:
   role, and the owner's role and the account's own role must still grant
   every scope the account stores (``401 service_account_exceeds_role``); a
   scheduled run's owner must be active and still hold the route's scopes
-  (``403 schedule_owner_denied``);
+  (``403 schedule_owner_denied``), and a scheduled request with no owner may
+  not run or continue a stored agent or team (``403 run_owner_required``);
 - puts a person's role scopes on ``request.state.scopes`` (an admin's token
   scope stays as it is): a non-admin's access JWT carries no scopes, while
   agno's schedule and approval gates read them from there;
 - puts the scopes the caller acts with on ``request.state.ixora_scopes``
   (:data:`auth.context.CALLER_SCOPES`): the ones above, except that a run
   agno's scheduler fires acts with its owner's scopes, not the scheduler
-  token's; the run guard's per-member check of a team run reads them;
+  token's; the run guard's per-member check of a team run reads them, and
+  so does the check when agno starts a run, through
+  :data:`auth.context.acting_scopes` (:func:`run_scopes` works them out
+  again for a run with no request, such as one in agno's run queue);
 - applies ixora's route policy (:func:`auth.scopes.route_policy`): the scopes
   of ixora's own routes, checked against those scopes (a listing of agents
   also admits a caller who may read only some, :data:`auth.scopes.LISTINGS`),
