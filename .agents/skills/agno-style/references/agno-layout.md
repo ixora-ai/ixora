@@ -1,6 +1,6 @@
 # How agno 3.3 lays out its code
 
-Paths are relative to the installed package (`$AGNO` in SKILL.md). Checked against agno 3.3.0; re-check a path with `rg` before relying on it after an upgrade.
+Paths are relative to the installed package (`$AGNO` in SKILL.md). Checked against agno 3.3.2; re-check a path with `rg` before relying on it after an upgrade.
 
 | Subsystem | Where | Shape |
 |---|---|---|
