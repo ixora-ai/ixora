@@ -44,6 +44,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.routing import Mount
 
 from app.errors import ApiError, ApiRoute
+from app.manifest.guard import _managed
 from auth.dependencies import current_principal
 from auth.principals import Principal
 from runtime.models import (
@@ -331,12 +332,21 @@ def build_models_router(agent_os: AgentOS) -> APIRouter:
         description=(
             "Switch a team leader's model at runtime, or a member's via "
             "member_id. The model must be in the catalog. Takes effect on the "
-            "next run; does not persist across restarts."
+            "next run; does not persist across restarts. A team defined by a "
+            "manifest answers 409 definition_managed: its model is set in "
+            "the manifest."
         ),
     )
     def set_team_model(team_id: str, body: SetTeamModelRequest) -> SetModelResponse:
         team = _find_component(agent_os.teams, team_id)
         if team is None:
+            if _managed(team_id) == "team":
+                raise ApiError(
+                    409,
+                    "definition_managed",
+                    f"Team {team_id} is defined by a manifest: set model: in its "
+                    "manifest and run ixora teams apply.",
+                )
             raise HTTPException(status_code=404, detail=f"Team '{team_id}' not found")
         target = team
         if body.member_id is not None:

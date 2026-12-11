@@ -37,7 +37,7 @@ A manifest agent (applied with `ixora agents apply`), resolved each time it load
 
 One run can use another catalog model: `ixora agents run <id> '…' --model <provider:id>`. The agent's default does not change.
 
-`PATCH /teams/{id}/model` switches a code-defined team's leader (or, with `member_id`, one member) to another model until the API restarts. The model must be in the catalog; any other model is refused with `400 model_not_in_catalog`.
+`PATCH /teams/{id}/model` switches a code-defined team's leader (or, with `member_id`, one member) to another model until the API restarts. The model must be in the catalog; any other model is refused with `400 model_not_in_catalog`. A team that a manifest defines is refused with `409 definition_managed`, because its model is set in its manifest.
 
 The catalog is what agents may run:
 
