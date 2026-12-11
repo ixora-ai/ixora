@@ -76,7 +76,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import QueryParams
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.asgi import buffered, form_field
+from app.asgi import buffered, form_field, json_object
 from app.errors import ApiError
 from auth.context import current_principal
 from auth.principals import Principal
@@ -87,6 +87,16 @@ _UPLOAD = re.compile(r"/knowledge/content/?$")
 _REMOTE_UPLOAD = re.compile(r"/knowledge/remote-content/?$")
 _CONTENT = re.compile(r"/knowledge/content/[^/]+/?$")
 _REFRESH = re.compile(r"/knowledge/content/(?P<id>[^/]+)/refresh/?$")
+# agno's knowledge routes that read or change one knowledge base's rows: the
+# base is named by the knowledge_id or db_id query (a JSON body for search,
+# the path for sources). /knowledge/config lists the bases, not their rows.
+_ROWS = re.compile(
+    r"/knowledge/(?:content|remote-content|search)(?:/.*)?$"
+    r"|/knowledge/(?P<kid>[^/]+)/sources(?:/.*)?$"
+)
+_SEARCH = re.compile(r"/knowledge/search/?$")
+# The vector table of the learned-knowledge base (``learning.knowledge``).
+LEARNED_TABLE = "learned_knowledge"
 
 # The readers a member may name for a URL (agno's ReaderFactory keys): each
 # parses the bytes fetched for it and fetches nothing itself.
@@ -218,21 +228,61 @@ def refresh_refusal(
     return None
 
 
+def learned_refusal(
+    knowledge: list[Any], db_id: str | None, knowledge_id: str | None
+) -> ApiError | None:
+    """403 ``admin_required`` when the knowledge base a request names, as
+    agno resolves it, is the learned-knowledge store: it holds the learned
+    knowledge of every namespace, ``isolated`` agents' included, which a
+    member reads through ``GET /learnings/knowledge`` under its rules."""
+    try:
+        base = get_knowledge_instance(knowledge, db_id=db_id, knowledge_id=knowledge_id)
+    except HTTPException:
+        return None  # agno answers
+    table = getattr(getattr(base, "vector_db", None), "table_name", None)
+    if table != LEARNED_TABLE:
+        return None
+    return ApiError(
+        403,
+        "admin_required",
+        "The learned-knowledge base is read and changed by admins only; read "
+        "learned knowledge with GET /learnings/knowledge (ixora learnings "
+        "knowledge).",
+    )
+
+
 class KnowledgeUrlGuardMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         principal = scope.get("state", {}).get("principal")
-        if (
-            scope["type"] != "http"
-            or scope["method"] not in ("POST", "PATCH")
-            or not _restricted(principal)
-        ):
+        if scope["type"] != "http" or not _restricted(principal):
+            await self.app(scope, receive, send)
+            return
+        path = scope["path"]
+        rows = _ROWS.search(path)
+        if rows is not None:
+            query = Request(scope).query_params  # as FastAPI reads them for agno
+            db_id, knowledge_id = query.get("db_id"), query.get("knowledge_id")
+            if rows["kid"] is not None:
+                knowledge_id = rows["kid"]
+            elif scope["method"] == "POST" and _SEARCH.search(path):
+                body, receive = await buffered(receive)
+                search = json_object(body) or {}
+                found_db, found = search.get("db_id"), search.get("knowledge_id")
+                db_id = found_db if isinstance(found_db, str) else None
+                knowledge_id = found if isinstance(found, str) else None
+            learned = learned_refusal(
+                getattr(scope["app"].state, "knowledge", []), db_id, knowledge_id
+            )
+            if learned is not None:
+                await learned.response()(scope, receive, send)
+                return
+        if scope["method"] not in ("POST", "PATCH"):
             await self.app(scope, receive, send)
             return
         refusal: ApiError | None = None
-        path = scope["path"]
         post = scope["method"] == "POST"
         if (post and (_UPLOAD.search(path) or _REMOTE_UPLOAD.search(path))) or (
             not post and _CONTENT.search(path)

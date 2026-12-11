@@ -6,7 +6,7 @@ An interface lets people message an agent or team from a chat application. Slack
 
 A bot is one Slack app that answers for one agent or team:
 
-- a built-in agent or team,
+- a code-defined team, when a pack declares one (the instance ships none),
 - a manifest agent (`ixora agents apply`), which runs its current published version,
 - Ixora Assistant (team `superagent`), which needs a role for Slack members (`--default-role`).
 
@@ -30,11 +30,11 @@ A mounted bot has two routes, which are the Request URLs of the Slack app:
 ## Who a Slack message runs as
 
 - **The request.** The two routes take no Ixora token. agno verifies Slack's signature on every request (HMAC-SHA256 with the bot's signing secret, and a timestamp at most five minutes old) and answers 403 otherwise. Ixora's caller middleware lets through these two exact paths and nothing else under `/slack`.
-- **The caller.** A Slack run has no caller. Its tool calls run only on the connections the agent is bound to (`ixora agents bind`), as a scheduled run's do. Nobody's default connection is used, and a call on an unbound profile slot is refused. So the IBM i user profile of the bound connection decides what anyone who can message the bot can do. Bind a bot's agent to a read-only service profile.
+- **The caller.** A Slack run has no caller. Its tool calls run on the connections the agent's sources name, as a scheduled run's do, and it cannot name another connection for the run. So the login of each source's connection decides what anyone who can message the bot can do. Run a bot's agent on a read-only login.
 - **The user.** The run's `user_id` is the Slack member id (`U…`), so each member has their own sessions and memories.
-- **Writes.** A confirmation-required tool pauses the run and shows Approve and Deny in the thread. The member who sent the message decides. The bound connection's access (`read call` by default) and the profile's authority still apply. This holds for an agent in approval mode `bypass` too.
+- **Writes.** A confirmation-required tool pauses the run and shows Approve and Deny in the thread. The member who sent the message decides. The source connection's access and the login's authority still apply. This holds for an agent in approval mode `bypass` too.
 - **Ixora Assistant.** `default_role` is the role agno checks a Slack member's permissions with. Ixora Assistant runs other agents and reads the Company, so its bot is refused without one (`422 default_role_required`). The role `scheduler` belongs to the scheduler's own service account and is refused as a default role (`409 role_reserved`).
-- **`IXORA_AUTH=none`.** No bot is mounted. A run with no caller is `local`'s in that mode, so every Slack member would run on `local`'s default connection.
+- **`IXORA_AUTH=none`.** No bot is mounted. A run with no caller is `local`'s in that mode, so every Slack member would act as the admin `local`.
 
 ## What a Slack run skips
 
@@ -43,16 +43,16 @@ A Slack run starts inside the API process, not through the run routes. `interfac
 - Each run and each continue is logged (`slack.run`, `slack.continue`) with the agent, the run id and the Slack member. The run itself is stored as any run is. There is no row in the decision trail.
 - Each continue of a paused run (an Approve or Deny click, or a cancel) holds the same claim as a REST continue ([architecture.md](architecture.md)), so a click and `ixora agents continue` on one run cannot both execute its confirmed calls.
 - A Slack run never runs under the `bypass` approval mode. Its confirmation-required tools pause, whatever the agent's mode or the instance default (`app/_approval_mode.py`). This holds in agno's durable queue worker too, where an Ixora Assistant turn and the background runs it starts execute: the mark travels on the authority agno saves with the ticket (`auth/context.py`). Only the member who sent the message can approve, deny or stop the run.
-- The run guard does not run, so an unbound slot is refused at the tool call, not before the run starts.
+- The run guard does not run, so a source whose connection was removed or whose owner is disabled is refused at the tool call, not before the run starts.
 
 ## Set up a Slack app
 
 1. Create a Slack app in your workspace. Turn on **Agents & AI Apps**. In **App Home**, turn on the Messages Tab and allow users to send messages. Give it the bot scopes `app_mentions:read`, `assistant:write`, `channels:read`, `chat:write` and `im:history`. Add `channels:history` for thread context in public channels (`groups:history` in private channels) and `users:read` for member names. The history scope also lets the bot read a message someone links from the same conversation (see [Linked messages](#linked-messages)).
 2. Install it, then copy the Bot User OAuth Token and the Signing Secret.
-3. Bind the agent, add the bot, and restart the API:
+3. Apply the agent on a read-only connection from a clone of [ixora-ai/ibmi-examples](https://github.com/ixora-ai/ibmi-examples), add the bot, and restart the API:
 
    ```bash
-   ixora agents bind ibmi-agent svc@ACMEDEV
+   ixora agents apply ibmi-agents/ibmi-agent --connection system=acmedev
    ixora interfaces add slack --agent ibmi-agent    # asks for the bot token and the signing secret
    ```
 

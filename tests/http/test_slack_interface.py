@@ -8,8 +8,8 @@ prove:
 
 - a signed event reaches the agent with no ixora token, and an unsigned or
   wrongly signed one is refused with 403 and runs nothing;
-- the run has no caller (``runtime.resolve.run_caller`` is ``None``), also for
-  a Slack member whose id is an ixora user's name, so only bindings apply;
+- the run has no caller (``runtime.resolve.acting_principal`` is ``None``),
+  also for a Slack member whose id is an ixora user's name;
 - the run is marked (``auth.context.interface_run``);
 - no other route became public.
 """
@@ -40,7 +40,7 @@ import interfaces.router as router_mod
 from auth.context import current_principal, interface_run
 from auth.principals import Principal
 from interfaces import interfaces_router, slack
-from runtime.resolve import run_caller
+from runtime.resolve import acting_principal
 from tests.http.conftest import Callers
 from vault import SecretRef
 
@@ -464,7 +464,7 @@ def served(
     agent = Agent(id="ibmi-agent", name="IBM i Agent")
 
     def arun(input: Any, **kwargs: Any) -> Any:
-        caller = run_caller(kwargs.get("user_id"))
+        caller = acting_principal()
         seen.append(
             {
                 "input": input,

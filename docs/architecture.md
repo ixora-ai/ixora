@@ -4,11 +4,11 @@
 
 | Service | Port | Runs | Purpose |
 |---|---|---|---|
-| `agentos-db` | 5432 | Postgres + pgvector | Sessions, memory, embeddings, and the `ixora` schema (principals, vault, connections, bindings) |
-| `agentos-api` | 8000 | `uvicorn app.main:app` | FastAPI/AgentOS backend. Runs every IBM i tool call in-process over Mapepire |
+| `agentos-db` | 5432 | Postgres + pgvector | Sessions, memory, embeddings, and the `ixora` schema (principals, vault, connections, agent sources) |
+| `agentos-api` | 8000 | `uvicorn app.main:app` | FastAPI/AgentOS backend. Runs every IBM i tool call in-process over Mapepire, and runs MCP Toolbox child processes for the other source types |
 | `carbon-ui` | 3000 | Next.js 16 | Chat UI |
 
-The API reaches the IBM i directly over the Mapepire WebSocket protocol (port 8076 by default). There is no MCP container. The `rag` compose profile adds OpenSearch and a retrieval API; see [docker-guide.md](docker-guide.md).
+The API reaches an IBM i directly over the Mapepire WebSocket protocol (port 8076 by default). Every other source type (Postgres, MySQL, SQLite and the other MCP Toolbox for Databases types) runs in a Toolbox child process that the API starts for an agent on first use and stops when it is idle ([toolbox/README.md](../toolbox/README.md)). There is no MCP container. The `rag` compose profile adds OpenSearch and a retrieval API; see [docker-guide.md](docker-guide.md).
 
 ## IBM i execution
 
@@ -16,10 +16,10 @@ The API reaches the IBM i directly over the Mapepire WebSocket protocol (port 80
 
 Each tool call runs on a stored connection, chosen by `runtime.resolve.resolve_target`:
 
-1. The tool's profile slot comes from the stored agent definition.
-2. The slot runs on its binding (`ixora.agent_bindings`), if one covers the agent.
-3. Otherwise it runs on the caller's default connection, when the agent is code-defined or the caller applied its running version.
-4. Otherwise the call is refused with `RUNTIME_PROFILE_UNBOUND`.
+1. The tool's source comes from the stored agent definition, never from the run form.
+2. The source runs on the connection a person named for this run (`ixora agents run --connection <source>=<name>`, only when the manifest sets `allow_override: true`), else on the connection the apply stored for it (`ixora.agent_sources`). The call runs at the narrower of the source's access and the connection's.
+3. A code-defined agent or team has no source, and neither has a stored one that no manifest defines. When one of them has IBM i tools, its IBM i calls are refused, and the run guard refuses its runs up front with 409 `agent_needs_conversion`. A code-defined team counts as having IBM i tools when its own tools or those of any member include `IBMiToolkit`. agno serves only the deployment's top-level code agents and teams ahead of a stored component with the same id, so the run guard and `GET /agents/{id}/runtime` judge those code components. A stored component that shares its id with a code team member or a workflow step is what agno serves, so they judge the stored component instead.
+4. A source whose connection was removed and a connection whose owner is disabled are refused with `RUNTIME_CONNECTION_UNAVAILABLE`.
 
 The connection's password comes from the vault. Every job checks the connection's pinned TLS certificate before it sends the password. The client fails closed: a TLS server with no pin and no CA is refused before anything is sent (`ignore_unauthorized=True` exists for tests only). The pool identity's credential digest is keyed per process (HMAC), and logs print only `user@host:port`. Full rules: [agent-runtime/README.md](agent-runtime/README.md).
 
@@ -68,7 +68,7 @@ MapepireBackend            in-process, to the IBM i on port 8076
 - Tool YAML defines toolsets by domain (for example `performance`, `job_management`). An agent is granted the toolsets it needs; the names set the toolkit's scope.
 - YAML tools are not registered one by one. The agent reaches them through `list_toolsets`, `list_tools`, `describe_tool`, `run_tool` and `run_write_tool`. A run is refused until `describe_tool` has been called for that tool in the session.
 - `enabled: false` hides a tool. Parameter constraints (`enum`, `min`/`max`, `minLength`/`maxLength`, `pattern`, `itemType`) are enforced before the statement is sent; arrays expand to `IN (?, ?, ?)`. A `sensitive: true` parameter's value is masked in the logs and in its run's stored rows once the tool runs, and in its spans on a best-effort basis ([Redaction](#redaction)).
-- In an agent manifest, a tool may name the profile slot it runs under (`profile:`).
+- In an agent manifest, an `ibmi-sql` tool names the source it runs on (`source:`).
 - Every agent also gets the toolkit's fixed surface: `validate_and_run_sql`, `validate_sql`, `run_cl`, `discover_services`, `list_schemas`, `list_tables`, `list_columns`, `list_related` and `describe`. `run_sql` exists but is not registered: the model's SQL entry point is the validated, confirmation-gated `validate_and_run_sql`.
 
 Module map and error codes: [agents/tools/ibmi/README.md](../agents/tools/ibmi/README.md).
@@ -81,7 +81,7 @@ Postgres + pgvector holds all persistent state:
 - **Runs** in `agno_runs`, one row per run. agno 3.0 moved runs out of `agno_sessions.runs`. The old column stays as a backup until someone runs `PostgresDb.cleanup_legacy_runs_column()` by hand.
 - **Memory and learning stores.** See [learning.md](learning.md).
 - **Knowledge embeddings.** PgVector hybrid search. See [knowledge.md](knowledge.md).
-- **The `ixora` schema** (`db/tables.py`): principals, sign-in keys, one-time codes, the shipped role templates applied (`role_templates`), each service account's role (`service_account_roles`), vault secrets and audit, connections, toolkits (external MCP servers, see [toolkits.md](toolkits.md)), agent bindings, agent wiring, model providers, the model catalog rows, and the schema's fingerprint (`schema_version`, see [below](#the-ixora-schema)).
+- **The `ixora` schema** (`db/tables.py`): principals, sign-in keys, one-time codes, the shipped role templates applied (`role_templates`), each service account's role (`service_account_roles`), vault secrets and audit, connections, toolkits (external MCP servers, see [toolkits.md](toolkits.md)), agent sources (`agent_sources`), per-run connection overrides (`run_overrides`), agent wiring, model providers, the model catalog rows, and the schema's fingerprint (`schema_version`, see [below](#the-ixora-schema)).
 - **Roles** in agno's role store, `ai.agno_authz_*`: each role's scopes, each person's role, agno's change trail of both, and its decision trail of each authenticated request (pruned past `IXORA_AUDIT_RETENTION_DAYS`; both trails are read by admins at `GET /authz/audit` and `/authz/decisions`). ixora writes them through `auth.roles.role_store()` ([auth/authentication.md → Roles](auth/authentication.md#roles)).
 - **Platform skills** in `ixora_skills`. See [skills.md](skills.md).
 
@@ -103,7 +103,8 @@ Where it applies:
   - spans, best effort: the tool's span and the later spans of its trace are masked. These spans can still hold the value: the model span that first carries the call's argument (it is stored before the tool runs), every model span of a run continued after an approval (agno traces each of its model calls on its own), and every span of a run that agno moves to a new trace (a run started inside another trace). The session row and other runs keep the value as typed.
 
   So a person's own IBM i password, toolkit header or Basic value that reaches their run is stored as typed unless it matches password syntax or a credential shape. A pending, running or paused run is stored unmasked, because the job queue and the confirmation step read it back to carry on; its final save masks it, as does a terminal write that carries only a status (the job queue's cancel of a paused run). A paused run cancelled without the job queue stays PAUSED (agno records only the intent), so it is stored as is. The model and the caller still see the unmasked text during the run.
-- **Offloaded tool results and agent files are not masked.** agno writes an offloaded tool result's payload, and every file of an agent's `filesystem`, through the database engine directly; only a tool result's index row (its preview) is masked. Stored agents and teams therefore cannot set `offload_tool_results` or agno's `filesystem` key ([agent-builder.md](agent-builder.md#the-manifest)). A manifest agent's `filesystem` setting compiles to `dependencies.filesystem` instead, and the load hook attaches file tools on the instance database only ([filesystems.md](filesystems.md)).
+- **Files are masked on write.** agno writes files (a file store in `fs.agno_fs`, the Company files, the Company and Goal wikis) through the database engine directly, so the database object above never sees them. Every member can read a shared store and the Company files, so `filesystems.masking`, installed at boot by `app.factory`, wraps agno's `FileSystem.write`, `awrite`, `append` and `aappend`, through which every text write passes (the file tools, `replace_lines`, `CompanyFiles` and its `/company` routes, `write_wiki`). It masks the text before agno stores it with what a session row is masked with: credential shapes and password syntax, and the instance's own long values; never a person's values. agno's size limits count the masked text, and `append` with `unique` compares masked lines. Content that is not text is stored as given. The boot stops if agno no longer has those methods.
+- **Offloaded tool results are not masked.** agno writes an offloaded tool result's payload through the database engine directly; only a tool result's index row (its preview) is masked. Stored agents and teams therefore cannot set `offload_tool_results` or agno's `filesystem` key ([agent-builder.md](agent-builder.md#the-manifest)). A manifest agent's `filesystem` setting compiles to `dependencies.filesystem` instead, and the load hook attaches file tools on the instance database only ([filesystems.md](filesystems.md)).
 - **Learnings** (the learnings table and the learned-knowledge base) are shared across users. They are masked with `skills.secret_scan.redact` (credential shapes and password syntax) alone.
 - **Logs** mask every known value and password syntax. A log-record factory masks every record's message, traceback and stack text, for every logger, `agno` included. `app.factory` also masks `extra` fields where it prints them, and sends uncaught exceptions (main thread, other threads, unraisable) through logging. The `websockets` logger stays at `WARNING`: at `DEBUG` it logs the Mapepire upgrade's `Authorization` header.
 
@@ -114,8 +115,8 @@ Redaction is a safety net, not a guarantee: a password in free text, with no syn
 `db/migrate.py:migrate_databases()` runs from `app/main.py` before the first `create_agent_os()`. AgentOS creates its tables on construction, and an agno 3.0 `PostgresDb` refuses to open a table still in the 2.x shape. It covers what agno does not:
 
 1. agno's `MigrationManager` over the main database. Since agno 3.3 it also covers Company OS: it renames the Products tables to Goals (`ai.agno_company_goals_details`, `ai.agno_company_goals`), renames `product_id` to `goal_id` and `purpose` to `objective`, rewrites the stored Routine schedules, and moves the Company files into one `company` namespace in `fs.agno_fs` ([below](#the-agno-33-company-migration)).
-2. The same manager, with `table_type="knowledge"`, over each knowledge base's `*_contents` database (`security_knowledge_contents`, `user_knowledge_contents`, `ibmi_learned_knowledge_contents`). agno's `POST /databases/all/migrate` walks only the session databases, so it never reaches these.
-3. A `user_id` column and index on each PgVector table (`security_knowledge`, `user_knowledge`, `ibmi_learned_knowledge`). agno leaves vector tables to the operator.
+2. The same manager, with `table_type="knowledge"`, over each knowledge base's `*_contents` database (`security_knowledge_contents`, `user_knowledge_contents`, `learned_knowledge_contents`). agno's `POST /databases/all/migrate` walks only the session databases, so it never reaches these.
+3. A `user_id` column and index on each PgVector table (`security_knowledge`, `user_knowledge`, `learned_knowledge`). agno leaves vector tables to the operator.
 4. agno's six authorization tables in the main database (`db/migrate.py:ensure_authz_tables()`): `ai.agno_authz_policy`, `_grouping`, `_roles`, `_users`, `_audit` and `_decisions`. agno creates them on first use, not with its other tables, and the `ixora` sync below writes to two of them. The same call runs first when instance secrets are exported (`vault/env.py`), because that export is the boot's first `ixora` sync; it runs before the boot lock, so it holds the `ixora` sync lock while it creates tables. It also creates `ai.agno_service_accounts`, which ixora's mint inserts into.
 5. agno 3.2's three metrics tables in the main database (`db/migrate.py:ensure_metrics_tables()`): `ai.agno_component_metrics`, `ai.agno_aggregate_metrics` and `ai.agno_metrics_refreshes`. AgentOS refreshes metrics into them at startup and every 60 seconds. No agno migration covers them; agno creates them in its lifespan, without a lock, so the boot creates them first, under the `ixora` sync lock.
 6. agno's Company OS, durable queue and file-store tables (`db/migrate.py:ensure_company_tables()`): `ai.agno_company_goals_details`, `ai.agno_company_goals`, `_sources`, `_projects` and `_tasks`, the job queue `ai.agno_jobs`, and `fs.agno_fs`, the files of the Company wiki, each Goal and each Task, each person's Ixora Assistant notes and the manifest agents' stores, in a schema of its own (the database role must be able to create schema `fs`). It runs after step 1 and creates only what is missing: on a new database, all of them. agno creates them on first use, or the jobs table when the queue worker starts; the boot creates them under the `ixora` sync lock.
@@ -220,10 +221,7 @@ UnreachedRecorder → CORS → MCPRouting → TrailingSlash → agno RunAuthoriz
 
 agno's audit trail is on in token mode: the change trail of role and assignment changes and the decision trail of each authenticated request, both in `ai.agno_authz_*` and readable by admins only (`ixora audit`). The decision trail is pruned past `IXORA_AUDIT_RETENTION_DAYS`. See [auth/README.md → Audit trail](../auth/README.md#audit-trail).
 
-IBM i credentials are not part of authentication. A principal stores connections (`ixora connections add`: host, user profile, password in the vault, pinned TLS certificate) and binds them to agents' profile slots (`ixora agents bind`). A principal's default connection (their first, or the one set with `ixora connections default <name>`) fills unbound slots of code-defined agents and of agents they applied, for them only, and any slot whose binding allows override. Refusals:
-
-- `POST /agents/{id}/runs` for an agent with a slot that neither a binding nor the caller's default fills: `409 profile_unbound`.
-- A schedule, or a scheduled run, for an agent with an unbound slot: `409 bindings_required`. Scheduled runs use bindings only.
+Database credentials are not part of authentication. A principal stores connections (`ixora connections add`: a typed source document, with its secrets in the vault and, for an IBM i, a pinned TLS certificate). An agent's manifest names the connection each of its sources runs on, or the apply maps one (`ixora agents apply <dir> --connection <source>=<name>`), and every caller and schedule runs on it. The run guard refuses a run or a schedule whose sources cannot run, before the agent loads (`409 source_connection_gone`, `409 connection_owner_disabled`): [auth/connections.md → Run guard](auth/connections.md#run-guard).
 
 ixora's routes refuse with `{"detail": "<message>", "error_id": "<code>"}`. Full reference: [auth/README.md](../auth/README.md).
 
@@ -239,7 +237,7 @@ The full request lifecycle, from sign-in to the IBM i job, is in [docs/auth/READ
   | Route | Allowance |
   |---|---|
   | `POST /auth/login` | 16 KiB |
-  | `POST /manifests:apply`, `POST /manifests:diff`, `PUT /agents/{id}/bindings`, `POST /connections/{ref}/explore`, `POST /skills` | 4 MiB |
+  | `POST /manifests:apply`, `POST /manifests:diff`, `POST /connections/{ref}/explore`, `POST /skills` | 4 MiB |
   | `POST /agents/{id}/runs`, `POST /teams/{id}/runs` (attachments), `POST /knowledge/content` (uploads) | 32 MiB |
   | Every other route | 1 MiB |
 
@@ -309,7 +307,6 @@ agno continues a paused run without claiming it, so two continues of one run tha
 | `app/main.py` | The AgentOS API. Loads `app/config/deployments/full.yaml` (or `IAASSIST_DEPLOYMENT_CONFIG`) through `app/factory.py`. Starts the Mapepire pool sweeper, in token mode the daily prune of the decision trail, and by default the schedule poller (`IXORA_SCHEDULER`), the durable queue worker (`IXORA_DURABLE_QUEUE`) and Company OS with Ixora Assistant (`IXORA_COMPANY`, [deployment.md](deployment.md#company-os-and-ixora-assistant)) |
 | `app/packs/` | The component registry: packs of agents, teams, workflows and knowledge. See [deployment.md](deployment.md) |
 | `app/config/app.yaml` | Quick-prompt suggestions shown in the UI |
-| `cli.py` | Local REPL or one-shot run of a code agent: `uv run python cli.py --list`, `--agent security`, `--prompt '…'`. It has no request principal, so its IBM i calls use bindings only (under `IXORA_AUTH=none` they run as `local`). It needs the stack's database and vault key file |
 
 ## Directory structure
 
@@ -318,8 +315,6 @@ ixora/
 ├── agents/                 Code agents, instructions/, model helpers (base.py, config.py)
 │   ├── tools/ibmi/         IBMiToolkit and the Mapepire backend (see its README)
 │   └── utils/              Shared instruction blocks, ixora_tools(), web context
-├── teams/                  ibmi_team.py: the coordinating team
-├── workflows/              security_assessment.py (not deployed by default)
 ├── knowledge/              Curated knowledge bases
 ├── learning/               The shared learning machine
 ├── tools/                  SQL tool YAML and the compiled toolsets.json
@@ -327,13 +322,15 @@ ixora/
 ├── app/
 │   ├── main.py, factory.py
 │   ├── packs/              Component registry (catalog/ holds the packs)
-│   ├── manifest/           Manifest v2: compile, apply, diff, checks
+│   ├── manifest/           Manifest v3: compile, apply, diff, checks
 │   └── config/             app.yaml, deployments/
 ├── auth/                   Principals, sign-in, access JWTs, roles, caller middleware, audit
 ├── vault/                  AES-256-GCM secrets, key file, audit
-├── connections/            Stored IBM i connections and exploration
+├── connections/            Stored connections (IBM i and Toolbox types) and exploration
+├── sources/                An agent's sources: their connections, secrets and Toolbox configuration
+├── toolbox/                MCP Toolbox child processes for non-IBM i sources
 ├── providers/              Model providers: store, routes, probe, key refresh
-├── runtime/                Bindings, model wiring, target resolution, run guard
+├── runtime/                Source resolution, run overrides, model wiring, run guard
 ├── registry/               Agno registry: models, databases, toolkit
 ├── skills/                 Platform skills store and routes
 ├── toolkits/               External MCP servers: store, routes, URL guard, runtime MCPTools
@@ -341,7 +338,6 @@ ixora/
 ├── config/                 Typed settings (source of example.env)
 ├── dev/sandbox/            Isolated API + CLI sandbox on Podman
 ├── _archive/               Experimental code, excluded from lint and coverage
-├── agent_models.yaml       Model defaults and per-agent overrides
-├── cli.py                  Local agent runner
+├── agent_models.yaml       Model defaults
 └── carbon-ui/              Next.js 16 UI
 ```

@@ -23,8 +23,6 @@ tools:
           AND (:source_library_filter = '' OR LIBRARY_NAME = UPPER(:source_library_filter))
         ORDER BY SAVE_TIMESTAMP DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -55,8 +53,6 @@ tools:
           AND (:library_filter = '' OR SAVE_FILE_LIBRARY = UPPER(:library_filter))
         ORDER BY SAVE_TIMESTAMP DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -93,8 +89,6 @@ tools:
           DETAILED_INFO => 'ALL'))
         ORDER BY LIBRARY_NAME, OBJECT_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -120,8 +114,6 @@ tools:
         WHERE :status_filter = '' OR DEVICE_STATUS = UPPER(:status_filter)
         ORDER BY DEVICE_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -147,8 +139,6 @@ tools:
         WHERE :status_filter = '' OR STATUS = UPPER(:status_filter)
         ORDER BY VOLUME_IDENTIFIER
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true

@@ -1,4 +1,5 @@
-"""Static checks of tool SQL, and the ``requires`` they suggest per slot.
+"""Static checks of tool SQL, and the ``requires`` they suggest per ibmi
+source.
 
 ``QSYS2.PARSE_STATEMENT`` is faked with rows shaped as a real IBM i returns
 them for the same statements (``USAGE_TYPE`` values captured on 7.4), so the
@@ -27,7 +28,12 @@ from app.manifest.checks import (
 )
 from mapepire import MapepireConnectionError, MapepireLookupBusy
 from runtime.authority import SYSTEM_TABLE_NAMES
-from tests.fixtures.manifests import ORDER_HOLDS_DIR, load_bundle, stub_platform
+from tests.fixtures.manifests import (
+    ORDER_HOLDS_DIR,
+    load_bundle,
+    stub_named_connections,
+    stub_platform,
+)
 
 
 def _row(
@@ -126,6 +132,7 @@ class _FakeConnections:
 @pytest.fixture(autouse=True)
 def platform(monkeypatch) -> None:
     stub_platform(monkeypatch)
+    stub_named_connections(monkeypatch)
 
 
 @pytest.fixture
@@ -155,41 +162,45 @@ def definition(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def found(result: CheckResult) -> list[tuple[str, str | None, str, str]]:
-    return [(c.level, c.tool, c.slot, c.message) for c in result.checks]
+    return [(c.level, c.tool, c.source, c.message) for c in result.checks]
 
 
 def _add_tool(body: dict[str, Any], name: str, statement: str, slot: str) -> None:
-    body["manifest"]["tools"]["ibmi"] = {
-        **body["manifest"]["tools"].get("ibmi", {}),
-        name: {
-            "description": f"The {name} tool.",
-            "statement": statement,
-            "profile": slot,
-        },
+    body["manifest"].setdefault("tools", {})[name] = {
+        "type": "ibmi-sql",
+        "source": slot,
+        "description": f"The {name} tool.",
+        "statement": statement,
     }
 
 
 def _agent(
     tools: dict[str, str], requires: dict[str, Any] | None = None
 ) -> dict[str, Any]:
-    """A one-slot agent: the implicit ``default`` slot, or ``jobs`` declaring
-    ``requires``."""
-    body: dict[str, Any] = {
+    """A one-source agent: source ``default`` without ``requires``, or
+    ``jobs`` declaring ``requires``."""
+    source = "default" if requires is None else "jobs"
+    doc: dict[str, Any] = {"type": "ibmi", "connection": "acmedev"}
+    if requires is not None:
+        doc["requires"] = requires
+    return {
         "manifest": {
+            "apiVersion": "ixora/v3",
             "kind": "Agent",
             "id": "probe",
             "name": "Probe",
+            "sources": {source: doc},
             "tools": {
-                "ibmi": {
-                    name: {"description": f"The {name} tool.", "statement": sql}
-                    for name, sql in tools.items()
+                name: {
+                    "type": "ibmi-sql",
+                    "source": source,
+                    "description": f"The {name} tool.",
+                    "statement": sql,
                 }
+                for name, sql in tools.items()
             },
         }
     }
-    if requires is not None:
-        body["manifest"]["profiles"] = {"jobs": {"requires": requires}}
-    return body
 
 
 DEFAULT = {"default": _target("adam@acmedev")}
@@ -225,7 +236,7 @@ def _ref(
 ) -> dict[str, Any]:
     return {
         "tool": tool,
-        "slot": slot,
+        "source": slot,
         "object": obj,
         "type": kind,
         "usage": usage,
@@ -252,7 +263,7 @@ def test_to_markers_replaces_parameters_outside_literals() -> None:
 
 async def test_the_spec_agent_declares_everything_its_tools_use(connections) -> None:
     connections.tables = ORDLIB
-    result = await static_checks(definition(load_bundle(ORDER_HOLDS_DIR)), BOTH, [])
+    result = await static_checks(definition(load_bundle(ORDER_HOLDS_DIR)), BOTH)
     assert result.checks == []
     # Each statement is parsed through its own slot's connection, markers bound.
     by_target = sorted(target for target, _ in connections.parsed)
@@ -269,24 +280,24 @@ async def test_undeclared_and_unused_objects(connections) -> None:
     _add_tool(
         body, "line_items", "SELECT * FROM ORDLIB.ORDDTL WHERE ORDNO = :o", "inspect"
     )
-    release = body["manifest"]["profiles"]["release"]["requires"]
+    release = body["manifest"]["sources"]["release"]["requires"]
     release["objects"] = []  # the ORDLIB *LIB line
     release["sql_privileges"].append(
         {"privilege": "SELECT", "on": "TABLE ORDLIB.ORDHDR"}
     )
-    result = await static_checks(definition(body), BOTH, [])
+    result = await static_checks(definition(body), BOTH)
     assert found(result) == [
         (
             "warning",
             "line_items",
             "inspect",
-            "ORDLIB/ORDDTL is not in profiles.inspect.requires.objects",
+            "ORDLIB/ORDDTL is not in sources.inspect.requires.objects",
         ),
         (
             "warning",
             "release_hold",
             "release",
-            "library ORDLIB (*LIB) is not in profiles.release.requires.objects",
+            "library ORDLIB (*LIB) is not in sources.release.requires.objects",
         ),
         (
             "warning",
@@ -299,9 +310,9 @@ async def test_undeclared_and_unused_objects(connections) -> None:
 
 async def test_undeclared_routine_and_unqualified_names(connections) -> None:
     body = load_bundle(ORDER_HOLDS_DIR)
-    body["manifest"]["profiles"]["release"]["requires"]["sql_privileges"] = []
+    body["manifest"]["sources"]["release"]["requires"]["sql_privileges"] = []
     _add_tool(body, "loose", "SELECT * FROM ORDHDR", "inspect")
-    result = await static_checks(definition(body), BOTH, [])
+    result = await static_checks(definition(body), BOTH)
     assert found(result) == [
         (
             "warning",
@@ -315,14 +326,14 @@ async def test_undeclared_routine_and_unqualified_names(connections) -> None:
             "release_hold",
             "release",
             "EXECUTE ON PROCEDURE ORDLIB.RELEASE_HOLD is not in "
-            "profiles.release.requires.sql_privileges",
+            "sources.release.requires.sql_privileges",
         ),
     ]
 
 
 async def test_declared_only_tools_suppress_the_unused_check(connections) -> None:
     body = load_bundle(ORDER_HOLDS_DIR)
-    inspect = body["manifest"]["profiles"]["inspect"]["requires"]
+    inspect = body["manifest"]["sources"]["inspect"]["requires"]
     inspect["objects"].append(
         {"object": "ORDLIB/ORDDTL", "type": "*FILE", "authority": "*USE"}
     )
@@ -330,7 +341,7 @@ async def test_declared_only_tools_suppress_the_unused_check(connections) -> Non
     _add_tool(body, "cl", "CALL QSYS2.QCMDEXC(:command)", "inspect")
     _add_tool(body, "catalog", "SELECT 1 FROM SYSIBM.SYSDUMMY1", "release")
     _add_tool(body, "free_form", ":sql", "release")
-    result = await static_checks(definition(body), BOTH, [])
+    result = await static_checks(definition(body), BOTH)
     # ACTIVE_JOB_INFO needs nothing with its default DETAILED_INFO: no check,
     # and never the old "declare the special authorities" note.
     assert found(result) == [
@@ -357,7 +368,7 @@ async def test_declared_ibm_objects_are_never_reported_unused(connections) -> No
     """IBM schemas are not compared: PARSE_STATEMENT names QSYS2 services by
     their SQL names, the manifest declares them in CL form."""
     body = load_bundle(ORDER_HOLDS_DIR)
-    inspect = body["manifest"]["profiles"]["inspect"]["requires"]
+    inspect = body["manifest"]["sources"]["inspect"]["requires"]
     inspect["objects"] += [
         {"object": "QSYS2", "type": "*LIB", "authority": "*EXECUTE"},
         {"object": "QSYS2/SYS_STATUS", "type": "*FILE", "authority": "*USE"},
@@ -365,14 +376,14 @@ async def test_declared_ibm_objects_are_never_reported_unused(connections) -> No
     inspect["sql_privileges"] = [
         {"privilege": "EXECUTE", "on": "FUNCTION QSYS2.ACTIVE_JOB_INFO"}
     ]
-    result = await static_checks(definition(body), BOTH, [])
+    result = await static_checks(definition(body), BOTH)
     assert [c for c in result.checks if "declared but" in c.message] == []
 
 
 async def test_parse_failure_is_a_note(connections) -> None:
     body = load_bundle(ORDER_HOLDS_DIR)
     _add_tool(body, "broken", "SELECT BROKEN FROM", "release")
-    result = await static_checks(definition(body), BOTH, [])
+    result = await static_checks(definition(body), BOTH)
     assert found(result) == [
         (
             "note",
@@ -397,7 +408,7 @@ async def test_an_unreachable_host_is_a_note_that_does_not_say_why(
     monkeypatch.setattr(connections, "query", unreachable)
     caplog.set_level("INFO", logger=checks_mod.__name__)
     tools = {"headers": "SELECT * FROM ORDLIB.ORDER_HEADERS"}
-    result = await static_checks(definition(_agent(tools)), DEFAULT, [])
+    result = await static_checks(definition(_agent(tools)), DEFAULT)
 
     [note] = [c.message for c in result.checks if c.tool == "headers"]
     assert note.startswith("could not parse the statement: could not reach the IBM i")
@@ -419,7 +430,7 @@ async def test_a_busy_lookup_is_a_note_that_says_try_again(
 
     monkeypatch.setattr(connections, "query", busy)
     tools = {"headers": "SELECT * FROM ORDLIB.ORDER_HEADERS"}
-    result = await static_checks(definition(_agent(tools)), DEFAULT, [])
+    result = await static_checks(definition(_agent(tools)), DEFAULT)
 
     [note] = [c.message for c in result.checks if c.tool == "headers"]
     assert note == (
@@ -429,38 +440,15 @@ async def test_a_busy_lookup_is_a_note_that_says_try_again(
     )
 
 
-async def test_unbound_slots_are_skipped_with_one_note(connections) -> None:
-    result = await static_checks(
-        definition(load_bundle(ORDER_HOLDS_DIR)),
-        {"release": BOTH["release"]},
-        ["inspect"],
-    )
-    assert found(result) == [
-        (
-            "note",
-            None,
-            "inspect",
-            "profile 'inspect' is not bound: its tools were not checked",
-        )
-    ]
-    assert [target for target, _ in connections.parsed] == ["ohrelease@acmedev"]
-    assert list(result.suggested) == ["release"]
-    assert {r.slot for r in result.references} == {"release"}
-
-
-async def test_nothing_bound_needs_no_connection(monkeypatch) -> None:
+async def test_no_targets_needs_no_connection(monkeypatch) -> None:
     def unavailable() -> Any:
         raise AssertionError("no connection is needed")
 
     monkeypatch.setattr(checks_mod, "get_connections_service", unavailable)
-    result = await static_checks(
-        definition(load_bundle(ORDER_HOLDS_DIR)), {}, ["inspect", "release"]
-    )
-    assert [c.slot for c in result.checks] == ["inspect", "release"]
-    # A bound slot whose connection could not be resolved is neither checked
-    # nor called unbound (apply reports why it was skipped).
+    # A source whose connection could not be resolved is not checked (apply
+    # reports why it was skipped).
     assert await static_checks(
-        definition(load_bundle(ORDER_HOLDS_DIR)), {}, []
+        definition(load_bundle(ORDER_HOLDS_DIR)), {}
     ) == CheckResult([], [], {})
 
 
@@ -469,21 +457,21 @@ async def test_a_table_matches_under_either_of_its_names(connections) -> None:
     one file, so neither side is reported."""
     connections.tables = [*ORDLIB, ("ORDLIB", "ORDER_LINES", "ORDLIB", "ORDDTL")]
     body = load_bundle(ORDER_HOLDS_DIR)
-    body["manifest"]["profiles"]["inspect"]["requires"]["objects"].append(
+    body["manifest"]["sources"]["inspect"]["requires"]["objects"].append(
         {"object": "ORDLIB/ORDDTL", "type": "*FILE", "authority": "*USE"}
     )
     _add_tool(body, "lines", "SELECT * FROM ORDLIB.ORDER_LINES", "inspect")
 
-    assert (await static_checks(definition(body), BOTH, [])).checks == []
+    assert (await static_checks(definition(body), BOTH)).checks == []
 
     # Declared by its SQL name, used by its system name: the same.
     body = load_bundle(ORDER_HOLDS_DIR)
-    body["manifest"]["profiles"]["inspect"]["requires"]["objects"].append(
+    body["manifest"]["sources"]["inspect"]["requires"]["objects"].append(
         {"object": "ORDLIB/ORDER_LINES", "type": "*FILE", "authority": "*USE"}
     )
     _add_tool(body, "lines", "SELECT * FROM ORDLIB.ORDDTL", "inspect")
 
-    assert (await static_checks(definition(body), BOTH, [])).checks == []
+    assert (await static_checks(definition(body), BOTH)).checks == []
 
 
 # ---------------------------------------------------------------------------
@@ -497,7 +485,7 @@ ORDLIB_OBJ = {"object": "ORDLIB", "type": "*LIB", "authority": "*EXECUTE"}
 async def test_the_spec_agent_suggests_what_it_declares(connections) -> None:
     """Contract §4.6: order-holds through a connection that sees ORDLIB."""
     connections.tables = ORDLIB
-    result = await static_checks(definition(load_bundle(ORDER_HOLDS_DIR)), BOTH, [])
+    result = await static_checks(definition(load_bundle(ORDER_HOLDS_DIR)), BOTH)
 
     custmas = _req([ORDLIB_LIB, ("ORDLIB/CUSTMAS", "*FILE", "*USE")])
     assert {slot: r.model_dump() for slot, r in result.suggested.items()} == {
@@ -547,9 +535,7 @@ async def test_a_table_under_its_sql_name_suggests_its_system_name(
 ) -> None:
     connections.tables = [("ORDLIB", "ORDER_HEADERS", "ORDLIB", "ORDHDR")]
     result = await static_checks(
-        definition(_agent({"headers": "SELECT * FROM ORDLIB.ORDER_HEADERS"})),
-        DEFAULT,
-        [],
+        definition(_agent({"headers": "SELECT * FROM ORDLIB.ORDER_HEADERS"})), DEFAULT
     )
     assert _refs(result) == [
         _ref(
@@ -574,7 +560,7 @@ async def test_a_changed_table_suggests_change_once(connections) -> None:
             "orders": "SELECT * FROM ORDLIB.ORDHDR H",
         }
     )
-    result = await static_checks(definition(body), DEFAULT, [])
+    result = await static_checks(definition(body), DEFAULT)
     hold = [r for r in result.references if r.tool == "hold"]
     assert [(r.object, r.usage) for r in hold] == [
         ("ORDLIB.ORDDTL", "read"),
@@ -596,9 +582,7 @@ async def test_a_routine_in_a_long_schema_takes_its_system_library(
 ) -> None:
     connections.schemas = {"ORDER_MANAGEMENT": "ORDER00001"}
     result = await static_checks(
-        definition(_agent({"release": "CALL ORDER_MANAGEMENT.RELEASE(:o)"})),
-        DEFAULT,
-        [],
+        definition(_agent({"release": "CALL ORDER_MANAGEMENT.RELEASE(:o)"})), DEFAULT
     )
     assert _refs(result) == [
         _ref(
@@ -616,9 +600,7 @@ async def test_a_routine_in_a_long_schema_takes_its_system_library(
     # Not visible to the profile: EXECUTE only, no library to grant.
     connections.schemas = {}
     result = await static_checks(
-        definition(_agent({"release": "CALL ORDER_MANAGEMENT.RELEASE(:o)"})),
-        DEFAULT,
-        [],
+        definition(_agent({"release": "CALL ORDER_MANAGEMENT.RELEASE(:o)"})), DEFAULT
     )
     assert result.references[0].requires.model_dump() == _req(
         [], ["PROCEDURE ORDER_MANAGEMENT.RELEASE"]
@@ -635,12 +617,12 @@ async def test_a_folded_long_schema_suggestion_leaves_no_warning(connections) ->
     matches the routine's library."""
     connections.schemas = {"ORDER_MANAGEMENT": "ORDER00001"}
     tools = {"release": "CALL ORDER_MANAGEMENT.RELEASE(:o)"}
-    result = await static_checks(definition(_agent(tools)), DEFAULT, [])
+    result = await static_checks(definition(_agent(tools)), DEFAULT)
     folded = result.suggested["default"].model_dump()
     assert folded == _req(
         [("ORDER00001", "*LIB", "*EXECUTE")], ["PROCEDURE ORDER_MANAGEMENT.RELEASE"]
     )
-    result = await static_checks(definition(_agent(tools, folded)), JOBS, [])
+    result = await static_checks(definition(_agent(tools, folded)), JOBS)
     assert result.checks == []
 
 
@@ -657,7 +639,6 @@ async def test_a_delimited_schema_keeps_its_case(connections) -> None:
             )
         ),
         DEFAULT,
-        [],
     )
     note = (
         "No plain system name found for library {} as ADAM: *EXECUTE on it is "
@@ -693,19 +674,19 @@ JOBLOG = "SELECT * FROM TABLE(QSYS2.JOBLOG_INFO('*')) L"
 
 async def test_a_missing_service_authority_is_named(connections) -> None:
     body = _agent({"joblog": JOBLOG}, {"objects": [ORDLIB_OBJ]})
-    result = await static_checks(definition(body), JOBS, [])
+    result = await static_checks(definition(body), JOBS)
     assert found(result)[0] == (
         "warning",
         "joblog",
         "jobs",
         "QSYS2.JOBLOG_INFO needs *JOBCTL to read other users' job logs: add it "
-        "to profiles.jobs.requires.special_authorities",
+        "to sources.jobs.requires.special_authorities",
     )
     assert result.references[0].requires.special_authorities == ["*JOBCTL"]
 
     # Declared: the warning goes away.
     body = _agent({"joblog": JOBLOG}, {"special_authorities": ["*JOBCTL"]})
-    result = await static_checks(definition(body), JOBS, [])
+    result = await static_checks(definition(body), JOBS)
     assert result.checks == []
     assert result.references[0].note == (
         "Needs *JOBCTL to read other users' job logs. A job whose user has "
@@ -720,7 +701,7 @@ async def test_an_accepted_alternative_takes_the_suggestions_place(
     connections,
 ) -> None:
     body = _agent({"job": GET_JOB}, {"special_authorities": ["*JOBCTL"]})
-    result = await static_checks(definition(body), JOBS, [])
+    result = await static_checks(definition(body), JOBS)
     assert result.checks == []
     [reference] = result.references
     assert reference.requires.model_dump() == _req(special=["*JOBCTL"])
@@ -728,7 +709,7 @@ async def test_an_accepted_alternative_takes_the_suggestions_place(
     assert result.suggested["jobs"].function_usage == []
 
     body = _agent({"job": GET_JOB}, {"objects": [ORDLIB_OBJ]})
-    result = await static_checks(definition(body), JOBS, [])
+    result = await static_checks(definition(body), JOBS)
     assert result.references[0].note == (
         "Needs QIBM_DB_SYSMON (or *JOBCTL, QIBM_DB_SQLADM) to see other users' jobs."
     )
@@ -738,7 +719,7 @@ async def test_an_accepted_alternative_takes_the_suggestions_place(
         "job",
         "jobs",
         "QSYS2.GET_JOB_INFO needs QIBM_DB_SYSMON (or *JOBCTL, QIBM_DB_SQLADM) to "
-        "see other users' jobs: add one to profiles.jobs.requires",
+        "see other users' jobs: add one to sources.jobs.requires",
     ) in found(result)
 
 
@@ -751,7 +732,7 @@ async def test_an_alternative_another_service_suggests_takes_the_suggestions_pla
     """JOBLOG_INFO needs *JOBCTL, which GET_JOB_INFO and STACK_INFO accept: one
     *JOBCTL covers all three, and folding it in leaves no warning."""
     tools = {"joblog": JOBLOG, "job": GET_JOB, "stack": STACK}
-    result = await static_checks(definition(_agent(tools)), DEFAULT, [])
+    result = await static_checks(definition(_agent(tools)), DEFAULT)
     assert result.suggested["default"].model_dump() == _req(special=["*JOBCTL"])
     assert {r.object: r.note for r in result.references if r.tool != "joblog"} == {
         "QSYS2.GET_JOB_INFO": "Needs *JOBCTL to see other users' jobs.",
@@ -759,18 +740,18 @@ async def test_an_alternative_another_service_suggests_takes_the_suggestions_pla
     }
 
     result = await static_checks(
-        definition(_agent(tools, {"objects": [ORDLIB_OBJ]})), JOBS, []
+        definition(_agent(tools, {"objects": [ORDLIB_OBJ]})), JOBS
     )
     assert (
         "warning",
         "job",
         "jobs",
         "QSYS2.GET_JOB_INFO needs *JOBCTL to see other users' jobs: add it to "
-        "profiles.jobs.requires.special_authorities",
+        "sources.jobs.requires.special_authorities",
     ) in found(result)
 
     folded = {"special_authorities": ["*JOBCTL"]}
-    result = await static_checks(definition(_agent(tools, folded)), JOBS, [])
+    result = await static_checks(definition(_agent(tools, folded)), JOBS)
     assert result.checks == []
     assert result.suggested["jobs"].model_dump() == _req(special=["*JOBCTL"])
 
@@ -788,7 +769,7 @@ async def test_declared_keys_omit_a_services_note(connections) -> None:
     the named type also joins the reference's requires."""
     tools = {"jobs": ACTIVE_JOBS, "operator": QSYSOPR}
     without = await static_checks(
-        definition(_agent(tools, {"objects": [ORDLIB_OBJ]})), JOBS, []
+        definition(_agent(tools, {"objects": [ORDLIB_OBJ]})), JOBS
     )
     notes = {r.object: r.note for r in without.references}
     assert notes["QSYS2.ACTIVE_JOB_INFO"].startswith("DETAILED_INFO defaults to")
@@ -796,7 +777,7 @@ async def test_declared_keys_omit_a_services_note(connections) -> None:
     assert all(r.requires.model_dump() == _req() for r in without.references)
 
     declared = {"special_authorities": ["*JOBCTL"], "objects": [QSYSOPR_OBJ]}
-    result = await static_checks(definition(_agent(tools, declared)), JOBS, [])
+    result = await static_checks(definition(_agent(tools, declared)), JOBS)
     assert [(r.object, r.note) for r in result.references] == [
         ("QSYS2.ACTIVE_JOB_INFO", None),
         ("QSYS2.MESSAGE_QUEUE_INFO", None),
@@ -820,7 +801,7 @@ async def test_a_declared_queue_a_service_reads_is_referenced(connections) -> No
     reference carries both, neither is unused, and neither is suggested."""
     declared = [("APPLIB", "*LIB", "*EXECUTE"), ("APPLIB/APPMSGQ", "*MSGQ", "*USE")]
     body = _agent({"replies": APPMSGQ}, _req(declared))
-    result = await static_checks(definition(body), JOBS, [])
+    result = await static_checks(definition(body), JOBS)
     assert result.checks == []
     assert _refs(result) == [
         _ref(
@@ -843,7 +824,7 @@ async def test_ibm_routines_outside_the_map_point_at_the_docs(connections) -> No
         },
         {"objects": [ORDLIB_OBJ]},
     )
-    result = await static_checks(definition(body), JOBS, [])
+    result = await static_checks(definition(body), JOBS)
     assert _refs(result) == [
         _ref(
             "quote",
@@ -871,7 +852,7 @@ async def test_a_slot_without_requires_gets_one_note(connections) -> None:
             "orders": "SELECT * FROM ORDLIB.ORDDTL",
         }
     )
-    result = await static_checks(definition(body), DEFAULT, [])
+    result = await static_checks(definition(body), DEFAULT)
     assert found(result) == [
         (
             "warning",
@@ -884,20 +865,20 @@ async def test_a_slot_without_requires_gets_one_note(connections) -> None:
             "note",
             None,
             "default",
-            "profile 'default' declares no requires (optional): suggested_requires "
+            "source 'default' declares no requires (optional): suggested_requires "
             "lists what its tools use (ixora agents diff -o json)",
         ),
     ]
     assert result.suggested["default"].special_authorities == ["*JOBCTL"]
 
     # Nothing beyond *PUBLIC: no note at all.
-    result = await static_checks(definition(_agent({"jobs": ACTIVE_JOBS})), DEFAULT, [])
+    result = await static_checks(definition(_agent({"jobs": ACTIVE_JOBS})), DEFAULT)
     assert result.checks == []
     assert result.suggested == {"default": result.suggested["default"]}
     assert result.suggested["default"].model_dump() == _req()
 
 
-async def test_toolset_tools_are_checked_on_the_tools_profile_slot(
+async def test_toolset_tools_are_checked_on_the_prebuilt_source(
     connections, monkeypatch
 ) -> None:
     """A manifest tool of the same name wins over the toolset's."""
@@ -905,6 +886,7 @@ async def test_toolset_tools_are_checked_on_the_tools_profile_slot(
     monkeypatch.setattr(
         tools_mod, "get_toolset_raw", lambda name: {"tools": ["joblog", "orders"]}
     )
+    monkeypatch.setattr(tools_mod, "get_toolsets", lambda *names: ["joblog", "orders"])
     specs = {
         "joblog": {"statement": JOBLOG},
         "orders": {"statement": "SELECT 1 FROM SYSIBM.SYSDUMMY1"},
@@ -913,8 +895,8 @@ async def test_toolset_tools_are_checked_on_the_tools_profile_slot(
         mapepire_mod, "find_yaml_tool", lambda name, caller: specs.get(name)
     )
     body = _agent({"orders": "SELECT * FROM ORDLIB.ORDDTL"}, {"objects": [ORDLIB_OBJ]})
-    body["manifest"]["tools"]["toolsets"] = ["probe_set"]
-    result = await static_checks(definition(body), JOBS, [])
+    body["manifest"]["prebuilt"] = [{"source": "jobs", "toolsets": ["probe_set"]}]
+    result = await static_checks(definition(body), JOBS)
     assert sorted(statement for _, statement in connections.parsed) == [
         "SELECT * FROM ORDLIB.ORDDTL",
         JOBLOG,
@@ -928,7 +910,7 @@ async def test_toolset_tools_are_checked_on_the_tools_profile_slot(
         "joblog",
         "jobs",
         "QSYS2.JOBLOG_INFO needs *JOBCTL to read other users' job logs: add it "
-        "to profiles.jobs.requires.special_authorities",
+        "to sources.jobs.requires.special_authorities",
     ) in found(result)
 
 
@@ -967,7 +949,7 @@ async def test_msgw_watch_as_the_workbench_declares_it(connections) -> None:
             "special_authorities": ["*JOBCTL"],
         },
     )
-    result = await static_checks(definition(body), JOBS, [])
+    result = await static_checks(definition(body), JOBS)
     assert result.checks == []
     assert {slot: r.model_dump() for slot, r in result.suggested.items()} == {
         "jobs": _req(special=["*JOBCTL"])
@@ -997,13 +979,13 @@ async def test_msgw_watch_as_the_workbench_declares_it(connections) -> None:
 
 async def test_a_missing_object_a_service_needs_is_named(connections) -> None:
     body = _agent({"ptfs": "SELECT * FROM QSYS2.PTF_INFO"}, {"objects": [ORDLIB_OBJ]})
-    result = await static_checks(definition(body), JOBS, [])
+    result = await static_checks(definition(body), JOBS)
     assert found(result)[0] == (
         "warning",
         "ptfs",
         "jobs",
         "QSYS2.PTF_INFO needs *USE on QSYS/DSPPTF (*CMD) to run it: add it to "
-        "profiles.jobs.requires.objects",
+        "sources.jobs.requires.objects",
     )
     assert result.references[0].type == "TABLE"
     assert result.references[0].requires.model_dump() == _req(
@@ -1016,7 +998,7 @@ SEQUENCE = "VALUES NEXT VALUE FOR ORDLIB.ORDSEQ, CAST(:amount AS ORDLIB.MONEY)"
 
 async def test_other_object_types_are_compared_but_not_derived(connections) -> None:
     body = _agent({"next": SEQUENCE}, {"objects": [ORDLIB_OBJ]})
-    result = await static_checks(definition(body), JOBS, [])
+    result = await static_checks(definition(body), JOBS)
     assert result.references == []
     assert result.suggested["jobs"].model_dump() == _req()
     assert found(result) == [
@@ -1024,17 +1006,17 @@ async def test_other_object_types_are_compared_but_not_derived(connections) -> N
             "warning",
             "next",
             "jobs",
-            "ORDLIB/ORDSEQ is not in profiles.jobs.requires.objects",
+            "ORDLIB/ORDSEQ is not in sources.jobs.requires.objects",
         ),
         (
             "warning",
             "next",
             "jobs",
-            "ORDLIB/MONEY is not in profiles.jobs.requires.objects",
+            "ORDLIB/MONEY is not in sources.jobs.requires.objects",
         ),
     ]
     # Without requires: nothing at all.
-    result = await static_checks(definition(_agent({"next": SEQUENCE})), DEFAULT, [])
+    result = await static_checks(definition(_agent({"next": SEQUENCE})), DEFAULT)
     assert result == CheckResult([], [], {"default": result.suggested["default"]})
     assert result.suggested["default"].model_dump() == _req()
 
@@ -1047,7 +1029,7 @@ async def test_a_table_the_profile_cannot_see_keeps_its_written_name(
         "and ADAM's authority to it."
     )
     result = await static_checks(
-        definition(_agent({"lines": "SELECT * FROM ORDLIB.ORDDTL"})), DEFAULT, []
+        definition(_agent({"lines": "SELECT * FROM ORDLIB.ORDDTL"})), DEFAULT
     )
     assert _refs(result) == [
         _ref(
@@ -1062,9 +1044,7 @@ async def test_a_table_the_profile_cannot_see_keeps_its_written_name(
     ]
     # Not a system name: only its library can be named.
     result = await static_checks(
-        definition(_agent({"long": "SELECT * FROM ORDLIB.ORDER_HEADERS_LONG"})),
-        DEFAULT,
-        [],
+        definition(_agent({"long": "SELECT * FROM ORDLIB.ORDER_HEADERS_LONG"})), DEFAULT
     )
     assert result.references[0].requires.model_dump() == _req([ORDLIB_LIB])
     assert result.references[0].note == missing

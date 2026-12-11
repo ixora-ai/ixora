@@ -14,6 +14,9 @@ dist/
 
 # Test / coverage
 .pytest_cache/
+
+# Example repositories cloned by `make examples`
+.examples/
 .coverage
 .coverage.*
 htmlcov/
@@ -103,8 +106,5 @@ docs/superpowers/
 .ibmi/
 config.yaml
 token.json
-# Eval run reports may embed live-system transcript data — never commit
-evals/*.json
-
 # Dev sandbox state (vault key, admin token, generated env) — dev/sandbox/sbx
 dev/sandbox/.state/

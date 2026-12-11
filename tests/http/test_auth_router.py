@@ -33,7 +33,6 @@ import auth.router as router_mod
 from app.errors import ApiError
 from auth import issuer
 from auth.principals import (
-    Binding,
     Disabled,
     IssuedCode,
     KeyHolder,
@@ -153,7 +152,6 @@ class FakeService:
             _user(name, status="disabled"),
             2,
             [("ci-nightly", "hash-ci")],
-            [Binding("ibmi-sysadmin", "default", "prod-ro")],
             ["dev", "prod-ro"],
             [name, "sa:ci-nightly"],
         )
@@ -174,7 +172,6 @@ class FakeService:
             service_accounts=["ci-nightly"],
             toolkits=["github"],
             agents=["order-status"],
-            bindings=[Binding("ibmi-sysadmin", "default", "dev")],
             reassigned_toolkits=[],
             disabled_schedules=1,
             rows={"ai.agno_sessions": 4, "ixora.principals": 1},
@@ -203,15 +200,6 @@ def service(monkeypatch: pytest.MonkeyPatch) -> FakeService:
     monkeypatch.setattr(caller, "get_principal_service", lambda: fake)
     monkeypatch.setattr(router_mod, "_client_limiter", RateLimiter(1000, 60))
     monkeypatch.setattr(router_mod, "_password_failures", RateLimiter(10, 900))
-    monkeypatch.setattr(
-        router_mod,
-        "get_connections_service",
-        lambda: SimpleNamespace(
-            default=lambda p: (
-                SimpleNamespace(name="prod-ro") if p.name == "bob" else None
-            )
-        ),
-    )
     return fake
 
 
@@ -738,7 +726,6 @@ def test_me_for_a_person(client: TestClient, service: FakeService) -> None:
             "prefix": "ixp_2mWcAbCd",
             "expires_at": "2026-09-23T14:00:00Z",
         },
-        "default_connection": "prod-ro",
         "email": None,
     }
 
@@ -796,7 +783,6 @@ def test_me_for_a_service_account(
             "role": "runner",  # its own; "role" above is its owner's
         },
         "sign_in_key": None,
-        "default_connection": "prod-ro",
         "email": None,
     }
 
@@ -1041,9 +1027,6 @@ def test_disable_reports_every_cascade(
     assert {k: v for k, v in body.items() if k != "user"} == {
         "revoked_sign_in_keys": 2,
         "revoked_service_accounts": ["ci-nightly"],
-        "bindings": [
-            {"agent_id": "ibmi-sysadmin", "slot": "default", "connection": "prod-ro"}
-        ],
         "connections": ["dev", "prod-ro"],
         "schedule_owners": ["bob", "sa:ci-nightly"],
     }
@@ -1116,12 +1099,10 @@ def test_a_dry_run_reports_and_evicts_nothing(
         "service_accounts": ["ci-nightly"],
         "toolkits": ["github"],
         "agents": ["order-status"],
-        "bindings": [
-            {"agent_id": "ibmi-sysadmin", "slot": "default", "connection": "dev"}
-        ],
         "reassigned_toolkits": [],
         "disabled_schedules": 1,
         "rows": {"ai.agno_sessions": 4, "ixora.principals": 1},
+        "sources_forgotten": [],
     }
     assert service.calls[-1] == ("remove", ("bob", "admin", True))
     assert verifier.invalidated == [] and retired == []

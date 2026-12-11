@@ -13,8 +13,6 @@ tools:
         FROM QSYS2.NETSTAT_INFO
         ORDER BY BYTES_SENT_REMOTELY + BYTES_RECEIVED_LOCALLY DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -35,8 +33,6 @@ tools:
         FROM QSYS2.NETSTAT_INTERFACE_INFO
         ORDER BY INTERFACE_STATUS, INTERNET_ADDRESS
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -57,8 +53,6 @@ tools:
         FROM QSYS2.NETSTAT_JOB_INFO
         ORDER BY BYTES_SENT + BYTES_RECEIVED DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -79,8 +73,6 @@ tools:
         FROM QSYS2.NETSTAT_ROUTE_INFO
         ORDER BY ROUTE_PRECEDENCE
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -101,8 +93,6 @@ tools:
         FROM QSYS2.HTTP_SERVER_INFO
         ORDER BY SERVER_STATUS, SERVER_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -122,8 +112,6 @@ tools:
         FROM QSYS2.TCPIP_INFO
         ORDER BY LOCAL_HOST_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -142,8 +130,6 @@ tools:
         FROM QSYS2.NETWORK_ATTRIBUTE_INFO
         ORDER BY 1
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -164,8 +150,6 @@ tools:
         FROM QSYS2.TIME_PROTOCOL_INFO
         ORDER BY TIME_SERVER
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true

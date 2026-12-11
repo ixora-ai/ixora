@@ -38,22 +38,6 @@ ALICE = Principal(uuid4(), "alice", "member", False, credential_id=str(uuid4()))
 ADMIN = Principal(uuid4(), "admin", "admin", True, credential_id=str(uuid4()))
 
 
-@pytest.fixture(autouse=True)
-def no_slots(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The run guard finds no profile slots to bind: these agents carry no
-    IBM i toolkit."""
-    import runtime.guard
-
-    monkeypatch.setattr(
-        runtime.guard,
-        "get_bindings_service",
-        lambda: SimpleNamespace(
-            bindings=lambda agent_id, user_id=None: {},
-            for_caller=lambda agent_id, principal, user_id=None: None,
-        ),
-    )
-
-
 @pytest.fixture
 def started(
     build: Callable[..., FastAPI],

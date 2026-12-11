@@ -25,8 +25,7 @@ const ME: AuthMe = {
   role: 'admin',
   scopes: ['agent_os:admin'],
   service_account: null,
-  sign_in_key: null,
-  default_connection: null
+  sign_in_key: null
 }
 
 const mode = vi.mocked(getAuthModeAPI)

@@ -1,6 +1,6 @@
 ---
 name: ibmi-agent-builder
-description: Scaffold a standalone local AgentOS workbench for IBM i agents, then create, improve, extend, or review agents in it. Each agent is a plain Agno Python file plus an optional SQL-tool YAML file, and reaches Db2 for i through the `ibmi` CLI; the running workbench is driven with `agno-cli`. Use when the user wants a local IBM i agent workbench or playground outside Ixora, a hand-written Agno agent for IBM i, SQL tools for such an agent, or probe-based hardening of one. Not for agents on a running Ixora instance (use build-ibmi-agent and `ixora agents apply`), and not for the Ixora repo's own agents.
+description: Scaffold a standalone local AgentOS workbench for IBM i agents, then create, improve, extend, or review agents in it. Each agent is a plain Agno Python file plus an optional SQL-tool YAML file, and reaches Db2 for i through the `ibmi` CLI; the running workbench is driven with `agno-cli`. Use when the user wants a local IBM i agent workbench or playground outside Ixora, a hand-written Agno agent for IBM i, SQL tools for such an agent, or probe-based hardening of one. Not for agents on a running Ixora instance (use build-ixora-agent and `ixora agents apply`), and not for the Ixora repo's own agents.
 metadata:
   internal: true
 ---

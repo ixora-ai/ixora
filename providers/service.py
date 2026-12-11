@@ -571,20 +571,12 @@ class ProvidersService:
 
 def _models_naming(name: str) -> builtins.list[tuple[str, str]]:
     """The models named ``<name>:…``: the catalog (its rows are ``api``), the
-    learning and context-provider models, and ``agent_models.yaml``."""
-    from agents.config import (
-        AGENT_OVERRIDES,
-        CONTEXT_PROVIDER_MODEL_ID,
-        DEFAULT_LEARNING_MODEL_ID,
-    )
+    learning and context-provider models."""
+    from agents.config import CONTEXT_PROVIDER_MODEL_ID, DEFAULT_LEARNING_MODEL_ID
     from runtime.models import catalog_entries
 
     found: dict[str, str] = {e.model: e.source for e in catalog_entries()}
-    for model in (
-        DEFAULT_LEARNING_MODEL_ID,
-        CONTEXT_PROVIDER_MODEL_ID,
-        *(m for keys in AGENT_OVERRIDES.values() for m in (keys or {}).values()),
-    ):
+    for model in (DEFAULT_LEARNING_MODEL_ID, CONTEXT_PROVIDER_MODEL_ID):
         if isinstance(model, str):
             found.setdefault(model, "environment")
     return [(m, s) for m, s in found.items() if m.startswith(f"{name}:")]

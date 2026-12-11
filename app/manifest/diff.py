@@ -1,21 +1,22 @@
 """Classify what changed between two manifest definitions.
 
 - ``content`` — what the agent reads: name, description, instructions, model
-  preferences (``model``, ``reasoning_model``, ``followup_model``), tool statements and descriptions, skills (their version or the
-  scope the name resolved to), knowledge, learning, options, metadata. Needs
-  nothing.
-- ``surface`` — what the agent can call: a tool added, removed, or moved to
-  another slot, its parameters or ``readOnly``, the toolsets, the default slot,
-  a toolkit added or removed, resolved to another scope, or its filters
-  changed, the Company tools turned on or off (``company``), the file
-  systems (``filesystem``: Company file access, the store's scope, name or
-  access). Needs review.
-- ``authority`` — a profile added or removed, a ``requires`` entry added or
-  removed. Needs a grant on each bound connection.
+  preferences (``model``, ``reasoning_model``, ``followup_model``), tool
+  statements and descriptions, skills (their version or the scope the name
+  resolved to), knowledge, learning, options, metadata. Needs nothing.
+- ``surface`` — what the agent can call: a source added, removed or
+  changed, a tool added, removed or moved to another source, its parameters
+  or ``confirm``, a ``prebuilt`` entry, a toolkit added or removed, resolved
+  to another scope, or its filters changed, the Company tools turned on or
+  off (``company``), the file systems (``filesystem``: Company file access,
+  the store's scope, name or access). Needs review.
+- ``authority`` — an ibmi source's ``requires`` added, removed or changed.
+  Needs a grant on the source's connection.
 
 Both arguments are definitions as :func:`app.manifest.compile.compile_bundle`
-builds them, so every tool carries its slot and every profile its full
-``requires``.
+builds them, so every IBM i tool carries its source and every ibmi source its
+full ``requires``. A definition stored before that shape is read with
+``.get``: comparing with one reports its tools as changed.
 """
 
 from __future__ import annotations
@@ -64,15 +65,8 @@ def _lines(old: str | None, new: str | None, budget: list[int]) -> str:
     return f"~{n} line" if n == 1 else f"~{n} lines"
 
 
-def _read_only(tool: Mapping[str, Any]) -> Any:
-    return (tool.get("security") or {}).get("readOnly")
-
-
-def _without_read_only(tool: Mapping[str, Any]) -> dict[str, Any]:
-    security = {
-        k: v for k, v in (tool.get("security") or {}).items() if k != "readOnly"
-    }
-    return {k: v for k, v in tool.items() if k != "security"} | {"security": security}
+def _confirm(tool: Mapping[str, Any]) -> bool:
+    return tool.get("confirm") is True
 
 
 def requirement_items(requires: Mapping[str, Any]) -> list[str]:
@@ -167,30 +161,38 @@ def _filesystem(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
     return out
 
 
+def _ibmi_prebuilt(definition: Mapping[str, Any]) -> Mapping[str, Any]:
+    return (definition.get("ibmi") or {}).get("prebuilt") or {}
+
+
 def _tools(
     old: Mapping[str, Any], new: Mapping[str, Any], budget: list[int]
 ) -> list[Change]:
     out: list[Change] = []
-    before, after = old.get("tools") or {}, new.get("tools") or {}
-    if before.get("profile") != after.get("profile"):
+    before, after = _ibmi_prebuilt(old), _ibmi_prebuilt(new)
+    if before.get("source") != after.get("source"):
         out.append(
             _change(
                 "surface",
-                f"tools.profile {_show(before.get('profile'))} → "
-                f"{_show(after.get('profile'))}",
+                f"prebuilt ibmi source {_show(before.get('source'))} → "
+                f"{_show(after.get('source'))}",
             )
         )
-    old_sets, new_sets = before.get("toolsets", []), after.get("toolsets", [])
+    old_sets, new_sets = before.get("toolsets") or [], after.get("toolsets") or []
     out += [_change("surface", f"+ toolset {s}") for s in new_sets if s not in old_sets]
     out += [_change("surface", f"− toolset {s}") for s in old_sets if s not in new_sets]
     # A definition carries ``company`` only as the opt-out (``false``).
     was, now = old.get("company", True), new.get("company", True)
     if was != now:
         out.append(_change("surface", f"company {was} → {now}"))
+    # A definition carries ``allow_override`` only when it is on.
+    was, now = old.get("allow_override", False), new.get("allow_override", False)
+    if was != now:
+        out.append(_change("authority", f"allow_override {was} → {now}"))
     out += _filesystem(old.get("filesystem") or {}, new.get("filesystem") or {})
 
-    old_kits = {t["name"]: t for t in before.get("toolkits") or []}
-    new_kits = {t["name"]: t for t in after.get("toolkits") or []}
+    old_kits = {t["name"]: t for t in old.get("toolkits") or []}
+    new_kits = {t["name"]: t for t in new.get("toolkits") or []}
     out += [
         _change("surface", f"+ toolkit {n}{_scope(t)}")
         for n, t in new_kits.items()
@@ -211,64 +213,115 @@ def _tools(
             if old_kits[name].get(key) != new_kits[name].get(key)
         ]
 
-    old_tools, new_tools = before.get("ibmi") or {}, after.get("ibmi") or {}
+    old_tools = (old.get("ibmi") or {}).get("tools") or {}
+    new_tools = (new.get("ibmi") or {}).get("tools") or {}
     for name in sorted(new_tools.keys() - old_tools.keys()):
-        out.append(_change("surface", f"+ {name} ({new_tools[name]['profile']})"))
+        out.append(_change("surface", f"+ {name} ({new_tools[name].get('source')})"))
     for name in sorted(old_tools.keys() - new_tools.keys()):
-        out.append(_change("surface", f"− {name} ({old_tools[name]['profile']})"))
+        out.append(_change("surface", f"− {name} ({old_tools[name].get('source')})"))
     for name in sorted(old_tools.keys() & new_tools.keys()):
         o, n = old_tools[name], new_tools[name]
-        if o["profile"] != n["profile"]:
+        if o.get("source") != n.get("source"):
             out.append(
-                _change("surface", f"{name} moved {o['profile']} → {n['profile']}")
+                _change(
+                    "surface", f"{name} moved {o.get('source')} → {n.get('source')}"
+                )
             )
         if o.get("parameters") != n.get("parameters"):
             out.append(_change("surface", f"{name} parameters"))
-        if _read_only(o) != _read_only(n):
+        if _confirm(o) != _confirm(n):
             out.append(
-                _change(
-                    "surface",
-                    f"{name} readOnly {_show(_read_only(o))} → {_show(_read_only(n))}",
-                )
+                _change("surface", f"{name} confirm {_confirm(o)} → {_confirm(n)}")
             )
         if o.get("statement") != n.get("statement"):
             lines = _lines(o.get("statement"), n.get("statement"), budget)
             out.append(_change("content", f"{name} statement {lines}"))
-        o_rest, n_rest = _without_read_only(o), _without_read_only(n)
         other = sorted(
             k
-            for k in o_rest.keys() | n_rest.keys()
-            if k not in ("profile", "parameters", "statement")
-            and o_rest.get(k) != n_rest.get(k)
+            for k in o.keys() | n.keys()
+            if k not in ("source", "parameters", "statement", "confirm")
+            and o.get(k) != n.get(k)
         )
         if other:
             out.append(_change("content", f"{name} {', '.join(other)}"))
     return out
 
 
-def _authority(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
+def _keys(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[str]:
+    return sorted(k for k in old.keys() | new.keys() if old.get(k) != new.get(k))
+
+
+def _prebuilt(entry: Mapping[str, Any]) -> str:
+    """``shop (data, monitor; exclude execute_sql; confirm list_locks)``."""
+    parts = [", ".join(entry.get("toolsets") or ["default"])]
+    for key in ("exclude", "confirm"):
+        if entry.get(key):
+            parts.append(f"{key} {', '.join(entry[key])}")
+    return f"{entry['source']} ({'; '.join(parts)})"
+
+
+def _sources(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
+    """A definition's ``sources`` and Toolbox ``tools`` and ``prebuilt``
+    (its IBM i tools are under ``ibmi``): a source or a
+    Toolbox tool added, removed or repointed, and a prebuilt entry changed,
+    are surface; a tool's description or statement is content."""
     out: list[Change] = []
-    before, after = old.get("profiles") or {}, new.get("profiles") or {}
-    for slot in after:
-        added = requirement_items(after[slot]["requires"])
-        if slot in before:
-            removed = requirement_items(before[slot]["requires"])
-            added, removed = (
-                [i for i in added if i not in removed],
-                [i for i in removed if i not in added],
-            )
-            if before[slot].get("description") != after[slot].get("description"):
-                out.append(_change("content", f"profile {slot} description"))
-        else:
-            removed = []
-            out.append(_change("authority", f"+ profile {slot}"))
-        out += [_change("authority", f"+ {item} → {slot}") for item in added]
-        out += [_change("authority", f"− {item} → {slot}") for item in removed]
+    before, after = old.get("sources") or {}, new.get("sources") or {}
     out += [
-        _change("authority", f"− profile {slot}")
-        for slot in before
-        if slot not in after
+        _change("surface", f"+ source {n} ({after[n]['type']})")
+        for n in after
+        if n not in before
     ]
+    out += [_change("surface", f"− source {n}") for n in before if n not in after]
+    out += [
+        _change("surface", f"source {n} {', '.join(_keys(before[n], after[n]))}")
+        for n in after
+        if n in before and before[n] != after[n]
+    ]
+    was, now = old.get("toolbox") or {}, new.get("toolbox") or {}
+    old_tools, new_tools = was.get("tools") or {}, now.get("tools") or {}
+    for name in sorted(new_tools.keys() - old_tools.keys()):
+        out.append(_change("surface", f"+ {name} ({new_tools[name].get('source')})"))
+    for name in sorted(old_tools.keys() - new_tools.keys()):
+        out.append(_change("surface", f"− {name} ({old_tools[name].get('source')})"))
+    for name in sorted(old_tools.keys() & new_tools.keys()):
+        changed = _keys(old_tools[name], new_tools[name])
+        content = [k for k in changed if k in ("description", "statement")]
+        surface = [k for k in changed if k not in content]
+        if surface:
+            out.append(_change("surface", f"{name} {', '.join(surface)}"))
+        if content:
+            out.append(_change("content", f"{name} {', '.join(content)}"))
+    old_sets = [_prebuilt(e) for e in was.get("prebuilt") or []]
+    new_sets = [_prebuilt(e) for e in now.get("prebuilt") or []]
+    out += [
+        _change("surface", f"+ prebuilt {s}") for s in new_sets if s not in old_sets
+    ]
+    out += [
+        _change("surface", f"− prebuilt {s}") for s in old_sets if s not in new_sets
+    ]
+    return out
+
+
+def _authority(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
+    """Each ibmi source's ``requires``, entry by entry."""
+    out: list[Change] = []
+    before, after = old.get("requires") or {}, new.get("requires") or {}
+    for source in after:
+        added = requirement_items(after[source])
+        removed = requirement_items(before[source]) if source in before else []
+        out += [
+            _change("authority", f"+ {i} → {source}") for i in added if i not in removed
+        ]
+        out += [
+            _change("authority", f"− {i} → {source}") for i in removed if i not in added
+        ]
+    for source in before:
+        if source not in after:
+            out += [
+                _change("authority", f"− {i} → {source}")
+                for i in requirement_items(before[source])
+            ]
     return out
 
 
@@ -276,17 +329,44 @@ def classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
     """Every difference from ``old`` to ``new``: content, then surface, then authority."""
     budget = [_DIFF_LINES]
     changes = (
-        _content(old, new, budget) + _tools(old, new, budget) + _authority(old, new)
+        _content(old, new, budget)
+        + _tools(old, new, budget)
+        + _sources(old, new)
+        + _authority(old, new)
     )
     order: dict[ChangeClass, int] = {"content": 0, "surface": 1, "authority": 2}
     return sorted(changes, key=lambda c: order[c.class_])
 
 
-def authority_slots(old: Mapping[str, Any], new: Mapping[str, Any]) -> set[str]:
-    """Slots of ``new`` that are new or whose ``requires`` changed."""
-    before = old.get("profiles") or {}
+def classify_team(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
+    """Every difference between two team definitions: its name, model
+    preference, description and instructions are ``content``; its mode and
+    its members (added, removed, or listed in another order) are
+    ``surface``: who the leader delegates to and how."""
+    out = _content(old, new, [_DIFF_LINES])
+    if old.get("mode") != new.get("mode"):
+        out.append(
+            _change(
+                "surface",
+                f"mode {_show(old.get('mode'))} → {_show(new.get('mode'))}",
+            )
+        )
+    before, after = list(old.get("members") or []), list(new.get("members") or [])
+    out += [_change("surface", f"+ member {m}") for m in after if m not in before]
+    out += [_change("surface", f"− member {m}") for m in before if m not in after]
+    if [m for m in before if m in after] != [m for m in after if m in before]:
+        out.append(_change("surface", "members reordered"))
+    return out
+
+
+def authority_sources(old: Mapping[str, Any], new: Mapping[str, Any]) -> set[str]:
+    """The ibmi sources of ``new`` that are new or whose ``requires`` or
+    connection changed."""
+    before, sources = old.get("requires") or {}, old.get("sources") or {}
     return {
-        slot
-        for slot, profile in (new.get("profiles") or {}).items()
-        if slot not in before or before[slot]["requires"] != profile["requires"]
+        source
+        for source, requires in (new.get("requires") or {}).items()
+        if source not in before
+        or before[source] != requires
+        or sources.get(source) != (new.get("sources") or {}).get(source)
     }

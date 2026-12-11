@@ -4,8 +4,8 @@ A fixed, small surface of progressive-disclosure methods
 (``list_tools`` → ``describe_tool`` → ``run_tool`` / ``run_write_tool``, plus
 SQL and introspection helpers). Discovery reads the local ``toolsets.json``
 (see :mod:`.discovery`); execution builds the SQL and runs it on a pooled
-Mapepire job (:mod:`.backends.mapepire`) as the connection bound to the
-calling agent's profile slot.
+Mapepire job (:mod:`.backends.mapepire`) as the connection of the calling
+agent's source.
 
 Every public method takes the framework-injected ``agent`` and ``team``
 parameters: the calling agent (or, for a team leader's own tools, the team)
@@ -208,7 +208,7 @@ def _require_runner(label: str, tool_name: str, writes: bool) -> PreflightError 
         return PreflightError(
             code=PREFLIGHT_READ_ONLY_VIOLATION,
             message=(
-                f"Tool '{tool_name}' changes data (security.readOnly: false), so "
+                f"Tool '{tool_name}' changes data (confirm: true), so "
                 f"run_tool refuses it. Call run_write_tool('{tool_name}', "
                 f"parameters) instead: it asks the user to confirm the call."
             ),
@@ -231,7 +231,7 @@ class IBMiToolkit(Toolkit):
 
     Registers **only its own methods** as agent functions; execution runs
     in-process through :class:`~agents.tools.ibmi.backends.MapepireBackend`
-    on the connection bound to the calling agent's profile slot. Every method
+    on the connection of the calling agent's source. Every method
     returns an :class:`~.envelope.Envelope` whose ``__str__`` emits canonical
     JSON at the Agno wire boundary; Python callers access fields directly.
     There is no connection to open: pools are created lazily on the first

@@ -79,10 +79,15 @@ def test_sigterm_stops_the_listener_and_reaches_the_main_server(
                 await asyncio.sleep(0.01)
             assert server.should_exit
 
+    from sse_starlette.sse import AppStatus
+
     previous = signal.signal(signal.SIGTERM, main_server)
     try:
         asyncio.run(scenario())
         assert signal.getsignal(signal.SIGTERM) is main_server
     finally:
         signal.signal(signal.SIGTERM, previous)
+        # The stop set sse-starlette's process-wide exit flag, which would end
+        # every later SSE response (the MCP SDK's) in this test process.
+        AppStatus.should_exit = False
     assert received == [signal.SIGTERM]

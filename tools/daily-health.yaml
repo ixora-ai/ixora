@@ -35,8 +35,6 @@ tools:
         type: integer
         description: "Maximum number of messages to return (1-200)"
         default: 50
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -66,8 +64,6 @@ tools:
         type: string
         description: "Pattern to match system value names (e.g., '%LMT%', '%SEC%', 'QCCSID', '%AUD%')"
         required: true
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true

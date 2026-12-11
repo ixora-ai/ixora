@@ -11,10 +11,6 @@ import ast
 from pathlib import Path
 
 import pytest
-from agno.learn import EntityMemoryConfig, LearningMode
-from agno.learn.stores.entity_memory import EntityMemoryStore
-
-from agents.utils.common import LEARNING
 
 ROOT = Path(__file__).resolve().parents[2]
 AGENT_MODULES = sorted((ROOT / "agents").glob("ibmi_*agent.py"))
@@ -42,17 +38,3 @@ def test_instructions_name_the_fixed_toolkit(path: Path) -> None:
     text = path.read_text()
     assert "MCP" not in text
     assert "vary by runtime" not in text
-
-
-def test_learning_block_names_the_agentic_entity_memory_tools() -> None:
-    """Entity memory is agentic: facts persist only through its tools."""
-    assert "automatically" not in LEARNING.split("**Domain insights**")[0]
-    tools = {
-        t.__name__
-        for t in EntityMemoryStore(
-            config=EntityMemoryConfig(mode=LearningMode.AGENTIC)
-        ).get_tools()
-    }
-    for name in ("remember_about", "search_entities"):
-        assert f"`{name}`" in LEARNING
-        assert name in tools

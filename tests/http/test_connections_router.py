@@ -1,7 +1,8 @@
-"""``/connections`` routes: status codes, refusal bodies, and what reaches the service.
+"""``/connections`` routes: status codes, refusal bodies, the connection view,
+and what reaches the service.
 
-The service and bindings are fakes, except at the end, where the real service
-signs on over real sockets to tell what a failed sign-on says. Each request
+The service is a fake, except at the end, where the real service signs on
+over real sockets to tell what a failed sign-on says. Each request
 authenticates as in token mode: an access JWT (or a service-account token)
 through agno's ``AuthMiddleware`` and ixora's caller middleware (the
 ``callers`` fixture).
@@ -13,7 +14,7 @@ import asyncio
 import functools
 import socket
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from http import HTTPStatus
 from typing import Any, cast
@@ -30,20 +31,21 @@ import connections.router as router_mod
 import connections.service as service_mod
 import connections.signon as signon_mod
 import mapepire.pool as pool_mod
-import runtime.bindings
+from app.errors import ApiError
 from auth.principals import Principal
 from connections.service import (
     CertificateInfo,
     CertificateMismatch,
     Connection,
     ConnectionInUse,
+    ConnectionManaged,
     ConnectionNameTaken,
     ConnectionNotFound,
-    ConnectionNotOwned,
     ConnectionsService,
     InvalidConnection,
     SignOnFailed,
     SignOnThrottled,
+    Updated,
     get_connections_service,
 )
 from mapepire import (
@@ -64,27 +66,77 @@ ROOT = Principal(uuid4(), "root", "admin", True, credential_id=str(uuid4()))
 BOB = Principal(uuid4(), "bob", "member", False, credential_id=str(uuid4()))
 CAROL = Principal(uuid4(), "carol", "member", False, credential_id=str(uuid4()))
 
+IBMI_DOC = {
+    "type": "ibmi",
+    "host": "acmedev",
+    "user": "ohinspect",
+    "password": "${PASSWORD}",
+    "fingerprint": PIN,
+}
+PG_DOC = {
+    "type": "postgres",
+    "host": "db.example.com",
+    "port": 5432,
+    "database": "crm",
+    "user": "crm_ro",
+    "password": "${CRM_RO_PASSWORD}",
+}
 
-def _connection(name: str = "ohinspect@acmedev", owner: str = "adam") -> Connection:
-    return Connection(
-        id=uuid4(),
-        owner=owner,
-        name=name,
-        host="acmedev.example.com",
-        port=8076,
-        user="OHINSPECT",
-        system_name="ACMEDEV",
-        release="7.5",
-        special_authorities=["*JOBCTL"],
-        group_profile=None,
-        options={"access": "read call"},
-        tls_fingerprint=PIN,
-        credential_version=1,
-        created_at=NOW,
-        updated_at=NOW,
-        last_checked_at=NOW,
-        last_used_at=None,
-        is_default=True,
+
+def _connection(
+    name: str = "ohinspect@acmedev", owner: Principal = ADAM, **fields: Any
+) -> Connection:
+    return replace(
+        Connection(
+            id=uuid4(),
+            owner=owner.name,
+            owner_id=owner.id,
+            name=name,
+            host="acmedev.example.com",
+            port=8076,
+            user="OHINSPECT",
+            system_name="ACMEDEV",
+            release="7.5",
+            special_authorities=["*JOBCTL"],
+            group_profile=None,
+            options={"access": "read call"},
+            tls_fingerprint=PIN,
+            credential_version=1,
+            created_at=NOW,
+            updated_at=NOW,
+            last_checked_at=NOW,
+            last_used_at=None,
+        ),
+        **fields,
+    )
+
+
+def _postgres(owner: Principal = ROOT, **fields: Any) -> Connection:
+    """An instance Postgres connection whose document writes a literal
+    credential in its URL."""
+    fields = {"scope": "instance", **fields}
+    return _connection(
+        "crm_ro",
+        owner,
+        type="postgres",
+        host=None,
+        port=None,
+        user=None,
+        system_name=None,
+        release=None,
+        special_authorities=[],
+        options={},
+        tls_fingerprint=None,
+        config={
+            "host": "db.example.com",
+            "port": 5432,
+            "database": "crm",
+            "user": "crm_ro",
+            "password": "${CRM_RO_PASSWORD}",
+            "apiKey": "literal-key",
+        },
+        secret_ids={"CRM_RO_PASSWORD": uuid4()},
+        **fields,
     )
 
 
@@ -95,7 +147,7 @@ class FakeService:
     )
     error: Exception | None = None
     connections: list[Connection] = field(default_factory=lambda: [_connection()])
-    has_default: bool = True
+    users: dict[UUID, list[str]] = field(default_factory=dict)
 
     def _record(self, method: str, *args: Any, **kwargs: Any) -> None:
         self.calls.append((method, args, kwargs))
@@ -112,48 +164,39 @@ class FakeService:
         self._record("add", owner, **kwargs)
         return self.connections[0]
 
-    def list(self, owner: Principal, *, all_owners: bool = False) -> list[Connection]:
-        self._record("list", owner, all_owners=all_owners)
+    def list(self, owner: Principal, **kwargs: Any) -> list[Connection]:
+        self._record("list", owner, **kwargs)
         return self.connections
 
-    def get(self, owner: Principal, ref: str) -> Connection:
-        self._record("get", owner, ref)
+    def get(self, owner: Principal, ref: str, scope: str | None = None) -> Connection:
+        self._record("get", owner, ref, scope=scope)
         return self.connections[0]
 
-    def check(self, owner: Principal, ref: str) -> Connection:
-        self._record("check", owner, ref)
+    def check(self, owner: Principal, ref: str, scope: str | None = None) -> Connection:
+        self._record("check", owner, ref, scope=scope)
         return self.connections[0]
 
-    def update(self, owner: Principal, ref: str, **kwargs: Any) -> Connection:
+    def update(self, owner: Principal, ref: str, **kwargs: Any) -> Updated:
         self._record("update", owner, ref, **kwargs)
-        return self.connections[0]
+        return Updated(
+            self.connections[0],
+            agents=["order-holds", "secret-agent"],
+            processes=1,
+            agents_kept_narrow=["order-holds"],
+        )
 
-    def remove(self, owner: Principal, ref: str) -> None:
-        self._record("remove", owner, ref)
+    def remove(self, owner: Principal, ref: str, scope: str | None = None) -> None:
+        self._record("remove", owner, ref, scope=scope)
 
-    def default(self, owner: Principal) -> Connection | None:
-        self._record("default", owner)
-        return self.connections[0] if self.has_default else None
-
-    def set_default(self, owner: Principal, ref: str) -> Connection:
-        self._record("set_default", owner, ref)
-        return self.connections[0]
-
-    def clear_default(self, owner: Principal) -> None:
-        self._record("clear_default", owner)
+    def used_by(self, connection_id: UUID) -> list[str]:
+        return self.users.get(connection_id, [])
 
 
 @pytest.fixture
 def fake(monkeypatch: pytest.MonkeyPatch) -> FakeService:
     service = FakeService()
+    service.users[service.connections[0].id] = ["order-holds"]
     monkeypatch.setattr(router_mod, "get_connections_service", lambda: service)
-    bound = {service.connections[0].id: ["order-holds"]}
-
-    class _Bindings:
-        def agents_bound_to(self, connection_id: UUID) -> list[str]:
-            return bound.get(connection_id, [])
-
-    monkeypatch.setattr(runtime.bindings, "get_bindings_service", _Bindings)
     return service
 
 
@@ -193,51 +236,110 @@ def test_probe_returns_the_certificate(client: TestClient, fake: FakeService) ->
     assert fake.calls == [("probe_certificate", ("acmedev", 8076), {"person": "adam"})]
 
 
-def test_add_passes_the_password_as_a_secret_and_never_returns_it(
+def test_add_passes_the_secrets_as_secrets_and_never_returns_them(
     client: TestClient, fake: FakeService
 ) -> None:
     response = client.post(
         "/connections",
         json={
-            "host": "acmedev",
-            "user": "ohinspect",
-            "password": "hunter2",
-            "fingerprint": PIN,
-            "options": {"access": "read only"},
+            "name": "ohinspect@acmedev",
+            "document": IBMI_DOC,
+            "secrets": {"PASSWORD": "hunter2"},
         },
     )
 
     assert response.status_code == 201
     body = response.json()
     assert body["name"] == "ohinspect@acmedev"
-    assert body["is_default"] is True  # the first connection became the default
-    assert "bound_agents" not in body
+    assert "is_default" not in body
     assert "hunter2" not in response.text
     [(method, (owner,), kwargs)] = fake.calls
     assert (method, owner) == ("add", ADAM)
-    assert isinstance(kwargs["password"], SecretStr)
-    assert kwargs["password"].get_secret_value() == "hunter2"
-    assert kwargs | {"password": None} == {
-        "host": "acmedev",
-        "port": 8076,
-        "user": "ohinspect",
-        "password": None,
-        "fingerprint": PIN,
-        "name": None,
-        "options": {"access": "read only"},
+    [secret] = kwargs["secrets"].values()
+    assert isinstance(secret, SecretStr) and secret.get_secret_value() == "hunter2"
+    assert kwargs | {"secrets": None} == {
+        "name": "ohinspect@acmedev",
+        "scope": "personal",
+        "document": IBMI_DOC,
+        "secrets": None,
     }
+
+
+def test_the_view_of_an_ibmi_connection(client: TestClient, fake: FakeService) -> None:
+    body = client.get("/connections/ohinspect@acmedev").json()
+
+    assert {k: v for k, v in body.items() if k not in ("id",)} == {
+        "name": "ohinspect@acmedev",
+        "type": "ibmi",
+        "scope": "personal",
+        "owner": "adam",
+        "agent": None,
+        "access": "read_only",
+        "document": {
+            "type": "ibmi",
+            "host": "acmedev.example.com",
+            "port": 8076,
+            "user": "OHINSPECT",
+            "password": "${PASSWORD}",
+            "fingerprint": PIN,
+            "options": {"access": "read call"},
+        },
+        "secrets": ["PASSWORD"],
+        "ibmi": {
+            "system_name": "ACMEDEV",
+            "release": "7.5",
+            "special_authorities": ["*JOBCTL"],
+            "group_profile": None,
+        },
+        "used_by": ["order-holds"],
+        "credential_version": 1,
+        "created_at": "2026-09-23T00:00:00Z",
+        "updated_at": "2026-09-23T00:00:00Z",
+        "last_checked_at": "2026-09-23T00:00:00Z",
+        "last_used_at": None,
+    }
+    assert fake.calls == [("get", (ADAM, "ohinspect@acmedev"), {"scope": None})]
+
+
+def test_a_literal_credential_is_shown_only_to_who_may_see_it(
+    client_as: Callable[[Principal | None], TestClient], fake: FakeService
+) -> None:
+    fake.connections = [_postgres()]
+
+    member = client_as(ADAM).get("/connections/crm_ro").json()
+    admin = client_as(ROOT).get("/connections/crm_ro").json()
+
+    assert member["document"]["apiKey"] == "***"
+    assert admin["document"]["apiKey"] == "literal-key"
+    for body in (member, admin):
+        # References stay text; the secret's name is listed, never its value.
+        assert body["document"]["password"] == "${CRM_RO_PASSWORD}"
+        assert body["secrets"] == ["CRM_RO_PASSWORD"]
+        assert body["ibmi"] is None
+        assert body["document"]["access"] == "read_only"
+
+    # A personal connection's literal: its owner sees it, an admin does not.
+    fake.connections = [_postgres(owner=ADAM, scope="personal")]
+    assert client_as(ADAM).get("/connections/x").json()["document"]["apiKey"] == (
+        "literal-key"
+    )
+    assert client_as(ROOT).get("/connections/x").json()["document"]["apiKey"] == "***"
+
+
+def test_an_agent_owned_connection_names_its_agent(
+    client: TestClient, fake: FakeService
+) -> None:
+    fake.connections = [
+        _postgres(owner=ADAM, scope="personal", agent_id="sales", agent_source="shop")
+    ]
+    body = client.get(f"/connections/{fake.connections[0].id}").json()
+    assert body["agent"] == {"id": "sales", "source": "shop"}
 
 
 def test_add_rejects_unknown_fields(client: TestClient, fake: FakeService) -> None:
     response = client.post(
         "/connections",
-        json={
-            "host": "h",
-            "user": "u",
-            "password": "p",
-            "fingerprint": PIN,
-            "trust": True,
-        },
+        json={"name": "x", "document": IBMI_DOC, "trust": True},
     )
 
     assert response.status_code == 422
@@ -259,6 +361,7 @@ def test_add_rejects_unknown_fields(client: TestClient, fake: FakeService) -> No
         ),
         (ConnectionNameTaken("taken"), 409, {}),
         (VaultUnavailable("no key file"), 503, {}),
+        (ConnectionManaged("sales.shop", "sales"), 409, {"agent": "sales"}),
     ],
 )
 def test_add_refusals_carry_status_error_id_and_details(
@@ -272,7 +375,7 @@ def test_add_refusals_carry_status_error_id_and_details(
 
     response = client.post(
         "/connections",
-        json={"host": "h", "user": "u", "password": "p", "fingerprint": PIN},
+        json={"name": "x", "document": IBMI_DOC, "secrets": {"PASSWORD": "p"}},
     )
 
     assert response.status_code == status
@@ -280,6 +383,32 @@ def test_add_refusals_carry_status_error_id_and_details(
     assert body["detail"] == str(error)
     assert body["error_id"] == router_mod._REFUSALS[type(error)][1]
     assert {k: v for k, v in body.items() if k not in ("detail", "error_id")} == extra
+
+
+@pytest.mark.parametrize(
+    ("status", "error_id"),
+    [
+        (403, "admin_required"),
+        (403, "sqlite_admin_only"),
+        (400, "source_host_refused"),
+        (400, "secret_missing"),
+        (400, "secret_invalid"),
+        (422, "toolbox_rejected"),
+        (501, "toolbox_not_installed"),
+        (400, "explore_op_unsupported"),
+    ],
+)
+def test_the_services_api_errors_pass_through(
+    client: TestClient, fake: FakeService, status: int, error_id: str
+) -> None:
+    fake.error = ApiError(status, error_id, "refused", names=["X"])
+    response = client.post("/connections", json={"name": "x", "document": PG_DOC})
+    assert response.status_code == status
+    assert response.json() == {
+        "detail": "refused",
+        "error_id": error_id,
+        "names": ["X"],
+    }
 
 
 def test_a_password_that_no_longer_decrypts_is_a_refusal(
@@ -296,15 +425,23 @@ def test_a_password_that_no_longer_decrypts_is_a_refusal(
     }
 
 
-def test_list_adds_bound_agents(client: TestClient, fake: FakeService) -> None:
-    response = client.get("/connections")
+def test_list_passes_its_filters_and_shows_each_view(
+    client: TestClient, fake: FakeService
+) -> None:
+    response = client.get("/connections?type=postgres&scope=instance")
 
     assert response.status_code == 200
     [row] = response.json()
-    assert row["bound_agents"] == ["order-holds"]
-    assert row["special_authorities"] == ["*JOBCTL"]
-    assert row["is_default"] is True
-    assert fake.calls == [("list", (ADAM,), {"all_owners": False})]
+    assert row["used_by"] == ["order-holds"]
+    assert row["ibmi"]["special_authorities"] == ["*JOBCTL"]
+    assert fake.calls == [
+        (
+            "list",
+            (ADAM,),
+            {"all_owners": False, "type": "postgres", "scope": "instance"},
+        )
+    ]
+    assert client.get("/connections?scope=team").status_code == 422
 
 
 def test_list_all_is_for_admins(
@@ -316,7 +453,30 @@ def test_list_all_is_for_admins(
     assert fake.calls == []
 
     assert client_as(ROOT).get("/connections?all=true").status_code == 200
-    assert fake.calls == [("list", (ROOT,), {"all_owners": True})]
+    assert fake.calls == [
+        ("list", (ROOT,), {"all_owners": True, "type": None, "scope": None})
+    ]
+
+
+def test_used_by_lists_only_agents_the_caller_may_read(
+    client_as: Callable[[Principal | None], TestClient],
+    fake: FakeService,
+    callers: Callers,
+) -> None:
+    fake.users[fake.connections[0].id] = ["order-holds", "secret-agent"]
+    app = FastAPI()
+    app.include_router(router_mod.connections_router)
+    account = Principal(
+        uuid4(), "adam", "member", False, via="sa:ci", credential_id=str(uuid4())
+    )
+    narrow = callers.client(
+        app, account, scopes=["agents:order-holds:read", "connections:read"]
+    )
+    assert narrow.get("/connections/x").json()["used_by"] == ["order-holds"]
+    assert client_as(ADAM).get("/connections/x").json()["used_by"] == [
+        "order-holds",
+        "secret-agent",
+    ]
 
 
 @pytest.mark.parametrize("path", ["adam/ohinspect@acmedev", "adam%2Fohinspect@acmedev"])
@@ -327,34 +487,59 @@ def test_owner_qualified_refs_reach_the_service(
     checked = client.post(f"/connections/{path}/check")
 
     assert (got.status_code, checked.status_code) == (200, 200)
-    assert got.json()["bound_agents"] == ["order-holds"]
-    assert "bound_agents" not in checked.json()
+    assert got.json()["used_by"] == ["order-holds"]
+    assert checked.json() == {
+        "ok": True,
+        "type": "ibmi",
+        "checked_at": "2026-09-23T00:00:00Z",
+        "ibmi": {
+            "system_name": "ACMEDEV",
+            "release": "7.5",
+            "special_authorities": ["*JOBCTL"],
+            "group_profile": None,
+        },
+    }
     assert fake.calls == [
-        ("get", (ADAM, "adam/ohinspect@acmedev"), {}),
-        ("check", (ADAM, "adam/ohinspect@acmedev"), {}),
+        ("get", (ADAM, "adam/ohinspect@acmedev"), {"scope": None}),
+        ("check", (ADAM, "adam/ohinspect@acmedev"), {"scope": None}),
     ]
 
 
-def test_update_passes_every_change(client: TestClient, fake: FakeService) -> None:
+def test_scope_picks_between_a_personal_and_an_instance_name(
+    client: TestClient, fake: FakeService
+) -> None:
+    client.get("/connections/crm?scope=instance")
+    client.post("/connections/crm/check?scope=personal")
+    client.delete("/connections/crm?scope=instance")
+    assert [(m, kw["scope"]) for m, _, kw in fake.calls] == [
+        ("get", "instance"),
+        ("check", "personal"),
+        ("remove", "instance"),
+    ]
+
+
+def test_update_replaces_the_document_and_reports_what_it_replaced(
+    client: TestClient, fake: FakeService
+) -> None:
     response = client.patch(
         "/connections/inspect",
-        json={
-            "password": "n3w",
-            "options": {"access": "all"},
-            "unset_options": ["naming"],
-            "fingerprint": PIN,
-        },
+        json={"document": PG_DOC, "secrets": {"CRM_RO_PASSWORD": "n3w"}},
     )
 
     assert response.status_code == 200
+    assert "n3w" not in response.text
+    assert response.json()["replaced"] == {
+        "agents": ["order-holds", "secret-agent"],
+        "processes": 1,
+        "agents_kept_narrow": ["order-holds"],
+    }
     [(method, args, kwargs)] = fake.calls
     assert (method, args) == ("update", (ADAM, "inspect"))
-    assert kwargs["password"].get_secret_value() == "n3w"
-    assert kwargs | {"password": None} == {
-        "password": None,
-        "options": {"access": "all"},
-        "unset_options": ["naming"],
-        "fingerprint": PIN,
+    assert kwargs["secrets"]["CRM_RO_PASSWORD"].get_secret_value() == "n3w"
+    assert kwargs | {"secrets": None} == {
+        "document": PG_DOC,
+        "secrets": None,
+        "scope": None,
     }
 
 
@@ -363,16 +548,7 @@ def test_update_with_nothing_is_passed_through(
 ) -> None:
     assert client.patch("/connections/inspect", json={}).status_code == 200
     assert fake.calls == [
-        (
-            "update",
-            (ADAM, "inspect"),
-            {
-                "password": None,
-                "options": None,
-                "unset_options": [],
-                "fingerprint": None,
-            },
-        )
+        ("update", (ADAM, "inspect"), {"document": None, "secrets": {}, "scope": None})
     ]
 
 
@@ -380,7 +556,7 @@ def test_remove(client: TestClient, fake: FakeService) -> None:
     response = client.delete("/connections/inspect")
 
     assert response.status_code == 204
-    assert fake.calls == [("remove", (ADAM, "inspect"), {})]
+    assert fake.calls == [("remove", (ADAM, "inspect"), {"scope": None})]
 
 
 def test_remove_in_use_names_the_agents(client: TestClient, fake: FakeService) -> None:
@@ -390,7 +566,8 @@ def test_remove_in_use_names_the_agents(client: TestClient, fake: FakeService) -
 
     assert response.status_code == 409
     assert response.json() == {
-        "detail": "Connection is bound to agent(s): order-holds, audit",
+        "detail": "Connection is in use by agent(s): order-holds, audit; remove "
+        "it from their manifests first",
         "error_id": "connection_in_use",
         "agents": ["order-holds", "audit"],
     }
@@ -418,76 +595,15 @@ def test_every_route_needs_a_principal(
 
 
 # --------------------------------------------------------------------------
-# /connections:default
+# /connections:default is gone
 # --------------------------------------------------------------------------
 
 
-def test_default_is_read_set_and_cleared(client: TestClient, fake: FakeService) -> None:
-    got = client.get("/connections:default")
-    assert got.status_code == 200
-    assert (got.json()["name"], got.json()["is_default"]) == ("ohinspect@acmedev", True)
-
-    put = client.put("/connections:default", json={"connection": "ohinspect@acmedev"})
-    assert put.status_code == 200
-    assert put.json()["name"] == "ohinspect@acmedev"
-
-    cleared = client.delete("/connections:default")
-    assert cleared.status_code == 204
-    assert fake.calls == [
-        ("default", (ADAM,), {}),
-        ("set_default", (ADAM, "ohinspect@acmedev"), {}),
-        ("clear_default", (ADAM,), {}),
-    ]
-
-
-def test_no_default_is_404(client: TestClient, fake: FakeService) -> None:
-    fake.has_default = False
-    response = client.get("/connections:default")
-    assert response.status_code == 404
-    assert response.json() == {
-        "detail": "You have no default connection. Set one: "
-        "ixora connections default <name>",
-        "error_id": "no_default_connection",
+def test_there_is_no_default_connection_route() -> None:
+    paths = {
+        getattr(route, "path", None) for route in router_mod.connections_router.routes
     }
-
-
-@pytest.mark.parametrize(
-    ("error", "status", "error_id"),
-    [
-        (ConnectionNotOwned("belongs to eve"), 403, "connection_not_owned"),
-        (ConnectionNotFound("Connection 'x' not found"), 404, "connection_not_found"),
-    ],
-)
-def test_set_default_refusals(
-    client: TestClient, fake: FakeService, error: Exception, status: int, error_id: str
-) -> None:
-    fake.error = error
-    response = client.put("/connections:default", json={"connection": "eve/x"})
-    assert response.status_code == status
-    assert response.json() == {"detail": str(error), "error_id": error_id}
-
-
-@pytest.mark.parametrize("body", [{}, {"connection": ""}, {"connection": "x", "y": 1}])
-def test_set_default_validates_the_body(
-    client: TestClient, fake: FakeService, body: dict[str, Any]
-) -> None:
-    response = client.put("/connections:default", json=body)
-    assert response.status_code == 422
-    assert response.json()["error_id"] == "invalid_request"
-    assert fake.calls == []
-
-
-def test_default_routes_need_a_principal(
-    client_as: Callable[[Principal | None], TestClient], fake: FakeService
-) -> None:
-    anonymous = client_as(None)
-    assert anonymous.get("/connections:default").status_code == 401
-    assert (
-        anonymous.put("/connections:default", json={"connection": "x"}).status_code
-        == 401
-    )
-    assert anonymous.delete("/connections:default").status_code == 401
-    assert fake.calls == []
+    assert "/connections:default" not in paths
 
 
 # ---------------------------------------------------------------------------
@@ -540,11 +656,16 @@ def network(
 
 def _body(port: int, fingerprint: str = PIN, host: str = "127.0.0.1") -> dict[str, Any]:
     return {
-        "host": host,
-        "port": port,
-        "user": "ohinspect",
-        "password": "hunter2",
-        "fingerprint": fingerprint,
+        "name": "ohinspect",
+        "document": {
+            "type": "ibmi",
+            "host": host,
+            "port": port,
+            "user": "ohinspect",
+            "password": "${PASSWORD}",
+            "fingerprint": fingerprint,
+        },
+        "secrets": {"PASSWORD": "hunter2"},
     }
 
 
@@ -590,7 +711,8 @@ async def test_an_unreachable_daemon_is_one_message_whatever_the_cause(
                 answer = response.json()
                 assert set(answer) == {"detail", "error_id"}, cause
                 assert answer["error_id"] == "signon_failed", cause
-                where = f"{body['host']}:{body['port']}"
+                doc = body["document"]
+                where = f"{doc['host']}:{doc['port']}"
                 answers[cause] = answer["detail"].replace(where, "<where>")
     finally:
         for writer in held:
@@ -863,3 +985,42 @@ def test_the_process_service_hears_of_pools_signing_on(
         assert pool_mod.on_sign_on == service.signed_on
     finally:
         get_connections_service.cache_clear()
+
+
+@pytest.mark.parametrize(
+    ("document", "expected"),
+    [
+        (
+            {"type": "bigquery", "project": "p"},
+            ["access: read_only is not enforced for type bigquery"],
+        ),
+        (PG_DOC, ["access: read_only sets a session default"]),
+        (IBMI_DOC, []),
+    ],
+)
+def test_a_documents_warnings_come_back_from_its_check(
+    document: dict[str, Any], expected: list[str]
+) -> None:
+    """add and update keep what the document check reported, as apply
+    prints it for an inline source."""
+    from connections.service import ConnectionsService
+
+    _, warnings = ConnectionsService._normalized(document)
+    assert len(warnings) == len(expected)
+    for warning, text in zip(warnings, expected, strict=True):
+        assert text in warning
+
+
+def test_add_and_update_return_the_documents_warnings(
+    client: TestClient, fake: FakeService
+) -> None:
+    import dataclasses
+
+    warning = "document: access: read_only is not enforced for type bigquery; …"
+    fake.connections = [dataclasses.replace(fake.connections[0], warnings=[warning])]
+    added = client.post("/connections", json={"name": "x", "document": PG_DOC})
+    assert added.status_code == 201 and added.json()["warnings"] == [warning]
+    changed = client.patch("/connections/x", json={"document": PG_DOC})
+    assert changed.status_code == 200 and changed.json()["warnings"] == [warning]
+    # A plain read carries no warnings field.
+    assert "warnings" not in client.get("/connections/x").json()

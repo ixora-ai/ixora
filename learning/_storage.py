@@ -1,7 +1,7 @@
 """DB/vector helpers, queries, and delete operations for the learning CLI.
 
 Fresh objects are constructed per call so the ``--db-url`` override on the
-CLI works. We intentionally avoid the module-level ``ibmi_knowledge``
+CLI works. We intentionally avoid the module-level ``learned_knowledge``
 singleton here because its PgVector bakes in ``db_url`` at construction
 time.
 
@@ -33,7 +33,7 @@ def _vector_db() -> PgVector:
 
     return PgVector(
         db_url=db_url,
-        table_name="ibmi_learned_knowledge",
+        table_name="learned_knowledge",
         search_type=SearchType.hybrid,
         embedder=get_embedder(),
     )
@@ -41,7 +41,7 @@ def _vector_db() -> PgVector:
 
 def _knowledge() -> Knowledge:
     return Knowledge(
-        name="IBM i Learned Knowledge",
+        name="Learned Knowledge",
         vector_db=_vector_db(),
         max_results=10,
         contents_db=_db(),

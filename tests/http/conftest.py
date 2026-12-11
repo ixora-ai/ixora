@@ -410,3 +410,15 @@ def callers(
     found = Callers(FakeStore(roles), FakeVerifier())
     monkeypatch.setattr(auth.caller, "get_principal_service", lambda: found.store)
     return found
+
+
+@pytest.fixture(autouse=True)
+def no_run_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No run has an override row or a stored marker: the run guard reads
+    both on every agent continue, and these tests have no database. A test
+    of overrides puts its own in (tests/http/test_run_connections.py)."""
+    import runtime.guard
+    import runtime.override
+
+    monkeypatch.setattr(runtime.override, "_read", lambda run_id: None)
+    monkeypatch.setattr(runtime.guard, "_paused_run_metadata", lambda *a: None)

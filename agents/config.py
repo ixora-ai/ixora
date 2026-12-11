@@ -31,7 +31,6 @@ if _CONFIG_PATH.is_file():
     _MODEL_CONFIG = yaml.safe_load(_CONFIG_PATH.read_text()) or {}
 
 _DEFAULTS = _MODEL_CONFIG.get("defaults", {})
-AGENT_OVERRIDES: dict[str, dict[str, str]] = _MODEL_CONFIG.get("agents", {}) or {}
 
 # The environment default. A default model an admin stores through the API
 # (``PUT /models/default``) wins over it: ``runtime.models.default_model_id``.
@@ -40,19 +39,6 @@ DEFAULT_MODEL_ID = (
     or _DEFAULTS.get("model")
     or "anthropic:claude-sonnet-4-6"
 )
-# Team members and team leaders inherit the base model unless explicitly
-# overridden — one configured model flows to everything by default. A cheaper
-# team-member model or a heavier leader model is opt-in (IXORA_TEAM_MODEL /
-# IXORA_LEADER_MODEL, or the per-agent team_model / leader_model YAML keys).
-# A pinned variant keeps its model when the platform default changes.
-PINNED_TEAM_MODEL_ID: str | None = (
-    settings.models.team_model or _DEFAULTS.get("team_model") or None
-)
-PINNED_LEADER_MODEL_ID: str | None = (
-    settings.models.leader_model or _DEFAULTS.get("leader_model") or None
-)
-DEFAULT_TEAM_MODEL_ID = PINNED_TEAM_MODEL_ID or DEFAULT_MODEL_ID
-DEFAULT_LEADER_MODEL_ID = PINNED_LEADER_MODEL_ID or DEFAULT_MODEL_ID
 # Model used by ContextProvider sub-agents. When None (the default), each
 # provider inherits the calling agent's model. Set IXORA_CONTEXT_PROVIDER_MODEL
 # to pin every provider's sub-agent to a single model (e.g. Haiku for cost).

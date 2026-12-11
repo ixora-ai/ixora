@@ -33,8 +33,6 @@ tools:
         default: 10
         min: 1
         max: 100
-    security:
-      readOnly: true
 """
 
 
@@ -281,27 +279,18 @@ def test_create_agent_without_a_model_uses_the_platform_default(
     assert resolved == [_STORED]
 
 
-@pytest.mark.parametrize(
-    ("pinned", "team_default"),
-    [(None, _STORED), ("anthropic:claude-pin", "anthropic:claude-pin")],
-)
 def test_list_available_models_reports_the_platform_default(
     studio: IBMiStudioTools,
     monkeypatch: pytest.MonkeyPatch,
-    pinned: str | None,
-    team_default: str,
 ) -> None:
     import json
 
-    import agents.config as agent_config
     import agents.tools.ibmi_studio as studio_mod
 
     monkeypatch.setattr(studio_mod, "default_model_id", lambda: _STORED)
     monkeypatch.setattr(studio_mod, "_resolve_model_dict", lambda mid: ({}, None))
-    monkeypatch.setattr(agent_config, "PINNED_TEAM_MODEL_ID", pinned)
 
     listed = json.loads(studio.list_available_models())
 
     assert listed["default"] == _STORED
-    assert listed["team_default"] == team_default
     assert {"id": _STORED, "available": True, "source": "default"} in listed["models"]

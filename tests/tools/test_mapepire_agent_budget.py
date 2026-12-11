@@ -192,7 +192,7 @@ async def daemon(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_Daemon]:
         targets = {"alice": _target(fake, "ALICE", 1), "bob": _target(fake, "BOB", 2)}
 
         def resolve(agent: Any, tool_name: str | None, **_: Any) -> Resolved:
-            return Resolved(targets[agent.id], "binding")
+            return Resolved(targets[agent.id], "agent")
 
         monkeypatch.setattr(mp_mod, "resolve_target", resolve)
         monkeypatch.setattr(

@@ -12,8 +12,8 @@ Company tables in SQLite.
 - Loading: a manifest agent gets the toolkit unless its manifest says
   ``company: false`` or Company is off; a Studio agent never does.
 - Boot: each pack agent gets one toolkit while Company is on, and none while
-  it is off; team leaders, ``ibmi-team``'s members (copies of the pack
-  agents) and the agents agno builds get none.
+  it is off; team leaders, team members that are copies of pack agents,
+  and the agents agno builds get none.
 - End to end: a member's chat with an agent that carries the toolkit proposes
   a Backlog Task owned by the member.
 """
@@ -308,7 +308,12 @@ def load(monkeypatch: pytest.MonkeyPatch, db: SqliteDb) -> Callable[..., Agent]:
     monkeypatch.setattr(agent_load, "_with_live_model", lambda data: data)
 
     def _load(**fields: Any) -> Agent:
-        manifest = {"kind": "Agent", "id": "order-desk", "name": "Order desk"}
+        manifest = {
+            "apiVersion": "ixora/v3",
+            "kind": "Agent",
+            "id": "order-desk",
+            "name": "Order desk",
+        }
         config = compile_bundle(
             Bundle.model_validate({"manifest": {**manifest, **fields}})
         ).config
@@ -373,9 +378,9 @@ def test_each_pack_agent_gets_one_toolkit_while_company_is_on(
     import runtime.models as models_mod
 
     monkeypatch.setattr(models_mod, "_followers", [])
-    agents = [_pack("ibmi-agent"), _pack("ibmi-sysadmin-agent")]
-    member = _pack("ibmi-team-member")
-    team = Team(id="ibmi-team", name="ibmi-team", members=[member], tools=[])
+    agents = [_pack("ops-agent"), _pack("audit-agent")]
+    member = _pack("ops-team-member")
+    team = Team(id="ops-team", name="ops-team", members=[member], tools=[])
     build(agents=agents, teams=[team], **COMPANY)
     agent_os = _os(build(agents=agents, teams=[team], **COMPANY))
 
@@ -434,16 +439,9 @@ def test_a_members_chat_proposes_a_backlog_task_they_own(
     member_writes: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import runtime.guard
     import runtime.models as models_mod
 
     monkeypatch.setattr(models_mod, "_followers", [])
-    # The agent has no profile slots: the run guard lets it through.
-    monkeypatch.setattr(
-        runtime.guard,
-        "get_bindings_service",
-        lambda: SimpleNamespace(for_caller=lambda agent_id, caller, user_id: None),
-    )
     probe = Agent(id="order-desk", name="Order desk", telemetry=False)
     app = build(agents=[probe], **COMPANY)
     monkeypatch.setattr(

@@ -13,7 +13,7 @@ This workspace builds ixora agents and applies them to **dev sandbox '@NAME@'**
   statement, a manifest's SQL tool) through the sandbox as one of the user's
   stored connections, read-only. Use it before and while writing custom SQL
   tools. Do not use a host `ibmi` CLI to build: it signs on with its own credential.
-- Skills: `build-ibmi-agent` for building agents, `use-ixora` for the rest of the
+- Skills: `build-ixora-agent` for building agents, `use-ixora` for the rest of the
   CLI. When a flag is unclear, run `ixora <command> --help` instead of guessing.
 
 ## Agents
@@ -22,7 +22,10 @@ This workspace builds ixora agents and applies them to **dev sandbox '@NAME@'**
   `agents/<id>.yaml` (single file), named after the manifest's `id`.
   `agents/system-status.yaml` and `agents/system-triage/` are working examples.
 - Loop: `ixora agents diff agents/<id>` → show the user and get a yes →
-  `ixora agents apply agents/<id>` → `ixora agents bind` when needed →
+  `ixora agents apply agents/<id>` (with `--connection <source>=<name>` when a
+  source should run on another connection than its manifest names; a source on
+  the user's personal connection makes apply ask to lend it, which fails without a
+  terminal: tell the user, and pass `--yes` only after they confirm the lend) →
   `ixora agents run <id> '<question>' --session-id <name>`.
 - Commit the agent before applying (`git add agents/<id> && git commit`) so the
   version is labelled `main@<commit>` instead of dirty.
@@ -31,6 +34,6 @@ This workspace builds ixora agents and applies them to **dev sandbox '@NAME@'**
 ## Secrets
 
 - Never ask for, type, echo, or store a password, API key, or token. The user
-  runs `ixora connections add --host <host> --user <USER>` and
+  runs `ixora connections add <name> --type ibmi --host <host> --user <USER>` and
   `ixora secrets set <NAME>` and types the secret at the prompt.
 - Don't read `.env` files, `~/.ixora`, or the sandbox's `.state/` directory.

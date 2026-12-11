@@ -4,31 +4,29 @@ on:
   push:
     branches:
       - main
-    # Markdown, docs, the web UI and the example manifests need no test run.
-    # The folders listed last stay in, Markdown included: the agent prompts
-    # under agents/instructions/, the shipped skills and the test fixtures
-    # are Markdown that the tests read.
+    # Markdown, docs and the web UI need no test run. The folders listed
+    # last stay in, Markdown included: the agent prompts under
+    # agents/instructions/, the shipped skills and the test fixtures are read
+    # by the tests.
     paths:
       - "**"
       - "!docs/**"
       - "!**/*.md"
       - "!carbon-ui/**"
-      - "!examples/**"
       - "agents/**"
       - "tests/**"
       - ".skills/**"
       - ".agents/**"
   pull_request:
-    # Markdown, docs, the web UI and the example manifests need no test run.
-    # The folders listed last stay in, Markdown included: the agent prompts
-    # under agents/instructions/, the shipped skills and the test fixtures
-    # are Markdown that the tests read.
+    # Markdown, docs and the web UI need no test run. The folders listed
+    # last stay in, Markdown included: the agent prompts under
+    # agents/instructions/, the shipped skills and the test fixtures are read
+    # by the tests.
     paths:
       - "**"
       - "!docs/**"
       - "!**/*.md"
       - "!carbon-ui/**"
-      - "!examples/**"
       - "agents/**"
       - "tests/**"
       - ".skills/**"
@@ -80,6 +78,9 @@ jobs:
             --include='vault/keyring.py,vault/redact.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/registry.py,agents/utils/web_context.py,mapepire/pool.py,mapepire/connection.py,agents/tools/ibmi/preflight.py' \
             --fail-under=85 \
             --show-missing
+
+      - name: Clone the example repositories
+        run: make examples
 
       - name: Run YAML schema tier
         run: uv run pytest tests/yaml

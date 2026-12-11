@@ -48,6 +48,7 @@ class _RecordingManager:
 def patched(monkeypatch: pytest.MonkeyPatch):
     """Patch the helper's collaborators; yield the recording manager."""
     import db.migrate as migrate
+    import filesystems.stores
     import registry.databases
     import skills.store
 
@@ -55,6 +56,12 @@ def patched(monkeypatch: pytest.MonkeyPatch):
     _RecordingManager.raises = None
     monkeypatch.setattr(migrate, "MigrationManager", _RecordingManager)
     monkeypatch.setattr(migrate, "get_postgres_db", lambda: "main-db")
+    # The learning namespace rename, right after agno's migrations.
+    monkeypatch.setattr(
+        migrate,
+        "rename_learning_namespace",
+        lambda db=None: _RecordingManager.calls.append(("learning", {})),
+    )
     # agno's authorization tables, created after its migrations.
     monkeypatch.setattr(
         migrate,
@@ -77,6 +84,7 @@ def patched(monkeypatch: pytest.MonkeyPatch):
     # tier has no Postgres, so stub it out (skills.store is imported lazily).
     monkeypatch.setattr(migrate, "ensure_ixora_tables", lambda engine: None)
     monkeypatch.setattr(skills.store, "migrate_skills_table", lambda engine: None)
+    monkeypatch.setattr(filesystems.stores, "ensure_reserved", lambda: None)
     # ``_migrate_databases`` imports this lazily, so patch it at the source.
     monkeypatch.setattr(registry.databases, "create_knowledge_entries", lambda: [])
     return _RecordingManager
@@ -98,6 +106,7 @@ def test_runs_from_inside_a_running_event_loop(patched) -> None:
 
     assert patched.calls == [
         ("main-db", {}),
+        ("learning", {}),
         ("authz", {}),
         ("metrics", {}),
         ("company", {}),
@@ -113,6 +122,7 @@ def test_runs_without_a_loop(patched) -> None:
 
     assert patched.calls == [
         ("main-db", {}),
+        ("learning", {}),
         ("authz", {}),
         ("metrics", {}),
         ("company", {}),
@@ -170,6 +180,7 @@ def test_contents_db_is_migrated_as_knowledge(
     assert patched.calls == [
         ("main-db", {}),
         ("contents-db", {"table_type": "knowledge"}),
+        ("learning", {}),
         ("authz", {}),
         ("metrics", {}),
         ("company", {}),
@@ -198,6 +209,7 @@ def test_authz_tables_come_before_the_ixora_schema(
     """The ``ixora`` sync's role move writes to agno's grouping and audit
     tables, so they exist first."""
     import db.migrate as migrate
+    import filesystems.stores
     from db.migrate import migrate_databases
 
     monkeypatch.setattr(
@@ -205,14 +217,22 @@ def test_authz_tables_come_before_the_ixora_schema(
         "ensure_ixora_tables",
         lambda engine: patched.calls.append(("ixora", {})),
     )
+    monkeypatch.setattr(
+        filesystems.stores,
+        "ensure_reserved",
+        lambda: patched.calls.append(("notes", {})),
+    )
 
     migrate_databases()
 
-    assert patched.calls[-4:] == [
+    # The instance's notes store is made once its table exists.
+    assert patched.calls[-6:] == [
+        ("learning", {}),
         ("authz", {}),
         ("metrics", {}),
         ("company", {}),
         ("ixora", {}),
+        ("notes", {}),
     ]
 
 

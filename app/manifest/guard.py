@@ -2,22 +2,28 @@
 deleted agents.
 
 A component whose metadata says ``managed_by: manifest`` changes only through
-``POST /manifests:apply``. This middleware refuses, with 409
+``POST /manifests:apply`` (an agent) or ``POST /teams:apply`` (a team). This middleware refuses, with 409
 ``definition_managed``, the agno routes that edit a definition:
 
 - ``PATCH /components/{id}``
 - ``POST /components/{id}/configs``
 - ``PATCH /components/{id}/configs/{version}``
 
-Rollback (``…/set-current``) and delete stay allowed. After a successful
-``DELETE /components/{id}`` the agent's bindings are forgotten, as
-``DELETE /agents/{id}`` does (``app.agents_builder_router``), so the
+agno's rollback, ``POST /components/{id}/configs/{version}/set-current``, is
+refused with 409 ``definition_managed`` for an ixora/v3 agent or team (its
+current or its target version is a v3 manifest; a team is rolled back by
+applying its earlier file): ixora's own rollback, ``POST
+/agents/{id}/versions/{version}/current`` (``ixora agents rollback``), refuses
+a version whose sources differ and restarts the agent's Toolbox process, and
+agno's moves the version around both. A v2 agent's rollback through agno, and
+delete, stay allowed. After a successful
+``DELETE /components/{id}`` the agent's wiring and sources are forgotten,
+as ``DELETE /agents/{id}`` does (``app.agents_builder_router``), so the
 connections they held can be removed.
 
-``metadata.ixora`` — the stamp that says a manifest defines a component and
-who applied each version, which decides whose default connection may run it
-(:func:`runtime.agents.covered`) — is written only by ``POST
-/manifests:apply``. Those routes and ``POST /components`` are refused with 400
+``metadata.ixora`` — the stamp that says a manifest defines a component, at
+which manifest version, and who applied each version — is written only by ``POST
+/manifests:apply`` and ``POST /teams:apply``. Those routes and ``POST /components`` are refused with 400
 ``metadata_reserved`` when the body carries it, in the component's
 ``metadata`` or its config's.
 
@@ -35,13 +41,23 @@ that refusal does not load.
 
 Paths match with any mount prefix, so the guard also works when the app is
 mounted under a path prefix.
+
+agno's config routes (``GET /components/{id}/configs``, ``…/configs/current``,
+``…/configs/{version}``) give a caller who does not own a published component
+its config with the database connection redacted
+(``_redact_db_connection``). :func:`_install_source_redaction` extends that
+redaction to an ixora/v3 agent's source documents: a credential written as
+literal text reads ``***`` (:func:`sources.service.masked_config`), as in
+``GET /agents/{id}/sources``. Its owner and admins read it whole.
 """
 
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import re
+from typing import Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -56,7 +72,6 @@ from runtime.agents import (
     is_manifest_managed,
     learning_refused,
 )
-from runtime.bindings import get_bindings_service
 from runtime.models import (
     ModelNotInCatalog,
     require_stored_catalog_model,
@@ -69,21 +84,83 @@ _COMPONENTS = re.compile(r"/components/?$")
 _COMPONENT_PATH = re.compile(
     r"/components/(?P<id>[^/]+)(?P<rest>/configs(?:/[^/]+)?)?/?$"
 )
+_SET_CURRENT = re.compile(
+    r"/components/(?P<id>[^/]+)/configs/(?P<version>[^/]+)/set-current/?$"
+)
 
 
-def forget_bindings(agent_id: str) -> None:
-    """Drop a deleted agent's bindings. The delete has already committed, so a
-    failure here is logged rather than raised.
+def _masked_sources(config: dict[str, Any]) -> dict[str, Any]:
+    """``config`` with the source documents of its ixora/v3 definition and
+    its Toolbox marker masked (:func:`sources.service.masked_config`)."""
+    from app.manifest.compile import DEFINITION_KEY
+    from sources.service import masked_config
+
+    def masked(holder: Any) -> Any:
+        sources = holder.get("sources") if isinstance(holder, dict) else None
+        if not isinstance(sources, dict):
+            return holder
+        return {
+            **holder,
+            "sources": {
+                name: masked_config(doc) if isinstance(doc, dict) else doc
+                for name, doc in sources.items()
+            },
+        }
+
+    out = dict(config)
+    if DEFINITION_KEY in out:
+        out[DEFINITION_KEY] = masked(out[DEFINITION_KEY])
+    dependencies = out.get("dependencies")
+    if isinstance(dependencies, dict) and "toolbox" in dependencies:
+        out["dependencies"] = {
+            **dependencies,
+            "toolbox": masked(dependencies["toolbox"]),
+        }
+    return out
+
+
+def _install_source_redaction() -> None:
+    """Extend agno's redaction of a config shown to a caller who does not
+    own it to the ixora/v3 source documents (module docs). Stops the import
+    when agno no longer redacts there."""
+    import agno.os.routers.components.components as components
+
+    original = getattr(components, "_redact_db_connection", None)
+    if original is None or "_redact_db_connection" not in inspect.getsource(
+        components._config_response
+    ):
+        raise RuntimeError(
+            "agno no longer redacts a config through _redact_db_connection: a "
+            "member could read another user's literal source credentials "
+            "(app.manifest.guard)"
+        )
+    if getattr(original, "_ixora_sources", False):
+        return
+
+    def redact(value: Any) -> Any:
+        out = original(value)
+        return _masked_sources(out) if isinstance(out, dict) else out
+
+    redact._ixora_sources = True  # type: ignore[attr-defined]
+    components._redact_db_connection = redact
+
+
+_install_source_redaction()
+
+
+def forget_agent(agent_id: str) -> None:
+    """Drop a deleted agent's wiring and sources
+    (:func:`sources.service.forget_sources`), which logs rather than raises:
+    the delete has already committed.
 
     A code-defined agent keeps its wiring: the component deleted was a stored
-    one that shared its id, not the agent the bindings serve.
+    one that shared its id, not the agent the wiring serves.
     """
     if code_components(agent_id):
         return
-    try:
-        get_bindings_service().forget_agent(agent_id)
-    except Exception:
-        logger.exception("Could not forget the bindings of deleted agent %r", agent_id)
+    from sources.service import forget_sources
+
+    forget_sources(agent_id)
 
 
 def _refusal(body: bytes) -> ApiError | None:
@@ -156,9 +233,48 @@ def _model_refusal(body: bytes) -> ApiError | None:
     return None
 
 
-def _managed(component_id: str) -> bool:
+def _v3_rollback(component_id: str, version: str) -> str | None:
+    """The component type (``agent`` or ``team``) when agno's set-current of
+    ``version`` would move an ixora/v3 manifest component: its current or its
+    target version is a v3 manifest; else None."""
+    from app.manifest.schema import API_VERSION_V3
+    from runtime.agents import ixora_metadata
+
+    db = get_postgres_db()
+    component = db.get_component(component_id)
+    if component is None or not is_manifest_managed(component.get("metadata")):
+        return None
+    rows = [db.get_config(component_id)]
+    if version.isdigit():
+        rows.append(db.get_config(component_id, version=int(version)))
+    if any(
+        isinstance(row, dict)
+        and isinstance(config := row.get("config"), dict)
+        and ixora_metadata(config).get("manifest") == API_VERSION_V3
+        for row in rows
+    ):
+        return str(component.get("component_type") or "agent")
+    return None
+
+
+def _managed(component_id: str) -> str | None:
+    """The component type when a manifest defines the component, else None."""
     component = get_postgres_db().get_component(component_id)
-    return component is not None and is_manifest_managed(component.get("metadata"))
+    if component is None or not is_manifest_managed(component.get("metadata")):
+        return None
+    return str(component.get("component_type") or "agent")
+
+
+def managed_message(component_id: str, component_type: str) -> str:
+    """How a component a manifest defines is changed instead."""
+    if component_type == "team":
+        return (
+            f"'{component_id}' is defined by a team manifest; change it with "
+            "ixora teams apply, and roll it back by applying its earlier file."
+        )
+    return (
+        f"'{component_id}' is defined by a manifest; change it with ixora agents apply."
+    )
 
 
 class DefinitionGuardMiddleware:
@@ -170,6 +286,24 @@ class DefinitionGuardMiddleware:
             await self.app(scope, receive, send)
             return
         path, method = scope["path"], scope["method"]
+        rollback = _SET_CURRENT.search(path) if method == "POST" else None
+        moved = (
+            await asyncio.to_thread(_v3_rollback, rollback["id"], rollback["version"])
+            if rollback is not None
+            else None
+        )
+        if rollback is not None and moved is not None:
+            component_id = rollback["id"]
+            detail = (
+                managed_message(component_id, moved)
+                if moved == "team"
+                else f"'{component_id}' is an ixora/v3 agent; roll it back with "
+                f"ixora agents rollback {component_id} <version>, which checks "
+                "its sources and restarts its Toolbox process."
+            )
+            response = ApiError(409, "definition_managed", detail).response()
+            await response(scope, receive, send)
+            return
         match = _COMPONENT_PATH.search(path)
         if match is None:
             if method == "POST" and _COMPONENTS.search(path):
@@ -185,12 +319,10 @@ class DefinitionGuardMiddleware:
         if not edits:
             await self.app(scope, receive, send)
             return
-        if await asyncio.to_thread(_managed, component_id):
+        managed = await asyncio.to_thread(_managed, component_id)
+        if managed is not None:
             response = ApiError(
-                409,
-                "definition_managed",
-                f"'{component_id}' is defined by a manifest; "
-                "change it with ixora agents apply.",
+                409, "definition_managed", managed_message(component_id, managed)
             ).response()
             await response(scope, receive, send)
             return
@@ -218,4 +350,4 @@ class DefinitionGuardMiddleware:
 
         await self.app(scope, receive, send_status)
         if 200 <= status < 300:
-            await asyncio.to_thread(forget_bindings, component_id)
+            await asyncio.to_thread(forget_agent, component_id)

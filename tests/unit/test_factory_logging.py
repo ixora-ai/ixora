@@ -8,6 +8,7 @@ Mapepire pool lines were dropped in the running API.
 from __future__ import annotations
 
 import io
+from types import SimpleNamespace
 import logging
 
 import pytest
@@ -30,6 +31,8 @@ def stream(monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
         "mapepire.pool",
         "app._approval_mode",
         "runtime.approvals",
+        "toolbox.supervisor",
+        "sources.service",
     ],
 )
 def test_ixora_info_lines_are_printed_once_with_their_fields(
@@ -100,3 +103,27 @@ def test_uncaught_thread_exceptions_are_logged_and_masked(
     assert "uncaught exception in thread worker" in buffer.getvalue()
     assert "RuntimeError" in buffer.getvalue()
     assert "Hunter22" not in buffer.getvalue()
+
+
+def test_a_tool_call_prints_its_audit_line(stream: io.StringIO) -> None:
+    from runtime.audit import record_call
+
+    factory.configure_logging("INFO")
+    record_call(
+        source="shop",
+        connection="shop-ro",
+        connection_id=None,
+        ran_as="devuser",
+        via="agent",
+        caller="devuser",
+        agent=SimpleNamespace(id="postgres-sales", team_id="shop-team"),
+    )
+    record_call("explore", "shop-ro", None, "devuser", "explore", "devuser")
+
+    assert stream.getvalue() == (
+        "INFO runtime.audit: tool.call source=shop connection=shop-ro "
+        "connection_id= ran_as=devuser via=agent caller=devuser "
+        "agent=postgres-sales team=shop-team\n"
+        "INFO runtime.audit: tool.call source=explore connection=shop-ro "
+        "connection_id= ran_as=devuser via=explore caller=devuser agent= team=\n"
+    )

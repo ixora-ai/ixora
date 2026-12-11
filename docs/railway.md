@@ -87,10 +87,10 @@ A link is per directory: a worktree can point at `v1` while the main checkout st
    ixora -i railway models add openai:gpt-4.1        # more models for the catalog
    ```
 
-7. Add an IBM i connection. IBM i credentials come from stored connections, never from variables. The IBM i's Mapepire port must be reachable from Railway.
+7. Add a connection. Database credentials come from stored connections, never from variables. For an IBM i, its Mapepire port must be reachable from Railway.
 
    ```bash
-   ixora -i railway connections add --host <ibmi-host> --user <USER>
+   ixora -i railway connections add acmedev --type ibmi --host db.example.com --user DEVUSER
    ```
 
 8. Check it:

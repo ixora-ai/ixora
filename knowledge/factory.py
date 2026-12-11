@@ -1,6 +1,6 @@
 """Knowledge factory — single pattern for creating Knowledge instances.
 
-All knowledge bases (ibmi_knowledge, security_knowledge, etc.) should
+All knowledge bases (learned_knowledge, security_knowledge, etc.) should
 use this factory to ensure consistent PgVector + contents_db configuration.
 """
 

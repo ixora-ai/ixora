@@ -1,4 +1,4 @@
-"""Resolve a bundle's file references: ``instructions.file`` and ``tools.ibmi_files``.
+"""Resolve a bundle's file references: ``instructions.file`` and ``tool_files``.
 
 The CLI sends the manifest with the files it references, keyed by their path
 relative to the manifest. Paths are normalized; an absolute path or one that
@@ -11,20 +11,19 @@ YAML anchors or aliases.
 from __future__ import annotations
 
 import posixpath
+import re
 from collections.abc import Mapping
 from typing import Any
 
 import yaml
 
-from agents.tools.ibmi_studio_shared import _validate_tools_yaml
 from app.manifest.schema import (
     MAX_FILE_BYTES,
     MAX_MANIFEST_TOOLS,
     MAX_TOOL_VALUES,
-    TOO_MANY_TOOL_VALUES,
+    TOO_MANY_V3_TOOL_VALUES,
     FileRef,
     ManifestError,
-    ManifestTools,
     refuse_long_tool_names,
     tool_values,
 )
@@ -77,44 +76,54 @@ def resolve_instructions(value: str | FileRef | None, files: Mapping[str, str]) 
     return value or ""
 
 
-def resolve_tools(
-    tools: ManifestTools, files: Mapping[str, str]
-) -> dict[str, dict[str, Any]]:
-    """``tools.ibmi`` merged with the ``tools:`` block of every ``ibmi_files`` entry.
+_TOOL_NAME = re.compile(r"^[a-zA-Z][a-zA-Z0-9_]{0,63}$")
 
-    Each file is validated as a whole sql-tools-config document first, so a
-    ``sources:`` block or a tool ``source:`` is reported against its file. A
-    file listed twice is refused, so each is parsed once.
-    """
-    merged: dict[str, dict[str, Any]] = dict(tools.ibmi)
-    values = tool_values(tools.ibmi)
-    origin = dict.fromkeys(tools.ibmi, "tools.ibmi")
-    by_path = _by_path(files) if tools.ibmi_files else {}
+
+def resolve_v3_tools(
+    tools: Mapping[str, dict[str, Any]],
+    tool_files: list[str],
+    files: Mapping[str, str],
+) -> dict[str, dict[str, Any]]:
+    """An ixora/v3 manifest's ``tools`` merged with the ``tools:`` map of each
+    ``tool_files`` entry. A file holds only a ``tools:`` map; a tool defined
+    twice, or a file listed twice, is refused."""
+    merged: dict[str, dict[str, Any]] = dict(tools)
+    values = tool_values(dict(tools))
+    origin = dict.fromkeys(tools, "tools")
+    by_path = _by_path(files) if tool_files else {}
     listed: set[str | None] = set()
-    for path in tools.ibmi_files:
-        field = f"tools.ibmi_files[{path}]"
+    for path in tool_files:
+        field = f"tool_files[{path}]"
         text = _read(by_path, path, field)
         if _normalize(path) in listed:
             raise ManifestError(f"{field}: the file is listed more than once.")
         listed.add(_normalize(path))
         try:
             document = load_no_aliases(text)
-        except (yaml.YAMLError, RecursionError) as exc:  # too deeply nested
+        except (yaml.YAMLError, RecursionError) as exc:
             raise ManifestError(f"{field}: invalid YAML: {exc}") from exc
-        if not isinstance(document, dict):
-            raise ManifestError(f"{field}: must be a mapping with a `tools:` block.")
-        block = document.get("tools")
+        if (
+            not isinstance(document, dict)
+            or set(document) != {"tools"}
+            or not isinstance(document["tools"], dict)
+        ):
+            raise ManifestError(f"{field}: must be a mapping with only a `tools:` map.")
+        block: dict[Any, Any] = document["tools"]
         try:
-            refuse_long_tool_names(list(block) if isinstance(block, dict) else [])
+            refuse_long_tool_names(list(block))
         except ValueError as exc:
             raise ManifestError(f"{field}: {exc}.") from None
-        errors = _validate_tools_yaml(document)
-        if errors:
-            raise ManifestError(f"{field}: " + "; ".join(errors))
-        values = tool_values(document.get("tools") or {}, values)
+        values = tool_values(block, values)
         if values > MAX_TOOL_VALUES:
-            raise ManifestError(f"{field}: {TOO_MANY_TOOL_VALUES}.")
-        for name, tool in (document.get("tools") or {}).items():
+            raise ManifestError(f"{field}: {TOO_MANY_V3_TOOL_VALUES}.")
+        for name, tool in block.items():
+            if not isinstance(name, str) or not _TOOL_NAME.match(name):
+                raise ManifestError(
+                    f"{field}: {name!r} is not a tool name "
+                    "(^[a-zA-Z][a-zA-Z0-9_]{0,63}$)."
+                )
+            if not isinstance(tool, dict):
+                raise ManifestError(f"{field}: tool {name!r} must be a mapping.")
             if name in merged:
                 raise ManifestError(
                     f"{field}: tool {name!r} is also defined in {origin[name]}."
@@ -124,6 +133,6 @@ def resolve_tools(
         if len(merged) > MAX_MANIFEST_TOOLS:
             raise ManifestError(
                 f"{field}: a manifest holds at most {MAX_MANIFEST_TOOLS:,} tools "
-                "(tools.ibmi and tools.ibmi_files together)."
+                "(tools and tool_files together)."
             )
     return merged

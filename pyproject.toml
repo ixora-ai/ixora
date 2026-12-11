@@ -76,7 +76,7 @@ requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["app*", "agents*", "auth*", "config*", "db*", "knowledge*", "learning*", "scripts*", "teams*", "tools*", "workflows*"]
+include = ["app*", "agents*", "auth*", "config*", "db*", "knowledge*", "learning*", "scripts*", "tools*"]
 
 [tool.ruff]
 line-length = 88
@@ -113,7 +113,7 @@ markers = [
 addopts = "-ra --strict-markers"
 
 [tool.coverage.run]
-source = ["app", "auth", "config", "connections", "db", "providers", "runtime", "vault", "learning", "skills", "toolkits", "filesystems", "interfaces", "parse_mcp_tools", "agents.utils.context", "agents.utils.web_context", "mapepire", "agents.tools.ibmi"]
+source = ["app", "auth", "config", "connections", "db", "providers", "runtime", "vault", "learning", "skills", "toolkits", "sources", "toolbox", "filesystems", "interfaces", "parse_mcp_tools", "agents.utils.context", "agents.utils.web_context", "mapepire", "agents.tools.ibmi"]
 omit = [
   "*/__init__.py",
   "*/_archive/*",

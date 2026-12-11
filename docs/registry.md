@@ -17,17 +17,19 @@ The agno `Registry` holds the live objects that stored components reference by n
 | Slack toolkit | `agents.utils.toolsets.slack_tools()` | Only when `SLACK_TOKEN` is set. |
 | Models | `registry/models.py:create_model_entries()` | The default, team, and leader models, plus every `IXORA_MODELS` entry, deduplicated. A malformed `IXORA_MODELS` entry is logged and skipped. Models admins add through the API (`ixora.model_catalog`) are not registered: stored agents do not need them here (see below). |
 | Database | `registry/databases.py:create_db_entries()` | The shared Postgres database. |
-| Knowledge bases | `registry/databases.py:knowledge_entries()` | IBM i Learned Knowledge, IBM i Security Knowledge, User Documents (`create_knowledge_entries()`), plus the created ones (`knowledge/bases.py`). A stored `knowledge: {"name": ...}` resolves by agno's name: the display name of a built-in base, the id of a created one. |
+| Knowledge bases | `registry/databases.py:knowledge_entries()` | Learned Knowledge, IBM i Security Knowledge, User Documents (`create_knowledge_entries()`), plus the created ones (`knowledge/bases.py`). A stored `knowledge: {"name": ...}` resolves by agno's name: the display name of a built-in base, the id of a created one. |
 | Vector databases | `registry/databases.py:create_vector_db_entries()` | Each knowledge base's own `PgVector`, not a copy (see below). |
 | Learning machine | `learning.get_learning()` | The shared machine named `ixora`; a stored `learning: {"name": "ixora"}` resolves to it. See [learning.md](learning.md). |
 
 Model entries are built with `agents.base.get_model`, so a model on a named endpoint (`IXORA_ENDPOINTS`) registers with its base URL, and a model on a stored provider is tagged to read its key and URL at call time.
 
-A stored agent's model does not depend on this list. Before agno rehydrates a stored agent, `app/_agent_load.py` replaces its model with a live one (`runtime/models.py:stored_model`), and agno keeps a model instance as it is:
+A stored agent's or team's model does not depend on this list. Before agno rehydrates a stored agent or team, `app/_agent_load.py` replaces its model with a live one (`runtime/models.py:stored_model`), and agno keeps a model instance as it is:
 
 - a manifest agent: its override, else its manifest's model while the catalog holds it, else the instance default; the first that builds;
+- a team manifest's team: its manifest's model while the catalog holds it, else the instance default. A stored team with no model runs the instance default, and a team whose leader model cannot be built does not load, so agno never falls back to its own default model;
 - another stored agent or team: its model, and its `reasoning_model` and `followup_model` (or `followups.model`) when set, must be in the catalog. One outside it does not load: a run answers 422 with the catalog message, and listings leave the component out. There is no fallback to the default. A catalog model that names `anthropic`, `openai` or `google`, a custom provider (resolved from agno's provider and name, so `xiaomi mimo` is `xiaomi`), an `IXORA_ENDPOINTS` name, or a name agno does not know is built through `agents.base.get_model`, so it gets its endpoint URL or stored provider;
-- a catalog model of another agno provider (for example `ollama`), and a stored team's model, are left to agno.
+- a `provider:id` string is read as the model dict `{provider, id}`, so `anthropic:claude-x` is built the same way;
+- a catalog model of another agno provider (for example `ollama`) is left to agno.
 
 So a model added or removed through the API applies on the next load in every process on the database. A removed model never leaves a manifest agent unable to load; a Studio agent or team on it stops loading until its model is changed or the model is added back.
 
@@ -54,6 +56,8 @@ A stored agent saved before agno 3.0 (name-only tool dicts) or under the removed
 agno 3.0 restores `tools`, `knowledge`, `learning`, and `db` through the registry, but not `skills`: `Agent.from_dict` has no `skills=` argument. `app/_agent_load.py`, installed by `app/_startup.py`, wraps `agno.agent._storage.from_dict` and attaches the platform skills named in the config's `dependencies.skills` marker. Team members load through the same function. Details: [skills.md](skills.md#how-skills-reach-a-running-agent).
 
 Stored toolkits (external MCP servers) are not registry entries either. The same wrapper reads the config's `dependencies.toolkits` marker and appends an agno `MCPTools` for each stored toolkit, the provider's `query_web` tool for `web`, and a fresh `SlackTools` narrowed by the marker for `slack`. Details: [toolkits.md](toolkits.md#at-run-time).
+
+An `ixora/v3` agent's sources of any type other than `ibmi` are not registry entries either. The wrapper reads the config's `dependencies.toolbox` and appends one `ToolboxMCPTools`, served by the agent's own MCP Toolbox child process ([toolbox/README.md](../toolbox/README.md)).
 
 Before agno builds a stored agent, the wrapper drops the config keys no stored component carries: `filesystem`, `offload_tool_results` and `save_response_to_file` (`runtime.agents.REFUSED_CONFIG_KEYS`), and an inline `learning` config (anything but a bool or `{"name": "<machine>"}`), whose stores agno would import by the `schema` path they name. A second wrapper, of `agno.team._storage.from_dict`, drops them from stored teams. `resolve_db_from_config` is rebound in agno's agent, team and workflow loaders, so every stored component runs on the OS database whatever its `db` names. See [agent-builder.md](agent-builder.md#ownership-versions-and-wiring).
 

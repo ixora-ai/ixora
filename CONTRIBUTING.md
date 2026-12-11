@@ -6,7 +6,7 @@ This guide is for IBM team members and coding agents working on this repo. It co
 
 ```text
 carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ IBM i
-                          │
+                          │   └── Toolbox child process ──▶ Postgres, MySQL, SQLite, …
                           ▼
                    agentos-db (:5432)
 ```
@@ -14,18 +14,19 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 | Service | Port | Purpose |
 |---|---|---|
 | `agentos-db` | 5432 | Postgres + pgvector: sessions, memory, embeddings, principals, the vault, connections |
-| `agentos-api` | 8000 | FastAPI/AgentOS backend. Runs every IBM i tool call in-process over Mapepire |
+| `agentos-api` | 8000 | FastAPI/AgentOS backend. Runs every IBM i tool call in-process over Mapepire, and starts an MCP Toolbox child process for an agent's other sources |
 | `carbon-ui` | 3000 | Next.js 16 chat UI (IBM Carbon Design System) |
 
-- Components (agents, teams, workflows, knowledge) are declared as packs under `app/packs/catalog/`. `app/factory.py` loads the selected packs at startup.
-- Agents call IBM i through `IBMiToolkit` (`agents/tools/ibmi/`). Its Mapepire backend (`agents/tools/ibmi/backends/mapepire.py`, wire client in `mapepire/`) opens jobs on the IBM i.
-- Each tool call runs on the stored connection bound to the agent's profile slot, or on the caller's default connection (`runtime/`, `connections/`). The password comes from the vault (`vault/`).
+- Agents are `ixora/v3` manifests that users apply with `ixora agents apply`; the instance stores each one as a versioned component. The code-defined components (in the default deployment, only the knowledge bases) are declared as packs under `app/packs/catalog/`, and `app/factory.py` loads the selected packs at startup.
+- An `ibmi` source's tools run through `IBMiToolkit` (`agents/tools/ibmi/`). Its Mapepire backend (`agents/tools/ibmi/backends/mapepire.py`, wire client in `mapepire/`) opens jobs on the IBM i.
+- Every other source type runs through MCP Toolbox for Databases: the API starts one Toolbox child process for the agent and stops it when it is idle (`toolbox/`).
+- Each tool call runs on the stored connection of the agent's source (`runtime/`, `connections/`, `sources/`). Its secrets come from the vault (`vault/`).
 
 Details: [docs/architecture.md](docs/architecture.md). Agent runtime model: [docs/agent-runtime/README.md](docs/agent-runtime/README.md).
 
 ## Run the local stack
 
-Prerequisites: Docker or Podman, an Anthropic API key, an IBM i running the Mapepire server, and the `ixora` CLI.
+Prerequisites: Docker or Podman, an Anthropic API key, a database to connect to (an IBM i running the Mapepire server, or Postgres, MySQL or SQLite), and the `ixora` CLI.
 
 1. Create `.env`:
 
@@ -45,11 +46,11 @@ Prerequisites: Docker or Podman, an Anthropic API key, an IBM i running the Mape
 
 3. Register the stack with the CLI: follow [Sign in to a token-mode stack](#sign-in-to-a-token-mode-stack).
 
-4. Add a model provider (the key is sealed in the vault; add `openai` too for knowledge embeddings) and store an IBM i connection. The first connection becomes your default:
+4. Add a model provider (the key is sealed in the vault; add `openai` too for knowledge embeddings) and store a connection:
 
    ```bash
    ixora models providers add anthropic   # prompts for the key
-   ixora connections add --host acmedev.example.com --user DEVUSER
+   ixora connections add acmedev --type ibmi --host db.example.com --user DEVUSER
    ```
 
 5. Open the web UI signed in with `ixora ui`. The UI is at <http://localhost:3000>.
@@ -86,22 +87,13 @@ No CORS setup is needed. The default `CORS_ORIGINS=*` echoes any origin with cre
    curl http://localhost:8000/auth/me
    ```
 
-4. Store an IBM i connection (it becomes your default):
+4. Store a connection:
 
    ```bash
-   ixora -i local connections add --host acmedev.example.com --user DEVUSER
+   ixora -i local connections add acmedev --type ibmi --host db.example.com --user DEVUSER
    ```
 
-Default connections and bindings:
-
-- Your default connection runs the built-in agents and the agents you applied, for you only. No bind is needed.
-- Bind a connection to an agent's profile slot when other users run the agent, when it needs a service profile, or before you schedule it. Schedules use bindings only.
-
-  ```bash
-  ixora agents bind <agent-id> devuser@acmedev
-  ```
-
-  Only the connection's owner may bind it. Binding a built-in agent needs an admin.
+An agent's manifest names the connection each of its sources runs on (`sources: {system: {type: ibmi, connection: acmedev}}`), or `ixora agents apply <dir> --connection system=acmedev` names it at apply. The source runs on that connection for every caller and for schedules.
 
 To add people and machines:
 
@@ -116,19 +108,19 @@ Work from the code, not from a description of it. Before you add a component, re
 
 ### Add an agent
 
-1. Copy `agents/ibmi_sysadmin_agent.py` (the canonical agent) to `agents/<your_agent>.py`. Keep `AGENT_ID` a plain module-level string: it names the agent and selects its instruction file.
+A new agent is an `ixora/v3` manifest, not code: write an `agent.yaml` and apply it ([docs/agent-builder.md](docs/agent-builder.md); complete examples in the [Ixora cookbook](https://github.com/ixora-ai/cookbook)). An IBM i agent is always a manifest, and [ixora-ai/ibmi-examples](https://github.com/ixora-ai/ibmi-examples) holds the IBM i examples. `make examples` clones both repositories into `.examples/`, where the YAML test tier reads them. A code-defined agent is an agno `Agent` module for a new built-in component, and it must not carry `IBMiToolkit`: a code-defined agent has no connection to run IBM i calls on, so the run guard refuses its runs with 409 `agent_needs_conversion`. Do not copy `agents/ibmi_studio_agent.py`, which carries `IBMiToolkit` and is kept in no pack for a later Studio design.
+
+1. Write `agents/<your_agent>.py` with an agno `Agent`. Keep `AGENT_ID` a plain module-level string: it names the agent and selects its instruction file.
 2. Write the mission in `agents/instructions/<agent-id>.md`. See [docs/writing-agent-instructions.md](docs/writing-agent-instructions.md).
-3. Declare the agent in a pack under `app/packs/catalog/`, copying an entry in `ibmi_core.py`. A new pack goes in `ALL_PACKS` in `app/packs/catalog/__init__.py`; `app/packs/catalog/template.py` is a worked example. The pack must be selected in `app/config/deployments/full.yaml` (the default, `packs: all`, selects every pack).
+3. Declare the agent in a pack under `app/packs/catalog/`, copying the `agent(...)` entry in `app/packs/catalog/template.py`. A new pack goes in `ALL_PACKS` in `app/packs/catalog/__init__.py`; `app/packs/catalog/template.py` is a worked example. The pack must be selected in `app/config/deployments/full.yaml` (the default, `packs: all`, selects every pack).
 4. Run `make manifest` to regenerate `app/config/deployments/manifest.json`.
-5. Add a row to the agent inventory in [docs/agents.md](docs/agents.md) and to the artifact index in [docs/deployment.md](docs/deployment.md).
+5. Add it to [docs/agents.md](docs/agents.md) and to the artifact index in [docs/deployment.md](docs/deployment.md).
 
-Patterns the canonical agent shows:
+Patterns to follow:
 
-- `ixora_tools(["performance", "job_management"])` returns one scoped `IBMiToolkit`. The toolset names set the scope that `list_tools`, `describe_tool` and `run_tool` reach. Individual YAML tools are not registered as agent functions.
 - `collect_tools()` drops `None` entries, so optional tools such as `web_tools()` are safe to include unconditionally.
 - `build_instructions(GUARDRAILS, FORMATTING, ..., agent_id=AGENT_ID)` loads the mission file and appends the shared blocks. The blocks live in `agents/utils/common.py`; [docs/agents.md](docs/agents.md) describes them.
-- The team-member variant is a `deep_copy()` with `"id": None`, which prevents an AgentOS registration conflict.
-- Model IDs come from `get_model(agent_id=AGENT_ID)`. Never inline a model ID; the resolution order is in [docs/config.md](docs/config.md#model-selection).
+- Model IDs come from `get_model()`. Never inline a model ID; the resolution order is in [docs/config.md](docs/config.md#model-selection).
 
 ### Add tools
 
@@ -139,11 +131,11 @@ Patterns the canonical agent shows:
    uv run python parse_mcp_tools.py
    ```
 
-3. Grant the toolset to an agent: `ixora_tools(["<toolset>"])`.
+3. Grant the toolset to an agent: in a manifest, list it in a `prebuilt` entry of an `ibmi` source (`prebuilt: [{source: system, toolsets: [<toolset>]}]`); in a code-defined agent, `ixora_tools(["<toolset>"])`.
 
 ### Add a team
 
-Teams use `deep_copy()` variants of existing agents as members. Declare the team in a pack, copying the `ibmi-team` entry. Coordination and routing: [docs/teams.md](docs/teams.md).
+A new team is a team manifest (`kind: Team`) that names applied agents, applied with `ixora teams apply`. The instance ships no code-defined team; a pack can declare one with a `team(...)` entry, as `app/packs/catalog/template.py` shows. Both kinds: [docs/teams.md](docs/teams.md).
 
 ## Tests and checks
 

@@ -1,7 +1,7 @@
 # Ixora full deployment — every pack in the catalog.
 #
 # Selection is by pack id. `all` selects every pack `app.packs` discovers;
-# a list (e.g. `packs: [ibmi-core]`) selects specific packs, and each pack's
+# a list (e.g. `packs: [core]`) selects specific packs, and each pack's
 # `depends_on` is pulled in automatically. This is the default config.
 
 packs: all

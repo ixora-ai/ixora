@@ -7,8 +7,7 @@ An agent's mode resolves in this order:
    ``ixora.agent_wiring.approval_mode`` (rule ``override``). A ``bypass`` that
    the agent's owner set, not an admin, applies only to the owner's own runs
    (``approval_for`` holds the owner's run user id): the owner cannot remove
-   the pause from another person's runs, which use that person's IBM i
-   profile when the binding allows override. Every other run skips it.
+   the pause from another person's runs. Every other run skips it.
 2. The instance default (``PUT /approval-mode``), stored in
    ``ixora.runtime_settings`` under :data:`APPROVAL_MODE_KEY` (rule
    ``default``).

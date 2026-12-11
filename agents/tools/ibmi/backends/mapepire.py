@@ -15,9 +15,8 @@ What this module owns:
    YAML tools (``run_tool`` / ``run_write_tool``) validated against their
    ``parameters`` spec (:func:`validate_tool_parameters`) and bound from their
    ``statement`` with ``:name`` markers converted to positional ``?`` binds.
-2. **Target** — the stored connection the calling agent's profile slot
-   resolves to for the run's caller (:func:`runtime.resolve.resolve_target`):
-   its binding, else the caller's default connection. Its pinned server, JDBC
+2. **Target** — the stored connection of the source the tool runs on
+   (:func:`runtime.resolve.resolve_target`). Its pinned server, JDBC
    options, and ``access`` mode, which sets the lexical read-only gate.
 3. **QueryResult → Envelope** — success/failure normalized to the shared
    shape, stamped with the connection that ran it (``meta.ran_as``,
@@ -41,7 +40,7 @@ import logging
 import time
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import regex
 import yaml
@@ -63,12 +62,15 @@ from mapepire import (
     QueryResult,
     get_pool,
 )
-from runtime.bindings import Via
+from runtime.audit import caller_name, record_call
+from runtime.override import OVERRIDE_MARKER, OverrideConnectionGone
 from runtime.resolve import (
-    NoProfile,
+    AgentNeedsConversion,
+    ConnectionOwnerDisabled,
     ShadowedAgent,
+    SourceConnectionGone,
     SubmitterInactive,
-    UnboundProfile,
+    Via,
     acting_principal,
     resolve_target,
     submitter,
@@ -84,7 +86,6 @@ from ..envelope import (
     RUNTIME_MAPEPIRE_AUTH_FAILED,
     RUNTIME_MAPEPIRE_TIMEOUT,
     RUNTIME_MAPEPIRE_UNREACHABLE,
-    RUNTIME_PROFILE_UNBOUND,
     RUNTIME_RESULT_TOO_LARGE,
     RUNTIME_TOOL_NOT_FOUND,
     Envelope,
@@ -512,9 +513,9 @@ def find_yaml_tool(tool_name: str, caller: Any) -> dict[str, Any] | None:
 
 
 def is_write_tool(spec: Mapping[str, Any]) -> bool:
-    """A YAML tool declared ``security.readOnly: false`` changes data."""
-    security = spec.get("security")
-    return isinstance(security, dict) and security.get("readOnly") is False
+    """A YAML tool declared ``confirm: true`` changes data: it runs only
+    through ``run_write_tool``, which pauses for approval."""
+    return spec.get("confirm") is True
 
 
 # ---------------------------------------------------------------------------
@@ -523,7 +524,7 @@ def is_write_tool(spec: Mapping[str, Any]) -> bool:
 
 
 # Toolkit methods that run a named YAML tool (their ``server_tool`` is the
-# tool's name, which picks the agent's profile slot).
+# tool's name, which picks the agent's source).
 _YAML_TOOL_LABELS = ("run_tool", "run_write_tool")
 # Methods whose SQL comes from the model or a YAML statement: the lexical
 # read-only gate applies to them. ``run_tool`` always passes it with no CALL;
@@ -549,9 +550,9 @@ def _query_only(tool_name: str, sql: str) -> PreflightError | None:
         message=(
             f"run_tool runs only one SELECT, WITH or VALUES statement, and "
             f"'{tool_name}' is not one ({why}). A tool that changes data or "
-            "calls a procedure must be declared security.readOnly: false by the "
-            "agent's author; it then runs through run_write_tool, which asks the "
-            "user to confirm each call. Tell the user."
+            "calls a procedure must be declared confirm: true by the agent's "
+            "author; it then runs through run_write_tool, which asks the user "
+            "to confirm each call. Tell the user."
         ),
         details={**err.details, "tool": tool_name},
     )
@@ -621,15 +622,16 @@ class MapepireBackend(IBMiBackend):
         if agent is None:
             return _error_envelope(
                 label,
-                RUNTIME_PROFILE_UNBOUND,
-                "IBM i tools run on the connection bound to the calling agent's "
-                "profile, and this call has no calling agent.",
+                RUNTIME_CONNECTION_UNAVAILABLE,
+                "IBM i tools run on the connection of the calling agent's "
+                "source, and this call has no calling agent.",
                 source=Source.RUNTIME,
             )
         built = self._build(server_tool, params, label, agent)
         if isinstance(built, Envelope):
             return built
         sql, binds = built
+        metadata = getattr(run_context, "metadata", None)
         try:
             # Database reads and, on a cache miss, a vault reveal: off the loop.
             resolved = await asyncio.to_thread(
@@ -637,26 +639,36 @@ class MapepireBackend(IBMiBackend):
                 agent,
                 server_tool if label in _YAML_TOOL_LABELS else None,
                 run_id=getattr(run_context, "run_id", None),
-                user_id=getattr(run_context, "user_id", None),
-                metadata=getattr(run_context, "metadata", None),
+                marked=isinstance(metadata, dict)
+                and bool(metadata.get(OVERRIDE_MARKER)),
             )
-        except NoProfile as exc:
-            return _error_envelope(
-                label, PREFLIGHT_TOOL_NOT_IN_SCOPE, str(exc), source=Source.PREFLIGHT
-            )
-        except (UnboundProfile, ShadowedAgent) as exc:
-            return _error_envelope(
-                label, RUNTIME_PROFILE_UNBOUND, str(exc), source=Source.RUNTIME
-            )
-        except (ConnectionsError, VaultError, SubmitterInactive) as exc:
+        except (
+            SourceConnectionGone,
+            OverrideConnectionGone,
+            ConnectionOwnerDisabled,
+            ShadowedAgent,
+            ConnectionsError,
+            VaultError,
+            SubmitterInactive,
+            AgentNeedsConversion,
+        ) as exc:
             return _error_envelope(
                 label, RUNTIME_CONNECTION_UNAVAILABLE, str(exc), source=Source.RUNTIME
             )
         target = resolved.target
+        record_call(
+            resolved.source,
+            target.name,
+            resolved.connection_id,
+            _ran_as(target),
+            resolved.via,
+            await asyncio.to_thread(caller_name),
+            agent,
+        )
         # Read-only floor on the SQL that will actually run (the raw statement
         # for ``run_sql``, the bound YAML statement for the YAML tools — an
         # agent's inline YAML is not curated). ``run_tool`` pauses for no one,
-        # and a YAML tool's ``readOnly`` is its author's word, so it runs only
+        # and a YAML tool's ``confirm`` is its author's word, so it runs only
         # a query whatever the access; the others are confirmation-gated and
         # follow the connection's access.
         if label == "run_tool":
@@ -783,8 +795,8 @@ class MapepireBackend(IBMiBackend):
                 elapsed_ms=elapsed_ms_since(start),
             )
         except MapepireLookupBusy:
-            # Its text names the host and whose lookup ran: through a binding
-            # the caller is not the owner, so it says only to try again.
+            # Its text names the host and whose lookup ran: the caller need
+            # not be the connection's owner, so it says only to try again.
             return _error_envelope(
                 label,
                 RUNTIME_MAPEPIRE_UNREACHABLE,
@@ -843,14 +855,20 @@ async def _result_owner(user_id: str | None) -> str | None:
     return None if principal is None else str(principal.id)
 
 
+def _ran_as(target: ConnectionTarget) -> str:
+    """``USER@SYSTEM``: the login a call ran as."""
+    return f"{target.user}@{target.system_name or target.server.host}"
+
+
 def _stamp_connection(
-    envelope: Envelope, target: ConnectionTarget, via: Via | Literal["explore"]
+    envelope: Envelope, target: ConnectionTarget, via: Via
 ) -> Envelope:
     """Record which user profile, on which system, through which connection
-    (the slot's binding, the caller's default, or ``explore``: the caller
-    exploring as one of their own connections), ran it."""
+    (``agent``: the agent's source; ``override``: a connection the run's
+    caller named; ``explore``: the caller exploring as one of their own
+    connections), ran it."""
     meta = envelope.setdefault("meta", {})
-    meta["ran_as"] = f"{target.user}@{target.system_name or target.server.host}"
+    meta["ran_as"] = _ran_as(target)
     meta["connection"] = target.name
     meta["via"] = via
     return envelope

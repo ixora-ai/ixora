@@ -16,8 +16,6 @@ tools:
         WHERE SERVICE_CATEGORY = UPPER(:category)
           AND (:service_type_filter = '' OR SQL_OBJECT_TYPE = UPPER(:service_type_filter))
         ORDER BY SQL_OBJECT_TYPE, SERVICE_NAME
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true

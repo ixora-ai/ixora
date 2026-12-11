@@ -78,8 +78,8 @@ def ixora_tools(
     ``list_tools``/``describe_tool``/``run_tool``). The toolkit registers
     only its own fixed method surface as agent functions, so the agent's
     tool count stays small no matter how many toolsets it is granted;
-    execution runs in-process over Mapepire on the connection bound to the
-    calling agent's profile, else the caller's default connection.
+    execution runs in-process over Mapepire on the connection of the
+    calling agent's source.
 
         Simple:  ixora_tools("performance")
         Scoped:  ixora_tools(["performance", "daily_health"])

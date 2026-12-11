@@ -5,8 +5,8 @@ Agents Builder Router
 The two builder routes agno's native ``/components`` surface does not cover:
 
 - ``DELETE /agents/{id}`` — archive a DB-backed agent (agno disables every
-  schedule aimed at it in the same transaction) and forget its bindings, so
-  the connections they held can be removed. Only its owner or an admin may
+  schedule aimed at it in the same transaction) and forget its wiring and
+  sources, so the connections they held can be removed. Only its owner or an admin may
   (:func:`runtime.agents.require_owner`, 403 ``not_agent_owner``). The agent
   is read as agno's routes read it (its catalog rule: own, unowned, or
   published), so another caller's draft is 404 ``agent_not_found``, and so
@@ -14,6 +14,8 @@ The two builder routes agno's native ``/components`` surface does not cover:
 - ``GET /toolsets`` / ``GET /toolsets/{name}`` — the curated IBM i toolset
   catalog manifests validate against; one toolset carries each tool's SQL
   ``statement``, so choosing a toolset over a custom tool rests on the SQL.
+  The reserved ``sql``, ``discovery`` and ``cl`` come first: their tools are
+  the built-in IBM i tools (``source: builtin``, no statement).
 
 Creating and updating agents is ``POST /manifests:apply`` (``app/manifest``).
 
@@ -33,7 +35,7 @@ from agno.os.routers.components.components import _conflict_detail
 from fastapi import APIRouter, HTTPException, Path, Request
 
 from app.errors import ApiError
-from app.manifest.guard import forget_bindings
+from app.manifest.guard import forget_agent
 from db import get_postgres_db
 from runtime.agents import NotAgentOwner, require_owner
 
@@ -81,7 +83,7 @@ def _delete_agent_sync(component_id: str, scoped_user_id: str | None) -> None:
     if not archived:
         raise _agent_not_found(component_id)
     logger.info("Archived agent '%s'", component_id)
-    forget_bindings(component_id)
+    forget_agent(component_id)
 
 
 @agents_builder_router.delete("/agents/{component_id}", status_code=204)
@@ -89,23 +91,60 @@ async def delete_agent(
     request: Request,
     component_id: str = Path(description="Agent / component id"),
 ) -> None:
-    """Archive a DB-backed agent and forget its bindings (restore via
-    ``POST /components/{id}/restore``, then bind again). Owner or admin only."""
+    """Archive a DB-backed agent and forget its wiring and sources (restore
+    via ``POST /components/{id}/restore``, then apply its manifest again).
+    Owner or admin only."""
     await asyncio.to_thread(
         _delete_agent_sync, component_id, get_scoped_user_id(request)
     )
 
 
+def _reserved_toolset(name: str) -> dict[str, Any]:
+    """A reserved toolset (``sql``, ``discovery``, ``cl``) in the shape of
+    a YAML toolset's raw entry: its tools are built-in toolkit methods."""
+    from agents.tools.ibmi_studio_shared import (
+        _IBMI_TOOLS,
+        RESERVED_TOOLSET_DESCRIPTIONS,
+        RESERVED_TOOLSETS,
+    )
+
+    title, description = RESERVED_TOOLSET_DESCRIPTIONS[name]
+    tools = RESERVED_TOOLSETS[name]
+    described = {t["name"]: t.get("description") or "" for t in _IBMI_TOOLS}
+    return {
+        "tools": list(tools),
+        "source": "builtin",
+        "title": title,
+        "description": description,
+        "tool_metadata": {tool: {"description": described[tool]} for tool in tools},
+    }
+
+
 def _list_toolsets_sync() -> list[dict[str, Any]]:
+    from agents.tools.ibmi_studio_shared import RESERVED_TOOLSETS
     from agents.utils.tools import get_toolsets_metadata, list_toolsets
 
-    return get_toolsets_metadata(*list_toolsets())
+    reserved = []
+    for name in RESERVED_TOOLSETS:
+        entry = _reserved_toolset(name)
+        reserved.append(
+            {
+                "name": name,
+                "title": entry["title"],
+                "description": entry["description"],
+                "tool_count": len(entry["tools"]),
+            }
+        )
+    return reserved + get_toolsets_metadata(*list_toolsets())
 
 
 def _get_toolset_sync(name: str) -> dict[str, Any]:
     from agents.tools.ibmi.backends.mapepire import find_yaml_tool
+    from agents.tools.ibmi_studio_shared import RESERVED_TOOLSETS
     from agents.utils.tools import get_toolset_raw
 
+    if name in RESERVED_TOOLSETS:
+        return _reserved_toolset(name)
     try:
         raw = get_toolset_raw(name)
     except KeyError:

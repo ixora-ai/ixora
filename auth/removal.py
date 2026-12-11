@@ -6,15 +6,21 @@ One transaction on the one database the platform uses, in this order:
    and the refusals: an unknown user (404), the caller themselves, the last
    active admin, and ``admin`` while ``IXORA_ADMIN_TOKEN_SHA256`` is set (the
    next boot would re-create it and its key).
-2. Instance toolkits the user added stay: each is recorded as the caller's,
-   and its header values are sealed again under the caller (the vault binds a
-   secret to its owner).
-3. The ``ixora`` schema: bindings on the user's connections and on their
-   stored agents, those agents' model overrides, their connections (their
-   default among them), personal toolkits, vault secrets (a ``vault_audit`` row
+2. Instance toolkits and instance connections the user added stay: each is
+   recorded as the caller's, and its secrets are sealed again under the
+   caller (the vault binds a secret to its owner; a connection's keep their
+   ids).
+3. The ``ixora`` schema: the user's stored agents' model overrides, their
+   sources (the ``agent_sources`` rows, then the agent-owned connections
+   whoever owns them, with their passwords and source secrets), the sources of
+   other users' ixora/v3 agents that hold a connection the user owns (an
+   admin who applied a member's agent last owns its connections; that agent
+   needs an apply with its secrets again; its other sources stay), their
+   personal connections,
+   personal toolkits, vault secrets (a ``vault_audit`` row
    each; the audit trail stays), sign-in keys, one-time codes, and the role
    rows of the service accounts they ever owned. Every other reference to the
-   user (who invited, bound, or set something) becomes NULL.
+   user (who invited or set something) becomes NULL.
 4. agno's tables and the other tables keyed by an agno ``user_id``, for the
    user's name and each ``sa:<name>`` of a service account they ever owned:
    the stored agents, teams and workflows they own (links, versions, and the
@@ -25,7 +31,8 @@ One transaction on the one database the platform uses, in this order:
    vector rows, and whatever else agno or a knowledge base keys that way.
 5. The user's row. The name is free for a new invite.
 
-After a real removal commits, the user's role assignment leaves agno's role
+After a real removal commits, the Toolbox processes of the removed agents
+stop, and the user's role assignment leaves agno's role
 store (one ``user.unassigned`` row on agno's change trail); a failure there is
 logged, not answered.
 
@@ -52,14 +59,13 @@ from uuid import UUID
 from agno.db.schemas.scheduler import build_run_endpoint
 from agno.db.schemas.service_accounts import SERVICE_ACCOUNT_PRINCIPAL_PREFIX
 from pydantic import SecretStr
-from sqlalchemy import delete, insert, or_, select, text, update
+from sqlalchemy import and_, delete, insert, or_, select, text, update
 from sqlalchemy.engine import Connection, Engine
 
 from app.errors import ApiError
 from auth import service_accounts as sa
 from auth.principals import (
     BOOTSTRAP_ADMIN,
-    Binding,
     Principal,
     PrincipalService,
     Status,
@@ -74,12 +80,13 @@ from db.session import get_postgres_db
 from vault import Vault, VaultError, VaultUnavailable, get_vault
 from db.tables import (
     SCHEMA,
-    agent_bindings,
+    agent_sources,
     agent_wiring,
     connections,
     ixora_metadata,
     one_time_codes,
     principals,
+    run_overrides,
     service_account_roles,
     sign_in_keys,
     toolkits,
@@ -100,6 +107,7 @@ _OWNED = (
     vault_secrets.c.owner_id,
     connections.c.owner_id,
     toolkits.c.owner_id,
+    run_overrides.c.caller_id,
 )
 
 # Base tables keyed by an agno user id (text), outside the ixora schema.
@@ -128,7 +136,6 @@ class Removal:
     toolkits: list[str]
     # Stored agents, teams and workflows the user (or their accounts) owned.
     agents: list[str]
-    bindings: list[Binding]
     # Instance toolkits the user added, now recorded as the caller's.
     reassigned_toolkits: list[str]
     # Other people's schedules aimed at the removed agents, now disabled.
@@ -138,6 +145,27 @@ class Removal:
     # For the caller's eviction after a real removal.
     token_hashes: list[str] = field(default_factory=list)
     pools: list[tuple[UUID, int]] = field(default_factory=list)
+    # Removed agents that ran a Toolbox process; the caller stops theirs and
+    # every one that holds a connection in ``pools``.
+    toolbox_agents: list[str] = field(default_factory=list)
+    # Other users' ixora/v3 agents whose sources went, because they used a
+    # secret or a managed connection of the user; each needs an apply again.
+    sources_forgotten: list[str] = field(default_factory=list)
+
+
+def _stop_toolbox(name: str, removal: Removal) -> None:
+    """Stop the removed agents' Toolbox processes and every one that holds
+    a connection the removal deletes; a failure is logged."""
+    from toolbox.service import get_supervisor
+
+    agents = set(removal.toolbox_agents)
+    held = {str(connection_id) for connection_id, _ in removal.pools}
+    try:
+        get_supervisor().stop(
+            lambda key: key.agent_id in agents or bool(held & key.connection_ids())
+        )
+    except Exception:
+        logger.exception("Removing %s: stopping their Toolbox processes failed", name)
 
 
 class _Rollback(Exception):
@@ -162,6 +190,8 @@ def remove_user(
             removal = _remove(tx, name, actor, dry_run=dry_run, vault=vault)
             if dry_run:
                 raise _Rollback(removal)
+            # Before the deletes commit: no process keeps serving the values.
+            _stop_toolbox(name, removal)
             record(
                 tx,
                 "user.remove",
@@ -175,6 +205,8 @@ def remove_user(
             )
     except _Rollback as done:
         return done.removal
+    # Again once the rows are gone: a run may have started one meanwhile.
+    _stop_toolbox(name, removal)
     if removal.role is not None:
         try:
             role_store().unassign(
@@ -225,49 +257,34 @@ def _remove(
     agno_ids = [name, *(f"{SERVICE_ACCOUNT_PRINCIPAL_PREFIX}{n}" for n, _ in accounts)]
     owned_agents = _owned_components(tx, db, agno_ids)
     agent_ids = [cid for cid, _ in owned_agents if not _code_defined(cid)]
-    owned_connections = _owned_connections(tx, user_id)
-    connection_ids = [c.id for c in owned_connections]
-
     reassigned = _reassign_instance_toolkits(
         tx, user_id, actor, dry_run=dry_run, vault=vault
     )
+    _reassign_instance_connections(tx, user_id, actor, dry_run=dry_run, vault=vault)
+    owned_connections = _owned_connections(tx, user_id)
+    connection_ids = [c.id for c in owned_connections]
 
-    # ixora: bindings go before the connections they reference.
-    owner = principals.alias("owner")
-    bound = or_(
-        agent_bindings.c.connection_id.in_(connection_ids),
-        agent_bindings.c.agent_id.in_(agent_ids),
-    )
-    bindings = [
-        Binding(
-            b.agent_id,
-            b.slot,
-            b.connection if b.owner_id == user_id else f"{b.owner}/{b.connection}",
-        )
-        for b in tx.execute(
-            select(
-                agent_bindings.c.agent_id,
-                agent_bindings.c.slot,
-                connections.c.name.label("connection"),
-                connections.c.owner_id,
-                owner.c.name.label("owner"),
-            )
-            .join(connections, connections.c.id == agent_bindings.c.connection_id)
-            .join(owner, owner.c.id == connections.c.owner_id)
-            .where(bound)
-            .order_by(agent_bindings.c.agent_id, agent_bindings.c.slot)
-        )
-    ]
-    count(
-        agent_bindings.fullname,
-        tx.execute(delete(agent_bindings).where(bound)).rowcount,
-    )
     count(
         agent_wiring.fullname,
         tx.execute(
             delete(agent_wiring).where(agent_wiring.c.agent_id.in_(agent_ids))
         ).rowcount,
     )
+    # Their runs' overrides, and the override rows of their agents' runs.
+    count(
+        run_overrides.fullname,
+        tx.execute(
+            delete(run_overrides).where(
+                or_(
+                    run_overrides.c.caller_id == user_id,
+                    run_overrides.c.agent_id.in_(agent_ids),
+                )
+            )
+        ).rowcount,
+    )
+    # Before the user's connections go: other agents that use them.
+    dependent = _dependent_agents(tx, user_id, agent_ids)
+    sources = _remove_sources(tx, user_id, agent_ids, dependent, count)
     count(
         connections.fullname,
         tx.execute(
@@ -284,7 +301,12 @@ def _remove(
     secrets = (
         tx.execute(
             delete(vault_secrets)
-            .where(vault_secrets.c.owner_id == user_id)
+            .where(
+                or_(
+                    vault_secrets.c.owner_id == user_id,
+                    vault_secrets.c.id.in_(sources.secrets),
+                )
+            )
             .returning(vault_secrets.c.id)
         )
         .scalars()
@@ -336,12 +358,103 @@ def _remove(
         service_accounts=sorted({n for n, _ in accounts}),
         toolkits=toolkit_names,
         agents=sorted(cid for cid, _ in owned_agents),
-        bindings=bindings,
         reassigned_toolkits=reassigned,
         disabled_schedules=disabled,
         rows=dict(sorted(rows.items())),
         token_hashes=[token_hash for _, token_hash in accounts],
-        pools=[(c.id, c.credential_version) for c in owned_connections],
+        pools=[
+            *((c.id, c.credential_version) for c in owned_connections),
+            *(p for p in sources.pools if p[0] not in set(connection_ids)),
+        ],
+        toolbox_agents=sources.toolbox_agents,
+        sources_forgotten=dependent,
+    )
+
+
+@dataclass
+class _Sources:
+    # Vault secrets to delete: the source values and the managed passwords.
+    secrets: set[UUID]
+    pools: list[tuple[UUID, int]]
+    toolbox_agents: list[str]
+
+
+def _dependent_agents(tx: Connection, user_id: UUID, agent_ids: list[str]) -> list[str]:
+    """Other users' agents with an ixora/v3 source whose connection the user
+    owns (an agent-owned one they applied last): their sources go with the
+    user, so no row holds a deleted connection and no child runs on the
+    removed user's values."""
+    return sorted(
+        set(
+            tx.execute(
+                select(agent_sources.c.agent_id)
+                .join(connections, connections.c.id == agent_sources.c.connection_id)
+                .where(
+                    connections.c.owner_id == user_id,
+                    agent_sources.c.agent_id.not_in(agent_ids),
+                )
+            ).scalars()
+        )
+    )
+
+
+def _remove_sources(
+    tx: Connection,
+    user_id: UUID,
+    agent_ids: list[str],
+    dependent: list[str],
+    count: Callable[[str, int], None],
+) -> _Sources:
+    """The ixora/v3 sources that go with the user: every ``agent_sources``
+    row of the user's own agents, and of a ``dependent`` agent only the rows
+    whose connection the user owns (first: the foreign key restricts); then
+    the agent-owned connections of those rows. A dependent agent's other
+    sources stay, and the run guard refuses the one that is gone
+    (``source_connection_gone``). Returns the secrets the caller deletes with
+    the user's own."""
+    theirs = select(connections.c.id).where(connections.c.owner_id == user_id)
+    rows = tx.execute(
+        delete(agent_sources)
+        .where(
+            or_(
+                agent_sources.c.agent_id.in_(agent_ids),
+                and_(
+                    agent_sources.c.agent_id.in_(dependent),
+                    agent_sources.c.connection_id.in_(theirs),
+                ),
+            )
+        )
+        .returning(agent_sources.c.agent_id, agent_sources.c.type)
+    ).all()
+    count(agent_sources.fullname, len(rows))
+    owned = tx.execute(
+        select(
+            connections.c.id,
+            connections.c.credential_version,
+            connections.c.password_secret_id,
+            connections.c.secret_ids,
+            connections.c.type,
+        ).where(
+            or_(
+                connections.c.agent_id.in_(agent_ids),
+                and_(
+                    connections.c.agent_id.in_(dependent),
+                    connections.c.owner_id == user_id,
+                ),
+            )
+        )
+    ).all()
+    ids = [m.id for m in owned]
+    count(
+        connections.fullname,
+        tx.execute(delete(connections).where(connections.c.id.in_(ids))).rowcount,
+    )
+    secrets = {UUID(str(i)) for m in owned for i in (m.secret_ids or {}).values()}
+    secrets |= {m.password_secret_id for m in owned if m.password_secret_id}
+    return _Sources(
+        secrets=secrets,
+        pools=[(m.id, m.credential_version) for m in owned if m.type == "ibmi"],
+        toolbox_agents=sorted({r.agent_id for r in rows if r.type != "ibmi"}),
     )
 
 
@@ -365,7 +478,7 @@ def _accounts(tx: Connection, owner_name: str) -> list[tuple[str, str]]:
 
 def _code_defined(component_id: str) -> bool:
     """A code-defined agent keeps its wiring: a stored component that shared
-    its id is not the agent the bindings serve (``app.manifest.guard``)."""
+    its id is not the agent the wiring serves (``app.manifest.guard``)."""
     from runtime.agents import code_components
 
     return bool(code_components(component_id))
@@ -556,3 +669,73 @@ def _reassign_instance_toolkits(
             f"moved to you: {exc}",
         ) from None
     return [t.name for t in instance]
+
+
+def _reassign_instance_connections(
+    tx: Connection,
+    user_id: UUID,
+    actor: Principal,
+    *,
+    dry_run: bool,
+    vault: Vault | None,
+) -> list[str]:
+    """Record the instance connections the user added as the caller's, each
+    secret sealed again under the caller with the same id (agents and their
+    stored versions keep naming the connection and its values)."""
+    instance = tx.execute(
+        select(
+            connections.c.id,
+            connections.c.name,
+            connections.c.password_secret_id,
+            connections.c.secret_ids,
+        )
+        .where(connections.c.owner_id == user_id, connections.c.scope == "instance")
+        .order_by(connections.c.name)
+        .with_for_update()
+    ).all()
+    if not instance:
+        return []
+    tx.execute(
+        update(connections)
+        .where(connections.c.id.in_([c.id for c in instance]))
+        .values(owner_id=actor.id)
+    )
+    if dry_run:
+        return [c.name for c in instance]
+    held = {UUID(str(i)) for c in instance for i in (c.secret_ids or {}).values()}
+    held |= {c.password_secret_id for c in instance if c.password_secret_id}
+    secrets = tx.execute(
+        select(
+            vault_secrets.c.id,
+            vault_secrets.c.kind,
+            vault_secrets.c.name,
+            vault_secrets.c.bound,
+        ).where(vault_secrets.c.id.in_(held))
+    ).all()
+    try:
+        for secret in secrets:
+            vault = vault or get_vault()
+            value: SecretStr = vault.reveal(
+                secret.id, purpose=PURPOSE, actor=actor.name, via=actor.via
+            )
+            vault.put(
+                owner_id=actor.id,
+                kind=secret.kind,
+                name=secret.name,
+                value=value,
+                bound=secret.bound,
+                secret_id=secret.id,
+                actor=actor.name,
+                via=actor.via,
+                conn=tx,
+            )
+    except VaultUnavailable as exc:
+        raise ApiError(503, "vault_unavailable", str(exc)) from None
+    except VaultError as exc:
+        raise ApiError(
+            409,
+            "credential_unreadable",
+            f"A value of an instance connection this user added cannot be "
+            f"moved to you: {exc}",
+        ) from None
+    return [c.name for c in instance]

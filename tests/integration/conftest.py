@@ -177,7 +177,6 @@ _TRUNCATE_TABLES = (
     "ixora.connections",
     "ixora.toolkits",
     "ixora.file_stores",
-    "ixora.agent_bindings",
     "ixora.agent_wiring",
     "ixora.model_providers",
     "ixora.model_catalog",
@@ -320,11 +319,6 @@ def stack(
     service = PrincipalService(bound_engine)
     monkeypatch.setattr(caller, "get_principal_service", lambda: service)
     monkeypatch.setattr(router_mod, "_client_limiter", RateLimiter(1000, 60))
-    monkeypatch.setattr(
-        router_mod,
-        "get_connections_service",
-        lambda: SimpleNamespace(default=lambda principal: None),
-    )
 
     app = FastAPI()
     for router in (router_mod.auth_router, roles_router, service_accounts_router):

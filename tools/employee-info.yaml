@@ -31,8 +31,6 @@ tools:
         required: true
         pattern: "^[0-9]{6}$"
     responseFormat: markdown
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -60,8 +58,6 @@ tools:
         description: "Department ID - Select from predefined departments"
         required: true
         enum: ["A00", "B01", "C01", "D01", "E01"]
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -91,8 +87,6 @@ tools:
         description: "Job title - Select from common job titles"
         required: true
         enum: ["MANAGER", "ANALYST", "DESIGNER", "CLERK", "SALESREP", "PRES"]
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -128,8 +122,6 @@ tools:
         type: boolean
         description: "Include completed projects (true) or only active projects (false)"
         default: true
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -172,8 +164,6 @@ tools:
         min: 0
         max: 100000
         default: 100000
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -210,8 +200,6 @@ tools:
         required: true
         minLength: 1
         maxLength: 10
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -243,8 +231,6 @@ tools:
         min: 0.0
         max: 0.3
         default: 0.1
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -286,8 +272,6 @@ tools:
         description: "Page number (starting from 1)"
         default: 1
         min: 1
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true

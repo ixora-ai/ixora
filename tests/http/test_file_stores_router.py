@@ -156,3 +156,27 @@ def test_the_body_holds_only_private(
     )
 
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize("principal", [ALICE, ADMIN])
+@pytest.mark.parametrize("private", [True, False])
+def test_the_notes_store_is_the_instances(
+    client_as: Callable[..., TestClient],
+    monkeypatch: pytest.MonkeyPatch,
+    principal: Principal,
+    private: bool,
+) -> None:
+    """Nobody, an admin included, makes the instance's notes store private or
+    changes it; the real ``set_private`` refuses before it reads a row."""
+
+    def no_read(name: str) -> None:
+        raise AssertionError("the reserved store is refused before any read")
+
+    monkeypatch.setattr(stores, "get", no_read)
+    monkeypatch.setattr(
+        agents_mod, "stored_agents", lambda user_id, exclude: list(AGENTS)
+    )
+    response = client_as(principal).put("/file-stores/notes", json={"private": private})
+
+    assert response.status_code == 403
+    assert response.json()["error_id"] == "file_store_reserved"

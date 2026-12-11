@@ -1,6 +1,7 @@
 tools:
   list_holds:
-    profile: inspect
+    type: ibmi-sql
+    source: inspect
     description: "List orders on hold, oldest first, with customer and days on hold."
     parameters:
       - { name: hold_code, type: string, description: "CR, IN, or *ALL.", default: "*ALL" }
@@ -16,11 +17,11 @@ tools:
          AND DAYS(CURRENT DATE) - DAYS(H.HOLD_SINCE) >= :min_days
        ORDER BY DAYS_ON_HOLD DESC
        FETCH FIRST :limit ROWS ONLY
-    security: { readOnly: true }
     annotations: { readOnlyHint: true }
 
   customer_credit:
-    profile: inspect
+    type: ibmi-sql
+    source: inspect
     description: "Credit limit, open balance, and available credit for one customer."
     parameters:
       - { name: customer_id, type: integer }
@@ -29,11 +30,11 @@ tools:
              CREDIT_LIMIT - OPEN_BALANCE AS AVAILABLE
         FROM ORDLIB.CUSTMAS
        WHERE CUSNO = :customer_id
-    security: { readOnly: true }
     annotations: { readOnlyHint: true }
 
   order_history:
-    profile: inspect
+    type: ibmi-sql
+    source: inspect
     description: "Hold and release history for one order."
     parameters:
       - { name: order_id, type: integer }
@@ -42,5 +43,4 @@ tools:
         FROM ORDLIB.HOLDLOG
        WHERE ORDNO = :order_id
        ORDER BY LOGGED_AT
-    security: { readOnly: true }
     annotations: { readOnlyHint: true }

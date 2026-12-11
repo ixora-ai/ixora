@@ -7,22 +7,23 @@ from typing import Any
 import pytest
 
 from app.manifest import Bundle, compile_bundle
-from app.manifest.diff import authority_slots, classify
+from app.manifest.diff import authority_sources, classify
 from tests.fixtures.manifests import (
     ORDER_HOLDS_DIR,
     OTHER_MODEL,
     load_bundle,
+    stub_named_connections,
     stub_platform,
 )
 
 _LINE_ITEMS = """
   line_items:
-    profile: inspect
+    type: ibmi-sql
+    source: inspect
     description: "Lines of one order."
     parameters:
       - { name: order_id, type: integer }
     statement: SELECT * FROM ORDLIB.ORDDTL WHERE ORDNO = :order_id
-    security: { readOnly: true }
 """
 _ORDDTL = {"object": "ORDLIB/ORDDTL", "type": "*FILE", "authority": "*USE"}
 
@@ -30,6 +31,7 @@ _ORDDTL = {"object": "ORDLIB/ORDDTL", "type": "*FILE", "authority": "*USE"}
 @pytest.fixture(autouse=True)
 def platform(monkeypatch) -> None:
     stub_platform(monkeypatch)
+    stub_named_connections(monkeypatch)
 
 
 def definition(body: dict[str, Any]) -> dict[str, Any]:
@@ -47,7 +49,7 @@ def base() -> dict[str, Any]:
 
 def test_same_definition_has_no_changes(base) -> None:
     assert classify(definition(base), definition(base)) == []
-    assert authority_slots(definition(base), definition(base)) == set()
+    assert authority_sources(definition(base), definition(base)) == set()
 
 
 def test_instructions_edit_is_content(base) -> None:
@@ -62,22 +64,22 @@ def test_new_tool_and_object_are_surface_and_authority(base) -> None:
     """J4: a line_items tool that reads ORDDTL, declared in inspect's requires."""
     old = definition(base)
     base["files"]["tools/holds.yaml"] += _LINE_ITEMS
-    base["manifest"]["profiles"]["inspect"]["requires"]["objects"].append(_ORDDTL)
+    base["manifest"]["sources"]["inspect"]["requires"]["objects"].append(_ORDDTL)
     new = definition(base)
     assert summaries(old, new) == [
         ("surface", "+ line_items (inspect)"),
         ("authority", "+ ORDLIB/ORDDTL *FILE *USE → inspect"),
     ]
-    assert authority_slots(old, new) == {"inspect"}
+    assert authority_sources(old, new) == {"inspect"}
 
 
 def test_tool_changes(base) -> None:
     old = definition(base)
     new = definition(base)
-    tools = new["tools"]["ibmi"]
-    tools["customer_credit"]["profile"] = "release"
+    tools = new["ibmi"]["tools"]
+    tools["customer_credit"]["source"] = "release"
     tools["order_history"]["parameters"].append({"name": "x", "type": "string"})
-    tools["release_hold"]["security"] = {"readOnly": True, "maxQueryLength": 100}
+    del tools["release_hold"]["confirm"]
     tools["list_holds"]["statement"] += "  -- comment\n"
     tools["list_holds"]["description"] = "Holds."
     del tools["order_history"]["annotations"]
@@ -85,23 +87,24 @@ def test_tool_changes(base) -> None:
         ("content", "list_holds statement ~1 line"),
         ("content", "list_holds description"),
         ("content", "order_history annotations"),
-        ("content", "release_hold security"),
         ("surface", "customer_credit moved inspect → release"),
         ("surface", "order_history parameters"),
-        ("surface", "release_hold readOnly False → True"),
+        ("surface", "release_hold confirm True → False"),
     ]
 
 
-def test_toolsets_and_default_slot_are_surface(base) -> None:
+def test_prebuilt_toolsets_are_surface(base) -> None:
     old = definition(base)
-    base["manifest"]["tools"]["profile"] = "inspect"
-    base["manifest"]["tools"]["toolsets"] = ["daily_health"]
+    base["manifest"]["prebuilt"] = [{"source": "inspect", "toolsets": ["daily_health"]}]
     new = definition(base)
     assert summaries(old, new) == [
-        ("surface", "tools.profile (none) → inspect"),
+        ("surface", "prebuilt ibmi source (none) → inspect"),
         ("surface", "+ toolset daily_health"),
     ]
-    assert summaries(new, old)[1] == ("surface", "− toolset daily_health")
+    assert summaries(new, old) == [
+        ("surface", "prebuilt ibmi source inspect → (none)"),
+        ("surface", "− toolset daily_health"),
+    ]
 
 
 def test_turning_the_company_tools_off_is_surface(base) -> None:
@@ -110,44 +113,45 @@ def test_turning_the_company_tools_off_is_surface(base) -> None:
     new = definition(base)
     assert summaries(old, new) == [("surface", "company True → False")]
     assert summaries(new, old) == [("surface", "company False → True")]
-    assert authority_slots(old, new) == set()
+    assert authority_sources(old, new) == set()
 
 
 def test_removed_tool_is_surface(base) -> None:
     old = definition(base)
-    base["manifest"]["tools"]["ibmi_files"] = ["tools/holds.yaml"]
-    base["manifest"]["profiles"].pop("release")
+    base["manifest"]["tool_files"] = ["tools/holds.yaml"]
+    base["manifest"]["sources"].pop("release")
     new = definition(base)
     assert summaries(old, new) == [
-        ("surface", "tools.profile (none) → inspect"),  # now the only slot
         ("surface", "− release_hold (release)"),
-        ("authority", "− profile release"),
+        ("surface", "− source release"),
+        ("authority", "− ORDLIB *LIB *EXECUTE → release"),
+        ("authority", "− EXECUTE ON PROCEDURE ORDLIB.RELEASE_HOLD → release"),
     ]
-    assert authority_slots(old, new) == set()
+    assert authority_sources(old, new) == set()
 
 
-def test_profile_changes_are_authority(base) -> None:
+def test_requires_changes_are_authority(base) -> None:
     old = definition(base)
-    profiles = base["manifest"]["profiles"]
-    profiles["inspect"]["requires"]["objects"].pop()  # ORDLIB/ORDHDR
-    profiles["inspect"]["requires"]["special_authorities"] = ["*JOBCTL"]
-    profiles["inspect"]["description"] = "Read orders"
-    profiles["audit"] = {
+    sources = base["manifest"]["sources"]
+    sources["inspect"]["requires"]["objects"].pop()  # ORDLIB/ORDHDR
+    sources["inspect"]["requires"]["special_authorities"] = ["*JOBCTL"]
+    sources["audit"] = {
+        "type": "ibmi",
+        "connection": "acmedev",
         "requires": {
             "function_usage": ["QIBM_DB_SQLADM"],
             "sql_privileges": [{"privilege": "EXECUTE", "on": "FUNCTION X.F"}],
-        }
+        },
     }
     new = definition(base)
     assert summaries(old, new) == [
-        ("content", "profile inspect description"),
-        ("authority", "+ profile audit"),
+        ("surface", "+ source audit (ibmi)"),
         ("authority", "+ EXECUTE ON FUNCTION X.F → audit"),
         ("authority", "+ QIBM_DB_SQLADM → audit"),
         ("authority", "+ *JOBCTL → inspect"),
         ("authority", "− ORDLIB/ORDHDR *FILE *USE → inspect"),
     ]
-    assert authority_slots(old, new) == {"inspect", "audit"}
+    assert authority_sources(old, new) == {"inspect", "audit"}
 
 
 def test_other_content_fields(base) -> None:
@@ -158,7 +162,7 @@ def test_other_content_fields(base) -> None:
         description="Different.",
         model=OTHER_MODEL,
         knowledge="User Documents",
-        learning=True,
+        learning=False,
         skills=[{"name": "ops-runbook", "version": 2, "scope": "instance"}],
         options={"markdown": True},
         metadata={"team": "ops"},
@@ -167,7 +171,7 @@ def test_other_content_fields(base) -> None:
         ("content", "name Order Holds → Holds"),
         ("content", f"model (none) → {OTHER_MODEL}"),
         ("content", "knowledge (none) → User Documents"),
-        ("content", "learning (none) → True"),
+        ("content", "learning True → False"),
         ("content", "description ~2 lines"),
         ("content", "+ skill ops-runbook (instance) v2"),
         ("content", "options markdown"),
@@ -207,9 +211,9 @@ def _kit(name: str, **fields: Any) -> dict[str, Any]:
 def test_toolkit_changes_are_surface(base) -> None:
     alice = {"scope": "personal", "owner": "alice"}
     old = definition(base)
-    old["tools"]["toolkits"] = [_kit("github", **alice), _kit("jira", **alice)]
+    old["toolkits"] = [_kit("github", **alice), _kit("jira", **alice)]
     new = definition(base)
-    new["tools"]["toolkits"] = [
+    new["toolkits"] = [
         _kit(
             "github",
             include_tools=["search_issues"],
@@ -231,9 +235,9 @@ def test_toolkit_changes_are_surface(base) -> None:
 
 def test_a_toolkit_resolved_to_another_scope_is_surface(base) -> None:
     old = definition(base)
-    old["tools"]["toolkits"] = [_kit("github", scope="personal", owner="alice")]
+    old["toolkits"] = [_kit("github", scope="personal", owner="alice")]
     new = definition(base)
-    new["tools"]["toolkits"] = [_kit("github", scope="instance")]
+    new["toolkits"] = [_kit("github", scope="instance")]
     assert summaries(old, new) == [
         ("surface", "toolkit github (personal: alice) → (instance)")
     ]
@@ -252,6 +256,8 @@ def test_model_role_changes_are_content(base) -> None:
 
 
 def test_the_filesystem_is_surface(base) -> None:
+    """A manifest without ``filesystem`` shows its defaults: the Company
+    files read_write and the shared notes store."""
     old = definition(base)
     base["manifest"]["filesystem"] = {
         "company": "read",
@@ -260,10 +266,15 @@ def test_the_filesystem_is_surface(base) -> None:
     new = definition(base)
 
     assert summaries(old, new) == [
-        ("surface", "filesystem.company none → read"),
-        ("surface", "filesystem.store (none) → shared common1-perf (read)"),
+        ("surface", "filesystem.company read_write → read"),
+        (
+            "surface",
+            "filesystem.store shared notes (read_write) → shared common1-perf (read)",
+        ),
     ]
-    assert summaries(new, old) == [
-        ("surface", "filesystem.company read → none"),
-        ("surface", "filesystem.store shared common1-perf (read) → (none)"),
+    base["manifest"]["filesystem"] = {"company": "none", "store": "none"}
+    off = definition(base)
+    assert summaries(old, off) == [
+        ("surface", "filesystem.company read_write → none"),
+        ("surface", "filesystem.store shared notes (read_write) → (none)"),
     ]

@@ -31,7 +31,6 @@ def test_settings_instantiates_with_empty_env(monkeypatch: pytest.MonkeyPatch) -
         "IXORA_ADMIN_TOKEN_SHA256",
         "IXORA_VAULT_KEY_FILE",
         "IXORA_AGENT_MODEL",
-        "IXORA_TEAM_MODEL",
         "LOG_LEVEL",
         "CORS_ORIGINS",
         "RUNTIME_ENV",

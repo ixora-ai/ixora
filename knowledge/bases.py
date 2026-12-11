@@ -76,7 +76,7 @@ _VECTOR_SCHEMA = "ai"
 
 # The built-in knowledge bases' ids, by vector table (their pack component ids).
 BUILTIN_IDS: dict[str, str] = {
-    "ibmi_learned_knowledge": "ibmi-knowledge",
+    "learned_knowledge": "learned-knowledge",
     "security_knowledge": "security-knowledge",
     "user_knowledge": "user-knowledge",
 }

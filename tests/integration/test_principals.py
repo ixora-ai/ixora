@@ -45,7 +45,7 @@ from auth.principals import (
 )
 from auth.roles import grouping, role_slug, role_store
 from db.tables import (
-    agent_bindings,
+    agent_sources,
     auth_audit,
     connections,
     one_time_codes,
@@ -543,14 +543,8 @@ def test_disable_cascades(
     token_hash = _mint(agno_db, "ci-nightly", "bob", ["agents:run"])
     bob = service.get("bob")
     assert bob is not None
-    connection_id = _connection(bound_engine, bob.id, "prod-ro")
+    _connection(bound_engine, bob.id, "prod-ro")
     _connection(bound_engine, bob.id, "dev")
-    with bound_engine.begin() as conn:
-        conn.execute(
-            insert(agent_bindings).values(
-                agent_id="ibmi-sysadmin", slot="default", connection_id=connection_id
-            )
-        )
     for owner in ("bob", "sa:ci-nightly", "carol"):
         agno_db.create_schedule(
             Schedule(
@@ -567,9 +561,7 @@ def test_disable_cascades(
     assert done.user.status == "disabled"
     assert done.revoked_sign_in_keys == 2
     assert done.revoked == [("ci-nightly", token_hash)]
-    assert [(b.agent_id, b.slot, b.connection) for b in done.bindings] == [
-        ("ibmi-sysadmin", "default", "prod-ro")
-    ]
+    assert not hasattr(done, "bindings")
     assert done.connections == ["dev", "prod-ro"]
     assert done.schedule_owners == ["bob", "sa:ci-nightly"]
     assert service.exchange(bob_key) is None
@@ -592,6 +584,43 @@ def test_disable_cascades(
     assert service.enable("bob").status == "active"
     assert service.exchange(bob_key) is None
     assert service.reset("bob", hours=None, created_by=None).purpose == "reset"
+
+
+def test_disable_names_their_toolbox_connections(
+    service: PrincipalService, bound_engine: Engine
+) -> None:
+    """The caller stops the Toolbox processes that hold one. An ibmi
+    connection has no process, and an instance connection outlives the admin
+    who added it."""
+    _active(service, "admin", "admin")
+    _active(service, "bob")
+    bob = service.get("bob")
+    assert bob is not None
+    hr = _connection(bound_engine, bob.id, "hr.main")
+    with bound_engine.begin() as tx:
+        held = {"hr": hr}
+        for agent, scope in (("sales", "personal"), ("crm", "instance")):
+            held[agent] = uuid4()
+            tx.execute(
+                insert(connections).values(
+                    id=held[agent],
+                    type="postgres",
+                    scope=scope,
+                    owner_id=bob.id,
+                    name=f"{agent}.main",
+                )
+            )
+        for agent, connection_id in held.items():
+            tx.execute(
+                insert(agent_sources).values(
+                    agent_id=agent,
+                    source="main",
+                    type="ibmi" if agent == "hr" else "postgres",
+                    connection_id=connection_id,
+                )
+            )
+
+    assert service.disable("bob").toolbox_connections == [held["sales"]]
 
 
 def test_re_enabling_restores_no_password(service: PrincipalService) -> None:
@@ -872,6 +901,7 @@ def _connection(engine: Engine, owner_id: UUID, name: str) -> UUID:
                 owner_id=owner_id,
                 name=name,
                 host="acmedev.example.com",
+                port=8076,
                 user_profile="DEVUSER",
                 options={"access": "read call"},
                 tls_fingerprint="sha256:" + "a" * 64,

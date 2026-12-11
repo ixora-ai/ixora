@@ -1,7 +1,7 @@
 """The definition guard: manifest agents are read-only through agno's
 component routes, only manifest apply writes ``metadata.ixora``, a stored
 config sets no refused key or inline learning config and names no database
-but the OS database, and deleting an agent forgets its bindings."""
+but the OS database, and deleting an agent forgets its wiring and sources."""
 
 from __future__ import annotations
 
@@ -15,24 +15,43 @@ from fastapi.testclient import TestClient
 
 import app.agents_builder_router as builder_mod
 import app.manifest.guard as guard_mod
+import sources.service as sources_mod
 from app.manifest.guard import DefinitionGuardMiddleware
 from db.session import get_postgres_db
 
 _ROWS: dict[str, dict[str, Any]] = {
     "managed": {"metadata": {"ixora": {"managed_by": "manifest", "digest": "x"}}},
+    "managed-v3": {"metadata": {"ixora": {"managed_by": "manifest", "digest": "y"}}},
     "plain": {"metadata": {"studio": {"by": "adam"}}},
+    "shop-team": {
+        "component_type": "team",
+        "metadata": {"ixora": {"managed_by": "manifest", "kind": "Team"}},
+    },
 }
 
 
-class _Bindings:
-    def __init__(self) -> None:
-        self.forgotten: list[str] = []
-        self.fail = False
+def _v3(version: int) -> dict[str, Any]:
+    stamp = {"managed_by": "manifest", "manifest": "ixora/v3"}
+    return {"version": version, "config": {"metadata": {"ixora": stamp}}}
 
-    def forget_agent(self, agent_id: str) -> None:
-        if self.fail:
-            raise RuntimeError("database is down")
-        self.forgotten.append(agent_id)
+
+def _v2(version: int) -> dict[str, Any]:
+    stamp = {"managed_by": "manifest", "manifest": "ixora/v2"}
+    return {"version": version, "config": {"metadata": {"ixora": stamp}}}
+
+
+# (component, version) -> config row; version None is the current one.
+_CONFIGS: dict[tuple[str, int | None], dict[str, Any]] = {
+    ("managed", None): _v2(2),
+    ("managed", 1): _v2(1),
+    ("managed-v3", None): _v3(2),
+    ("managed-v3", 1): _v3(1),
+    ("shop-team", None): _v3(2),
+    ("shop-team", 1): _v3(1),
+}
+
+
+_FORGET_SOURCES = sources_mod.forget_sources
 
 
 def _component_routes(app: FastAPI) -> None:
@@ -66,17 +85,21 @@ def _component_routes(app: FastAPI) -> None:
 
 
 @pytest.fixture
-def bindings(monkeypatch) -> _Bindings:
-    fake = _Bindings()
-    monkeypatch.setattr(guard_mod, "get_bindings_service", lambda: fake)
+def forgotten(monkeypatch) -> list[str]:
+    """The agents whose wiring and sources were forgotten."""
+    fake: list[str] = []
+    monkeypatch.setattr(sources_mod, "forget_sources", fake.append)
     store = MagicMock()
     store.get_component.side_effect = lambda component_id: _ROWS.get(component_id)
+    store.get_config.side_effect = lambda component_id, version=None: _CONFIGS.get(
+        (component_id, version)
+    )
     monkeypatch.setattr(guard_mod, "get_postgres_db", lambda: store)
     return fake
 
 
 @pytest.fixture
-def client(bindings) -> TestClient:
+def client(forgotten) -> TestClient:
     app = FastAPI()
     _component_routes(app)
     # An AgentOS app mounted under its own path.
@@ -122,21 +145,74 @@ def test_everything_else_passes(client, method, path) -> None:
     assert resp.status_code == (404 if "ghost" in path else 200)
 
 
-def test_delete_forgets_bindings_only_when_it_succeeds(client, bindings) -> None:
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/components/managed-v3/configs/1/set-current",
+        "/full/components/managed-v3/configs/1/set-current",
+        "/components/managed-v3/configs/x/set-current",
+    ],
+)
+def test_agnos_rollback_of_a_v3_agent_is_refused(client, path) -> None:
+    """agno's set-current would move a v3 agent past ixora's sources check
+    and leave its Toolbox process on the old tools; ixora's rollback route
+    (``ixora agents rollback``) does both."""
+    resp = client.post(path)
+    assert resp.status_code == 409
+    assert resp.json()["error_id"] == "definition_managed"
+    assert "ixora agents rollback managed-v3 <version>" in resp.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("PATCH", "/components/shop-team"),
+        ("POST", "/components/shop-team/configs"),
+        ("PATCH", "/components/shop-team/configs/2"),
+        ("POST", "/components/shop-team/configs/1/set-current"),
+    ],
+)
+def test_a_manifest_team_changes_only_through_teams_apply(client, method, path) -> None:
+    """A team manifest's team has no rollback route: it is rolled back by
+    applying its earlier file."""
+    resp = client.request(method, path, json={})
+    assert resp.status_code == 409
+    assert resp.json() == {
+        "detail": "'shop-team' is defined by a team manifest; change it with "
+        "ixora teams apply, and roll it back by applying its earlier file.",
+        "error_id": "definition_managed",
+    }
+
+
+def test_agnos_rollback_to_a_v3_version_is_refused(client) -> None:
+    _CONFIGS[("managed", 3)] = _v3(3)
+    try:
+        resp = client.post("/components/managed/configs/3/set-current")
+    finally:
+        del _CONFIGS[("managed", 3)]
+    assert resp.status_code == 409
+
+
+def test_delete_forgets_sources_only_when_it_succeeds(client, forgotten) -> None:
     assert client.delete("/components/managed").status_code == 204
     assert client.delete("/full/components/plain").status_code == 204
     assert client.delete("/components/ghost").status_code == 404
-    assert bindings.forgotten == ["managed", "plain"]
+    assert forgotten == ["managed", "plain"]
 
 
-def test_a_failed_forget_does_not_fail_the_delete(client, bindings, caplog) -> None:
-    bindings.fail = True
-    with caplog.at_level(logging.ERROR, logger=guard_mod.__name__):
+def test_a_failed_forget_does_not_fail_the_delete(client, monkeypatch, caplog) -> None:
+    monkeypatch.setattr(sources_mod, "forget_sources", _FORGET_SOURCES)
+
+    def down() -> None:
+        raise RuntimeError("database is down")
+
+    monkeypatch.setattr(sources_mod, "get_engine", down)
+    with caplog.at_level(logging.ERROR, logger=sources_mod.__name__):
         assert client.delete("/components/managed").status_code == 204
-    assert "Could not forget the bindings of deleted agent 'managed'" in caplog.text
+    assert "Could not forget the sources of deleted agent 'managed'" in caplog.text
 
 
-def test_delete_agent_route_forgets_bindings(bindings, monkeypatch) -> None:
+def test_delete_agent_route_forgets_sources(forgotten, monkeypatch) -> None:
     store = MagicMock()
     store.delete_component.return_value = True
     monkeypatch.setattr(builder_mod, "get_postgres_db", lambda *a, **k: store)
@@ -144,11 +220,11 @@ def test_delete_agent_route_forgets_bindings(bindings, monkeypatch) -> None:
     app.include_router(builder_mod.agents_builder_router)
     client = TestClient(app)
     assert client.delete("/agents/order-holds").status_code == 204
-    assert bindings.forgotten == ["order-holds"]
+    assert forgotten == ["order-holds"]
 
     store.delete_component.return_value = False
     assert client.delete("/agents/ghost").status_code == 404
-    assert bindings.forgotten == ["order-holds"]
+    assert forgotten == ["order-holds"]
 
 
 _STAMP = {"ixora": {"managed_by": "manifest", "applied_by": "victim"}}
@@ -166,7 +242,8 @@ _STAMP = {"ixora": {"managed_by": "manifest", "applied_by": "victim"}}
     ],
 )
 def test_only_manifest_apply_writes_the_stamp(client, method, path, body) -> None:
-    """The stamp decides whose default connection may run an agent."""
+    """The stamp marks an agent a manifest defines and names who applied it,
+    which decides whose personal toolkits the agent may use."""
     resp = client.request(method, path, json=body)
     assert resp.status_code == 400
     assert resp.json() == {
@@ -435,3 +512,62 @@ def test_a_role_model_outside_the_catalog_never_reaches_agno(
     resp = client.request(method, path, json=body)
     assert resp.status_code in (200, 201)
     assert resp.json() == body
+
+
+def test_a_non_owner_reads_a_v3_agents_configs_with_credentials_masked() -> None:
+    """agno's config routes redact a config for a caller who does not own it;
+    ixora adds the v3 source documents to that redaction."""
+    from agno.os.routers.components.components import _config_response
+
+    doc = {
+        "type": "http",
+        "baseUrl": "https://u:Hunter2@secret@example.invalid/api",
+        "headers": {"Cookie": "session=COOKIESECRET"},
+        "password": "${SHOP_PASSWORD}",
+    }
+    row = {
+        "component_id": "sales",
+        "version": 1,
+        "label": None,
+        "stage": "published",
+        "config": {
+            "id": "sales",
+            "ixora_definition": {"sources": {"api": doc}},
+            "dependencies": {"toolbox": {"sources": {"api": doc}}},
+        },
+        "notes": None,
+        "created_at": 1,
+        "updated_at": None,
+    }
+    owner = {"user_id": "adam"}
+    shown = _config_response(row, owner, "eve").config
+    assert shown is not None
+    for where in (
+        shown["ixora_definition"]["sources"]["api"],
+        shown["dependencies"]["toolbox"]["sources"]["api"],
+    ):
+        assert where == {
+            "type": "http",
+            "baseUrl": "https://u:***@example.invalid/api",
+            "headers": {"Cookie": "***"},
+            "password": "${SHOP_PASSWORD}",
+        }
+    # Its owner, and an admin (no scope), read it whole.
+    for caller in ("adam", None):
+        assert _config_response(row, owner, caller).config == row["config"]
+
+
+@pytest.mark.parametrize("path", ["/components", "/full/components"])
+def test_a_member_creates_a_component_with_an_ibmi_example_id(client, path) -> None:
+    """The ids of the IBM i example agents are ordinary ids: no rule keeps
+    them for an admin."""
+    from auth.context import current_principal
+    from auth.principals import Principal
+    from uuid import uuid4
+
+    body = {"name": "x", "component_id": "ibmi-agent", "component_type": "agent"}
+    member = current_principal.set(Principal(uuid4(), "devuser", "member", False))
+    try:
+        assert client.post(path, json=body).status_code == 201
+    finally:
+        current_principal.reset(member)

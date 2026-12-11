@@ -44,9 +44,9 @@ def create_knowledge_entries() -> list[Knowledge]:
     """
     from knowledge.security.knowledge_base import security_knowledge
     from knowledge.user.knowledge_base import user_knowledge
-    from learning import ibmi_knowledge
+    from learning import learned_knowledge
 
-    return [ibmi_knowledge, security_knowledge, user_knowledge]
+    return [learned_knowledge, security_knowledge, user_knowledge]
 
 
 def knowledge_entries() -> list[Knowledge]:

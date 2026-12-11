@@ -141,11 +141,13 @@ def app_with_tools(
         owner="test",
     )
     monkeypatch.setattr(
-        mp_mod, "resolve_target", lambda *a, **k: Resolved(target, "binding")
+        mp_mod, "resolve_target", lambda *a, **k: Resolved(target, "agent")
     )
-    # No profile binding to check: the target above stands in for it.
-    monkeypatch.setattr(guard_mod, "_run_refusal", lambda *a, **k: None)
-    monkeypatch.setattr(guard_mod, "_bindings_required", lambda *a, **k: None)
+    # No source to check: the target above stands in for the agent's
+    # connection.
+    monkeypatch.setattr(guard_mod, "conversion_refusal", lambda *a, **k: None)
+    monkeypatch.setattr(guard_mod, "_conversion_refusal", lambda *a, **k: None)
+    monkeypatch.setattr(guard_mod, "_toolbox_refusal", lambda *a, **k: (None, {}))
     reader = Agent(
         id="reader",
         name="reader",

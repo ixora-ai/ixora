@@ -81,6 +81,37 @@ def test_boot_applies_the_overrides_then_the_stored_default(
     assert boot == ["overrides", "default True"]
 
 
+def test_the_boot_stops_when_agno_no_longer_pins_team_members(
+    build_os: Callable[[str], AgentOS], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The boot runs the team manifests' check of agno's member link rows
+    (``app.manifest.team.check_member_links``), so a moved agno stops the
+    start, not the first team apply."""
+    import agno.os.routers.components.components as components
+
+    import app.manifest.team as team
+
+    team.check_member_links()  # agno as installed passes
+    monkeypatch.delattr(components, "_resolve_member_links")
+    with pytest.raises(RuntimeError, match="_resolve_member_links"):
+        build_os("os")
+
+
+def test_the_check_refuses_link_rows_of_another_shape(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import agno.os.routers.components.components as components
+
+    import app.manifest.team as team
+
+    def _resolve_member_links(config: Any, db: Any, user_id: Any) -> Any:
+        return [{"kind": "member", "child": "x"}], []
+
+    monkeypatch.setattr(components, "_resolve_member_links", _resolve_member_links)
+    with pytest.raises(RuntimeError, match="changed its signature or its link rows"):
+        team.check_member_links()
+
+
 def test_info_reports_the_configured_version(
     build: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch
 ) -> None:

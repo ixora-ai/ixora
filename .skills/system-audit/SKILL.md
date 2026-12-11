@@ -28,11 +28,6 @@ benchmark. For values the view does not carry (QLMTDEVSSN, for example),
 query `QSYS2.SYSTEM_VALUE_INFO` and select both `CURRENT_NUMERIC_VALUE` and
 `CURRENT_CHARACTER_VALUE`.
 
-The security agent also has `introspect_security(category)`, which returns
-SQL recipes to run through `validate_and_run_sql`. Its `authority` recipe
-counts enabled users per special authority. Its `wrapped_procedures`
-recipe matches loosely and skips QGPL; prefer the query in `code-review.md`.
-
 ## SQL injection and wrapped routines
 
 To test a statement, pass it to `validate_sql`. It parses the text without
@@ -49,9 +44,8 @@ authority the SQL runs with, and assessing wrapped routines.
 
 - In `QSYS2.SYSTEM_VALUE_INFO`, numeric system values (QPWDLVL, QPWDMINLEN,
   QPWDMAXLEN, QAUDFRCLVL) are in `CURRENT_NUMERIC_VALUE`, and
-  `CURRENT_CHARACTER_VALUE` is NULL for them. `introspect_security`'s
-  system value recipes select only the character column, so a NULL there
-  does not mean the value is unset. `SECURITY_INFO` has no such gap.
+  `CURRENT_CHARACTER_VALUE` is NULL for them, so a NULL there does not
+  mean the value is unset. `SECURITY_INFO` has no such gap.
 - QSECURITY and QPWDLVL changes take effect at the next IPL.
   `PENDING_SECURITY_LEVEL` and `PENDING_PASSWORD_LEVEL` show a scheduled
   change; report both the current and the pending value.

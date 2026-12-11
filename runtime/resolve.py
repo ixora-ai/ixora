@@ -1,101 +1,61 @@
 """Resolve the connection one IBM i tool call runs on.
 
-A call's profile slot comes from the calling agent object — its stored
-definition — never from ``run_context.dependencies``, which a caller can
-override through the run form (DECISIONS #13):
-``dependencies["ibmi_tool_profiles"][tool]`` for a YAML tool, else
-``dependencies["ibmi_default_profile"]``, else ``default`` — unless the agent
-declares its own profiles (``ibmi_profiles``) and none of them is the tool's:
-then the tool has no slot and does not run.
+Only a manifest agent's call has a connection. A code-defined agent, and a
+stored agent, team or workflow that no manifest defines, has none
+(:class:`AgentNeedsConversion`).
 
-The slot then runs on, in order:
+A manifest agent's call runs on a source, read from the calling agent object
+(its stored definition), never from ``run_context.dependencies``, which a
+caller can override through the run form (DECISIONS #13):
+``dependencies["ibmi_tool_sources"][tool]`` for a YAML tool, else
+``dependencies["ibmi_default_source"]`` (the built-in tools and the YAML
+toolsets). The source's connection is the one a person named for the run
+(its ``run_overrides`` row, :mod:`runtime.override`), else
+``dependencies["sources"][source]["connection"]``, which apply wrote; a
+connection removed since refuses the
+call (:class:`SourceConnectionGone`), and so does one whose owner is
+disabled (:class:`ConnectionOwnerDisabled`). The call runs at the narrower
+of the source's stored access and the connection's: ``read_only`` runs at
+JDBC access ``read call`` on its own pool (:func:`connections.service.
+read_only_target`). Who calls does not change the connection; only a
+person's override, checked before the run started, does.
 
-1. its **binding**, when one is in force for the object that calls
-   (:mod:`runtime.bindings`): a stored agent must run the surface its
-   connection's owner bound — not another version (a pinned run, a team
-   pinning an older member, a run that started before an apply) — and a code
-   component's id must not also name a stored component, which could
-   otherwise run its own tools on the code component's binding. When that
-   binding allows override, the caller is a person (not a schedule, not a
-   service account) with a default connection, and the running config uses
-   no personal toolkit, the **caller's default** runs it instead;
-2. else the **caller's default connection**, when the agent is covered for
-   the caller (:func:`runtime.agents.covered`): code-defined, or the version
-   that runs was applied by them;
-3. else nothing: the call is refused, naming the fixes that apply.
-
-A binding that no longer covers the object that calls takes its override
-with it: the slot is unbound (rule 2 or 3), never the caller's default by
-override. A binding on a connection whose owner is disabled refuses the call
-(:class:`ConnectionOwnerDisabled`) until the slot is bound again.
-
-The caller is the request's principal (:data:`auth.context.current_principal`,
-set by the caller middleware), and only when the run's ``user_id`` names it
-(agno sets ``user_id`` from ``request.state.user_id``). A service account's
-run carries ``sa:<name>`` and acts for its owner, so its caller is the owner:
-the owner's default connection runs the agents the owner applied. A run with
-no such principal has no caller and uses bindings only: a WebSocket run
-(agno authenticates it in-band, and an admin may name any ``user_id`` there),
-or a ``user_id`` that names someone other than the request's principal. Under
-``IXORA_AUTH=none``, where the client controls ``user_id``, the caller is
-always ``local``. A background run that agno's durable queue worker executes
-has no request, and neither has a run nested in it (a team's member, a
-workflow step, an agent Ixora Assistant starts): its caller is the person or
-service account that submitted the queued run, rebuilt from the authority
-agno saved on the job, which nested runs inherit, and still active
-(:func:`run_caller`). A scheduled run never uses a default: the scheduler
-loopback's principal is visible here through
-:data:`auth.context.current_principal`, and the run guard refuses a scheduled
-agent run with unbound slots before it starts; in the worker, agno's saved
-authority marks the run as scheduled. A run Ixora Assistant started in the
-background (``start_background_run``) uses bindings only too, in a request
-and in the worker, in both modes: agno marks the run's metadata
-(:func:`started_in_background`). Under ``IXORA_AUTH=none`` agno saves no
-authority for a schedule's run, so in the worker it runs as ``local``, whose
-default connection fills a slot that has none, or replaces a binding that
-allows override. A Company Task or Routine run, and the runs nested in it,
-use bindings only in both modes, whoever owns the bound connection. So does a
-run a chat interface started (:func:`auth.context.interface_origin`, a Slack
-message), in the process that took the message and in the queue worker: its sender is not an ixora principal, so it has no caller and no
-default connection is used.
+A tool call's password reveal is audited to the request's principal, else
+the person or service account that submitted the queued run the call runs
+in, while still active (:func:`acting_principal`).
 """
 
 from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
-from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID
 from sqlalchemy import func, update
 
 from auth.context import current_principal, interface_origin
 from auth.principals import LOCAL_PRINCIPAL, Principal
 from config import settings
 from connections.service import (
+    ConnectionNotFound,
     ConnectionTarget,
     OwnerDisabled,
     get_connections_service,
+    read_only_target,
 )
 from db.engine import get_engine
 from db.tables import connections
 from runtime.agents import (
     code_components,
-    covered,
-    loaded_author,
-    loaded_surface,
-    personal_toolkits,
+    loaded_from_manifest,
     stored_component_exists,
-    unslotted_tools,
 )
-from runtime.bindings import (
-    DEFAULT_SLOT,
-    Via,
-    bind_command,
-    bind_fix,
-    get_bindings_service,
-)
+
+# How a call's connection was chosen: the agent's source, the connection a
+# person named for the run (runtime.override), or an exploration
+# (connections.explore).
+Via = Literal["agent", "override", "explore"]
 
 # ``connections.last_used_at`` is written at most this often per connection.
 TOUCH_INTERVAL_SECONDS = 300.0
@@ -104,59 +64,54 @@ _last_touched: dict[UUID, float] = {}
 
 @dataclass(frozen=True)
 class Resolved:
-    """The connection a call runs on, and whether its binding or the caller's
-    default connection chose it."""
+    """The connection a call runs on, and how it was chosen."""
 
     target: ConnectionTarget
     via: Via
+    # The source the call runs on, and its connection's id.
+    source: str | None = None
+    connection_id: UUID | None = None
 
 
-class UnboundProfile(Exception):
-    """The agent's profile slot for this call has no binding that covers the
-    definition that calls, and the caller's default connection does not
-    fill it."""
+class SourceConnectionGone(Exception):
+    """The source a tool runs on names no connection: the one it named was
+    removed, or the agent has no such source."""
 
-    def __init__(
-        self,
-        agent_id: str,
-        slot: str,
-        command: str,
-        *,
-        stale: bool = False,
-        scheduled: bool = False,
-        covered: bool = False,
-        has_default: bool = False,
-    ) -> None:
+    def __init__(self, agent_id: str, source: str) -> None:
         self.agent_id = agent_id
-        self.slot = slot
-        why = (
-            "was bound to another definition of the agent (its tools changed "
-            "since, or this run uses a version other than the current one)"
-            if stale
-            else "is not bound"
+        self.source = source
+        super().__init__(
+            f"Source {source} of agent {agent_id} has no connection: the one it "
+            "named was removed. Apply the manifest again, with --connection "
+            f"{source}=<name> to name another."
         )
-        if scheduled:
-            fix = f"Scheduled runs use bindings only. Run: {command}"
-        else:
-            fix = bind_fix(command, covered=covered, has_default=has_default)
-        super().__init__(f"{agent_id}: profile '{slot}' {why}. {fix}")
 
 
-class ConnectionOwnerDisabled(UnboundProfile):
-    """The slot's binding runs on a connection whose owner is disabled: the
-    call is refused, as for an unbound slot, until someone binds it again."""
+class ConnectionOwnerDisabled(Exception):
+    """The source's connection belongs to a disabled principal."""
 
-    def __init__(
-        self, agent_id: str, slot: str, owner: str, connection: str, command: str
-    ) -> None:
+    def __init__(self, agent_id: str, source: str, owner: str, connection: str) -> None:
         self.agent_id = agent_id
-        self.slot = slot
+        self.source = source
         self.owner = owner
-        Exception.__init__(
-            self,
-            f"{agent_id}: profile '{slot}' is bound to {owner}'s connection "
+        super().__init__(
+            f"{agent_id}: source '{source}' runs on {owner}'s connection "
             f"{connection}, and {owner} is disabled (connection_owner_disabled). "
-            f"Rebind it: {command}",
+            f"Apply the manifest again with --connection {source}=<name> to name "
+            "another."
+        )
+
+
+class AgentNeedsConversion(Exception):
+    """An agent, team or workflow with IBM i tools that no manifest defines
+    (one built in Studio, or a code-defined one): it has no connection to run
+    on."""
+
+    def __init__(self, agent_id: str) -> None:
+        self.agent_id = agent_id
+        super().__init__(
+            f"Agent {agent_id} uses IBM i tools without a sources: block. "
+            "Write it as an ixora/v3 manifest and apply it."
         )
 
 
@@ -183,87 +138,32 @@ class ShadowedAgent(Exception):
         self.agent_id = agent_id
         super().__init__(
             f"A stored component also uses the id '{agent_id}' of a code-defined "
-            "agent, so IBM i tools do not run under its profile until the stored "
+            "agent, so IBM i tools do not run under it until the stored "
             f"component is archived (DELETE /components/{agent_id})."
         )
 
 
-class NoProfile(Exception):
-    """The agent's definition gives this tool no profile slot, so it cannot run.
-
-    A manifest with several profiles and no ``tools.profile`` gives the
-    built-in tools none (least authority); there is no ``default`` to fall
-    back to.
-    """
-
-    def __init__(self, agent_id: str, tool_name: str | None) -> None:
-        self.agent_id = agent_id
-        self.tool_name = tool_name
-        if tool_name:
-            message = (
-                f"Tool '{tool_name}' is not available on {agent_id}: it runs "
-                "under none of the agent's profiles. Set its profile: (or "
-                "tools.profile) in the agent's manifest."
-            )
-        else:
-            message = (
-                f"The built-in IBM i tools are not available on {agent_id}: it "
-                "has several profiles and none is theirs. Set tools.profile in "
-                "its manifest to the profile they run under."
-            )
-        super().__init__(message)
-
-
-def tool_slot(agent: Any, tool_name: str | None) -> str | None:
-    """The profile slot ``tool_name`` runs under on ``agent``, or ``None``.
-
-    ``tool_name`` is a YAML tool's name, or ``None`` for the built-in toolkit
-    tools (SQL, CL, catalog introspection). ``None`` means the agent declares
-    its profiles and assigns this tool to none of them (a manifest with several
-    profiles and no ``tools.profile`` gives the built-in tools no slot).
-    """
-    dependencies = getattr(agent, "dependencies", None)
+def tool_source(dependencies: Any, tool_name: str | None) -> str | None:
+    """The source ``tool_name`` (a YAML tool's name, or ``None`` for a
+    built-in tool) runs on, from a manifest agent's ``dependencies``:
+    ``ibmi_tool_sources[tool]``, else ``ibmi_default_source``."""
     deps = dependencies if isinstance(dependencies, dict) else {}
-    profiles = deps.get("ibmi_tool_profiles")
-    if tool_name and isinstance(profiles, dict):
-        slot = profiles.get(tool_name)
-        if isinstance(slot, str) and slot:
-            return slot
-    default = deps.get("ibmi_default_profile")
-    if isinstance(default, str) and default:
-        return default
-    return None if unslotted_tools(deps) else DEFAULT_SLOT
+    sources = deps.get("ibmi_tool_sources")
+    if tool_name and isinstance(sources, dict):
+        source = sources.get(tool_name)
+        if isinstance(source, str) and source:
+            return source
+    default = deps.get("ibmi_default_source")
+    return default if isinstance(default, str) and default else None
 
 
-def is_scheduled() -> bool:
-    """Whether this call runs inside a request from agno's loopback: one
-    AgentOS sends itself with its internal token, for a person who is not
-    there. A schedule or a Company Routine firing, a Company Task's run, and
-    since agno 3.3 a background run Ixora Assistant started
-    (``start_background_run``) all enter this way, and all run on the
-    agent's bindings only. The durable queue worker runs such a run outside
-    the request: there agno's authority marks a schedule's, a Task's and a
-    Routine's (:func:`unattended`), and the run's metadata marks Ixora
-    Assistant's background run (:func:`started_in_background`)."""
-    principal = current_principal.get()
-    return principal is not None and principal.via == INTERNAL_SCHEDULER_USER_ID
-
-
-def started_in_background(metadata: Any) -> bool:
-    """Whether Ixora Assistant started the run with ``metadata`` in the
-    background (``start_background_run``), or the run is nested in one (a
-    team's member, a workflow step). agno writes the conversation that asked
-    for the run under a metadata key only the runtime sets: a request's own
-    value is dropped, a continue restores it from the stored run, and a
-    team's members and a workflow's steps get the run's metadata. The
-    authority agno saves for such a run is the person's own, as for a run
-    they submit themselves with ``background=true``, so this key is the one
-    mark that tells the two apart in the queue worker. The key counts
-    whatever its value: agno merges a component's own metadata over the
-    run's."""
-    from agno.db.schemas.scheduler import REQUESTED_FROM_METADATA_KEY
-
-    return isinstance(metadata, dict) and REQUESTED_FROM_METADATA_KEY in metadata
+def source_entry(dependencies: Any, source: str) -> dict[str, Any] | None:
+    """``dependencies.sources[source]``, the connection and access apply
+    stored for it, or None."""
+    deps = dependencies if isinstance(dependencies, dict) else {}
+    sources = deps.get("sources")
+    entry = sources.get(source) if isinstance(sources, dict) else None
+    return entry if isinstance(entry, dict) else None
 
 
 def unattended(authority: Any) -> bool:
@@ -343,123 +243,61 @@ def acting_principal() -> Principal | None:
     return _out_of_request()[1]
 
 
-def run_caller(
-    user_id: str | None, metadata: dict[str, Any] | None = None
-) -> Principal | None:
-    """The principal whose default connection a call may run on: the
-    request's caller when the run's ``user_id`` names them or what acts for
-    them (``sa:<name>``); ``local`` under ``IXORA_AUTH=none``. ``None`` for a
-    scheduled run (:func:`is_scheduled`), for a background run Ixora
-    Assistant started (:func:`started_in_background`, from the run's
-    ``metadata``), in both modes, and for a run with no request principal or
-    one whose ``user_id`` names someone else: a default is never lent to a
-    run its owner did not start.
-
-    A run outside any request (agno's durable queue worker, or a run nested
-    in a queued run) has the caller who submitted the queued run, when the
-    run's ``user_id`` names them (:func:`_out_of_request`), and ``None`` when
-    a schedule fired it or it runs a Company Task or Routine."""
-    if is_scheduled() or started_in_background(metadata):
-        return None
-    principal = current_principal.get()
-    if principal is None:
-        nobody, by = _out_of_request()
-        if nobody:
-            return None
-        if settings.auth.mode == "none":
-            return LOCAL_PRINCIPAL
-        if by is not None and user_id and user_id == (by.via or by.name):
-            return by
-        return None
-    if settings.auth.mode == "none":
-        return LOCAL_PRINCIPAL
-    if user_id and user_id in (principal.name, principal.via):
-        return principal
-    return None
-
-
 def resolve_target(
     agent: Any,
     tool_name: str | None,
     *,
     run_id: str | None = None,
-    user_id: str | None = None,
-    metadata: dict[str, Any] | None = None,
+    marked: bool = False,
 ) -> Resolved:
-    """The connection the slot ``tool_name`` runs under on ``agent`` resolves
-    to for the run's caller (``user_id``, and ``metadata``: the run's, see
-    :func:`run_caller`): its binding (their default when it allows override),
-    else their default.
+    """The connection ``tool_name`` runs on for ``agent`` (module docs).
 
-    Raises :class:`NoProfile` when the tool has no slot on the agent,
-    :class:`ShadowedAgent` when a stored component shares a code component's
-    id, :class:`UnboundProfile` when no binding covers ``agent`` and the
-    caller's default connection does not fill the slot, and
-    :class:`ConnectionOwnerDisabled` when the binding's connection belongs to
-    a disabled principal.
+    A run that overrides the tool's source (its ``run_overrides`` row,
+    :func:`runtime.override.run_overrides`) runs on the connection the row
+    names, with ``via`` ``override``, at the narrower of the source's stored
+    access and that connection's. ``marked`` says the run carries the
+    override marker in its metadata.
+
+    Raises :class:`ShadowedAgent` when a stored component shares a code
+    component's id, :class:`AgentNeedsConversion` for an agent no manifest
+    defines, :class:`SourceConnectionGone` when the tool's source
+    has no connection, :class:`ConnectionOwnerDisabled` when that
+    connection's owner is disabled, and :class:`runtime.override.
+    OverrideConnectionGone` when an overridden run has no record of its
+    connections or one of them was removed.
     """
+    from runtime.override import OverrideConnectionGone, run_overrides
+
     agent_id = str(agent.id)
-    slot = tool_slot(agent, tool_name)
-    if slot is None:
-        raise NoProfile(agent_id, tool_name)
-    code = bool(code_components(agent_id))
-    if code and stored_component_exists(agent_id):
+    if code_components(agent_id) and stored_component_exists(agent_id):
         raise ShadowedAgent(agent_id)
-    surface = None if code else loaded_surface(agent)
-    bindings = get_bindings_service()
-    binding = bindings.binding(agent_id, slot)
-    # A stored agent object without a surface was not loaded from the store,
-    # so it cannot show which definition it runs: no binding covers it.
-    stale = binding is not None and (
-        binding.surface != surface or (not code and surface is None)
-    )
-    via: Via
-    if binding is not None and not stale:
-        connection_id, via = binding.connection_id, "binding"
-        if binding.allow_override and not personal_toolkits(
-            getattr(agent, "dependencies", None)
-        ):
-            caller = run_caller(user_id, metadata)
-            default = (
-                get_connections_service().default(caller)
-                if caller is not None and caller.via is None
-                else None
-            )
-            if default is not None:
-                connection_id, via = default.id, "default"
-    else:
-        caller = run_caller(user_id, metadata)
-        default = None if caller is None else get_connections_service().default(caller)
-        is_covered = covered(
-            code,
-            None if code else loaded_author(agent),
-            None if caller is None else caller.name,
-        )
-        if default is None or not is_covered:
-            slots = bindings.slots(agent_id)
-            names = [s.name for s in slots] if slots else [slot]
-            raise UnboundProfile(
-                agent_id,
-                slot,
-                bind_command(agent_id, names, [slot]),
-                stale=stale,
-                scheduled=is_scheduled() or started_in_background(metadata),
-                covered=is_covered,
-                has_default=default is not None,
-            )
-        connection_id, via = default.id, "default"
+    if not loaded_from_manifest(agent):
+        raise AgentNeedsConversion(agent_id)
+    dependencies = getattr(agent, "dependencies", None)
+    source = tool_source(dependencies, tool_name)
+    entry = None if source is None else source_entry(dependencies, source)
+    connection = None if entry is None else entry.get("connection")
+    if source is None or not connection:
+        raise SourceConnectionGone(agent_id, source or "(none)")
+    overrides = run_overrides(agent_id, run_id, marked=marked) or {}
+    via: Via = "override" if source in overrides else "agent"
+    connection_id = overrides.get(source) or UUID(str(connection))
     try:
         target = get_connections_service().target(
             connection_id, agent_id=agent_id, run_id=run_id, actor=acting_principal()
         )
     except OwnerDisabled as exc:
-        slots = bindings.slots(agent_id)
-        names = [s.name for s in slots] if slots else [slot]
-        raise ConnectionOwnerDisabled(
-            agent_id, slot, exc.owner, exc.name, bind_command(agent_id, names, [slot])
-        ) from None
+        raise ConnectionOwnerDisabled(agent_id, source, exc.owner, exc.name) from None
+    except ConnectionNotFound:
+        if via == "override":
+            raise OverrideConnectionGone(agent_id, run_id) from None
+        raise SourceConnectionGone(agent_id, source) from None
+    # The source's stored access caps the call, on an override too; the
+    # connection's own JDBC access is the other bound.
+    if entry is not None and entry.get("access") == "read_only":
+        target = read_only_target(target)
     _touch_last_used(connection_id)
-    return Resolved(target, via)
+    return Resolved(target, via, source, connection_id)
 
 
 def _touch_last_used(connection_id: UUID) -> None:

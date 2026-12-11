@@ -43,7 +43,7 @@ IBMI_TOOLKIT_NAME = "ibmi"
 
 # The fixed IBM i toolkit surface every builder-created (database) agent gets.
 # ``discover_services`` is deliberately left off — builder agents reach SQL
-# through validate_and_run_sql. A YAML tool with ``security.readOnly: false``
+# through validate_and_run_sql. A YAML tool with ``confirm: true``
 # runs only through run_write_tool (with confirmation). ORDER AND CONTENTS ARE
 # PART OF THE REHYDRATION CONTRACT.
 _IBMI_TOOL_NAMES: tuple[str, ...] = (
@@ -82,6 +82,55 @@ def _build_ibmi_tools() -> list[dict[str, Any]]:
 
 
 _IBMI_TOOLS: list[dict[str, Any]] = _build_ibmi_tools()
+
+# The three reserved toolset names an ixora/v3 ``prebuilt`` entry on an ibmi
+# source may list beside the YAML toolsets: each attaches these built-in
+# tools, and nothing else attaches them. No YAML toolset takes one of these
+# names (tests/yaml checks it).
+RESERVED_TOOLSETS: dict[str, tuple[str, ...]] = {
+    "sql": ("validate_and_run_sql", "validate_sql"),
+    "discovery": ("list_schemas", "list_tables", "list_columns", "describe"),
+    "cl": ("run_cl",),
+}
+RESERVED_TOOLSET_DESCRIPTIONS: dict[str, tuple[str, str]] = {
+    "sql": (
+        "Ad-hoc SQL",
+        "Write, validate and run SQL; a statement that is not a read pauses "
+        "for approval.",
+    ),
+    "discovery": (
+        "Schema discovery",
+        "List schemas, tables and columns, and describe an object.",
+    ),
+    "cl": ("CL commands", "Run a CL command, after the user approves it."),
+}
+# The tools that reach an agent's YAML tools (its ibmi-sql tools and the
+# tools of its toolsets): they attach on their own whenever it has any.
+_CARRIER_TOOLS = ("list_tools", "describe_tool", "run_tool")
+
+
+def attached_ibmi_tools(
+    reserved: list[str], toolsets: list[str], tools: dict[str, dict[str, Any]]
+) -> list[str]:
+    """The built-in IBM i tools an ixora/v3 agent carries, in
+    :data:`_IBMI_TOOL_NAMES` order: those of its ``reserved`` toolsets, the
+    carriers when it has an ibmi-sql tool (``tools``, by name) or a YAML
+    toolset, and ``run_write_tool`` when one of those tools changes data."""
+    from agents.tools.ibmi.backends.mapepire import find_yaml_tool, is_write_tool
+    from agents.utils.tools import get_toolsets
+
+    names = {tool for name in reserved for tool in RESERVED_TOOLSETS[name]}
+    if tools or toolsets:
+        names.update(_CARRIER_TOOLS)
+    specs = list(tools.values()) + [
+        spec
+        for tool in get_toolsets(*toolsets)
+        if (spec := find_yaml_tool(tool, None)) is not None
+    ]
+    if any(is_write_tool(spec) for spec in specs):
+        names.add("run_write_tool")
+    return [name for name in _IBMI_TOOL_NAMES if name in names]
+
 
 # Known-good model ids the builder offers in addition to the registry-registered
 # defaults. Any other "provider:model-id" string is also accepted — it's validated
@@ -124,8 +173,6 @@ tools:
         min: 1
         max: 500
         description: "Maximum rows to return"
-    security:
-      readOnly: true
 """
 
 _COMMON_YAML_MISTAKES: list[str] = [

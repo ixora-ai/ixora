@@ -83,28 +83,31 @@ def _part_name(part: bytes) -> bytes | None:
 
 
 def without_form_field(
-    scope: Scope, body: bytes, name: str, replay: Receive
+    scope: Scope, body: bytes, name: str | tuple[str, ...], replay: Receive
 ) -> tuple[Scope, Receive]:
-    """The request with the form field ``name`` removed from its ``body``.
+    """The request with the form field ``name`` (or each of several names)
+    removed from its ``body``.
 
     ``replay`` is :func:`buffered`'s. Returns a ``scope`` whose
     ``content-length`` (when it has one) matches the new body, and a
     ``receive`` that sends the new body, then what ``replay`` sends after the
     original body (a disconnect). A body that is not a form is sent as is.
     """
+    names = {name} if isinstance(name, str) else set(name)
     content_type, options = parse_options_header(
         Headers(scope=scope).get("content-type")
     )
     if content_type == b"multipart/form-data" and b"boundary" in options:
         delimiter = b"--" + options[b"boundary"]
         head, *parts = body.split(delimiter)
-        kept = [part for part in parts if _part_name(part) != name.encode()]
+        encoded = {n.encode() for n in names}
+        kept = [part for part in parts if _part_name(part) not in encoded]
         body = delimiter.join([head, *kept])
     elif content_type == b"application/x-www-form-urlencoded":
         body = b"&".join(
             pair
             for pair in body.split(b"&")
-            if unquote_plus(pair.split(b"=", 1)[0].decode("latin-1")) != name
+            if unquote_plus(pair.split(b"=", 1)[0].decode("latin-1")) not in names
         )
     headers = [
         (key, str(len(body)).encode() if key == b"content-length" else value)

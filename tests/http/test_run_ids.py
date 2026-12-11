@@ -56,7 +56,7 @@ def test_a_members_run_id_form_field_does_not_reach_the_run(
     import runtime.guard
 
     # ixora's slot-binding check reads Postgres; a code agent has no slots.
-    monkeypatch.setattr(runtime.guard, "_run_refusal", lambda *a, **k: None)
+    monkeypatch.setattr(runtime.guard, "_conversion_refusal", lambda *a, **k: None)
     monkeypatch.setattr(Agent, "arun", arun)
     victims_run = str(uuid4())
 

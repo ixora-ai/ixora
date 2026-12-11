@@ -21,8 +21,6 @@ tools:
         WHERE :asp_number_filter = 0 OR ASP_NUMBER = :asp_number_filter
         ORDER BY ASP_NUMBER
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -47,8 +45,6 @@ tools:
         WHERE :iasp_name = '' OR IASP_NAME = UPPER(:iasp_name)
         ORDER BY IASP_NAME, JOB_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -75,8 +71,6 @@ tools:
         WHERE :iasp_name = '' OR IASP_NAME = UPPER(:iasp_name)
         ORDER BY START_TIMESTAMP DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -104,8 +98,6 @@ tools:
         WHERE :asp_number_filter = 0 OR ASP_NUMBER = :asp_number_filter
         ORDER BY PERCENT_USED DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -130,8 +122,6 @@ tools:
         FROM TABLE(QSYS2.SYSDISKSTAT(RESET_STATISTICS => 'NO'))
         ORDER BY PERCENT_USED DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -157,8 +147,6 @@ tools:
           AND (:job_name_filter = '' OR JOB_NAME = UPPER(:job_name_filter))
         ORDER BY BUCKET_CURRENT_SIZE DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -184,8 +172,6 @@ tools:
         WHERE :user_filter = '' OR AUTHORIZATION_NAME = UPPER(:user_filter)
         ORDER BY STORAGE_USED DESC
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -207,8 +193,6 @@ tools:
         FROM QSYS2.NVME_INFO
         ORDER BY RESOURCE_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
@@ -227,8 +211,6 @@ tools:
         FROM QSYS2.LOCKING_POLICY_INFO
         ORDER BY RESOURCE_NAME
         FETCH FIRST :limit ROWS ONLY
-    security:
-      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true

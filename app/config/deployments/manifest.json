@@ -2,57 +2,17 @@
   "version": 2,
   "packs": [
     {
-      "id": "ibmi-core",
-      "name": "IBM i Core",
-      "version": "7a2bf7b1b540",
-      "description": "Core IBM i specialists, the coordinating team, and shared knowledge bases.",
+      "id": "core",
+      "name": "Core",
+      "version": "b8fd5f6a1ba9",
+      "description": "The shared knowledge bases; the IBM i agents and the IBM i team are example manifests in the ixora-ai/ibmi-examples repository.",
       "depends_on": [],
       "gated_by": null,
       "components": [
         {
-          "id": "ibmi-agent",
-          "kind": "agents",
-          "label": "IBM i Agent",
-          "description": "Generalist IBM i agent: Db2 for i SQL, CL, docs, web.",
-          "needs": [],
-          "gated_by": null
-        },
-        {
-          "id": "ibmi-security-agent",
-          "kind": "agents",
-          "label": "IBM i Security Agent",
-          "description": "Investigates IBM i security posture across attack domains.",
-          "needs": [],
-          "gated_by": null
-        },
-        {
-          "id": "ibmi-sysadmin-agent",
-          "kind": "agents",
-          "label": "IBM i Sys Admin Agent",
-          "description": "Jobs, job logs, performance, PTFs, CVEs, and configuration.",
-          "needs": [],
-          "gated_by": null
-        },
-        {
-          "id": "ibmi-knowledge-agent",
-          "kind": "agents",
-          "label": "IBM i Knowledge Agent",
-          "description": "Answers IBM i questions from user-uploaded documents and web search.",
-          "needs": [],
-          "gated_by": null
-        },
-        {
-          "id": "ibmi-team",
-          "kind": "teams",
-          "label": "IBM i Team",
-          "description": "Coordinates the four IBM i specialists into one surface.",
-          "needs": [],
-          "gated_by": null
-        },
-        {
-          "id": "ibmi-knowledge",
+          "id": "learned-knowledge",
           "kind": "knowledge",
-          "label": "IBM i Learned Knowledge",
+          "label": "Learned Knowledge",
           "description": "Accumulated agent learnings (learned-knowledge store).",
           "needs": [],
           "gated_by": null

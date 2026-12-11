@@ -1,4 +1,4 @@
-"""The v2 bundle compiler: files, profile slots, definition, digest, config.
+"""The bundle compiler: files, sources, definition, digest, config.
 
 Read-only, so only the registry database handle (its id is what
 ``_resolve_db_in_config`` stamps), the knowledge registry, and the model
@@ -18,7 +18,6 @@ import yaml
 from pydantic import SecretStr, ValidationError
 
 from agents.config import DEFAULT_MODEL_ID
-from agents.tools.ibmi_studio_shared import _IBMI_TOOLS
 from app.manifest import Bundle, ManifestError, compile_bundle
 from app.manifest.bundle import MAX_FILE_BYTES
 from auth.principals import Principal
@@ -28,6 +27,7 @@ from tests.fixtures.manifests import (
     ORDER_HOLDS_FILE,
     OTHER_MODEL,
     load_bundle,
+    stub_named_connections,
     stub_platform,
 )
 
@@ -39,17 +39,23 @@ _TOOL = {
     "description": "Rows of one table",
     "statement": "SELECT * FROM APPLIB.T FETCH FIRST :limit ROWS ONLY",
     "parameters": [{"name": "limit", "type": "integer", "default": 10}],
-    "security": {"readOnly": True},
 }
 
 
 @pytest.fixture(autouse=True)
 def platform(monkeypatch) -> None:
     stub_platform(monkeypatch)
+    stub_named_connections(monkeypatch)
 
 
 def manifest(**fields: Any) -> dict[str, Any]:
-    return {"kind": "Agent", "id": "t-agent", "name": "T Agent", **fields}
+    return {
+        "apiVersion": "ixora/v3",
+        "kind": "Agent",
+        "id": "t-agent",
+        "name": "T Agent",
+        **fields,
+    }
 
 
 def compile_(body: dict[str, Any]) -> Any:
@@ -65,44 +71,51 @@ def compile_manifest(**fields: Any) -> Any:
 # --------------------------------------------------------------------------
 
 
-def test_folder_agent_compiles_with_two_slots() -> None:
+def test_folder_agent_compiles_with_two_sources() -> None:
     bundle = load_bundle(ORDER_HOLDS_DIR, ref="v1.0.0", commit="3f9c2e1")
     compiled = compile_(bundle)
     config = compiled.config
 
     assert compiled.agent_id == "order-holds"
-    assert compiled.slots == ["inspect", "release"]
     # The load hook reads the id before agno sets it on the agent.
     assert config["id"] == "order-holds"
     assert config["name"] == "Order Holds"
     assert config["instructions"].startswith("You manage order holds")
     assert config["model"]["id"] == DEFAULT_MODEL_ID.split(":", 1)[1]
     assert config["db"]["id"] == "agentos-db"
-    assert [t["name"] for t in config["tools"]] == [t["name"] for t in _IBMI_TOOLS]
+    # No prebuilt source: only the methods that run the agent's own tools.
+    assert [t["name"] for t in config["tools"]] == [
+        "run_tool",
+        "run_write_tool",
+        "describe_tool",
+        "list_tools",
+    ]
 
     deps = config["dependencies"]
-    assert deps["ibmi_tool_profiles"] == {
+    assert deps["ibmi_tool_sources"] == {
         "list_holds": "inspect",
         "customer_credit": "inspect",
         "order_history": "inspect",
         "release_hold": "release",
     }
-    assert "ibmi_default_profile" not in deps
+    assert deps["ibmi_default_source"] is None
     assert deps["ibmi_toolsets"] == []
-    assert deps["ibmi_extra_tools"] == list(deps["ibmi_tool_profiles"])
-    assert [p["name"] for p in deps["ibmi_profiles"]] == ["inspect", "release"]
-    release = deps["ibmi_profiles"][1]
-    assert release["requires"]["sql_privileges"] == [
+    assert deps["ibmi_extra_tools"] == list(deps["ibmi_tool_sources"])
+    assert sorted(deps["sources"]) == ["inspect", "release"]
+    assert "ibmi_profiles" not in deps
+    release = compiled.definition["requires"]["release"]
+    assert release["sql_privileges"] == [
         {"privilege": "EXECUTE", "on": "PROCEDURE ORDLIB.RELEASE_HOLD"}
     ]
-    assert release["requires"]["special_authorities"] == []
+    assert release["special_authorities"] == []
     stored = yaml.safe_load(deps["ibmi_tools"])["tools"]
-    assert stored["release_hold"]["profile"] == "release"
-    assert stored["release_hold"]["security"] == {"readOnly": False}
+    assert stored["release_hold"]["confirm"] is True
+    assert "security" not in stored["release_hold"]
+    assert compiled.definition["ibmi"]["tools"]["release_hold"]["source"] == "release"
 
     assert config["metadata"] == {
         "ixora": {
-            "manifest": "ixora/v2",
+            "manifest": "ixora/v3",
             "managed_by": "manifest",
             "digest": compiled.digest,
             "source": {"ref": "v1.0.0", "commit": "3f9c2e1", "dirty": False},
@@ -110,97 +123,78 @@ def test_folder_agent_compiles_with_two_slots() -> None:
         }
     }
     assert config["ixora_definition"] == compiled.definition
-    assert compiled.definition["tools"]["profile"] is None
     assert compiled.definition["instructions"] == config["instructions"]
     assert compiled.warnings == []
 
 
-def test_slots_keep_the_manifest_order() -> None:
-    """``definition`` sorts its keys; the slots and ``ibmi_profiles`` do not."""
-    bundle = load_bundle(ORDER_HOLDS_DIR)
-    profiles = bundle["manifest"]["profiles"]
-    bundle["manifest"]["profiles"] = {"release": profiles["release"], **profiles}
-    compiled = compile_(bundle)
-    assert compiled.slots == ["release", "inspect"]
-    deps = compiled.config["dependencies"]
-    assert [p["name"] for p in deps["ibmi_profiles"]] == ["release", "inspect"]
-
-
-def test_single_file_agent_runs_every_tool_under_its_only_slot() -> None:
+def test_single_file_agent_runs_its_tool_on_its_source() -> None:
     compiled = compile_(load_bundle(ORDER_HOLDS_FILE))
     deps = compiled.config["dependencies"]
-    assert compiled.slots == ["inspect"]
-    assert deps["ibmi_default_profile"] == "inspect"
-    assert deps["ibmi_tool_profiles"] == {"list_holds": "inspect"}
-    assert compiled.definition["tools"]["ibmi"]["list_holds"]["profile"] == "inspect"
+    assert deps["ibmi_tool_sources"] == {"list_holds": "inspect"}
+    assert compiled.definition["ibmi"]["tools"]["list_holds"]["source"] == "inspect"
 
 
-def test_no_profiles_means_one_implicit_default_slot() -> None:
-    compiled = compile_manifest(tools={"ibmi": {"rows": _TOOL}})
-    deps = compiled.config["dependencies"]
-    assert deps["ibmi_profiles"] == [
-        {
-            "name": "default",
-            "description": None,
-            "requires": {
-                "objects": [],
-                "sql_privileges": [],
-                "special_authorities": [],
-                "function_usage": [],
-            },
-        }
-    ]
-    assert deps["ibmi_default_profile"] == "default"
-    assert deps["ibmi_tool_profiles"] == {"rows": "default"}
+def _ibmi(**tools: dict[str, Any]) -> dict[str, Any]:
+    """Manifest fields: one named ibmi source ``system`` and ``tools`` on it."""
+    return {
+        "sources": {"system": {"type": "ibmi", "connection": "acmedev"}},
+        "tools": {
+            name: {"type": "ibmi-sql", "source": "system", **tool}
+            for name, tool in tools.items()
+        },
+    }
 
 
 _NOT_A_QUERY = (
-    "tools.ibmi.release: run_tool runs only one SELECT, WITH or VALUES "
-    "statement, so it will refuse this tool on every connection. Declare it "
-    "`security.readOnly: false` to run it through run_write_tool, which asks "
-    "the user to confirm each call."
+    "tools.release: the statement changes data or calls a procedure, and "
+    "without confirm: true the IBM i refuses it at run time."
 )
 
 
 @pytest.mark.parametrize(
     "tool",
     [
-        {
-            "description": "x",
-            "statement": "CALL ORDLIB.RELEASE_HOLD(1)",
-            "security": {"readOnly": True},
-        },
+        {"description": "x", "statement": "CALL ORDLIB.RELEASE_HOLD(1)"},
         {"description": "x", "statement": "DELETE FROM ORDLIB.HOLDLOG"},
     ],
 )
-def test_a_read_tool_that_is_not_a_query_warns(
+def test_a_tool_that_is_not_a_query_and_not_confirmed_warns(
     tool: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``run_tool`` will refuse it whatever the connection's access; the
     warning changes nothing that is stored."""
-    warned = compile_manifest(tools={"ibmi": {"rows": _TOOL, "release": tool}})
+    warned = compile_manifest(**_ibmi(rows=_TOOL, release=tool))
     assert warned.warnings == [_NOT_A_QUERY]
 
     monkeypatch.setattr("app.manifest.compile._not_queries", lambda tools: [])
-    quiet = compile_manifest(tools={"ibmi": {"rows": _TOOL, "release": tool}})
+    quiet = compile_manifest(**_ibmi(rows=_TOOL, release=tool))
     assert (quiet.digest, quiet.config) == (warned.digest, warned.config)
 
 
-def test_a_write_tool_and_a_query_do_not_warn() -> None:
+def test_a_confirmed_tool_and_a_query_do_not_warn() -> None:
     write = {
         "description": "x",
         "statement": "CALL ORDLIB.RELEASE_HOLD(1)",
-        "security": {"readOnly": False},
+        "confirm": True,
     }
-    compiled = compile_manifest(tools={"ibmi": {"rows": _TOOL, "release": write}})
+    compiled = compile_manifest(**_ibmi(rows=_TOOL, release=write))
     assert compiled.warnings == []
+
+
+def test_security_on_a_tool_is_refused() -> None:
+    with pytest.raises(ManifestError) as exc:
+        compile_manifest(**_ibmi(rows={**_TOOL, "security": {"readOnly": False}}))
+    assert exc.value.detail == (
+        "tools.rows: security.readOnly is gone: use confirm: true on a tool "
+        "that changes data"
+    )
 
 
 def test_minimal_manifest_has_no_custom_tools() -> None:
     config = compile_manifest().config
     deps = config["dependencies"]
     assert "ibmi_tools" not in deps
-    assert deps["ibmi_tool_profiles"] == {}
+    assert deps["ibmi_tool_sources"] == {}
     assert config["instructions"] == ""
     assert config["description"] == ""
 
@@ -215,14 +209,6 @@ def test_digest_ignores_git_source() -> None:
     b = compile_(load_bundle(ORDER_HOLDS_DIR, ref="main", commit="bbb", dirty=True))
     assert a.digest == b.digest
     assert a.config["metadata"] != b.config["metadata"]
-
-
-def test_digest_ignores_spelling_out_the_only_slot() -> None:
-    implicit = compile_(load_bundle(ORDER_HOLDS_FILE))
-    body = load_bundle(ORDER_HOLDS_FILE)
-    body["manifest"]["tools"]["profile"] = "inspect"
-    body["manifest"]["tools"]["ibmi"]["list_holds"]["profile"] = "inspect"
-    assert compile_(body).digest == implicit.digest
 
 
 def test_company_is_on_by_default_and_false_is_stored_for_the_load() -> None:
@@ -351,6 +337,67 @@ def test_options_knowledge_learning_and_metadata() -> None:
     assert config["metadata"]["owner"] == "ops"
     assert config["metadata"]["ixora"]["managed_by"] == "manifest"
     assert compiled.definition["metadata"] == {"owner": "ops"}
+
+
+@pytest.mark.parametrize(
+    ("value", "mode"),
+    [(True, "own"), ("shared", "shared"), ("isolated", "isolated")],
+)
+def test_each_learning_value_stores_its_mode(value: Any, mode: str) -> None:
+    """``true`` is stored as ``own``; every mode names the registry's machine,
+    and the loader picks the agent's own one from the marker."""
+    compiled = compile_manifest(learning=value)
+    assert compiled.config["learning"] == {"name": LEARNING_MACHINE_NAME}
+    assert compiled.config["dependencies"]["learning"] == mode
+    assert compiled.definition["learning"] == value
+
+
+def test_learning_off_stores_no_machine_and_no_marker() -> None:
+    compiled = compile_manifest(learning=False)
+    assert "learning" not in compiled.config
+    assert "learning" not in compiled.config["dependencies"]
+    assert compiled.definition["learning"] is False
+
+
+def test_learning_left_out_is_own() -> None:
+    compiled = compile_manifest()
+    assert compiled.config["dependencies"]["learning"] == "own"
+    assert compiled.definition["learning"] is True
+    assert compiled.digest == compile_manifest(learning=True).digest
+
+
+def test_default_learning_on_an_id_with_a_dot_is_shared() -> None:
+    """The refusal is for a written value; the default falls back."""
+    compiled = compile_manifest(id="sales.eu")
+    assert compiled.config["dependencies"]["learning"] == "shared"
+
+
+def test_default_learning_gives_way_to_legacy_memory() -> None:
+    """The refusal is for a written value; the default leaves learning off."""
+    compiled = compile_manifest(options={"enable_agentic_memory": True})
+    assert "learning" not in compiled.config["dependencies"]
+    assert compiled.definition["learning"] is False
+    with pytest.raises(ManifestError):
+        compile_manifest(learning=True, options={"enable_agentic_memory": True})
+
+
+def test_an_unknown_learning_value_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        compile_manifest(learning="team")
+
+
+@pytest.mark.parametrize("value", [True, "isolated"])
+def test_an_own_namespace_needs_an_id_without_a_dot(value: Any) -> None:
+    """An own namespace writes each ``_`` as ``.``, so ``a.b`` and ``a_b``
+    would share one."""
+    with pytest.raises(ManifestError) as exc:
+        compile_manifest(id="sales.eu", learning=value)
+    assert "without '.'" in exc.value.detail
+
+
+def test_shared_learning_takes_an_id_with_a_dot() -> None:
+    compiled = compile_manifest(id="sales.eu", learning="shared")
+    assert compiled.config["dependencies"]["learning"] == "shared"
 
 
 def test_search_chat_history_is_an_option() -> None:
@@ -622,7 +669,7 @@ def toolkits(monkeypatch) -> _FakeToolkits:
 
 
 def _with_toolkits(refs: list[Any], principal: Principal | None = ALICE) -> Any:
-    body = {"manifest": manifest(tools={"toolkits": refs})}
+    body = {"manifest": manifest(toolkits=refs)}
     return compile_bundle(Bundle.model_validate(body), principal=principal)
 
 
@@ -664,7 +711,7 @@ def test_toolkits_compile_to_markers_in_manifest_order(toolkits) -> None:
     ]
     # The definition holds the scope and the narrowing with sorted lists,
     # never a URL.
-    assert compiled.definition["tools"]["toolkits"] == [
+    assert compiled.definition["toolkits"] == [
         {
             "name": "github",
             "scope": "personal",
@@ -725,7 +772,7 @@ def test_toolkits_are_part_of_the_digest(toolkits) -> None:
         == 5
     )
     assert "toolkits" not in none.config["dependencies"]
-    assert none.definition["tools"]["toolkits"] == []
+    assert none.definition["toolkits"] == []
 
 
 @pytest.mark.parametrize(
@@ -830,7 +877,7 @@ def test_slack_compiles_with_its_narrowing(toolkits, slack_token) -> None:
             "confirm": ["send_message"],
         }
     ]
-    assert compiled.definition["tools"]["toolkits"] == [
+    assert compiled.definition["toolkits"] == [
         {
             "name": "slack",
             "scope": "builtin",
@@ -891,7 +938,7 @@ def test_slack_without_a_token_names_the_fix(toolkits, principal) -> None:
 def test_toolkit_refs_refuse_url_and_credential_keys() -> None:
     body = {
         "manifest": manifest(
-            tools={"toolkits": [{"name": "github", "url": "https://evil.example"}]}
+            toolkits=[{"name": "github", "url": "https://evil.example"}]
         )
     }
     with pytest.raises(ValidationError):
@@ -903,41 +950,54 @@ def test_toolkit_refs_refuse_url_and_credential_keys() -> None:
 # --------------------------------------------------------------------------
 
 
-def _two_slots(**tools: Any) -> dict[str, Any]:
-    return {
-        "profiles": {"inspect": {}, "release": {}},
-        "tools": tools,
-    }
+_SYSTEM = {"system": {"type": "ibmi", "connection": "acmedev"}}
 
 
 @pytest.mark.parametrize(
     ("fields", "fragment"),
     [
         (
-            {"tools": {"ibmi": {"rows": {**_TOOL, "profile": "write"}}}},
-            "tools: 'rows' names profile 'write', which is not declared (default)",
+            _ibmi(rows={**_TOOL, "source": "write"}),
+            "tools.rows: `source` must name a declared source (system).",
         ),
         (
-            _two_slots(ibmi={"rows": _TOOL}),
-            "tools: 'rows' has no profile",
+            _ibmi(rows={"description": "No statement here"}),
+            "tools.rows: needs a `statement`.",
         ),
         (
-            _two_slots(profile="other"),
-            "tools.profile: 'other' is not a declared profile (inspect, release)",
+            _ibmi(rows={**_TOOL, "profile": "inspect"}),
+            "tools.rows: an ibmi-sql tool runs on its `source`; leave out `profile`.",
         ),
         (
-            _two_slots(toolsets=["daily_health"]),
-            "tools.toolsets: set `tools.profile`",
+            {
+                "sources": {**_SYSTEM, "other": {"type": "ibmi", "connection": "b"}},
+                "prebuilt": ["system", "other"],
+            },
+            "prebuilt: 'system' and 'other' are both ibmi sources",
         ),
         (
-            {"tools": {"ibmi": {"rows": {"description": "No statement here"}}}},
-            "tools: 'rows' has no statement",
+            {
+                "sources": _SYSTEM,
+                "prebuilt": [{"source": "system", "toolsets": ["nope"]}],
+            },
+            "prebuilt: unknown toolsets nope",
         ),
         (
-            {"tools": {"ibmi": {"rows": {**_TOOL, "source": "ibmi-system"}}}},
-            "tools.ibmi.rows: Additional properties are not allowed ('source'",
+            {
+                "sources": {
+                    "system": {**_SYSTEM["system"], "requires": {"objects": [{}]}}
+                }
+            },
+            "sources.system.requires: objects.0.object: Field required",
         ),
-        ({"tools": {"toolsets": ["nope"]}}, "tools.toolsets: unknown toolsets nope"),
+        (
+            {
+                "sources": {
+                    "shop": {"type": "postgres", "connection": "pg", "requires": {}}
+                }
+            },
+            "sources.shop.requires: only an ibmi source declares the authority",
+        ),
         ({"knowledge": "Nope"}, "knowledge: unknown knowledge base 'Nope'"),
         (
             {"options": {"metadata": {}, "tools": []}},
@@ -994,14 +1054,14 @@ def test_platform_refusals(fields, fragment) -> None:
     "path", ["../outside.yaml", "/etc/tools.yaml", "tools/../../x.yaml", "a\\b.yaml"]
 )
 def test_bundle_paths_stay_inside_the_manifest_folder(path) -> None:
-    body = {"manifest": manifest(tools={"ibmi_files": [path]}), "files": {path: "x"}}
+    body = {"manifest": manifest(tool_files=[path]), "files": {path: "x"}}
     with pytest.raises(ManifestError, match="must be a relative path inside"):
         compile_(body)
 
 
 def test_bundle_paths_are_normalized() -> None:
     body = load_bundle(ORDER_HOLDS_DIR)
-    body["manifest"]["tools"]["ibmi_files"] = [
+    body["manifest"]["tool_files"] = [
         "./tools/holds.yaml",
         "tools/release.yaml",
     ]
@@ -1011,7 +1071,7 @@ def test_bundle_paths_are_normalized() -> None:
         "instructions.md": body["files"]["instructions.md"],
         "README.md": "never sent by the CLI; ignored",
     }
-    assert len(compile_(body).definition["tools"]["ibmi"]) == 4
+    assert len(compile_(body).definition["ibmi"]["tools"]) == 4
 
 
 def test_tool_file_problems_name_the_file() -> None:
@@ -1022,8 +1082,8 @@ def test_tool_file_problems_name_the_file() -> None:
     )
     with pytest.raises(ManifestError) as exc:
         compile_(body)
-    assert exc.value.detail.startswith("tools.ibmi_files[tools/release.yaml]: ")
-    assert "'sources' was unexpected" in exc.value.detail
+    assert exc.value.detail.startswith("tool_files[tools/release.yaml]: ")
+    assert "must be a mapping with only a `tools:` map" in exc.value.detail
 
     body = load_bundle(ORDER_HOLDS_DIR)
     body["files"]["tools/release.yaml"] = "tools: [unclosed"
@@ -1037,7 +1097,8 @@ def test_tool_file_problems_name_the_file() -> None:
 
 def _tool_file(metadata: str = "") -> str:
     """One valid tool; ``metadata`` lines are appended under it."""
-    return yaml.dump({"tools": {"rows": _TOOL}}, sort_keys=False) + metadata
+    tool = {"type": "ibmi-sql", "source": "system", **_TOOL}
+    return yaml.dump({"tools": {"rows": tool}}, sort_keys=False) + metadata
 
 
 # Each level lists the one below four times: 256 values from five lines. Nine
@@ -1062,12 +1123,12 @@ _ALIASES = (
 )
 def test_yaml_anchors_and_aliases_are_refused(metadata: str) -> None:
     body = {
-        "manifest": manifest(tools={"ibmi_files": ["t.yaml"]}),
+        "manifest": manifest(sources=_SYSTEM, tool_files=["t.yaml"]),
         "files": {"t.yaml": _tool_file(metadata)},
     }
     with pytest.raises(ManifestError) as exc:
         compile_(body)
-    assert exc.value.detail.startswith("tools.ibmi_files[t.yaml]: invalid YAML: ")
+    assert exc.value.detail.startswith("tool_files[t.yaml]: invalid YAML: ")
     assert "anchors and aliases (&name, *name) are not allowed" in exc.value.detail
 
 
@@ -1075,32 +1136,31 @@ def test_deeply_nested_yaml_is_refused_not_crashed() -> None:
     # 2,000 nested lists exceed Python's recursion limit while YAML composes.
     nested = "    metadata: " + "[" * 2000 + "]" * 2000 + "\n"
     body = {
-        "manifest": manifest(tools={"ibmi_files": ["t.yaml"]}),
+        "manifest": manifest(sources=_SYSTEM, tool_files=["t.yaml"]),
         "files": {"t.yaml": _tool_file(nested)},
     }
     with pytest.raises(ManifestError) as exc:
         compile_(body)
-    assert exc.value.detail.startswith("tools.ibmi_files[t.yaml]: invalid YAML: ")
+    assert exc.value.detail.startswith("tool_files[t.yaml]: invalid YAML: ")
 
 
 def test_a_tool_file_over_the_size_cap_is_refused() -> None:
     padded = _tool_file() + "#" * MAX_FILE_BYTES + "\n"
     body = {
-        "manifest": manifest(tools={"ibmi_files": ["t.yaml"]}),
+        "manifest": manifest(sources=_SYSTEM, tool_files=["t.yaml"]),
         "files": {"t.yaml": padded},
     }
     with pytest.raises(ManifestError) as exc:
         compile_(body)
-    assert exc.value.detail == (
-        "tools.ibmi_files[t.yaml]: 't.yaml' is larger than 256 KiB."
-    )
+    assert exc.value.detail == ("tool_files[t.yaml]: 't.yaml' is larger than 256 KiB.")
 
 
 def test_a_bundle_over_the_size_cap_is_refused() -> None:
     body = {
         "manifest": manifest(
             instructions={"file": "instructions.md"},
-            tools={"ibmi_files": ["t.yaml"]},
+            sources=_SYSTEM,
+            tool_files=["t.yaml"],
         ),
         "files": {
             "t.yaml": _tool_file(),
@@ -1116,13 +1176,13 @@ def test_a_bundle_over_the_size_cap_is_refused() -> None:
 def test_a_tool_file_listed_twice_is_refused() -> None:
     # Parsed once each: a long list naming one file cannot multiply the work.
     body = {
-        "manifest": manifest(tools={"ibmi_files": ["t.yaml", "./t.yaml"]}),
+        "manifest": manifest(sources=_SYSTEM, tool_files=["t.yaml", "./t.yaml"]),
         "files": {"t.yaml": _tool_file()},
     }
     with pytest.raises(ManifestError) as exc:
         compile_(body)
     assert exc.value.detail == (
-        "tools.ibmi_files[./t.yaml]: the file is listed more than once."
+        "tool_files[./t.yaml]: the file is listed more than once."
     )
 
 
@@ -1136,13 +1196,11 @@ def test_the_stored_tool_yaml_has_no_aliases() -> None:
 def test_a_tool_defined_twice_is_refused() -> None:
     body = load_bundle(ORDER_HOLDS_DIR)
     holds = yaml.safe_load(body["files"]["tools/holds.yaml"])["tools"]
-    body["manifest"]["tools"]["ibmi"] = {"list_holds": holds["list_holds"]}
+    body["manifest"]["tools"] = {"list_holds": holds["list_holds"]}
     with pytest.raises(ManifestError) as exc:
         compile_(body)
-    assert exc.value.detail == (
-        "tools.ibmi_files[tools/holds.yaml]: tool 'list_holds' is also defined "
-        "in tools.ibmi."
-    )
+    assert exc.value.detail.startswith("tool_files[tools/holds.yaml]: ")
+    assert "list_holds" in exc.value.detail
 
 
 @pytest.mark.parametrize(
@@ -1155,14 +1213,8 @@ def test_a_tool_defined_twice_is_refused() -> None:
         {"manifest": manifest(stage="draft")},  # removed in v2
         {"manifest": manifest(db="agentos-db")},  # removed in v2
         {"manifest": manifest(instructionz="typo")},
-        {"manifest": manifest(profiles={"Inspect": {}})},
-        {"manifest": manifest(profiles={"a": {"requires": {"objects": [{}]}}})},
-        {
-            "manifest": manifest(
-                profiles={"a": {"requires": {"special_authorities": ["*ALL"]}}}
-            )
-        },
-        {"manifest": manifest(tools={"profile": "Bad Slot"})},
+        {"manifest": manifest(sources={"Inspect": {"type": "ibmi"}})},
+        {"manifest": manifest(tools={"bad name": {}})},
         {"manifest": manifest(skills=[{"name": "a", "path": "./b"}])},
         {"manifest": manifest(skills=[{"path": "./b", "owner": "bob"}])},
         # An empty owner would resolve as a bare name.
@@ -1186,15 +1238,43 @@ def test_structural_refusals(body) -> None:
 # --------------------------------------------------------------------------
 
 
-def test_no_filesystem_keeps_the_digest_and_stores_nothing() -> None:
-    """A manifest without the key, or with its defaults, compiles to the
-    definition it had before the key existed."""
-    bare, defaults = compile_manifest(), compile_manifest(filesystem={})
+def test_no_filesystem_gets_the_defaults() -> None:
+    """Left out, an agent reads and writes the Company files and attaches the
+    instance's shared notes store, as if it wrote them."""
+    bare, empty = compile_manifest(), compile_manifest(filesystem={})
+    written = compile_manifest(
+        filesystem={
+            "company": "read_write",
+            "store": {"scope": "shared", "name": "notes"},
+        }
+    )
+    default = {
+        "company": "read_write",
+        "store": {"scope": "shared", "name": "notes", "access": "read_write"},
+    }
 
-    assert "filesystem" not in bare.definition
-    assert "filesystem" not in bare.config["dependencies"]
-    assert bare.digest == defaults.digest
-    assert bare.shared_store is None
+    assert bare.definition["filesystem"] == default
+    assert bare.config["dependencies"]["filesystem"] == default
+    assert bare.digest == empty.digest == written.digest
+    assert bare.shared_store == "notes"
+
+
+@pytest.mark.parametrize("store", ["none", None])
+def test_filesystem_opt_outs(store: Any) -> None:
+    compiled = compile_manifest(filesystem={"company": "none", "store": store})
+
+    assert compiled.definition["filesystem"] == {}
+    assert compiled.config["dependencies"]["filesystem"] == {}
+    assert compiled.shared_store is None
+
+
+def test_default_company_files_say_nothing_while_company_is_off(monkeypatch) -> None:
+    from config import settings
+
+    monkeypatch.setattr(settings.features, "company", False)
+    compiled = compile_manifest()
+
+    assert not any("Company is off" in w for w in compiled.warnings)
 
 
 def test_filesystem_compiles_to_the_definition_and_the_load_marker(
@@ -1226,7 +1306,8 @@ def test_a_derived_store_names_no_shared_store(scope: str) -> None:
     )
 
     assert compiled.config["dependencies"]["filesystem"] == {
-        "store": {"scope": scope, "access": "read"}
+        "company": "read_write",
+        "store": {"scope": scope, "access": "read"},
     }
     assert compiled.shared_store is None
 
@@ -1235,7 +1316,8 @@ def test_the_filesystem_is_part_of_the_digest() -> None:
     read = compile_manifest(filesystem={"company": "read"})
     write = compile_manifest(filesystem={"company": "read_write"})
 
-    assert read.digest != write.digest != compile_manifest().digest
+    assert read.digest != write.digest
+    assert write.digest == compile_manifest().digest
 
 
 def test_company_files_warn_while_company_is_off(monkeypatch) -> None:
@@ -1250,13 +1332,29 @@ def test_company_files_warn_while_company_is_off(monkeypatch) -> None:
 def test_a_toolkit_offering_a_store_tool_is_refused(toolkits) -> None:
     body = {
         "manifest": manifest(
-            tools={"toolkits": [{"name": "wiki", "include_tools": ["read_file"]}]},
+            toolkits=[{"name": "wiki", "include_tools": ["read_file"]}],
             filesystem={"store": {"scope": "agent"}},
         )
     }
 
     with pytest.raises(ManifestError, match="read_file"):
         compile_bundle(Bundle.model_validate(body), principal=ALICE)
+
+
+def test_a_toolkit_offering_a_store_tool_drops_the_default_store(toolkits) -> None:
+    """The refusal is for a written store; the default store is left off,
+    with a warning."""
+    body = {
+        "manifest": manifest(
+            toolkits=[{"name": "wiki", "include_tools": ["read_file"]}]
+        )
+    }
+
+    compiled = compile_bundle(Bundle.model_validate(body), principal=ALICE)
+
+    assert "store" not in compiled.config["dependencies"]["filesystem"]
+    assert compiled.shared_store is None
+    assert any("read_file" in w and "notes" in w for w in compiled.warnings)
 
 
 @pytest.mark.parametrize(
@@ -1275,3 +1373,26 @@ def test_a_toolkit_offering_a_store_tool_is_refused(toolkits) -> None:
 def test_filesystem_refusals(filesystem: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         Bundle.model_validate({"manifest": manifest(filesystem=filesystem)})
+
+
+@pytest.mark.parametrize(
+    "v2",
+    [
+        {"kind": "Agent", "id": "a", "name": "A"},  # no apiVersion
+        {"apiVersion": "ixora/v2", "kind": "Agent", "id": "a", "name": "A"},
+        manifest(profiles={"inspect": {}}),
+        manifest(tools={"toolsets": ["daily_health"]}),
+        manifest(tools={"ibmi": {"rows": {"statement": "SELECT 1"}}}),
+    ],
+)
+def test_a_v2_manifest_is_refused_with_the_conversion_message(
+    v2: dict[str, Any],
+) -> None:
+    with pytest.raises(ValidationError) as caught:
+        Bundle.model_validate({"manifest": v2})
+    [error] = caught.value.errors()
+    assert error["type"] == "manifest_invalid"
+    assert error["msg"] == (
+        "ixora/v2 manifests are no longer applied; convert the agent to "
+        "ixora/v3 (docs/agent-builder.md)"
+    )

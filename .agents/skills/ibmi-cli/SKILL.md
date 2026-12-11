@@ -7,12 +7,12 @@ metadata:
 
 # ibmi CLI
 
-`ibmi` queries an IBM i over Mapepire using the system profiles in its own config: `~/.ibmi/config.yaml`, overridden profile by profile by the nearest `.ibmi/config.yaml` at or above the working directory. The Ixora platform never calls it: agents reach the IBM i in-process through `IBMiToolkit` (`agents/tools/ibmi/`), as the connection their profile slot is bound to.
+`ibmi` queries an IBM i over Mapepire using the system profiles in its own config: `~/.ibmi/config.yaml`, overridden profile by profile by the nearest `.ibmi/config.yaml` at or above the working directory. The Ixora platform never calls it: agents reach the IBM i in-process through `IBMiToolkit` (`agents/tools/ibmi/`), as the connection their source names.
 
 ## `ibmi` or `ixora explore`
 
 - `ibmi`: shell exploration with your own credentials, independent of any running stack. It can write (`--no-read-only`) and it runs `tools/*.yaml` directly.
-- `ixora explore`: read-only, through a running Ixora instance, as one of your stored connections. Its reads match what an agent bound to that connection sees: the same user profile, library list and JDBC options, with `access` capped at `read call`. Prefer it when building or debugging an agent.
+- `ixora explore`: read-only, through a running Ixora instance, as one of your stored connections. Its reads match what an agent whose source names that connection sees: the same user profile, library list and JDBC options, with `access` capped at `read call`. Prefer it when building or debugging an agent.
 
 ## Before the first query
 
