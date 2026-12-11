@@ -51,6 +51,7 @@ passes: agno answers 404. Paths may carry a mount prefix.
 
 from __future__ import annotations
 
+import copy
 import functools
 import inspect
 import json
@@ -270,8 +271,10 @@ class _PublicUrlReader(Reader):
     reader for the URL's suffix. Declaring URL content makes agno leave the
     fetch to this reader: no download of its own, no sitemap or crawl.
 
-    ``chunking`` is the chunker of an upload that named one, for the page
-    reader; a parser carries its own."""
+    ``chunking`` is the chunker of an upload that named one when agno's
+    preset reader reads URLs itself (its website or sitemap reader). It
+    applies to the page reader, and to agno's reader for the suffix of a file
+    URL such as a sitemap; a parser carries its own."""
 
     def __init__(
         self,
@@ -304,6 +307,11 @@ class _PublicUrlReader(Reader):
         )
         if parser is None:
             return []
+        if self.parser is None and self.chunking is not None:
+            # A copy, as agno's ``_reader_with_chunker`` makes: the knowledge
+            # base's own reader stays untouched.
+            parser = copy.copy(parser)
+            parser.chunking_strategy = self.chunking
         if default_name:  # as agno names a CSV it downloads
             name = path.name or default_name
         return list(await parser.async_read(BytesIO(body), name=name))
@@ -318,7 +326,8 @@ def _members_read_public(load: Any) -> Any:
             # With a chunker, agno sets the reader it would pick for the URL
             # before the load: a parser for a file suffix, else its website
             # or sitemap reader. Only a parser is kept; a reader that reads
-            # URLs itself fetches, so only its chunker is.
+            # URLs itself fetches, so only its chunker is kept, for the page
+            # or the file the public fetch reads.
             preset = content.reader
             if preset is not None and ContentType.URL in (
                 preset.get_supported_content_types()

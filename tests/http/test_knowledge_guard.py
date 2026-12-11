@@ -734,7 +734,8 @@ def test_a_members_sitemap_with_a_chunker_fetches_no_entries(
     served: Served, dns: Any, web: Web, bs4: None
 ) -> None:
     """With a chunker, agno sets its sitemap reader on the upload; a member's
-    sitemap is still fetched once, as a file, and its entries are not."""
+    sitemap is still fetched once, as a file, and its entries are not. The
+    file is chunked with the member's chunker."""
     web.pages[("public.example", "/sitemap.xml")] = (
         200,
         {"content-type": "application/xml"},
@@ -743,12 +744,18 @@ def test_a_members_sitemap_with_a_chunker_fetches_no_entries(
     web.pages[("www.public.example", "/secret")] = (200, HTML, b"<p>SECRET</p>")
 
     _upload(
-        served, MEMBER, "https://public.example/sitemap.xml", chunker="FixedSizeChunker"
+        served,
+        MEMBER,
+        "https://public.example/sitemap.xml",
+        chunker="FixedSizeChunker",
+        chunk_size="20",
     )
 
     assert web.private() == []
     assert web.sent == [(PUBLIC_IP, "public.example", "/sitemap.xml")]
     assert "SECRET" not in " ".join(served.stored)
+    assert len(served.stored) > 1
+    assert all(len(chunk) <= 20 for chunk in served.stored)
 
 
 @pytest.mark.parametrize(
