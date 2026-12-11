@@ -186,6 +186,7 @@ def test_ensure_company_tables_creates_company_queue_and_file_tables(
             "agno_company_tasks",
             "agno_jobs",
             "agno_schema_versions",
+            "agno_tool_results",
         }
         assert inspect(test_engine).has_table("agno_fs", schema="fs")
     finally:
