@@ -1625,14 +1625,24 @@ def test_a_document_toolbox_cannot_parse_is_not_a_rejected_sign_on(
         "unable to parse config file at the source document: error unmarshaling "
         'source: unable to parse source "shop" as "postgres": unknown field "databse"'
     )
-    for error in (
-        toolbox_service.ToolboxRejected(parse),
-        ApiError(422, "toolbox_rejected", parse),
+
+    def parse_error() -> None:
+        raise toolbox_service.ToolboxParseError(parse)
+
+    def as_api_error() -> None:
+        try:
+            parse_error()
+        except toolbox_service.ToolboxParseError:
+            raise ApiError(422, "toolbox_rejected", parse) from None
+
+    for raises, kind in (
+        (parse_error, toolbox_service.ToolboxParseError),
+        (as_api_error, ApiError),
     ):
         for _ in range(SIGN_ON_REJECTIONS + 1):
-            with pytest.raises(type(error)):
+            with pytest.raises(kind):
                 with service.toolbox_sign_on(ADAM):
-                    raise error
+                    raises()
     for _ in range(SIGN_ON_REJECTIONS + 1):
         with pytest.raises(ApiError) as missing:
             service._toolbox_sign_on(
@@ -1652,6 +1662,33 @@ def test_a_document_toolbox_cannot_parse_is_not_a_rejected_sign_on(
                 raise ApiError(
                     422, "toolbox_rejected", "password authentication failed"
                 )
+    with pytest.raises(Exception) as throttled:
+        with service.toolbox_sign_on(ADAM):
+            pass
+    assert type(throttled.value).__name__ == "SignOnThrottled"
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_a_rejection_whose_text_says_parse_still_counts(monkeypatch, wrapped) -> None:
+    """Only a ToolboxParseError is exempt, whatever a rejection's text says:
+    a source can echo text (a database name) that starts like a parse error."""
+    from connections.service import SIGN_ON_REJECTIONS, ConnectionsService
+
+    service = ConnectionsService()
+    forged = "unable to parse`: 203.0.113.10:5432: password authentication failed"
+
+    def rejected() -> None:
+        if not wrapped:
+            raise toolbox_service.ToolboxRejected(forged)
+        try:
+            raise toolbox_service.ToolboxRejected(forged)
+        except toolbox_service.ToolboxRejected:
+            raise ApiError(422, "toolbox_rejected", forged) from None
+
+    for _ in range(SIGN_ON_REJECTIONS):
+        with pytest.raises(Exception):
+            with service.toolbox_sign_on(ADAM):
+                rejected()
     with pytest.raises(Exception) as throttled:
         with service.toolbox_sign_on(ADAM):
             pass

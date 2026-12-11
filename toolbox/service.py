@@ -78,6 +78,7 @@ __all__ = [
     "ToolboxBusy",
     "ToolboxError",
     "ToolboxNotInstalled",
+    "ToolboxParseError",
     "ToolboxRejected",
     "ToolboxUnavailable",
     "available",
@@ -105,6 +106,11 @@ CALL_SLOT_SECONDS = 2
 class ToolboxRejected(ToolboxError):
     """Toolbox refused the configuration: a bad field, an unreachable
     database or a refused login. ``detail`` is Toolbox's text, masked."""
+
+
+class ToolboxParseError(ToolboxRejected):
+    """Toolbox could not parse the configuration (a misspelt field, a value
+    of the wrong kind), so it connected to no database."""
 
 
 class ToolError(ToolboxError):
@@ -140,7 +146,8 @@ def validate(
     initialised and every tool loaded. A type that connects only at its
     first call (an http source, couchbase) has not reached its server yet.
     Returns ``[{name, description}]`` of the Toolbox tools. Raises
-    :class:`ToolboxRejected` with Toolbox's message (secrets masked),
+    :class:`ToolboxRejected` with Toolbox's message (secrets masked), its
+    :class:`ToolboxParseError` when Toolbox could not parse the configuration,
     :class:`PrebuiltInvalid` for a bad ``prebuilt`` entry, and
     :class:`ToolboxNotInstalled` without the binary.
     """
@@ -194,7 +201,11 @@ def validate(
     error = done.stderr[starts[-1] :].strip() if starts else done.stderr.strip()
     if error != _VALID:
         masks = {**literals(sources), **env}
-        raise ToolboxRejected(
+        # A parse error names this run's scratch file, whose random name no
+        # document or database text can know, so text a source echoes (a
+        # database name with a line break in it) cannot pass for one.
+        parsed = error.startswith(f'unable to parse config file at "{path}":')
+        raise (ToolboxParseError if parsed else ToolboxRejected)(
             _scratch(mask(concise(error), masks))
             or f"toolbox exited with {done.returncode}"
         )

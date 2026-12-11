@@ -118,9 +118,6 @@ SECRET_KIND = "connection.secret"
 AGENT_SECRET_KIND = "agent.source.secret"
 IBMI = "ibmi"
 SQLITE = "sqlite"
-# How Toolbox starts the error for a document it could not parse (a typo in a
-# field name, broken YAML): it reached no database, so it is no rejection.
-_PARSE_ERROR = "unable to parse"
 SCOPES = ("personal", "instance")
 Scope = Literal["personal", "instance"]
 # The reference an IBM i connection's rendered document shows for its password.
@@ -1224,8 +1221,10 @@ class ConnectionsService:
         sources: one at a time, and refused (``SignOnThrottled``) once their
         rejections reach the limit. The body raising
         ``toolbox.service.ToolboxRejected``, or the 422 ``toolbox_rejected``
-        made of one, counts as a rejection, unless Toolbox could not parse
-        the document (:data:`_PARSE_ERROR`): that reached no database."""
+        made of one, counts as a rejection, unless it is a
+        ``toolbox.service.ToolboxParseError`` (Toolbox could not parse the
+        document, so it reached no database). Only the exception's type
+        decides, never its text, which a source can echo."""
         import toolbox.service as toolbox
 
         self._admit(actor)
@@ -1233,12 +1232,16 @@ class ConnectionsService:
         try:
             yield
         except Exception as exc:
-            detail = None
+            cause: BaseException | None = None
             if isinstance(exc, toolbox.ToolboxRejected):
-                detail = exc.detail
+                cause = exc
             elif isinstance(exc, ApiError) and exc.error_id == "toolbox_rejected":
-                detail = str(exc.detail)
-            rejected = detail is not None and not detail.startswith(_PARSE_ERROR)
+                # The 422 is raised from the rejection (``from None`` keeps
+                # it as the context); one made of nothing counts.
+                cause = exc.__context__ or exc
+            rejected = cause is not None and not isinstance(
+                cause, toolbox.ToolboxParseError
+            )
             raise
         finally:
             with self._signing:

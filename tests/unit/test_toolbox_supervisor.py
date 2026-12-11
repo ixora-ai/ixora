@@ -452,6 +452,28 @@ def test_validate_lists_the_tools(shop_db: str) -> None:
 
 
 @needs_toolbox
+def test_only_toolboxs_own_parse_error_is_a_parse_error() -> None:
+    """A misspelt field is a ToolboxParseError. A database name that carries
+    a line and the start of a parse error, echoed by a failed connect, is a
+    plain rejection: the parse error is known by the scratch file it names."""
+    base = {
+        "type": "postgres",
+        "host": "127.0.0.1",
+        "port": "1",
+        "user": "u",
+        "password": "${PW}",
+    }
+    env = {"PW": "guess-1"}
+    with pytest.raises(service.ToolboxParseError):
+        service.validate({"p": {**base, "databse": "x"}}, {}, [], env)
+    forged = {"p": {**base, "database": "x\nError: unable to parse"}}
+    with pytest.raises(service.ToolboxRejected) as caught:
+        service.validate(forged, {}, [], env)
+    assert caught.value.detail.startswith("unable to parse")
+    assert not isinstance(caught.value, service.ToolboxParseError)
+
+
+@needs_toolbox
 def test_validate_masks_secrets_in_the_rejection(tmp_path: Path) -> None:
     secret = str(tmp_path / "missing dir" / "db")
     with pytest.raises(service.ToolboxRejected) as caught:
