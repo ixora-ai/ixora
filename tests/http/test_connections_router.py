@@ -624,22 +624,13 @@ def network(
 ) -> Callable[[Principal], httpx.AsyncClient]:
     """Clients for the real router and service, signing on over real sockets.
 
-    The vault is never reached: every sign-on here fails. A silent peer fails
-    the certificate check and the opening handshake in half a second rather
-    than ten.
+    The vault is never reached: every sign-on here fails. The certificate
+    check and the opening handshake keep their 10 s bounds, so a sign-on to a
+    fake daemon on a slow runner still reaches it; a test with a silent peer
+    shortens them or ends the peer itself.
     """
     service = ConnectionsService(vault=cast(Any, object()))
     monkeypatch.setattr(router_mod, "get_connections_service", lambda: service)
-    monkeypatch.setattr(
-        signon_mod,
-        "MapepireConnection",
-        functools.partial(MapepireConnection, open_timeout=0.5),
-    )
-    monkeypatch.setattr(
-        service_mod,
-        "fetch_certificate",
-        functools.partial(fetch_certificate, timeout=0.5),
-    )
     app = FastAPI()
     app.include_router(router_mod.connections_router)
     asgi = callers.app(app)
@@ -678,10 +669,24 @@ def _free_port() -> int:
 
 async def test_an_unreachable_daemon_is_one_message_whatever_the_cause(
     network: Callable[[Principal], httpx.AsyncClient],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A member names any host and port: the answer must not map the
     API's network, as the probe's does not."""
     held: list[asyncio.StreamWriter] = []
+    # The silent peer fails the certificate check and the opening handshake in
+    # half a second rather than ten. A cause that times out on a slow runner
+    # gives the same answer, which is what this test asserts.
+    monkeypatch.setattr(
+        signon_mod,
+        "MapepireConnection",
+        functools.partial(MapepireConnection, open_timeout=0.5),
+    )
+    monkeypatch.setattr(
+        service_mod,
+        "fetch_certificate",
+        functools.partial(fetch_certificate, timeout=0.5),
+    )
 
     async def not_tls(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         writer.write(b"HTTP/1.1 400 Bad Request\r\n\r\n")
@@ -805,16 +810,28 @@ async def test_two_rejections_in_a_row_hold_the_profile_for_everyone(
 
 @pytest.mark.parametrize("rejections_before", [0, 1])
 async def test_a_host_that_does_not_present_the_pin_holds_no_one_else(
-    network: Callable[[Principal], httpx.AsyncClient], rejections_before: int
+    network: Callable[[Principal], httpx.AsyncClient],
+    monkeypatch: pytest.MonkeyPatch,
+    rejections_before: int,
 ) -> None:
     """Mallory names the real system's pin (any probe shows it) and the
     victim's profile, at a host that never finishes TLS. Her sign-on cannot
     reach the IBM i, so it holds nobody else's, whatever is on record."""
     held: list[asyncio.StreamWriter] = []
+    reached = asyncio.Event()
 
     async def silent(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         held.append(writer)  # never answers the TLS handshake
+        reached.set()
 
+    # Her handshake ends when the mute host hangs up below, not at a timeout:
+    # it is still in flight while the victim signs on, however slow the
+    # runner is.
+    monkeypatch.setattr(
+        service_mod,
+        "fetch_certificate",
+        functools.partial(fetch_certificate, timeout=60),
+    )
     mute = await asyncio.start_server(silent, "127.0.0.1", 0)
     try:
         async with (
@@ -831,11 +848,13 @@ async def test_a_host_that_does_not_present_the_pin_holds_no_one_else(
                     json=_body(mute.sockets[0].getsockname()[1], daemon.pin),
                 )
             )
-            await asyncio.sleep(0.2)
-            assert not squat.done()
+            await asyncio.wait_for(reached.wait(), 60)  # she is in the handshake
             answer = await victim.post(
                 "/connections", json=_body(daemon.port, daemon.pin)
             )
+            assert not squat.done()
+            for writer in held:
+                writer.close()
             squatted = await squat
     finally:
         for writer in held:
