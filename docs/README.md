@@ -19,6 +19,7 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 
 | Doc | Covers |
 |---|---|
+| [Install](install.md) | Installing with a coding agent or by hand, and the first steps after it |
 | [Docker guide](docker-guide.md) | Local stack on Docker or Podman, compose profiles, troubleshooting |
 | [Configuration](config.md) | Every environment variable, and model selection |
 | [Architecture](architecture.md) | Services, IBM i execution, tool pipeline, storage, boot migration, auth flow |
