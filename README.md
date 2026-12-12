@@ -3,12 +3,12 @@
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ixora-ai/assets/main/ixora-banner-dark.svg">
       <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/ixora-ai/assets/main/ixora-banner-light.svg">
-      <img src="https://raw.githubusercontent.com/ixora-ai/assets/main/ixora-banner-light.svg" alt="ixora: an agent runtime for databases, including IBM i" width="100%">
+      <img src="https://raw.githubusercontent.com/ixora-ai/assets/main/ixora-banner-light.svg" alt="ixora: an agent runtime for databases" width="100%">
     </picture>
   </a>
 </p>
 
-Ixora is an open source agent runtime for databases, including IBM i, that you run on your own machine or server. You give it a database connection and an agent, and the agent answers questions about that database by running SQL on it. Each agent is a short YAML file that names the databases it uses and the SQL tools it may run, and you create, run and manage agents with the `ixora` command-line tool. Ixora is built on [Agno AgentOS](https://docs.agno.com/agent-os/introduction), and besides IBM i it works with Postgres, MySQL, SQLite and other databases.
+Ixora is an open source agent runtime for databases that you run on your own machine or server. You give it a database connection and an agent, and the agent answers questions about that database by running SQL on it. Each agent is a short YAML file that names the databases it uses and the SQL tools it may run, and you create, run and manage agents with the `ixora` command-line tool. Ixora is built on [Agno AgentOS](https://docs.agno.com/agent-os/introduction), and it works with Postgres, MySQL, SQLite, IBM i and other databases.
 
 ```mermaid
 flowchart LR
@@ -25,7 +25,7 @@ flowchart LR
         ui["Web UI<br/>Chat in the browser"]
     end
 
-    dbs["Databases<br/>IBM i over Mapepire<br/>Postgres, MySQL, SQLite and others through MCP Toolbox"]
+    dbs["Databases<br/>Postgres, MySQL, SQLite, IBM i and others"]
 
     cli --> api
     mcp --> api
@@ -45,7 +45,7 @@ This guide installs Ixora, connects it to one of your databases and gets a first
 - Docker or Podman with compose, installed and running
 - Node.js 22 or later, for the `ixora` CLI
 - An [Anthropic API key](https://console.anthropic.com/settings/keys)
-- A database the instance can reach and a read-only login for it, such as a Postgres or MySQL database, or an IBM i with the Mapepire server running
+- A database the instance can reach and a read-only login for it, such as a Postgres or MySQL database
 
 1. Install Ixora. The script installs the `ixora` CLI, starts the instance in `~/ixora` and signs the CLI in as admin. It asks you to choose an admin password of at least 12 characters:
 
@@ -90,8 +90,6 @@ This guide installs Ixora, connects it to one of your databases and gets a first
    ```
 
 The agent answers with a list of the tables in your database.
-
-For an IBM i, store the connection with `--type ibmi` and your user profile, for example `ixora connections add acmedev --type ibmi --host db.example.com --user DEVUSER`. The command shows the Mapepire server's certificate and asks you to trust it. Then use `--source-type ibmi` in step 4 and `--connection main=acmedev` in step 5. The IBM i starter reads the system's status, so in step 6 ask a question such as `'How many jobs are active on the system?'`.
 
 To let a coding agent run the install, or to run each install step yourself, see [docs/install.md](docs/install.md).
 
