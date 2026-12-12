@@ -33,12 +33,18 @@ Logs still mask every value the process knows (:mod:`vault.redact`).
 stored as is: the job queue reads its input back to run it, and a paused run's
 tool call runs from its stored arguments once the user confirms it. Its final
 save masks it; a terminal write that carries only a status (the job queue's
-cancel of a paused run) masks the run it stored. Sessions (state, summary, metadata) and trace spans are masked
-on every write, and so is the index row of an offloaded **tool result** (its
-preview). The offloaded payload itself, like every agno filesystem write, goes
-through the database engine directly and is never masked: Ixora refuses
-``offload_tool_results`` and ``filesystem`` on stored agents and teams
-(:data:`runtime.agents.REFUSED_CONFIG_KEYS`). **Learnings** are masked with
+cancel of a paused run) masks the run it stored. Sessions (state, summary,
+metadata) and trace spans are masked on every write.
+
+**Offloaded tool results.** The index row's ``preview`` is masked with the
+values of the run that stored it; its identifiers (ids, namespace, path, tool
+name) are kept as they are, because agno reads the payload and checks the
+owner by them. The payload goes through agno's ``FileSystem``, past this
+class: :mod:`filesystems.offload` masks it with the run's values known when it
+is stored, and :mod:`filesystems.masking` with the instance's. When the run
+ends, the run's payloads and previews are masked again with every value the
+run passed (:func:`mask_results`), so a value a later tool call passed is
+masked there too. **Learnings** are masked with
 :func:`skills.secret_scan.redact` alone.
 """
 
@@ -49,6 +55,8 @@ from dataclasses import replace
 from typing import Any
 
 from agno.db.postgres import PostgresDb
+from agno.offload.store import ResultStore
+from agno.utils.log import log_warning
 from sqlalchemy import select, update
 
 from vault import redact
@@ -156,6 +164,45 @@ def _learning(content: Any) -> Any:
     return redact.redact_value(content, scan_redact)
 
 
+def tool_result_row(row: dict[str, Any]) -> dict[str, Any]:
+    """An offloaded result's index row with its preview masked. Only the
+    preview: agno finds the payload and checks its owner by the row's
+    identifiers, so a value that happens to be part of one must not change
+    it."""
+    text = _masker({row["run_id"]}, user=run_user(row.get("user_id")))
+    return {**row, "preview": text(row["preview"])}
+
+
+def mask_results(
+    db: Any, session_id: str, run_ids: set[str], user_id: str | None
+) -> None:
+    """Mask the offloaded results of the ended runs ``run_ids`` again, with
+    every value those runs passed: a payload is stored with the values known
+    when it is stored. Best effort: a failure is logged and the run's own
+    save stands."""
+    user = run_user(user_id)
+    if redact.stored_values(run_ids, user=user) == redact.stored_values():
+        return  # The runs passed no value of their own.
+    text = _masker(run_ids, user=user)
+    try:
+        rows = [
+            row
+            for row in db.get_tool_results_for_session(session_id)
+            if row["run_id"] in run_ids
+        ]
+        # agno's own file system for a stored result, with its quotas.
+        store = ResultStore(db=db)
+        for row in rows:
+            fs = store._fs_for_row(row)
+            payload = fs.read(str(row["path"]))
+            if payload is not None and (masked := text(payload)) != payload:
+                fs.write(str(row["path"]), masked)
+            if (preview := text(row["preview"])) != row["preview"]:
+                db.upsert_tool_result({**row, "preview": preview})
+    except Exception as exc:
+        log_warning(f"Could not mask the stored tool results again: {exc}")
+
+
 class RedactingPostgresDb(PostgresDb):
     """A :class:`PostgresDb` whose writes of run content are masked."""
 
@@ -179,6 +226,8 @@ class RedactingPostgresDb(PostgresDb):
         data = _run(run, user_id)
         self._refuse_another_owner(data["run_id"], user_id)
         super().upsert_run(data, session_id, user_id, *args, **kwargs)
+        if not _live(data.get("status")):
+            mask_results(self, session_id, _run_ids(data), user_id)
 
     def _refuse_another_owner(self, run_id: str, user_id: str | None) -> None:
         """agno stores a run on its ``run_id`` alone, replacing the row's
@@ -201,9 +250,13 @@ class RedactingPostgresDb(PostgresDb):
         *args: Any,
         **kwargs: Any,
     ) -> Any:
-        return super().append_run_to_session_if_absent(
-            session_id, _run(run_dict, user_id), user_id, *args, **kwargs
+        data = _run(run_dict, user_id)
+        outcome = super().append_run_to_session_if_absent(
+            session_id, data, user_id, *args, **kwargs
         )
+        if not _live(data.get("status")):
+            mask_results(self, session_id, _run_ids(data), user_id)
+        return outcome
 
     def update_run_in_session(
         self,
@@ -233,16 +286,25 @@ class RedactingPostgresDb(PostgresDb):
             **kwargs,
         )
         if fields.get("status") is not None and not _live(fields["status"]):
-            self._mask_stored_run(run_id)
+            stored_user, stored_ids = self._mask_stored_run(run_id)
+            # The patch may name no user and none of the runs it embeds: the
+            # stored run does.
+            mask_results(
+                self,
+                session_id,
+                _run_ids(fields) | stored_ids | {run_id},
+                user_id if user_id is not None else stored_user,
+            )
         return outcome
 
-    def _mask_stored_run(self, run_id: str) -> None:
+    def _mask_stored_run(self, run_id: str) -> tuple[str | None, set[str]]:
         """A terminal patch can carry only its status (the job queue's cancel
         of a paused run, a cancel or error transition): mask what the run
-        stored while it was live, with its own values."""
+        stored while it was live, with its own values. Returns the stored
+        run's ``user_id`` and the ids of the runs it embeds."""
         table = self._get_table(table_type="runs")
         if table is None:
-            return
+            return None, set()
         with self.Session() as sess, sess.begin():
             stored = sess.execute(
                 select(table.c.run_data, table.c.user_id)
@@ -250,9 +312,10 @@ class RedactingPostgresDb(PostgresDb):
                 .with_for_update()
             ).first()
             if stored is None or stored.run_data is None:
-                return
+                return None, set()
+            found = stored.user_id, _run_ids(stored.run_data)
             if _live(stored.run_data.get("status")):
-                return
+                return found
             masked = _finished(dict(stored.run_data), stored.user_id)
             if masked != stored.run_data:
                 sess.execute(
@@ -260,10 +323,10 @@ class RedactingPostgresDb(PostgresDb):
                     .where(table.c.run_id == run_id)
                     .values(run_data=masked)
                 )
+        return found
 
     def upsert_tool_result(self, row: dict[str, Any]) -> None:
-        text = _masker({row["run_id"]}, user=run_user(row.get("user_id")))
-        super().upsert_tool_result(redact.redact_value(row, text))
+        super().upsert_tool_result(tool_result_row(row))
 
     def create_span(self, span: Any) -> None:
         super().create_span(_span(span))

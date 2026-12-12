@@ -46,12 +46,20 @@ def test_a_reference_is_single_quoted_and_ixora_keys_are_stripped() -> None:
             "description": "Top customers.",
             "statement": "SELECT 1",
             "confirm": True,
+            "offload": True,
         }
     }
-    text = render({"shop": {**PG, "access": "read_only"}}, tools, [])
+    text = render(
+        {"shop": {**PG, "access": "read_only"}},
+        tools,
+        [{"source": "shop", "offload": ["execute_sql"]}],
+    )
 
     assert "password: '${SHOP_PASSWORD}'" in text
-    source, tool = _docs(text)
+    docs = _docs(text)
+    source, tool = docs[0], next(d for d in docs if d.get("name") == "top")
+    assert any(d.get("name") == "execute_sql" for d in docs)
+    assert all("offload" not in d for d in docs)
     assert source["kind"] == "source" and source["name"] == "shop"
     assert "access" not in source
     assert tool == {
@@ -270,6 +278,25 @@ def test_confirm_must_name_an_attached_tool() -> None:
                     "source": "shop",
                     "exclude": ["execute_sql"],
                     "confirm": ["execute_sql"],
+                }
+            ],
+        )
+
+
+def test_offload_must_name_an_attached_tool() -> None:
+    attached = resolve_prebuilt(
+        {"shop": PG}, [{"source": "shop", "offload": ["execute_sql"]}]
+    )["shop"]
+    assert attached.offload == ["execute_sql"]
+
+    with pytest.raises(PrebuiltInvalid, match="prebuilt offload .* not attached"):
+        resolve_prebuilt(
+            {"shop": PG},
+            [
+                {
+                    "source": "shop",
+                    "exclude": ["execute_sql"],
+                    "offload": ["execute_sql"],
                 }
             ],
         )

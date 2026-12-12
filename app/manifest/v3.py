@@ -24,7 +24,12 @@ cannot express and splits the manifest for the compiler
   (:attr:`Checked.ibmi_tools`);
 - the Toolbox part (every other source type, its tools and its ``prebuilt``
   entries) is kept as written, for :mod:`toolbox` to render. It goes into the
-  definition and, when there is a Toolbox source, ``dependencies.toolbox``.
+  definition and, when there is a Toolbox source, ``dependencies.toolbox``;
+- each tool's ``offload`` (a tool's ``offload: true|false``, the names a
+  prebuilt entry's ``offload`` lists) stays in the definition and is
+  collected in :attr:`Checked.offload` and :attr:`Checked.yaml_offload` for
+  the compiler; neither the IBM i tools YAML nor ``dependencies.toolbox``
+  carries it.
 
 Secrets never reach the manifest: a source names each one as ``${NAME}`` and
 the bundle carries the values (:mod:`sources.service` stores them).
@@ -139,6 +144,12 @@ class Checked:
     toolsets: list[str]
     ibmi_tool_sources: dict[str, str]
     ibmi_default_source: str | None
+    # Each tool's own ``offload`` setting (a tool's ``offload: true|false``,
+    # true for the names a prebuilt entry's ``offload`` lists): ``offload`` by
+    # agent function name (Toolbox and built-in IBM i tools), ``yaml_offload``
+    # by IBM i YAML tool name (ibmi-sql tools and YAML toolsets' tools).
+    offload: dict[str, bool]
+    yaml_offload: dict[str, bool]
 
     @property
     def ibmi(self) -> bool:
@@ -633,22 +644,25 @@ def _check_tools(
             raise ManifestError(
                 f"{where}: an ibmi-sql tool runs on its `source`; leave out `profile`."
             )
-        if "confirm" in tool and not isinstance(tool["confirm"], bool):
-            raise ManifestError(f"{where}.confirm: must be true or false.")
+        for key in ("confirm", "offload"):
+            if key in tool and not isinstance(tool[key], bool):
+                raise ManifestError(f"{where}.{key}: must be true or false.")
 
 
 def _prebuilt(
     entries: list[str | PrebuiltRef], sources: Mapping[str, dict[str, Any]]
-) -> tuple[str | None, list[str], list[str], list[dict[str, Any]]]:
+) -> tuple[str | None, list[str], list[str], list[str], list[dict[str, Any]]]:
     """``(ibmi prebuilt source, its reserved toolsets, its YAML toolsets, the
-    Toolbox entries)``. At most one ibmi source has a prebuilt entry; its
-    reserved toolsets (``sql``, ``discovery``, ``cl``) are the only way the
-    agent gets the built-in IBM i tools."""
+    tools its ``offload`` names, the Toolbox entries)``. At most one ibmi
+    source has a prebuilt entry; its reserved toolsets (``sql``,
+    ``discovery``, ``cl``) are the only way the agent gets the built-in IBM i
+    tools."""
     from agents.tools.ibmi_studio_shared import RESERVED_TOOLSETS
 
     ibmi_source: str | None = None
     reserved: list[str] = []
     toolsets: list[str] = []
+    offload: list[str] = []
     toolbox: list[dict[str, Any]] = []
     for raw in entries:
         entry = PrebuiltRef(source=raw) if isinstance(raw, str) else raw
@@ -678,7 +692,12 @@ def _prebuilt(
             into = reserved if name in RESERVED_TOOLSETS else toolsets
             if name not in into:
                 into.append(name)
-    return ibmi_source, reserved, toolsets, toolbox
+        offload += [n for n in entry.offload or [] if n not in offload]
+    return ibmi_source, reserved, toolsets, offload, toolbox
+
+
+def _without_offload(doc: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in doc.items() if k != "offload"}
 
 
 def _toolset_tools(toolsets: list[str]) -> list[str]:
@@ -708,7 +727,7 @@ def check(
     sources, access, requires, warnings = _sources(manifest, named or {})
     tools = resolve_v3_tools(manifest.tools, manifest.tool_files, files)
     _check_tools(tools, sources)
-    ibmi_source, reserved, toolsets, toolbox_prebuilt = _prebuilt(
+    ibmi_source, reserved, toolsets, ibmi_offload, toolbox_prebuilt = _prebuilt(
         manifest.prebuilt, sources
     )
     try:
@@ -745,7 +764,9 @@ def check(
     # The SQL tools YAML form of each ibmi-sql tool: its source is recorded
     # in ibmi_tool_sources, and the statement it runs is its own.
     yaml_tools = {
-        name: {k: v for k, v in t.items() if k not in ("type", "source")}
+        name: {
+            k: v for k, v in _without_offload(t).items() if k not in ("type", "source")
+        }
         for name, t in ibmi_tools.items()
     }
     for name, tool in yaml_tools.items():
@@ -769,6 +790,26 @@ def check(
 
     # The reserved toolsets' built-in tools run on the prebuilt ibmi source.
     on_prebuilt = [t for r in reserved for t in RESERVED_TOOLSETS[r]]
+    # An ibmi prebuilt entry's ``offload`` names a tool the entry attaches: a
+    # built-in tool of its reserved toolsets or a tool of its YAML toolsets.
+    on_toolsets = _toolset_tools(toolsets)
+    unknown = [n for n in ibmi_offload if n not in on_prebuilt and n not in on_toolsets]
+    if unknown:
+        raise ManifestError(
+            f"prebuilt: prebuilt offload for {ibmi_source!r} names "
+            f"{', '.join(unknown)}, which is not attached"
+        )
+    # Agent functions (Toolbox and built-in IBM i tools) and IBM i YAML tools
+    # are two name spaces: a YAML tool may share a built-in tool's name.
+    offload = {
+        **{name: True for a in attached.values() for name in a.offload},
+        **{n: True for n in ibmi_offload if n in on_prebuilt},
+        **{n: t["offload"] for n, t in toolbox_tools.items() if "offload" in t},
+    }
+    yaml_offload = {
+        **{n: True for n in ibmi_offload if n in on_toolsets},
+        **{n: t["offload"] for n, t in ibmi_tools.items() if "offload" in t},
+    }
     specs: dict[str, SourceSpec] = {}
     for name, doc in sources.items():
         if doc["type"] == IBMI:
@@ -800,17 +841,25 @@ def check(
             "prebuilt": (
                 None
                 if ibmi_source is None
-                else {"source": ibmi_source, "toolsets": [*reserved, *toolsets]}
+                else {
+                    "source": ibmi_source,
+                    "toolsets": [*reserved, *toolsets],
+                    # Only when set: an entry without it keeps its digest.
+                    **({"offload": ibmi_offload} if ibmi_offload else {}),
+                }
             ),
         }
     return Checked(
         sources=specs,
         definition=definition,
+        # ``offload`` decides what the agent keeps of a result, not what it
+        # can run: it goes to ``dependencies.offload``, not to the runtime's
+        # Toolbox marker (or the agent's surface).
         toolbox=(
             {
                 "sources": toolbox_sources,
-                "tools": toolbox_tools,
-                "prebuilt": toolbox_prebuilt,
+                "tools": {n: _without_offload(t) for n, t in toolbox_tools.items()},
+                "prebuilt": [_without_offload(e) for e in toolbox_prebuilt],
             }
             if toolbox_sources
             else None
@@ -821,4 +870,6 @@ def check(
         toolsets=toolsets,
         ibmi_tool_sources=tool_sources if ibmi_sources else {},
         ibmi_default_source=ibmi_source,
+        offload=offload,
+        yaml_offload=yaml_offload,
     )

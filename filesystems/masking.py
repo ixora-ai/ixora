@@ -25,6 +25,7 @@ Only ``str`` content is masked; anything else goes to agno as given.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import inspect
 from collections.abc import Callable
@@ -53,7 +54,8 @@ def _masked(method: Callable[..., Any]) -> Callable[..., Any]:
             self: Any, path: str, content: Any, *args: Any, **kwargs: Any
         ) -> Any:
             if isinstance(content, str):
-                content = mask(content)
+                # Off the event loop: masking a large file takes a while.
+                content = await asyncio.to_thread(mask, content)
             return await method(self, path, content, *args, **kwargs)
 
         return amasked

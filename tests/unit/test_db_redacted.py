@@ -125,6 +125,35 @@ def test_run_updates_are_masked_unless_live(
     assert not _clean(calls["update_run_in_session"])
 
 
+def test_an_ended_run_masks_its_offloaded_results_again(
+    db: RedactingPostgresDb, calls: Calls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each terminal save, and none of a live run, masks the run's offloaded
+    results again (:func:`db.redacted.mask_results`)."""
+    import db.redacted as redacted
+
+    masked: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(redacted, "mask_results", lambda *a: masked.append(a[1:]))
+
+    db.upsert_run(run=_run(RunStatus.running), session_id="s1", user_id="u")
+    db.update_run_in_session("s1", "r1", {"status": "PAUSED"}, user_id="u")
+    assert masked == []
+
+    db.upsert_run(run=_run(RunStatus.completed), session_id="s1", user_id="u")
+    db.append_run_to_session_if_absent(
+        session_id="s1", run_dict=_run(RunStatus.error).to_dict(), user_id="u"
+    )
+    db.update_run_in_session("s1", "r1", {"status": "CANCELLED"}, user_id="u")
+    assert masked == [("s1", {"r1"}, "u")] * 3
+
+    # A status-only patch with no user: the stored run names its user and the
+    # member runs it embeds.
+    masked.clear()
+    monkeypatch.setattr(db, "_mask_stored_run", lambda _: ("u", {"r1", "m1"}))
+    db.update_run_in_session("s1", "r1", {"status": "CANCELLED"})
+    assert masked == [("s1", {"r1", "m1"}, "u")]
+
+
 def test_sessions_are_masked(db: RedactingPostgresDb, calls: Calls) -> None:
     session = AgentSession(
         session_id="s1",

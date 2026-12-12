@@ -17,7 +17,9 @@ set).
 A value is shown as JSON: a model as agno stores it (``Model.to_dict``: id,
 provider and settings, never a key or a URL), a class by its name, any other
 object (toolkit, knowledge, database, manager) by its ``name`` or ``id``, else
-by its class name. ``id`` and ``name`` head the view; ``dependencies`` is left
+by its class name. A manifest agent's ``offload_tool_results`` is shown as the
+tools it offloads (``default``, and the agent functions ``tools`` and IBM i
+YAML tools ``yaml_tools`` that differ from it) and the store's settings; its source is ``manifest``. ``id`` and ``name`` head the view; ``dependencies`` is left
 out, as it holds ixora's wiring (the IBM i tool bundle, the surface and
 author stamps), not settings.
 
@@ -50,6 +52,7 @@ from agno.agent import Agent
 from agno.models.base import Model
 from pydantic import BaseModel
 
+from filesystems.offload import ManifestResultStore
 from runtime.agents import CodeComponent, StoredAgent
 from runtime.models import ModelRule, manifest_role_hints
 
@@ -92,7 +95,13 @@ SECTIONS: dict[str, tuple[str, ...]] = {
         "update_knowledge",
         "skills",
     ),
-    "tools": ("tools", "tool_call_limit", "tool_choice", "compress_tool_results"),
+    "tools": (
+        "tools",
+        "tool_call_limit",
+        "tool_choice",
+        "compress_tool_results",
+        "offload_tool_results",
+    ),
     "context": (
         "description",
         "instructions",
@@ -149,6 +158,8 @@ def _shown(value: Any) -> Any:
         return _shown(value.value)
     if isinstance(value, Model):
         return value.to_dict()
+    if isinstance(value, ManifestResultStore):
+        return value.view()
     if isinstance(value, Mapping):
         return {str(k): _shown(v) for k, v in value.items()}
     if isinstance(value, list | tuple | set | frozenset):
@@ -208,6 +219,10 @@ def inspect_view(
         source: SettingSource
         if key == "model":
             source = _model_source(kind, model_rule)
+        elif key == "offload_tool_results" and isinstance(
+            getattr(agent, key, None), ManifestResultStore
+        ):
+            source = "manifest"
         elif key in stored or (key in roles and value is not None):
             source = "manifest" if kind == "manifest" else "stored"
         elif value == default:

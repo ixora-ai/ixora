@@ -24,6 +24,7 @@ Conventions:
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -34,9 +35,11 @@ from pydantic_core import PydanticCustomError
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Discriminator,
     Field,
     SecretStr,
     StringConstraints,
+    Tag,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -416,6 +419,44 @@ class FileSystemSpec(_Strict):
         return None if value == "none" else value
 
 
+_DURATION = re.compile(r"^([1-9][0-9]{0,8})([smhd])$")
+_DURATION_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+class OffloadSpec(_Strict):
+    """Offloading on for every tool, with settings of its own."""
+
+    threshold_chars: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "A tool result longer than this many characters is stored and the "
+            "model gets a preview. Default 16000 (agno's)."
+        ),
+    )
+    ttl: str | None = Field(
+        default=None,
+        description=(
+            "How long a stored result is kept, such as `30m`, `12h` or `7d`. "
+            "Default: until its session is deleted."
+        ),
+    )
+
+    @field_validator("ttl")
+    @classmethod
+    def _duration(cls, value: str | None) -> str | None:
+        if value is not None and not _DURATION.fullmatch(value):
+            raise ValueError("ttl is a number and a unit (s, m, h or d), such as 12h")
+        return value
+
+    @property
+    def ttl_seconds(self) -> int | None:
+        match = _DURATION.fullmatch(self.ttl or "")
+        if match is None:
+            return None
+        return int(match.group(1)) * _DURATION_SECONDS[match.group(2)]
+
+
 API_VERSION_V3: Literal["ixora/v3"] = "ixora/v3"
 MAX_SOURCES = 32
 # A source name is part of an agent-owned connection's name.
@@ -449,6 +490,15 @@ class PrebuiltRef(_Strict):
         default_factory=list,
         max_length=MAX_TOOLKIT_TOOLS,
         description="Prebuilt tools that pause the run for approval (not for ibmi).",
+    )
+    # None, not an empty list, so an entry without it keeps its digest.
+    offload: list[ToolName] | None = Field(
+        default=None,
+        max_length=MAX_TOOLKIT_TOOLS,
+        description=(
+            "Prebuilt tools whose large results are stored, not sent to the "
+            "model whole (see the agent's `offload`)."
+        ),
     )
 
 
@@ -501,7 +551,8 @@ class AgentManifestV3(_Strict):
             "Tool documents keyed by name: each needs `type`, `source` and "
             "`description`. `type: ibmi-sql` is an IBM i SQL tool on an ibmi "
             "source; `confirm: true` pauses the tool for approval (an "
-            "ibmi-sql tool then runs through run_write_tool)."
+            "ibmi-sql tool then runs through run_write_tool); `offload: "
+            "true|false` turns result offloading on or off for the tool."
         ),
     )
     tool_files: list[str] = Field(
@@ -512,7 +563,10 @@ class AgentManifestV3(_Strict):
     prebuilt: list[SourceName | PrebuiltRef] = Field(
         default_factory=list,
         max_length=MAX_NAMED,
-        description="Ready-made tools: a source name, or {source, toolsets, exclude, confirm}.",
+        description=(
+            "Ready-made tools: a source name, or {source, toolsets, exclude, "
+            "confirm, offload}."
+        ),
     )
     toolkits: list[Name | ToolkitRef] = Field(
         default_factory=list,
@@ -551,6 +605,25 @@ class AgentManifestV3(_Strict):
         ),
     )
     filesystem: FileSystemSpec = Field(default_factory=FileSystemSpec)
+    # Validated by input type, so a bad mapping reports the mapping's error
+    # only, not a "valid boolean" one as well.
+    offload: (
+        Annotated[
+            Annotated[bool, Tag("bool")] | Annotated[OffloadSpec, Tag("settings")],
+            Discriminator(lambda v: "settings" if isinstance(v, dict) else "bool"),
+        ]
+        | None
+    ) = Field(
+        default=None,
+        description=(
+            "Result offloading: a tool result longer than the threshold is "
+            "stored, and the model gets a preview and tools to read or search "
+            "the rest. `true` or a mapping: every tool (a tool opts out with "
+            "`offload: false`). Left out: only the tools that set `offload: "
+            "true` and the prebuilt tools an entry's `offload` names. `false`: "
+            "off for every tool."
+        ),
+    )
     options: dict[str, Any] = Field(
         default_factory=dict, description="Raw agno Agent fields, as in ixora/v2."
     )

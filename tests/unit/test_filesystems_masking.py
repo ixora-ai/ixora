@@ -27,11 +27,14 @@ PLAIN = "acmedev nightly backup ran at 02:00 on ACMEDEV.\n"
 
 
 @pytest.fixture(autouse=True)
-def installed() -> Iterator[None]:
+def installed(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """The masking installed for one test, and agno's methods put back after."""
     saved = {name: FileSystem.__dict__[name] for name in masking._METHODS}
     masking.install()
     yield
+    # A test's own patches of FileSystem come off first, so they cannot put
+    # the masked methods or the flag back after this teardown.
+    monkeypatch.undo()
     for name, method in saved.items():
         setattr(FileSystem, name, method)
     if hasattr(FileSystem, masking._PATCHED):  # a test may have taken it off

@@ -77,7 +77,7 @@ logger = logging.getLogger(__name__)
 
 _CONFIRMATION_TOOLS = ("validate_and_run_sql", "run_cl", "run_write_tool")
 # The YAML-tool runners: each must be preceded by describe_tool for the tool.
-_YAML_TOOL_RUNNERS = ("run_tool", "run_write_tool")
+YAML_TOOL_RUNNERS = ("run_tool", "run_write_tool")
 
 
 def _caller(agent: Any, team: Any) -> Any:
@@ -347,7 +347,7 @@ class IBMiToolkit(Toolkit):
         # Hard gate: each YAML-tool runner must be preceded by describe_tool in
         # the same session. Raising AgentRunException from the pre_hook produces
         # a recoverable failure the LLM corrects by calling describe_tool first.
-        for runner in _YAML_TOOL_RUNNERS:
+        for runner in YAML_TOOL_RUNNERS:
             if runner in self.functions:
                 self.functions[runner].pre_hook = _require_schema_disclosed
 

@@ -74,3 +74,36 @@ def test_manifest_roles_are_shown_with_the_manifest_as_source() -> None:
         None,
         "default",
     )
+
+
+def test_a_manifest_agents_offloading_is_shown_with_its_tools() -> None:
+    from filesystems.offload import ManifestResultStore
+
+    config = {"metadata": {"ixora": {"managed_by": "manifest"}}}
+    definition = StoredAgent(
+        id="t", name="T", version=1, config=config, ixora={"managed_by": "manifest"}
+    )
+    agent = Agent(
+        id="t",
+        offload_tool_results=ManifestResultStore(
+            default=False,
+            tools=["list_orders"],
+            yaml_tools=["open_holds"],
+            threshold_chars=4000,
+        ),
+    )
+
+    view = inspect_view("t", agent, definition, "default")
+    offload = {s.name: s for s in view.settings}["offload_tool_results"]
+
+    assert (offload.section, offload.source, offload.default) == (
+        "tools",
+        "manifest",
+        None,
+    )
+    assert offload.value == {
+        "default": False,
+        "tools": ["list_orders"],
+        "yaml_tools": ["open_holds"],
+        "threshold_chars": 4000,
+    }

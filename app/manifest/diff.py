@@ -2,7 +2,8 @@
 
 - ``content`` — what the agent reads: name, description, instructions, model
   preferences (``model``, ``reasoning_model``, ``followup_model``), tool
-  statements and descriptions, skills (their version or the scope the name
+  statements and descriptions, result offloading (``offload``, a tool's
+  ``offload``, a prebuilt entry's ``offload`` list), skills (their version or the scope the name
   resolved to), knowledge, learning, options, metadata. Needs nothing.
 - ``surface`` — what the agent can call: a source added, removed or
   changed, a tool added, removed or moved to another source, its parameters
@@ -34,6 +35,7 @@ _SIMPLE_CONTENT = (
     "followup_model",
     "knowledge",
     "learning",
+    "offload",
 )
 # The lines one diff compares with difflib, both sides of every field together
 # (description, instructions, each tool's statement). difflib's time grows with
@@ -286,7 +288,7 @@ def _sources(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
         out.append(_change("surface", f"− {name} ({old_tools[name].get('source')})"))
     for name in sorted(old_tools.keys() & new_tools.keys()):
         changed = _keys(old_tools[name], new_tools[name])
-        content = [k for k in changed if k in ("description", "statement")]
+        content = [k for k in changed if k in ("description", "statement", "offload")]
         surface = [k for k in changed if k not in content]
         if surface:
             out.append(_change("surface", f"{name} {', '.join(surface)}"))
@@ -301,6 +303,32 @@ def _sources(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
         _change("surface", f"− prebuilt {s}") for s in old_sets if s not in new_sets
     ]
     return out
+
+
+def _prebuilt_offload(definition: Mapping[str, Any]) -> dict[str, list[str]]:
+    """Each prebuilt entry's ``offload`` list, by source."""
+    entries = [
+        *((definition.get("toolbox") or {}).get("prebuilt") or []),
+        _ibmi_prebuilt(definition),
+    ]
+    out: dict[str, list[str]] = {}
+    for entry in entries:
+        if entry.get("offload"):
+            out.setdefault(entry["source"], []).extend(entry["offload"])
+    return out
+
+
+def _offload(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
+    before, after = _prebuilt_offload(old), _prebuilt_offload(new)
+    return [
+        _change(
+            "content",
+            f"prebuilt {source} offload {', '.join(before.get(source, [])) or '(none)'}"
+            f" → {', '.join(after.get(source, [])) or '(none)'}",
+        )
+        for source in sorted(before.keys() | after.keys())
+        if sorted(before.get(source, [])) != sorted(after.get(source, []))
+    ]
 
 
 def _authority(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
@@ -332,6 +360,7 @@ def classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
         _content(old, new, budget)
         + _tools(old, new, budget)
         + _sources(old, new)
+        + _offload(old, new)
         + _authority(old, new)
     )
     order: dict[ChangeClass, int] = {"content": 0, "surface": 1, "authority": 2}

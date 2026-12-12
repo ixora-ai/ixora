@@ -369,7 +369,14 @@ def test_ensure_company_tables_creates_each_table_under_the_sync_lock(
     assert db.calls[1:] == [
         *(
             ("_get_table", {"table_type": t, "create_table_if_not_found": True})
-            for t in ("company", "goals", "sources", "projects", "tasks")
+            for t in (
+                "company",
+                "goals",
+                "sources",
+                "projects",
+                "tasks",
+                "tool_results",
+            )
         ),
         ("jobs", {}),
         ("fs", {}),
