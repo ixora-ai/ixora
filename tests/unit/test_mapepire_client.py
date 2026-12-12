@@ -234,6 +234,18 @@ def _server(daemon: FakeDaemon) -> DaemonServer:
     )
 
 
+async def _until_sql_received(daemon: FakeDaemon) -> None:
+    """Wait until the daemon has a statement, so it is in flight on a signed-on job.
+
+    A pool opens its first job in the background, and on a loaded machine the
+    sign-on can outlast any fixed sleep.
+    """
+    deadline = time.monotonic() + 10
+    while not any(r["type"] == "sql" for r in daemon.requests):
+        assert time.monotonic() < deadline, "the daemon never received the statement"
+        await asyncio.sleep(0.01)
+
+
 # ---------------------------------------------------------------------
 # §B  connection
 # ---------------------------------------------------------------------
@@ -452,7 +464,7 @@ async def test_pool_discards_a_connection_when_the_caller_is_cancelled(
 ) -> None:
     pool = MapepirePool(_server(daemon), max_size=1, lookup_as="test")
     task = asyncio.create_task(pool.execute("SLEEP 1"))
-    await asyncio.sleep(0.05)
+    await _until_sql_received(daemon)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -515,7 +527,7 @@ async def test_sweep_closes_idle_connections_past_idle_timeout(
 async def test_close_waits_for_in_flight_then_closes(daemon: FakeDaemon) -> None:
     pool = MapepirePool(_server(daemon), max_size=1, lookup_as="test")
     task = asyncio.create_task(pool.execute("SLEEP 0.2"))
-    await asyncio.sleep(0.05)
+    await _until_sql_received(daemon)
     assert pool.in_use == 1
     await pool.close(drain_timeout=2.0)
     assert (await task).is_done

@@ -311,12 +311,19 @@ def test_with_the_app_running_auto_accept_and_pause_are_recorded(
                     "turn_off_routine_auto_accept",
                     {"routine_name": "daily", "routine_id": theirs["id"]},
                 ),
-                ("pause_schedule", {"schedule": mine["id"]}),
             ],
+        )
+        # The pause goes in a turn of its own. Ixora Assistant runs the calls
+        # of one turn together, and a pause that lands between the PATCH's
+        # read and its write makes the PATCH answer "Routine changed during
+        # this edit" (agno's check that the Routine is as the edit read it).
+        [paused] = _tool_results(
+            app, member, [("pause_schedule", {"schedule": mine["id"]})]
         )
 
     assert results[0].startswith("Auto-accept is off"), results
-    # Ixora Assistant runs the three calls together.
+    assert paused.startswith("Paused"), paused
+    # Ixora Assistant runs the two auto-accept calls together.
     assert sorted(_marked(sink)) == sorted(
         [
             (

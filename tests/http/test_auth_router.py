@@ -421,6 +421,17 @@ class _HeldChecks:
         self._gate.release(n)
 
 
+async def _until(condition: Callable[[], bool]) -> None:
+    """Return once ``condition()`` holds; a loaded runner can take a while."""
+    with anyio.fail_after(10):
+        while not condition():
+            await anyio.sleep(0.01)
+
+
+def _bob_waits() -> bool:
+    return any(t.ip == "203.0.113.9" for t in router_mod._checks_waiting)
+
+
 async def test_sign_ins_waiting_for_a_check_leave_the_worker_threads_free(
     app: FastAPI, service: FakeService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -439,8 +450,10 @@ async def test_sign_ins_waiting_for_a_check_leave_the_worker_threads_free(
         for i in range(CHECKS + 8):
             tasks.start_soon(_sign_in, app, f"198.51.100.{i}", "mallory", flood)
         await held.running(CHECKS)
-        await anyio.sleep(0.2)  # the other eight wait for a check
-        with anyio.move_on_after(3):
+        await _until(lambda: len(router_mod._checks_waiting) == 8)
+        # Under the 10 s after which the held checks give up and free their
+        # threads anyway, so a refresh stuck behind them still fails.
+        with anyio.move_on_after(8):
             async with _from(app, "203.0.113.9") as http:
                 refreshed = await http.post("/auth/token", headers=_bearer(key))
         held.let_go(CHECKS + 8)
@@ -465,11 +478,13 @@ async def test_one_address_cannot_keep_the_checks_from_another(
         for _ in range(CHECKS + 6):
             tasks.start_soon(_sign_in, app, "198.51.100.1", "mallory", flood)
         await held.running(CHECKS)
-        await anyio.sleep(0.2)  # six more wait for a check
+        await _until(lambda: len(router_mod._checks_waiting) == 6)
         tasks.start_soon(_sign_in, app, "203.0.113.9", "bob", bob)
-        await anyio.sleep(0.2)  # bob waits behind them
+        await _until(_bob_waits)  # bob waits behind them
         held.let_go(1)  # one of mallory's checks ends
-        with anyio.move_on_after(3):
+        # Under the 10 s after which the held checks give up and free every
+        # slot, so a bob kept waiting cannot get one that way and pass.
+        with anyio.move_on_after(8):
             while not bob:
                 await anyio.sleep(0.01)
         before_the_flood = list(bob)
@@ -497,11 +512,13 @@ async def test_as_many_addresses_as_slots_cannot_keep_the_checks_from_another(
         await held.running(CHECKS)
         for i in range(CHECKS):  # one more each, waiting
             tasks.start_soon(_sign_in, app, f"198.51.100.{i}", "mallory", flood)
-        await anyio.sleep(0.2)
+        await _until(lambda: len(router_mod._checks_waiting) == CHECKS)
         tasks.start_soon(_sign_in, app, "203.0.113.9", "bob", bob)
-        await anyio.sleep(0.2)
+        await _until(_bob_waits)
         held.let_go(1)  # one of mallory's checks ends
-        with anyio.move_on_after(1):
+        # Under the 10 s after which the held checks give up and free every
+        # slot, so a bob kept waiting cannot get one that way and pass.
+        with anyio.move_on_after(8):
             while not bob:
                 await anyio.sleep(0.01)
         before_the_flood = list(bob)

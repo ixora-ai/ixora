@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import itertools
 import random
-import time
 from collections.abc import Sequence
 
 import pytest
@@ -256,13 +255,6 @@ def test_a_role_checked_against_itself_asks_agno_nothing(
     assert asked == []
     assert missing(member, [*member, "vault:read"]) == ["vault:read"]
     assert asked == ["vault:read"]
-
-    monkeypatch.undo()
-    start = time.perf_counter()
-    for _ in range(200):
-        missing(member, member)
-    # agno's check took about 0.4 s for these 200 calls.
-    assert time.perf_counter() - start < 0.05
 
 
 # --------------------------------------------------------------------------

@@ -10,7 +10,7 @@ and the definition. The longest real name is a curated tool's 52 characters.
 
 from __future__ import annotations
 
-import time
+import difflib
 import tracemalloc
 from collections.abc import Callable
 from typing import Any
@@ -256,25 +256,41 @@ def _worst_order(lines_a_side: int) -> tuple[str, str]:
     return _text(lines), _text(shuffled)
 
 
-def test_the_worst_order_within_the_budget_is_bounded() -> None:
-    """2,500 lines a side, all the budget: 0.32 s here, 1.5 s on a CI runner
-    under coverage. The bound is loose on purpose: it catches a return to
-    the square of the lines (500,000 took 469 s), not a slow runner."""
+def _count_diffs(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The lines (both sides) of each difflib comparison ``classify`` makes."""
+    compared: list[int] = []
+    unified_diff = difflib.unified_diff
+
+    def counting(a: list[str], b: list[str], *args: Any, **kwargs: Any) -> Any:
+        compared.append(len(a) + len(b))
+        return unified_diff(a, b, *args, **kwargs)
+
+    monkeypatch.setattr(difflib, "unified_diff", counting)
+    return compared
+
+
+def test_the_worst_order_within_the_budget_is_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """2,500 lines a side, all the budget, go to difflib as one comparison of
+    5,000 lines, the most one diff hands it: 0.32 s here, 1.5 s on a CI
+    runner under coverage. The test counts what difflib is given instead of
+    timing it, so a slow runner cannot fail it."""
+    compared = _count_diffs(monkeypatch)
     old, new = _worst_order(2500)
-    started = time.monotonic()
-    classify({"instructions": old}, {"instructions": new})
-    assert time.monotonic() - started < 10
-
-
-def test_past_the_budget_nothing_is_compared() -> None:
-    """12,000 lines a side in the worst order took 8.3 s before the budget;
-    now they are not compared, so they take about as long as splitting them."""
-    old, new = _worst_order(12_000)
-    started = time.monotonic()
     [change] = classify({"instructions": old}, {"instructions": new})
-    elapsed = time.monotonic() - started
+    assert change.summary == "instructions ~2498 lines"
+    assert compared == [5000]
+
+
+def test_past_the_budget_nothing_is_compared(monkeypatch: pytest.MonkeyPatch) -> None:
+    """12,000 lines a side in the worst order took 8.3 s before the budget;
+    now difflib never sees them."""
+    compared = _count_diffs(monkeypatch)
+    old, new = _worst_order(12_000)
+    [change] = classify({"instructions": old}, {"instructions": new})
     assert change.summary == "instructions changed (too large to show line by line)"
-    assert elapsed < 2
+    assert compared == []
 
 
 # ---------------------------------------------------------------------------
@@ -312,13 +328,15 @@ async def test_a_daemons_text_in_a_note_is_cut_and_escaped() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_400000_unknown_keys_are_one_error_built_quickly() -> None:
+def test_400000_unknown_keys_are_one_error_in_little_memory() -> None:
     """pydantic built one error for each unknown key: 400,000 of them (a
-    3.75 MiB body) held 385 MiB and stalled the event loop for 0.97 s."""
+    3.75 MiB body) held 385 MiB and stalled the event loop for 0.97 s. One
+    error and a small peak (3 MiB here) show that path is gone; the test
+    does not time the call, because under tracemalloc and coverage on a
+    loaded runner the one-error path itself took 1.3 to 2.5 s."""
     body = _bundle()
     _manifest(body).update({f"{i:x}": 0 for i in range(400_000)})
     tracemalloc.start()
-    started = time.monotonic()
     try:
         with pytest.raises(ValidationError) as caught:
             Bundle.model_validate(body)
@@ -329,7 +347,6 @@ def test_400000_unknown_keys_are_one_error_built_quickly() -> None:
         "Value error, 400,000 unknown keys: '0', '1', '2', ..."
     ]
     assert peak < 16 * 2**20
-    assert time.monotonic() - started < 1
 
 
 def test_explore_refuses_unknown_keys_with_one_error() -> None:

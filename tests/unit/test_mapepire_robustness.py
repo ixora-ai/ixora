@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from typing import Any
 
 import pytest
 
@@ -52,9 +53,12 @@ def _pool(fake: FakeMapepire, **kwargs: object) -> MapepirePool:
     return MapepirePool(_server(fake), lookup_as="test", **kwargs)  # type: ignore[arg-type]
 
 
-async def _settle() -> None:
-    """Let the client's reader tasks see what the daemon just did."""
-    for _ in range(5):
+async def _until(ready: Callable[[], bool]) -> None:
+    """Wait until ``ready()`` holds, such as the client's reader tasks having
+    seen what the daemon just did. The 10 s only bounds a hang."""
+    deadline = time.monotonic() + 10
+    while not ready():
+        assert time.monotonic() < deadline, "the awaited state never came"
         await asyncio.sleep(0.01)
 
 
@@ -67,7 +71,7 @@ async def test_restart_replaces_stale_idle_jobs(fake: FakeMapepire) -> None:
     pool = _pool(fake, max_size=2)
     await pool.warm(2)
     await fake.restart()
-    await _settle()
+    await _until(lambda: all(c.closed for c in pool._all))
     result = await pool.execute("SELECT 1 FROM T FETCH FIRST 2 ROWS ONLY")
     assert len(result.data) == 2
     assert pool.size == 1
@@ -191,14 +195,32 @@ async def test_sign_on_is_retried_after_the_auth_backoff(fake: FakeMapepire) -> 
 
 
 async def test_after_the_first_sign_on_the_rest_open_in_parallel(
-    fake: FakeMapepire,
+    fake: FakeMapepire, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake.sign_on_delay = 0.2
+    # The daemon holds each sign-on after the first until three are in
+    # flight at once, which only sign-ons opened in parallel can reach.
+    held = 0
+    three_signing_on = asyncio.Event()
+    answer = fake._answer
+
+    async def gated(ws: Any, msg: Any, kind: str, cursors: Any) -> Any:
+        nonlocal held
+        if kind == "connect" and fake.sign_ons:
+            held += 1
+            if held == 3:
+                three_signing_on.set()
+            await three_signing_on.wait()
+        return await answer(ws, msg, kind, cursors)
+
+    monkeypatch.setattr(fake, "_answer", gated)
     pool = _pool(fake, max_size=4)
-    start = time.monotonic()
-    await asyncio.gather(*(pool.execute("SLEEP 0.05") for _ in range(4)))
-    # One sign-on, then three at once: two sign-ons long, not four.
-    assert time.monotonic() - start < 0.65
+    try:
+        await asyncio.gather(*(pool.execute("SLEEP 0.05") for _ in range(4)))
+        # One sign-on, then three at once. The 10 s only bounds how long
+        # sign-ons opened one at a time take to fail.
+        await asyncio.wait_for(three_signing_on.wait(), 10)
+    finally:
+        three_signing_on.set()
     assert fake.requests["connect"] == 4
     await pool.close()
 
@@ -247,29 +269,64 @@ async def test_cold_pool_burst_opens_at_most_max_size_jobs(
 
 
 async def test_a_burst_is_served_by_a_busy_job_while_new_ones_sign_on(
-    fake: FakeMapepire,
+    fake: FakeMapepire, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A caller with no idle job takes whichever comes first: a job another
     caller releases, or the one opened for it."""
     pool = _pool(fake, max_size=4)
     await pool.execute("SELECT")  # one signed-on job
-    fake.sign_on_delay = 0.5
-    start = time.monotonic()
-    await asyncio.gather(*(pool.execute("SLEEP 0.02") for _ in range(4)))
-    assert time.monotonic() - start < 0.3  # four statements, not a sign-on
-    await asyncio.sleep(0.6)
-    assert pool.size == 4 and pool.idle == 4  # the jobs opened meanwhile
+    # The daemon holds every new sign-on until the burst is over, so the
+    # burst finishes only if the busy job serves it.
+    burst_done = asyncio.Event()
+    answer = fake._answer
+
+    async def held(ws: Any, msg: Any, kind: str, cursors: Any) -> Any:
+        if kind == "connect":
+            await burst_done.wait()
+        return await answer(ws, msg, kind, cursors)
+
+    monkeypatch.setattr(fake, "_answer", held)
+    try:
+        # The 10 s only bounds how long a pool that waits for its own
+        # sign-on takes to fail; a passing burst never comes near it.
+        await asyncio.wait_for(
+            asyncio.gather(*(pool.execute("SLEEP 0.02") for _ in range(4))), 10
+        )
+        # The busy job ran all four: no job opened meanwhile has signed on.
+        assert fake.sign_ons == 1 and pool.size == 1
+    finally:
+        burst_done.set()
+    deadline = time.monotonic() + 10
+    while not (pool.size == 4 and pool.idle == 4):  # the jobs opened meanwhile
+        assert time.monotonic() < deadline, (pool.size, pool.idle)
+        await asyncio.sleep(0.05)
     await pool.close()
 
 
 async def test_a_failed_open_leaves_its_caller_waiting_for_a_busy_job(
-    fake: FakeMapepire,
+    fake: FakeMapepire, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The daemon holds every statement until the second sign-on has failed,
+    # so the busy job stays busy for as long as the test needs.
+    open_failed = asyncio.Event()
+    answer = fake._answer
+
+    async def held(ws: Any, msg: Any, kind: str, cursors: Any) -> Any:
+        if kind == "sql":
+            await open_failed.wait()
+        return await answer(ws, msg, kind, cursors)
+
+    monkeypatch.setattr(fake, "_answer", held)
     pool = _pool(fake, max_size=2)
-    busy = asyncio.create_task(pool.execute("SLEEP 0.2"))
-    await asyncio.sleep(0.05)
+    busy = asyncio.create_task(pool.execute("SELECT"))
+    await _until(lambda: fake.requests["sql"] == 1)  # signed on, statement running
     fake.reject_connect = True
-    assert len((await pool.execute("SELECT")).data) == 5  # on the busy job
+    caller = asyncio.create_task(pool.execute("SELECT"))
+    try:
+        await _until(lambda: fake.requests["connect"] == 2 and not pool._opening)
+    finally:
+        open_failed.set()
+    assert len((await caller).data) == 5  # on the busy job
     await busy
     assert fake.requests["connect"] == 2
     await pool.close()
@@ -280,9 +337,9 @@ async def test_a_job_handed_to_a_caller_that_gives_up_is_not_lost(
 ) -> None:
     pool = _pool(fake, max_size=2)
     job = await pool.acquire()
-    fake.sign_on_delay = 1.0
+    fake.hang_connect = True
     waiter = asyncio.create_task(pool.acquire())  # opens a second job, waits
-    await asyncio.sleep(0.05)
+    await _until(lambda: pool.stats()["waiters"] == 1)
     await pool.release(job)  # handed to the waiter ...
     waiter.cancel()  # ... which is cancelled before it runs
     with pytest.raises(asyncio.CancelledError):
@@ -291,12 +348,28 @@ async def test_a_job_handed_to_a_caller_that_gives_up_is_not_lost(
     await pool.close(drain_timeout=0)
 
 
-async def test_exhausted_pool_queues_then_times_out(fake: FakeMapepire) -> None:
+async def test_exhausted_pool_queues_then_times_out(
+    fake: FakeMapepire, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The daemon holds the blocker's statement until the queued caller has
+    # timed out, so the only job stays busy past its acquire timeout.
+    timed_out = asyncio.Event()
+    answer = fake._answer
+
+    async def held(ws: Any, msg: Any, kind: str, cursors: Any) -> Any:
+        if kind == "sql":
+            await timed_out.wait()
+        return await answer(ws, msg, kind, cursors)
+
+    monkeypatch.setattr(fake, "_answer", held)
     pool = _pool(fake, max_size=1, acquire_timeout=0.2)
-    blocker = asyncio.create_task(pool.execute("SLEEP 0.5"))
-    await asyncio.sleep(0.05)
-    with pytest.raises(MapepireTimeoutError, match="no free Mapepire connection"):
-        await pool.execute("SELECT")
+    blocker = asyncio.create_task(pool.execute("SELECT"))
+    try:
+        await _until(lambda: fake.requests["sql"] == 1)  # signed on, statement running
+        with pytest.raises(MapepireTimeoutError, match="no free Mapepire connection"):
+            await pool.execute("SELECT")
+    finally:
+        timed_out.set()
     await blocker
     await pool.close()
 
@@ -306,16 +379,30 @@ async def test_exhausted_pool_queues_then_times_out(fake: FakeMapepire) -> None:
 # ---------------------------------------------------------------------
 
 
-async def test_shutdown_waits_for_jobs_still_signing_on(fake: FakeMapepire) -> None:
+async def test_shutdown_waits_for_jobs_still_signing_on(
+    fake: FakeMapepire, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A job whose sign-on is in flight when the pool closes must be closed by
     the shutdown, not left open after it (and must not run its statement)."""
-    fake.sign_on_delay = 0.2
+    # The daemon holds the sign-on until the shutdown has returned.
+    sign_on = asyncio.Event()
+    answer = fake._answer
+
+    async def held(ws: Any, msg: Any, kind: str, cursors: Any) -> Any:
+        if kind == "connect":
+            await sign_on.wait()
+        return await answer(ws, msg, kind, cursors)
+
+    monkeypatch.setattr(fake, "_answer", held)
     pool = get_pool(_server(fake), key="signing-on", max_size=4, lookup_as="test")
     calls = [asyncio.create_task(pool.execute("SELECT")) for _ in range(4)]
-    await asyncio.sleep(0.05)
-    await close_all_pools()
-    await _settle()
-    assert fake.open_sockets == 0
+    try:
+        await _until(lambda: fake.requests["connect"] == 1)  # signing on
+        await close_all_pools()
+        # Closed by the shutdown itself: the sign-on is still held here.
+        await _until(lambda: fake.open_sockets == 0)
+    finally:
+        sign_on.set()
     results = await asyncio.gather(*calls, return_exceptions=True)
     assert all(isinstance(r, MapepireConnectionError) for r in results)
     assert fake.requests["sql"] == 0
@@ -326,29 +413,56 @@ async def test_a_pool_signing_on_is_not_evicted(
 ) -> None:
     monkeypatch.setenv("MAPEPIRE_MAX_POOLS", "1")
     reload_settings()
-    fake.sign_on_delay = 0.2
+    # The daemon holds the sign-on until the second pool exists.
+    signing_on, sign_on = asyncio.Event(), asyncio.Event()
+    answer = fake._answer
+
+    async def held(ws: Any, msg: Any, kind: str, cursors: Any) -> Any:
+        if kind == "connect":
+            signing_on.set()
+            await sign_on.wait()
+        return await answer(ws, msg, kind, cursors)
+
+    monkeypatch.setattr(fake, "_answer", held)
     first = get_pool(_server(fake), key="first", lookup_as="test")
     call = asyncio.create_task(first.execute("SELECT"))
-    await asyncio.sleep(0.05)
-    second = get_pool(_server(fake), key="second", lookup_as="test")
-    await asyncio.sleep(0.02)  # an eviction closes its victim in the background
-    assert not first.closed
+    try:
+        await asyncio.wait_for(signing_on.wait(), 10)
+        second = get_pool(_server(fake), key="second", lookup_as="test")
+        await asyncio.sleep(0.02)  # an eviction closes its victim in the background
+        assert not first.closed
+    finally:
+        sign_on.set()
     assert len((await call).data) == 5
     assert not second.closed
 
 
 async def test_rotation_mid_flight_lets_the_running_call_finish(
-    fake: FakeMapepire,
+    fake: FakeMapepire, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The daemon holds the statement until the old pool is closing.
+    closing = asyncio.Event()
+    answer = fake._answer
+
+    async def held(ws: Any, msg: Any, kind: str, cursors: Any) -> Any:
+        if kind == "sql":
+            await closing.wait()
+        return await answer(ws, msg, kind, cursors)
+
+    monkeypatch.setattr(fake, "_answer", held)
     old = get_pool(_server(fake), key="conn:x:v1", lookup_as="test")
-    call = asyncio.create_task(old.execute("SLEEP 0.2"))
-    await asyncio.sleep(0.05)
-    new = get_pool(_server(fake), key="conn:x:v2", lookup_as="test")
-    await close_pool("conn:x:v1")
-    assert len((await call).data) == 1
+    call = asyncio.create_task(old.execute("SELECT"))
+    try:
+        await _until(lambda: fake.requests["sql"] == 1)  # signed on, statement running
+        new = get_pool(_server(fake), key="conn:x:v2", lookup_as="test")
+        close = asyncio.create_task(close_pool("conn:x:v1"))
+        await _until(lambda: old.closed)
+    finally:
+        closing.set()
+    await close
+    assert len((await call).data) == 5
     assert len((await new.execute("SELECT")).data) == 5
-    await _settle()
-    assert fake.open_sockets == 1
+    await _until(lambda: fake.open_sockets == 1)
 
 
 # ---------------------------------------------------------------------
@@ -369,18 +483,15 @@ async def test_no_leaks_over_many_calls_with_failures(fake: FakeMapepire) -> Non
 
     for batch in range(20):
         await asyncio.gather(*(one(batch * 50 + i) for i in range(50)))
-    await _settle()
     assert pool.in_use == 0
     assert pool.size <= 4
-    assert fake.open_sockets <= 4
+    await _until(lambda: fake.open_sockets <= 4)  # discarded jobs close
     assert all(not c._pending for c in pool._all)
     await pool.close()
-    await _settle()
-    assert fake.open_sockets == 0
+    await _until(lambda: fake.open_sockets == 0)
     # Only the reader tasks of jobs closed in the background may still be
     # unwinding; none may outlive the pool.
-    await asyncio.sleep(0.1)
-    assert len(asyncio.all_tasks()) <= tasks_before
+    await _until(lambda: len(asyncio.all_tasks()) <= tasks_before)
     assert not pool_mod._closing
 
 
