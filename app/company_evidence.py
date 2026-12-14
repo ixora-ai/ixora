@@ -62,7 +62,10 @@ def agent_evidence(
 ) -> list[dict[str, Any]]:
     """Evidence for the latest successful call of each named tool in this run.
 
-    Raises ``ValueError`` naming the tools that have no result in this run.
+    A named tool with no successful result in this run, or a Company tool, is
+    left out: a refused tool call fails the whole Routine run in agno, so one
+    wrong name must not undo a run whose other evidence is real. Raises
+    ``ValueError`` when no named tool has a result.
     """
     if not agent_id:
         raise ValueError("Only an agent's run can cite its tool results")
@@ -80,12 +83,11 @@ def agent_evidence(
             and message.tool_name not in _COMPANY_TOOLS
         ):
             latest[message.tool_name] = message
-    missing = [name for name in names if name not in latest]
-    if missing:
+    names = [name for name in names if name in latest]
+    if not names:
         raise ValueError(
-            "No successful result in this run for: "
-            + ", ".join(missing)
-            + ". Call the tool first, then cite it"
+            "None of evidence_tools has a successful result in this run. "
+            "Call your own tools first, then cite them"
         )
     return [
         {

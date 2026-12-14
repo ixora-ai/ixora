@@ -345,7 +345,7 @@ def test_a_routine_task_cites_tool_results_and_is_proposed_once_per_key(
 
     with pytest.raises(ValueError, match="proposal_key"):
         propose(evidence_tools=["stale_orders"])
-    with pytest.raises(ValueError, match="No successful result in this run for: top"):
+    with pytest.raises(ValueError, match="None of evidence_tools"):
         propose(proposal_key="stale-7", evidence_tools=["top"])
 
     task = propose(
@@ -391,10 +391,25 @@ def test_only_this_runs_successful_results_count(
         )
     )["created"]
     for name in ("old", "broken", "list_company_tasks"):
-        with pytest.raises(ValueError, match="No successful result"):
+        with pytest.raises(ValueError, match="None of evidence_tools"):
             toolkit.report_finding(
                 "k", "t", "f", "w", [name], _agno_run_context=run, _agno_agent=AGENT
             )
+    # A name without a usable result is left out when another one has a result.
+    mixed = json.loads(
+        toolkit.report_finding(
+            "k2",
+            "t",
+            "f",
+            "w",
+            ["stuck_orders", "list_company_tasks", "broken"],
+            _agno_run_context=run,
+            _agno_agent=AGENT,
+        )
+    )
+    stored = toolkit._company.db.get_finding(mixed["id"])
+    sources = [e["source_id"] for e in (stored or {}).get("evidence") or []]
+    assert sources == [f"agent:{AGENT.id}/stuck_orders"]
 
 
 def test_a_routine_finding_cites_tool_results(
