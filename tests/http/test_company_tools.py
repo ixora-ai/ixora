@@ -32,6 +32,7 @@ from agno.company.execution import _ExecutorAuthorization
 from agno.company.manager import CompanyManager
 from agno.company.routines import _RoutineAuthorization
 from agno.db.sqlite import SqliteDb
+from agno.models.message import Message
 from agno.os.authz import Authorization
 from agno.os.authz.provider import AuthorizationContext
 from agno.os.authz.scope_provider import ScopeAuthorizationProvider
@@ -41,6 +42,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import app._agent_load as agent_load
+import app.company_evidence  # noqa: F401  (patches the Finding insert)
 import app.company_tools as company_tools
 from app.company_tools import TOOL_NAMES, IxoraCompanyTools, add_company_tools
 from app.manifest import Bundle, compile_bundle
@@ -117,7 +119,7 @@ def _ids(result: str) -> list[str]:
 # --------------------------------------------------------------------------
 
 
-def test_the_toolkit_has_six_tools_and_none_that_decides(db: SqliteDb) -> None:
+def test_the_toolkit_has_eight_tools_and_none_that_decides(db: SqliteDb) -> None:
     toolkit = IxoraCompanyTools()
 
     assert list(toolkit.functions) == list(TOOL_NAMES)
@@ -131,6 +133,7 @@ def test_the_toolkit_has_six_tools_and_none_that_decides(db: SqliteDb) -> None:
     for function in toolkit.functions.values():
         function.process_entrypoint()
         assert "_agno_run_context" not in function.parameters["properties"]
+        assert "_agno_agent" not in function.parameters["properties"]
 
 
 def test_a_proposal_is_owned_by_the_runs_principal(
@@ -266,7 +269,7 @@ def test_a_task_run_with_no_goal_reaches_only_records_with_no_goal(
             call()
 
 
-def test_a_routine_run_proposes_projects_in_its_goal_and_no_task(
+def test_a_routine_run_proposes_projects_in_its_goal(
     db: SqliteDb, goals: dict[str, dict[str, Any]]
 ) -> None:
     toolkit = IxoraCompanyTools()
@@ -288,11 +291,211 @@ def test_a_routine_run_proposes_projects_in_its_goal_and_no_task(
 
     with pytest.raises(PermissionError, match="Routine authority is restricted"):
         toolkit.propose_company_project(billing["id"], "x", _agno_run_context=run)
-    with pytest.raises(PermissionError, match="intake_goal_source"):
-        toolkit.propose_company_task(
-            orders["id"], orders["project"], "x", _agno_run_context=run
-        )
     assert _ids(toolkit.list_company_goals(_agno_run_context=run)) == [orders["id"]]
+
+
+# --------------------------------------------------------------------------
+# Evidence from the agent's own tool results (app.company_evidence)
+# --------------------------------------------------------------------------
+
+AGENT = SimpleNamespace(id="order-desk")
+FINDINGS = [*WRITE, "findings:read", "findings:write"]
+
+
+def _tool(name: str, content: str, **flags: Any) -> Message:
+    return Message(
+        role="tool",
+        tool_name=name,
+        tool_call_id=f"call-{name}",
+        content=content,
+        **flags,
+    )
+
+
+def _evidence_run(
+    goal_id: str, *messages: Message, reporting: bool = True
+) -> SimpleNamespace:
+    authority = _RoutineAuthorization(_authority(FINDINGS), "r1", goal_id)
+    if reporting:
+        authority.finding_run_id = "sched-run-1"
+    run = _run(authority)
+    run.run_id = "run-1"
+    run.messages = list(messages)
+    return run
+
+
+def test_a_routine_task_cites_tool_results_and_is_proposed_once_per_key(
+    db: SqliteDb, goals: dict[str, dict[str, Any]]
+) -> None:
+    toolkit = IxoraCompanyTools()
+    orders = goals["ACMEDEV orders"]
+    run = _evidence_run(orders["id"], _tool("stale_orders", '[{"id": 7}]'))
+
+    def propose(**fields: Any) -> dict[str, Any]:
+        return json.loads(
+            toolkit.propose_company_task(
+                orders["id"],
+                orders["project"],
+                "Ship order 7",
+                _agno_run_context=run,
+                _agno_agent=AGENT,
+                **fields,
+            )
+        )
+
+    with pytest.raises(ValueError, match="proposal_key"):
+        propose(evidence_tools=["stale_orders"])
+    with pytest.raises(ValueError, match="None of evidence_tools"):
+        propose(proposal_key="stale-7", evidence_tools=["top"])
+
+    task = propose(
+        proposal_key="stale-7",
+        evidence_tools=["stale_orders"],
+        executor_id="order-desk",
+    )
+    assert (task["status"], task["origin"], task["routine_id"]) == (
+        "backlog",
+        "routine",
+        "r1",
+    )
+    assert (task["executor_type"], task["executor_id"]) == ("agent", "order-desk")
+    assert task["evidence"][0]["source_id"] == "agent:order-desk/stale_orders"
+    assert (
+        propose(proposal_key="stale-7", evidence_tools=["stale_orders"])["id"]
+        == task["id"]
+    )
+
+
+def test_only_this_runs_successful_results_count(
+    db: SqliteDb, goals: dict[str, dict[str, Any]]
+) -> None:
+    toolkit = IxoraCompanyTools()
+    orders = goals["ACMEDEV orders"]
+    run = _evidence_run(
+        orders["id"],
+        _tool("old", "[]", from_history=True),
+        _tool("broken", "boom", tool_call_error=True),
+        _tool("list_company_tasks", "[]"),
+        _tool("stuck_orders", ""),
+    )
+    # An empty result counts: it shows there was nothing to find.
+    assert json.loads(
+        toolkit.report_finding(
+            "k",
+            "t",
+            "f",
+            "w",
+            ["stuck_orders"],
+            _agno_run_context=run,
+            _agno_agent=AGENT,
+        )
+    )["created"]
+    for name in ("old", "broken", "list_company_tasks"):
+        with pytest.raises(ValueError, match="None of evidence_tools"):
+            toolkit.report_finding(
+                "k", "t", "f", "w", [name], _agno_run_context=run, _agno_agent=AGENT
+            )
+    # A name without a usable result is left out when another one has a result.
+    mixed = json.loads(
+        toolkit.report_finding(
+            "k2",
+            "t",
+            "f",
+            "w",
+            ["stuck_orders", "list_company_tasks", "broken"],
+            _agno_run_context=run,
+            _agno_agent=AGENT,
+        )
+    )
+    stored = toolkit._company.db.get_finding(mixed["id"])
+    sources = [e["source_id"] for e in (stored or {}).get("evidence") or []]
+    assert sources == [f"agent:{AGENT.id}/stuck_orders"]
+
+
+def test_a_routine_finding_cites_tool_results(
+    db: SqliteDb, goals: dict[str, dict[str, Any]]
+) -> None:
+    toolkit = IxoraCompanyTools()
+    orders = goals["ACMEDEV orders"]
+    run = _evidence_run(orders["id"], _tool("cancel_rate", '{"rate": 0.31}'))
+
+    report = json.loads(
+        toolkit.report_finding(
+            "cancel-spike",
+            "Cancellations rose to 31 percent",
+            "31 percent of today's orders were cancelled.",
+            "The Goal keeps cancellations under 10 percent.",
+            ["cancel_rate"],
+            _agno_run_context=run,
+            _agno_agent=AGENT,
+        )
+    )
+    assert report["created"] is True
+    again = json.loads(
+        toolkit.report_finding(
+            "cancel-spike",
+            "t",
+            "f",
+            "w",
+            ["cancel_rate"],
+            _agno_run_context=run,
+            _agno_agent=AGENT,
+        )
+    )
+    assert (again["id"], again["created"]) == (report["id"], False)
+
+    page = json.loads(toolkit.list_goal_findings(_agno_run_context=run))
+    [finding] = page["data"]
+    assert (finding["goal_id"], finding["agent_id"], finding["routine_id"]) == (
+        orders["id"],
+        "order-desk",
+        "r1",
+    )
+    assert finding["evidence"][0]["source_id"] == "agent:order-desk/cancel_rate"
+
+    silent = _evidence_run(orders["id"], _tool("cancel_rate", "{}"), reporting=False)
+    with pytest.raises(PermissionError, match="report-finding skill"):
+        toolkit.report_finding(
+            "k",
+            "t",
+            "f",
+            "w",
+            ["cancel_rate"],
+            _agno_run_context=silent,
+            _agno_agent=AGENT,
+        )
+
+
+def test_the_insert_refuses_another_agents_results_and_mixed_evidence(
+    db: SqliteDb, goals: dict[str, dict[str, Any]]
+) -> None:
+    orders = goals["ACMEDEV orders"]
+    base = {
+        "goal_id": orders["id"],
+        "agent_id": "order-desk",
+        "run_id": "run-1",
+        "created_at": 1,
+        "title": "t",
+        "finding": "f",
+        "why_it_matters": "w",
+    }
+    theirs = {"source_id": "agent:other/x", "link": "ixora://x", "content_hash": "h"}
+    mine = {"source_id": "agent:order-desk/x", "link": "ixora://y", "content_hash": "h"}
+    document = {
+        "source_id": "src-1",
+        "link": "https://example.com",
+        "content_hash": "h",
+    }
+
+    with pytest.raises(ValueError, match="only its own tool results"):
+        db.create_finding({**base, "id": "f1", "key": "a", "evidence": [theirs]})
+    with pytest.raises(ValueError, match="not both"):
+        db.create_finding(
+            {**base, "id": "f2", "key": "b", "evidence": [mine, document]}
+        )
+    # Without agent evidence, agno's own check runs unchanged.
+    with pytest.raises(ValueError, match="active Sources"):
+        db.create_finding({**base, "id": "f3", "key": "c", "evidence": [document]})
 
 
 # --------------------------------------------------------------------------

@@ -382,7 +382,9 @@ def install() -> None:
     )
 
     @functools.wraps(run_event)
-    async def marked_run(event_context: Any, client: Any, ctx: Any) -> None:
+    async def marked_run(
+        event_context: Any, client: Any, ctx: Any, **kwargs: Any
+    ) -> None:
         mark_interface(getattr(event_context, "authority", None), "slack")
         logger.info(
             "slack.run %s=%s run_id=%s slack_team=%s slack_user=%s channel=%s",
@@ -393,7 +395,7 @@ def install() -> None:
             event_context.owner,
             event_context.channel,
         )
-        await _AGNO["run_event"](event_context, client, ctx)
+        await _AGNO["run_event"](event_context, client, ctx, **kwargs)
 
     @functools.wraps(continue_run)
     async def claimed_continue(

@@ -30,6 +30,7 @@ from auth.roles import (
     MEMBER_V3,
     MEMBER_V4,
     MEMBER_V5,
+    MEMBER_V6,
     TEMPLATES,
     Template,
     grouping,
@@ -305,7 +306,7 @@ def test_a_member_role_at_version_1_gains_the_later_scopes(
     bound_engine: Engine, caplog: pytest.LogCaptureFixture
 ) -> None:
     """An instance whose member role is template version 1 boots into
-    version 5: the Company reads, the owner-checked Company writes, agno's
+    version 6: the Company reads, the owner-checked Company writes, agno's
     built-in components and the registry read, and nothing else."""
     caplog.set_level("INFO", logger="auth.roles")
     store = role_store()
@@ -322,8 +323,10 @@ def test_a_member_role_at_version_1_gains_the_later_scopes(
 
     assert store.get_role_scopes(slug) == TEMPLATES["member"].scopes
     assert _role_lines(caplog) == [
-        "Role member: applied template version 5, added "
-        + ", ".join(sorted({*MEMBER_V2, *MEMBER_V3, *MEMBER_V4, *MEMBER_V5}))
+        "Role member: applied template version 6, added "
+        + ", ".join(
+            sorted({*MEMBER_V2, *MEMBER_V3, *MEMBER_V4, *MEMBER_V5, *MEMBER_V6})
+        )
     ]
 
 
@@ -347,10 +350,10 @@ def test_a_member_role_at_version_2_gains_the_company_writes(
 
     reconcile_templates(bound_engine)
 
-    later = {*MEMBER_V3, *MEMBER_V4, *MEMBER_V5}
+    later = {*MEMBER_V3, *MEMBER_V4, *MEMBER_V5, *MEMBER_V6}
     assert store.get_role_scopes(slug) == sorted({*edited, *later})
     assert _role_lines(caplog) == [
-        "Role member: applied template version 5, added " + ", ".join(sorted(later))
+        "Role member: applied template version 6, added " + ", ".join(sorted(later))
     ]
 
 
@@ -376,8 +379,8 @@ def test_a_member_role_at_version_3_gains_agnos_built_in_components(
 
     assert store.get_role_scopes(slug) == TEMPLATES["member"].scopes
     assert _role_lines(caplog) == [
-        "Role member: applied template version 5, added "
-        + ", ".join(sorted({*MEMBER_V4, *MEMBER_V5}))
+        "Role member: applied template version 6, added "
+        + ", ".join(sorted({*MEMBER_V4, *MEMBER_V5, *MEMBER_V6}))
     ]
 
 
@@ -400,9 +403,9 @@ def test_a_member_role_at_version_4_gains_the_registry_read(
 
     reconcile_templates(bound_engine)
 
-    assert store.get_role_scopes(slug) == sorted({*edited, *MEMBER_V5})
+    assert store.get_role_scopes(slug) == sorted({*edited, *MEMBER_V5, *MEMBER_V6})
     assert _role_lines(caplog) == [
-        "Role member: applied template version 5, added metrics:write, registry:read"
+        "Role member: applied template version 6, added findings:read, metrics:write, registry:read"
     ]
 
 
@@ -426,10 +429,10 @@ def test_a_member_role_without_teams_run_gains_no_run_of_ixora_assistant(
 
     reconcile_templates(bound_engine)
 
-    added = sorted({*MEMBER_V4, *MEMBER_V5} - {"teams:superagent:run"})
+    added = sorted({*MEMBER_V4, *MEMBER_V5, *MEMBER_V6} - {"teams:superagent:run"})
     assert store.get_role_scopes(slug) == sorted({*edited, *added})
     assert _role_lines(caplog) == [
-        "Role member: applied template version 5, added " + ", ".join(added)
+        "Role member: applied template version 6, added " + ", ".join(added)
     ]
     reconcile_templates(bound_engine)
     assert "teams:superagent:run" not in store.get_role_scopes(slug)
@@ -512,9 +515,9 @@ def test_the_first_boot_logs_each_role_it_creates(
 
     assert _role_lines(caplog) == [
         "Role admin: applied template version 1, added agent_os:admin",
-        "Role member: applied template version 5, added "
+        "Role member: applied template version 6, added "
         + ", ".join(TEMPLATES["member"].scopes),
-        "Role scheduler: applied template version 1, added "
+        "Role scheduler: applied template version 2, added "
         + ", ".join(TEMPLATES["scheduler"].scopes),
     ]
     assert all(r.levelname == "INFO" for r in caplog.records if r.name == "auth.roles")
@@ -536,7 +539,7 @@ def test_a_template_bump_logs_the_scopes_it_adds(
     _bump_member(monkeypatch, "approvals:delete", "agents:read")
     reconcile_templates(bound_engine)
     assert _role_lines(caplog) == [
-        "Role member: applied template version 6, added approvals:delete"
+        "Role member: applied template version 7, added approvals:delete"
     ]
 
     caplog.clear()
