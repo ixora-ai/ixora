@@ -393,6 +393,12 @@ MEMBER_V5: tuple[str, ...] = (
 )
 
 
+# Template version 6: Findings (agno 3.3.4). Members read what Routines and
+# agents reported. Acknowledging stays with admins: a Finding has no owner,
+# and acknowledging one clears it for everyone.
+MEMBER_V6: tuple[str, ...] = ("findings:read",)
+
+
 # The scheduler role, version 1: agno's SCHEDULER scopes (``agno.os.authz``)
 # plus read and run on Ixora Assistant, so a schedule can run Ixora Assistant.
 # agno refuses a schedule on
@@ -419,6 +425,10 @@ SCHEDULER_V1: tuple[str, ...] = (
     "tasks:write",
     "wiki:read",
 )
+
+# The scheduler role, version 2: agno 3.3.4 added Findings to its SCHEDULER
+# scopes, so a Routine run can read and report them.
+SCHEDULER_V2: tuple[str, ...] = ("findings:read", "findings:write")
 
 # The role of the scheduler's account. Nobody can be given it.
 SCHEDULER_ROLE = "scheduler"
@@ -466,14 +476,14 @@ TEMPLATES: dict[str, Template] = {
     "member": Template(
         "member",
         "Builds and runs agents on their own connections.",
-        (MEMBER_V1, MEMBER_V2, MEMBER_V3, MEMBER_V4, MEMBER_V5),
+        (MEMBER_V1, MEMBER_V2, MEMBER_V3, MEMBER_V4, MEMBER_V5, MEMBER_V6),
         default=True,
     ),
     SCHEDULER_ROLE: Template(
         SCHEDULER_ROLE,
         "Runs schedules and Routines for their owners. Held only by the "
         "scheduler's service account, scheduler-worker.",
-        (SCHEDULER_V1,),
+        (SCHEDULER_V1, SCHEDULER_V2),
         locked=True,
     ),
 }

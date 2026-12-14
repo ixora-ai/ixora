@@ -23,6 +23,10 @@ Patches applied:
       (``runtime.approvals``)
     - _schedule_owner: A schedule created before its owner (a name freed by
       a removal and given again) never fires
+    - company_evidence: A Finding may cite the agent's own tool results in the
+      run, not only documents read from a Goal's Sources
+    - _company_executor_kind: A stored agent is not also found as a team or a
+      workflow, so a Routine's auto-accept policy can name it
 """
 
 import logging
@@ -33,6 +37,8 @@ import app._approval_mode  # noqa: F401
 import app._anthropic_strict_tools  # noqa: F401
 import app._describe_no_connect  # noqa: F401
 import app._schedule_owner  # noqa: F401
+import app.company_evidence  # noqa: F401
+import app._company_executor_kind  # noqa: F401
 import app._pin_toolkit_connect  # noqa: F401
 
 # A sync of the ixora schema (db.tables) prints each change to stdout at INFO,

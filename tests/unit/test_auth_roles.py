@@ -18,6 +18,7 @@ from auth.roles import (
     MEMBER_V3,
     MEMBER_V4,
     MEMBER_V5,
+    MEMBER_V6,
     ROLE_NAME,
     TEMPLATES,
     Template,
@@ -271,11 +272,11 @@ def test_the_shipped_templates() -> None:
         True,
         False,
     )
-    assert (member.version, member.locked, member.default) == (5, False, True)
+    assert (member.version, member.locked, member.default) == (6, False, True)
     assert member.scopes == sorted(
-        {*MEMBER, *MEMBER_V2, *MEMBER_V3, *MEMBER_V4, *MEMBER_V5}
+        {*MEMBER, *MEMBER_V2, *MEMBER_V3, *MEMBER_V4, *MEMBER_V5, *MEMBER_V6}
     )
-    assert len(member.scopes) == 73
+    assert len(member.scopes) == 74
 
 
 def test_members_reach_agnos_built_in_components_by_name() -> None:
@@ -307,25 +308,30 @@ def test_a_built_in_component_is_added_only_while_its_type_is_held() -> None:
     ``agents:read``) from does not get that action on a built-in component."""
     member = TEMPLATES["member"]
     earlier = sorted({*MEMBER, *MEMBER_V2, *MEMBER_V3})
-    assert member.additions(3, earlier) == sorted({*MEMBER_V4, *MEMBER_V5})
+    assert member.additions(3, earlier) == sorted({*MEMBER_V4, *MEMBER_V5, *MEMBER_V6})
     assert member.additions(1, list(MEMBER)) == sorted(
-        {*MEMBER_V2, *MEMBER_V3, *MEMBER_V4, *MEMBER_V5}
+        {*MEMBER_V2, *MEMBER_V3, *MEMBER_V4, *MEMBER_V5, *MEMBER_V6}
     )
-    assert member.additions(5, earlier) == []
+    assert member.additions(6, earlier) == []
 
     no_team_runs = [s for s in earlier if s != "teams:run"]
     assert member.additions(3, no_team_runs) == sorted(
-        {*MEMBER_V5, *(s for s in MEMBER_V4 if s != "teams:superagent:run")}
+        {
+            *MEMBER_V5,
+            *MEMBER_V6,
+            *(s for s in MEMBER_V4 if s != "teams:superagent:run"),
+        }
     )
     no_agents = [s for s in earlier if not s.startswith("agents:")]
     assert member.additions(3, no_agents) == sorted(
-        {*MEMBER_V5, "teams:superagent:read", "teams:superagent:run"}
+        {*MEMBER_V5, *MEMBER_V6, "teams:superagent:read", "teams:superagent:run"}
     )
     # A scope that names no component is added whatever the role holds.
     assert member.additions(2, ["agents:read"]) == sorted(
         {
             *MEMBER_V3,
             *MEMBER_V5,
+            *MEMBER_V6,
             "agents:miniagent:read",
             "agents:platform-builder:read",
         }

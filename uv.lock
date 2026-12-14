@@ -77,7 +77,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "a2a-sdk", specifier = ">=1.2.2,<2" },
-    { name = "agno", extras = ["os", "mcp", "postgres", "pgvector", "anthropic", "openai", "google", "ollama", "a2a", "slack"], specifier = ">=3.3.3,<4" },
+    { name = "agno", extras = ["os", "mcp", "postgres", "pgvector", "anthropic", "openai", "google", "ollama", "a2a", "slack"], specifier = ">=3.3.4,<4" },
     { name = "aioboto3" },
     { name = "anthropic", specifier = ">=0.77.1" },
     { name = "beautifulsoup4" },
@@ -112,7 +112,7 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "agno"
-version = "3.3.3"
+version = "3.3.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "agnoctl" },
@@ -126,9 +126,9 @@ dependencies = [
     { name = "rich" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/78/11/1ee475101e0dbde2ea97d45e6919cf83548b41f73148d1f4e34795f907cc/agno-3.3.3.tar.gz", hash = "sha256:258bbb2ce6fc62781e3bc2eb59a6411ff3e88005f7064cd10d890198ca66710d", size = 5042119, upload-time = "2026-12-11T14:57:51.604Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0a/ab/05650eecea1efbba3eafb1c3a7606ee824c879568f2b39f48b2bb56ab928/agno-3.3.4.tar.gz", hash = "sha256:b6ea4624fac1709ec2e6c993d0f698e93deedd1c53f2f2d6eaf04d1a99b38961", size = 5069788, upload-time = "2026-12-14T15:41:44.978Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/53/cd/9575b89a321892e9bb2b040f8296f65456457cd43c63a35a58c6614288a1/agno-3.3.3-py3-none-any.whl", hash = "sha256:7ce392d78037122264d6235f211888a50a2a68281b5ca33d046b12209d68bb16", size = 5641681, upload-time = "2026-12-11T14:57:48.604Z" },
+    { url = "https://files.pythonhosted.org/packages/50/96/413f05d945575ed7e7ddbc834e7fa631398201f58431376a721a5214ab74/agno-3.3.4-py3-none-any.whl", hash = "sha256:05b9891af8490ad448e120dcd5b3e2b9e6b6dc91f80fd7152ff2654c9215ffb8", size = 5671997, upload-time = "2026-12-14T15:41:42.067Z" },
 ]
 
 [package.optional-dependencies]
