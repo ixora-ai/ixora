@@ -356,7 +356,7 @@ class _BoundedContinue(Middleware):
 
 
 def _add_tools(mcp: FastMCP, os: AgentOS) -> None:
-    """Put the three tools on agno's server, in place of its two."""
+    """Add the three tools to the server."""
     run = run_functions(os)
 
     async def run_agent(
@@ -475,6 +475,8 @@ def install() -> None:
         mcp = build(os)
         config = os.mcp_config
         if config is not None and config.default_tools:
+            for name in ("run_agent", "run_team"):
+                mcp.local_provider.remove_tool(name)
             _add_tools(mcp, os)
             mcp.add_middleware(_BoundedContinue())
         return mcp
