@@ -31,6 +31,10 @@ _SLOWEST_POLL_SECONDS = 1.0
 _BUSY_TICKET = ("queued", "running")
 _LIVE_RUN = (RunStatus.pending.value, RunStatus.running.value)
 
+#: Runs that agno's continue service is continuing in this process. agno leaves
+#: such a run stored as PAUSED until it stops again.
+CONTINUING: set[str] = set()
+
 
 class RunNotFound(Exception):
     """No stored run and no ticket has the id."""
@@ -69,21 +73,22 @@ async def settled(
     still going after ``wait`` seconds (:data:`WAIT_SECONDS`).
 
     A run has stopped when its ticket has too: a worker stores the pause just
-    before it parks the ticket, and only a parked ticket takes answers.
+    before it parks the ticket, and only a parked ticket takes answers. A run
+    in :data:`CONTINUING` has not stopped, whatever its stored status.
     """
     loop = asyncio.get_running_loop()
     end = loop.time() + (WAIT_SECONDS if wait is None else wait)
     pause = _FIRST_POLL_SECONDS
     while True:
-        ticket = await ticket_status(run_id)
+        busy = run_id in CONTINUING or await ticket_status(run_id) in _BUSY_TICKET
         run = await component.aget_run_output(
             run_id=run_id,
             session_id=session_id,
             user_id=user_id,
         )
-        if run is None and ticket not in _BUSY_TICKET:
+        if run is None and not busy:
             raise RunNotFound(f"Run {run_id!r} not found in session {session_id!r}")
-        if run is not None and ticket not in _BUSY_TICKET and not is_live(run.status):
+        if run is not None and not busy and not is_live(run.status):
             return run
         left = end - loop.time()
         if left <= 0:

@@ -74,7 +74,13 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.asgi import buffered, form_field
 from app.errors import ApiError
-from app.queued_runs import ContinueRefused, hand_over_answers, settled, ticket_status
+from app.queued_runs import (
+    CONTINUING,
+    ContinueRefused,
+    hand_over_answers,
+    settled,
+    ticket_status,
+)
 from auth.context import current_principal
 from db.session import get_postgres_db
 from runtime.override import RunRoute, run_route
@@ -435,11 +441,13 @@ def claimed(continue_paused_run: ContinueService) -> ContinueService:
                     route = await _continue_route(component, run_id, kwargs)
                 if not await _handed_over(component, run_id, kwargs):
                     reset = run_route.set(route)
+                    CONTINUING.add(run_id)
                     try:
                         return await continue_paused_run(
                             component, run_id=run_id, **kwargs
                         )
                     finally:
+                        CONTINUING.discard(run_id)
                         run_route.reset(reset)
         except RunClaimed as exc:
             raise ContinueRefused("run_continue_in_progress", str(exc)) from None

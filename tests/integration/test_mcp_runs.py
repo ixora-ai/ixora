@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -37,7 +38,8 @@ SQL = (
     + ", ".join(str(i) for i in range(1000, 1100))
     + ") AND REGION = 'LAST'"
 )
-SLOW_SECONDS = 2.5
+SLOW_SECONDS = 2.5  # longer than the wait that ``serve`` sets
+RELEASE = threading.Event()  # ends the model's wait for "held"
 KINDS = [("run_agent", {"agent_id": "writer"}), ("run_team", {"team_id": "crew"})]
 RAN: list[str] = []
 
@@ -50,7 +52,8 @@ async def run_sql(statement: str) -> str:
 
 
 class ScriptedModel(Model):
-    """Answers at once, after ``SLOW_SECONDS`` ("slow"), or with a call of
+    """Answers at once, after ``SLOW_SECONDS`` ("slow"), after the test sets
+    ``RELEASE`` ("held"), or with a call of
     ``run_sql`` ("write")."""
 
     def __init__(self) -> None:
@@ -61,6 +64,8 @@ class ScriptedModel(Model):
         asked = [str(m.content) for m in messages if m.role == "user"][-1]
         if "slow" in asked:
             await asyncio.sleep(SLOW_SECONDS)
+        while "held" in asked and not RELEASE.is_set():
+            await asyncio.sleep(0.05)
         if "write" in asked and not any(m.role == "tool" for m in messages):
             call = {"name": "run_sql", "arguments": json.dumps({"statement": SQL})}
             return ModelResponse(
@@ -159,6 +164,17 @@ def _ticket(engine: Engine, run_id: str) -> str | None:
         ).scalar()
 
 
+def _settle(
+    client: McpClient, run: dict[str, Any], ids: dict[str, str]
+) -> dict[str, Any]:
+    """Read ``run`` with ``get_run`` until it is no longer ``RUNNING``."""
+    for _ in range(10):
+        if run["status"] != "RUNNING":
+            break
+        run = client.call("get_run", **_ref(run, ids))
+    return run
+
+
 def _yes(run: dict[str, Any]) -> list[dict[str, Any]]:
     return [{**r, "confirmation": True} for r in run["requirements"]]
 
@@ -224,8 +240,9 @@ def serve(
     monkeypatch.setattr(factory, "create_registry", lambda: Registry(models=[model]))
     service = PrincipalService(bound_engine)
     monkeypatch.setattr(caller, "get_principal_service", lambda: service)
-    monkeypatch.setattr(queued_runs, "WAIT_SECONDS", 1.0)
+    monkeypatch.setattr(queued_runs, "WAIT_SECONDS", 2.0)
     RAN.clear()
+    RELEASE.clear()
 
     @contextmanager
     def _serve(queue: bool = True) -> Iterator[tuple[TestClient, str, str]]:
@@ -263,6 +280,7 @@ def serve(
             yield http, admin_key, member_key
 
     yield _serve
+    RELEASE.set()
     issuer.signing_keys.cache_clear()
     _forget(bound_engine)
 
@@ -279,15 +297,15 @@ def test_run_tools(serve: Serve, bound_engine: Engine, queue: bool) -> None:
                 "completed" if queue else None
             )
 
-            started = client.call(name, message="slow", **ids)
+            RELEASE.clear()
+            started = client.call(name, message="held", **ids)
             assert started["status"] == "RUNNING"
             assert "get_run" in started["content"]
-            reads = [client.call("get_run", **_ref(started, ids)) for _ in range(5)]
-            assert reads[0]["status"] == "RUNNING"
-            assert (reads[-1]["status"], reads[-1]["content"]) == (
-                "COMPLETED",
-                "ANSWER",
-            )
+            read = client.call("get_run", **_ref(started, ids))
+            assert read["status"] == "RUNNING"
+            RELEASE.set()
+            ended = _settle(client, read, ids)
+            assert (ended["status"], ended["content"]) == ("COMPLETED", "ANSWER")
 
             began = time.monotonic()
             whole = client.call(name, message="slow", background=False, **ids)
@@ -319,16 +337,16 @@ def test_a_continue_that_outlasts_the_wait_returns_the_run_id(
     ids = {"agent_id": "writer"}
     with serve(queue) as (http, key, _):
         client = McpClient(http, key)
-        paused = client.call("run_agent", message="write slow", **ids)
-        while paused["status"] == "RUNNING":
-            paused = client.call("get_run", **_ref(paused, ids))
+        RELEASE.set()
+        paused = client.call("run_agent", message="write held", **ids)
         assert paused["status"] == "PAUSED"
+        RELEASE.clear()
         ref = _ref(paused, ids)
         going = client.call("continue_run", requirements=_yes(paused), **ref)
         assert going["status"] == "RUNNING"
-        while going["status"] in ("RUNNING", "PAUSED"):
-            going = client.call("get_run", **ref)
-        assert going["status"] == "COMPLETED"
+        assert client.call("get_run", **ref)["status"] == "RUNNING"
+        RELEASE.set()
+        assert _settle(client, going, ids)["status"] == "COMPLETED"
         assert RAN == [SQL]
 
 
