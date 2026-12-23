@@ -133,7 +133,7 @@ The run guard's refusals on runs and schedules (`409 source_connection_gone`, `4
 
 | Route | Scope | Notes |
 |---|---|---|
-| `/mcp`, `/mcp/*` (streamable HTTP) | any caller | 12 tools: agno's eight built-ins and `run_agent_async`, `run_team_async`, `get_run_status`, `get_run_result`. Each tool checks the scope of the REST route it stands for, and ownership. Server name `ixora`, with instructions. |
+| `/mcp`, `/mcp/*` (streamable HTTP) | any caller | 9 tools: agno's eight built-ins, of which `run_agent` and `run_team` are Ixora's own, and `get_run`. Each tool checks the scope of the REST route it stands for, and ownership. Server name `ixora`, with instructions. |
 | `GET /mcp/server-card` | public | The card's `title` is the server name and `remotes[0].url` the URL a client connects to. |
 
 `ixora mcp add <client> --role <role>` mints a service account for a client and prints its configuration ([operations.md](operations.md#connect-an-mcp-client)). `/mcp` answers on any `Host` in token mode; no setting restricts it.

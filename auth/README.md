@@ -833,9 +833,10 @@ read writes a row to the decision trail. agno never deletes a row, so the API
 prunes the decision trail: a task started by the app's lifespan deletes rows
 older than `IXORA_AUDIT_RETENTION_DAYS` (default 30) at startup and then every
 24 hours, 10,000 rows per transaction (`auth.audit.prune_decisions`). The boot
-does not prune, and the change trail is kept. An MCP client that polls
-`get_run_status` once a second writes 3 rows a second (the `POST /mcp` row and
-two tool-gate rows): about 50 MB a day, 1.5 GB at the default retention. Under
+does not prune, and the change trail is kept. An MCP client that waits
+for a run with `get_run` writes 3 rows per call (the `POST /mcp` row and two
+tool-gate rows), and a call waits about 20 seconds while the run goes on; a
+poll of an MCP task writes the `POST /mcp` row alone. Under
 `IXORA_AUTH=none` there is no sink: nothing is recorded and the routes answer
 `404`.
 
