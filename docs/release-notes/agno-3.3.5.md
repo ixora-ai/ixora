@@ -33,7 +33,7 @@ The four async tools are gone. There is no alias.
 
 ### Approval prompts and tasks
 
-- **Approval prompts.** A client that can ask its user (MCP elicitation) shows the question when an agent's run pauses during the call. The prompt holds the tool name and all of its arguments, so a long SQL statement is not cut. A client that cannot ask gets status `PAUSED` with the requirements, as before.
+- **Approval prompts.** A client that can ask its user (MCP elicitation) shows the question when an agent's run pauses during the call. The prompt holds the tool name and all of its arguments, so Ixora does not cut a long SQL statement. The client decides how much it shows: Claude Code folds a long prompt. A client that cannot ask gets status `PAUSED` with the requirements, as before.
 - **MCP Tasks.** A client that supports MCP Tasks gets a background run of an agent as a task, and follows it by itself. Pass `background=false` to get an ordinary call.
 
 agno has both for agents only. A team's run is always an ordinary call, and a team that pauses returns `PAUSED`.
