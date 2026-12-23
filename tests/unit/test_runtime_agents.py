@@ -23,7 +23,6 @@ from runtime.agents import (
     definition_surface,
     is_manifest_managed,
     ixora_metadata,
-    loaded_surface,
     register_code_components,
     served_components,
     require_owner,
@@ -226,7 +225,6 @@ def test_a_stored_team_carries_no_stamp() -> None:
     dependencies = dict(team.dependencies or {})
     dependencies.pop(STORED_TEAM_KEY, None)
     assert dependencies == stamps  # copied as they are
-    assert loaded_surface(team) is None
 
 
 def test_applied_by_reads_the_running_configs_own_stamp() -> None:

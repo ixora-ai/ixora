@@ -177,12 +177,6 @@ def _read(run_id: str) -> _Row | None:
     return row
 
 
-def stored_overrides(run_id: str) -> dict[str, UUID] | None:
-    """The connections run ``run_id`` overrides, from its row, or None."""
-    row = _read(run_id)
-    return None if row is None else dict(row.overrides)
-
-
 def record(run_id: str, route: RunRoute) -> None:
     """Write run ``run_id``'s row (once: a second write of the same run keeps
     the first)."""
