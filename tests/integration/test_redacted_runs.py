@@ -57,6 +57,7 @@ def test_a_plain_runs_rows_and_tool_span_are_masked(
     found = _probe("plain", how)
     _masked(found, "COMPLETED")
     assert found["tool_spans"] == []
+    assert found["masked_tool_spans"] >= 1
 
 
 @pytest.mark.parametrize(

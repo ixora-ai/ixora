@@ -417,6 +417,25 @@ def ungate_filesystem_paths(app: FastAPI) -> None:
     app.state.scope_mappings.update(AGNO_SCOPE_OVERRIDES)
 
 
+# How long a finished span may wait for the thread that stores it.
+_SPAN_DELAY_MS = 200
+
+
+def store_spans_in_batches() -> None:
+    """Have a background thread store trace spans. AgentOS on its own stores
+    each one as it ends, on the event loop, with two writes a span. agno keeps
+    the tracing that is set up first, so this runs before ``AgentOS(...)``;
+    what is still waiting when the process stops is stored then."""
+    from agno.tracing import setup_tracing
+
+    setup_tracing(
+        get_postgres_db(),
+        batch_processing=True,
+        max_queue_size=16384,
+        schedule_delay_millis=_SPAN_DELAY_MS,
+    )
+
+
 def create_agent_os(
     *,
     name: str,
@@ -509,6 +528,8 @@ def create_agent_os(
             elicit_on_pause=True,
         )
 
+    if tracing:
+        store_spans_in_batches()
     kwargs: dict[str, object] = {
         "name": name,
         "version": settings.runtime.version,

@@ -183,3 +183,23 @@ def test_store_filesystem_is_an_agno_filesystem(db: SqliteDb) -> None:
     assert isinstance(
         attach.store_filesystem({"scope": "agent"}, "perf-watch"), FileSystem
     )
+
+
+def test_agents_share_the_toolkit_of_a_shared_store(db: SqliteDb) -> None:
+    """agno keeps a tool's schema and a file's write locks on the toolkit's
+    objects; an agent's own store is still its own."""
+    notes = {
+        "company": "read",
+        "store": {"scope": "shared", "name": stores.NOTES_STORE},
+    }
+    first = attach.file_tools(notes, "perf-watch", _no_owner)
+    second = attach.file_tools(notes, "perf-report", _no_owner)
+    assert [a is b for a, b in zip(first, second, strict=True)] == [True, True]
+
+    own = {"store": {"scope": "agent"}}
+    [mine] = attach.file_tools(own, "perf-watch", _no_owner)
+    [other] = attach.file_tools(own, "perf-report", _no_owner)
+    assert (mine.fs.namespace, other.fs.namespace) == (
+        "agent/perf-watch",
+        "agent/perf-report",
+    )

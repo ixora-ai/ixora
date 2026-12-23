@@ -64,9 +64,9 @@ def store_rows(monkeypatch: pytest.MonkeyPatch) -> dict[str, stores.FileStore]:
     # Each caller sees its own agents; an admin (None) sees all.
     monkeypatch.setattr(
         agents_mod,
-        "stored_agents",
-        lambda user_id, exclude: [
-            a for a in AGENTS if user_id is None or a.owner == user_id
+        "file_markers",
+        lambda user_id: [
+            (a.id, a.config) for a in AGENTS if user_id is None or a.owner == user_id
         ],
     )
     return rows
@@ -174,7 +174,7 @@ def test_the_notes_store_is_the_instances(
 
     monkeypatch.setattr(stores, "get", no_read)
     monkeypatch.setattr(
-        agents_mod, "stored_agents", lambda user_id, exclude: list(AGENTS)
+        agents_mod, "file_markers", lambda user_id: [(a.id, a.config) for a in AGENTS]
     )
     response = client_as(principal).put("/file-stores/notes", json={"private": private})
 
