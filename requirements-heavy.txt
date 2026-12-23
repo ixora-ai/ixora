@@ -9,3 +9,4 @@ primp==1.0.0
 websockets==16.0
 aiofile==3.9.0
 caio==0.9.25
+fastavro==1.13.1

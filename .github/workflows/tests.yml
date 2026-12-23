@@ -95,10 +95,16 @@ jobs:
 
   # -----------------------------------------------------------------
   # Tier 3 (HTTP) — no infrastructure required, no coverage.
+  # pytest-split gives each job a share of the tests; a new test needs no
+  # change here.
   # -----------------------------------------------------------------
   http:
-    name: HTTP
+    name: HTTP (${{ matrix.group }}/2)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2]
     steps:
       - uses: actions/checkout@v4
 
@@ -117,13 +123,19 @@ jobs:
         run: uv sync --extra dev
 
       - name: Run HTTP tier
-        run: uv run pytest tests/http -n auto --durations=20
+        run: >-
+          uv run pytest tests/http -n auto --durations=20
+          --splits 2 --group ${{ matrix.group }} --splitting-algorithm least_duration
 
   # -----------------------------------------------------------------
   # Tier 2 (integration) — runs against a Postgres service container.
   integration:
-    name: Integration
+    name: Integration (${{ matrix.group }}/2)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2]
     services:
       postgres:
         image: agnohq/pgvector:18
@@ -173,4 +185,6 @@ jobs:
           exit 1
 
       - name: Run integration tier
-        run: uv run pytest tests/integration tests/registry -n auto --durations=20
+        run: >-
+          uv run pytest tests/integration tests/registry -n auto --durations=20
+          --splits 2 --group ${{ matrix.group }} --splitting-algorithm least_duration
