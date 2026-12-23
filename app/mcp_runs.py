@@ -89,10 +89,11 @@ RunFunction = Callable[[str, str, Context, bool, str | None], Awaitable[Any]]
 
 #: What a client reads about ``background``, on every tool that runs something.
 BACKGROUND_DESCRIPTION = (
-    "true (the default): the run goes on in the background. A run that ends "
-    "within about 20 seconds returns its result; a longer one returns its "
-    "run_id, and get_run returns the result. false: the call waits until the "
-    "run ends, for a caller that needs the result in one call."
+    "Leave this out unless the person asked for a synchronous run. By default "
+    "(true) a run that ends within about 20 seconds still returns its result in "
+    "this call; a longer one returns its run_id, and get_run returns the "
+    "result. false: the call blocks until the run ends, however long that takes, "
+    "and a client can time out first."
 )
 Background = Annotated[bool, Field(description=BACKGROUND_DESCRIPTION)]
 
