@@ -413,6 +413,17 @@ def callers(
 
 
 @pytest.fixture(autouse=True)
+def no_mcp_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No agent is published as an MCP tool, and the built-in tools are on:
+    the MCP server reads both on each request, and these tests have no
+    database (tests/integration/test_mcp_tools.py has one)."""
+    from app.mcp_tools.service import McpToolsService
+
+    monkeypatch.setattr(McpToolsService, "builtin_enabled", lambda self: True)
+    monkeypatch.setattr(McpToolsService, "visible", lambda self, *a: [])
+
+
+@pytest.fixture(autouse=True)
 def no_run_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     """No run has an override row or a stored marker: the run guard reads
     both on every agent continue, and these tests have no database. A test

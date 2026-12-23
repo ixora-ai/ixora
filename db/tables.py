@@ -7,8 +7,8 @@ person's role lives in agno's role store: :mod:`auth.roles`), the vault
 (external MCP servers), shared file stores, per-agent wiring (model overrides
 and approval modes), each agent's sources, model providers, the models admins add to the catalog, the runtime
 settings admins change without a restart (the default model), the embedder
-that built each knowledge base's vector table, and the knowledge bases people
-create. UUID primary keys are generated
+that built each knowledge base's vector table, the knowledge bases people
+create, and the agents and teams published as MCP tools. UUID primary keys are generated
 in Python so a row's id is known before its INSERT: the vault binds each
 ciphertext to its row id.
 
@@ -554,7 +554,9 @@ model_catalog = Table(
 # Settings an admin changes at runtime, one row per key. ``default_model`` holds
 # ``{"model": "<provider:id>"}``: the platform default (``runtime.models``).
 # ``approval_mode`` holds ``{"mode": "confirm" | "bypass"}``: the instance
-# default approval mode (``runtime.approvals``).
+# default approval mode (``runtime.approvals``). ``mcp_builtin_tools`` holds
+# ``{"enabled": <bool>}``: whether ``/mcp`` serves its built-in tools
+# (``app.mcp_tools``).
 runtime_settings = Table(
     "runtime_settings",
     ixora_metadata,
@@ -564,6 +566,25 @@ runtime_settings = Table(
     Column(
         "updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
+)
+
+
+# Agents and teams published as named tools on ``/mcp`` (``app.mcp_tools``), one
+# tool each. No FK: agno owns the components, and a code-defined agent has no
+# row. A deleted component's row goes with it.
+mcp_tools = Table(
+    "mcp_tools",
+    ixora_metadata,
+    Column("name", Text, primary_key=True),
+    Column("kind", Text, nullable=False),
+    Column("component_id", Text, nullable=False),
+    # NULL = the agent's or team's own description.
+    Column("description", Text),
+    Column("added_by", ForeignKey(principals.c.id)),
+    _created_at(),
+    _updated_at(),
+    UniqueConstraint("kind", "component_id", name="mcp_tools_component_key"),
+    CheckConstraint("kind IN ('agent', 'team')", name="mcp_tools_kind_check"),
 )
 
 

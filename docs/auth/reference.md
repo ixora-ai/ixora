@@ -135,6 +135,11 @@ The run guard's refusals on runs and schedules (`409 source_connection_gone`, `4
 |---|---|---|
 | `/mcp`, `/mcp/*` (streamable HTTP) | any caller | 9 tools: agno's eight built-ins, of which `run_agent` and `run_team` are Ixora's own, and `get_run`. Each tool checks the scope of the REST route it stands for, and ownership. Server name `ixora`, with instructions. |
 | `GET /mcp/server-card` | public | The card's `title` is the server name and `remotes[0].url` the URL a client connects to. |
+| `GET /mcp-tools` | any caller | The published tools the caller can run, the built-in tools and whether they are served: `{builtin_enabled, builtin, tools}`. |
+| `POST /mcp-tools` | `components:write`, owner or admin | Body `{kind, component_id, name?, description?}`. Publishes an agent or team as a tool. `403 not_agent_owner`, `404 agent_not_found` / `team_not_found`, `409 mcp_tool_exists` / `mcp_tool_name_taken`, `422 mcp_tool_name_invalid` / `description_required`. |
+| `PATCH /mcp-tools/{name}` | `components:write`, owner or admin | Body `{name?, description?}`; a null description shows the agent's or team's own. `404 mcp_tool_not_found`. |
+| `DELETE /mcp-tools/{name}` | `components:write`, owner or admin | `204`. |
+| `PUT /mcp-tools:builtin` | `config:write` | Body `{enabled}`. Serve or hide the built-in tools for every client. `204`. |
 
 `ixora mcp add <client> --role <role>` mints a service account for a client and prints its configuration ([operations.md](operations.md#connect-an-mcp-client)). `/mcp` answers on any `Host` in token mode; no setting restricts it.
 
@@ -178,6 +183,8 @@ Global flags on every AgentOS command:
 | `ixora sa role [name] [role] [--allow-privileged]` | `PATCH /auth/service-accounts/{name}` | owner; admins any |
 | `ixora sa list [--all] [--mine]` | `GET /auth/service-accounts` | own accounts; admins see every owner's |
 | `ixora mcp add <client> [--role <role>] [--name <account>] [--server <key>] [--allow-privileged] [--expires-in-days\|--never-expires]` | `GET /mcp/server-card`, then `POST /auth/service-accounts` | people; the role must be grantable and not hold `agent_os:admin` |
+| `ixora mcp tools add\|list\|update\|remove` | `/mcp-tools`, `/mcp-tools/{name}` | the owner of the agent or team, or an admin; `list` any caller |
+| `ixora mcp tools builtin on\|off` | `PUT /mcp-tools:builtin` | admin |
 | `ixora sa revoke [name\|id]` | `DELETE /service-accounts/{id}` | `service_accounts:delete` (agno isolation: own accounts; admins any) |
 | `ixora sa rotate [name]` | `DELETE /service-accounts/{id}`, then `POST /auth/service-accounts` with the same role | owner |
 | `ixora connections add <name> (-f <file> \| --type <type> [--host] [--port] [--user] [--database] [--set k=v]) [--option k=v] [--scope] [--password-stdin] [--trust fp\|--yes]` | `POST /connections` (an IBM i: `POST /connections/probe` first) | `connections:write`; `--scope instance`: admin |
@@ -278,6 +285,7 @@ Source: `db/tables.py`, except `ai.agno_service_accounts` and the `ai.agno_authz
 | `ixora.connections` | `type` (`ibmi` or a Toolbox source type), `scope` (`personal` or `instance`), `owner_id` FK, `name`, `agent_id` and `agent_source` (set on an agent-owned connection), `access` (`read_only` or `read_write`), `config` JSONB (the source document with `${NAME}` references), `secret_ids` JSONB, `credential_version` (default 1). The IBM i columns, set only on an `ibmi` row: `host`, `port`, `user_profile`, profile columns, `options` JSONB (always has `access`), `tls_fingerprint`, `password_secret_id` FK vault_secrets. A name is unique once among instance connections and once per owner among personal ones. |
 | `ixora.agent_sources` | One row per source of an `ixora/v3` agent: `agent_id`, `source`, `type`, `access`, `connection_id` FK connections, `applied_by`. |
 | `ixora.run_overrides` | `run_id` PK, `agent_id`, `overrides` JSONB (source name to connection id), `caller_id` FK principals ON DELETE CASCADE, `created_at`: the connections a person named for one run. |
+| `ixora.mcp_tools` | `name` PK, `kind` CHECK `agent`\|`team`, `component_id`, `description` (null: the component's own), `added_by` FK principals. Unique (`kind`, `component_id`). |
 | `ixora.vault_secrets` | `owner_id` FK (null = instance scope), `kind`, `name`, `bound` JSONB, `ciphertext`, `key_id`, `alg` (default `A256GCM.1`). Unique (`owner_id`, `kind`, `name`) NULLS NOT DISTINCT. |
 | `ixora.vault_audit` | Identity PK, `at`, `secret_id` (no FK; outlives the secret), `action`, `principal`, `agent_id`, `run_id`, `purpose`, `outcome`, `via`. |
 
@@ -328,6 +336,12 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 | `model_not_in_catalog` | 400 | `PUT /agents/{id}/model` or a run's `model` form field names a model not in the instance catalog. |
 | `model_unavailable` | 400 | The named model cannot be built. |
 | `model_not_overridable` | 409 | The agent was built in Studio; its model is part of its definition. |
+| `mcp_tool_not_found` | 404 | No published MCP tool of that name. |
+| `mcp_tool_exists` | 409 | The agent or team is already published, under the name the message gives. |
+| `mcp_tool_name_taken` | 409 | Another published tool or a built-in one has the name. |
+| `mcp_tool_name_invalid` | 422 | A tool name is at most 64 letters, digits, `-` and `_`, starting with a letter or `_`. |
+| `description_required` | 422 | The agent or team has no description, and the request gave none. |
+| `mcp_disabled` | 409 | The app was built without its MCP server. |
 | `RUNTIME_CONNECTION_UNAVAILABLE` | tool envelope | The source's connection is gone, its owner is disabled, its password does not decrypt, or the calling agent has no source (an agent that no `ixora/v3` manifest defines). |
 | `PREFLIGHT_TOOL_NOT_IN_SCOPE` | tool envelope | The tool is outside the agent's configured toolset scope. |
 

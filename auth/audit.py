@@ -13,7 +13,10 @@ that rolls back leaves no row. Recorded (``action``):
   mint transaction (:mod:`auth.sa_router`); ``service_account.revoke``: agno's
   route, recorded by :mod:`auth.caller` once agno answers 2xx; the accounts a
   disable, reset or removal revokes are in that row's ``detail``;
-- ``bootstrap.register``, ``bootstrap.revoke``: the bootstrap sign-in key.
+- ``bootstrap.register``, ``bootstrap.revoke``: the bootstrap sign-in key;
+- ``mcp_tool.add``, ``mcp_tool.update``, ``mcp_tool.remove``: an agent or team
+  published as an MCP tool, and ``mcp_builtin.set``: the built-in MCP tools
+  turned on or off (:mod:`app.mcp_tools`).
 
 ``actor`` defaults to the request's principal; the boot records ``boot``, and
 ``python -m auth`` records :data:`CONTAINER_EXEC`. ``source_ip`` is the

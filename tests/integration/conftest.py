@@ -181,6 +181,7 @@ _TRUNCATE_TABLES = (
     "ixora.model_providers",
     "ixora.model_catalog",
     "ixora.runtime_settings",
+    "ixora.mcp_tools",
     "ixora.knowledge_embedders",
     "ixora.knowledge_bases",
     "ixora.role_templates",

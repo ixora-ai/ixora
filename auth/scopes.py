@@ -186,6 +186,12 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "GET /interfaces": ["vault:read"],
     "PUT /interfaces/*": ["vault:write"],
     "DELETE /interfaces/*": ["vault:delete"],
+    # Agents and teams published as MCP tools (app.mcp_tools): the handlers
+    # allow only the component's owner or an admin; anyone lists (ANY_CALLER).
+    "POST /mcp-tools": ["components:write"],
+    "PATCH /mcp-tools/*": ["components:write"],
+    "DELETE /mcp-tools/*": ["components:write"],
+    "PUT /mcp-tools:builtin": ["config:write"],
     # os.agno.com: its key decides who signs in as each user.
     "GET /auth/control-plane": [ADMIN_SCOPE],
     "PUT /auth/control-plane": [ADMIN_SCOPE],
@@ -240,9 +246,11 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
 LISTINGS: dict[str, str] = {"GET /agents:runtime": "agents"}
 
 # Authenticated, no scope: who-am-I, the scope catalog, the roles the caller
-# may see, a person's own login link, and MCP. Each MCP tool checks the scopes of the REST route it stands
-# for: agno's built-in tools themselves, ixora's run tools through the same
-# agno helpers (app/mcp_runs.py). A custom MCP tool without that gate is open to
+# may see, a person's own login link, the published MCP tools they may run, and
+# MCP. Each MCP tool checks the scopes of the REST route it stands
+# for: agno's built-in tools themselves, ixora's run tools and the published
+# tools through the same agno helpers (app/mcp_runs.py). A custom MCP tool
+# without that gate is open to
 # every authenticated caller. The A2A interface (on only with A2A_INTERFACE)
 # maps no scope: agno authorizes each A2A method inside its route
 # (``agents:read`` or ``agents:run`` on the entity).
@@ -252,6 +260,8 @@ ANY_CALLER: tuple[tuple[str, str], ...] = (
     ("GET", "/auth/roles"),
     ("GET", "/auth/roles/*"),
     ("POST", "/auth/login-links"),
+    # Shows only the tools the caller may run (app.mcp_tools).
+    ("GET", "/mcp-tools"),
     ("*", "/mcp"),
     ("*", "/mcp/*"),
     ("*", "/a2a/*"),
