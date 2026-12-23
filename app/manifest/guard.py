@@ -149,13 +149,17 @@ _install_source_redaction()
 
 
 def forget_agent(agent_id: str) -> None:
-    """Drop a deleted agent's wiring and sources
-    (:func:`sources.service.forget_sources`), which logs rather than raises:
-    the delete has already committed.
+    """Drop a deleted agent's or team's published MCP tool
+    (:func:`app.mcp_tools.forget_component`), then its wiring and sources
+    (:func:`sources.service.forget_sources`). Both log rather than raise: the
+    delete has already committed.
 
     A code-defined agent keeps its wiring: the component deleted was a stored
     one that shared its id, not the agent the wiring serves.
     """
+    from app.mcp_tools import forget_component
+
+    forget_component(agent_id)
     if code_components(agent_id):
         return
     from sources.service import forget_sources

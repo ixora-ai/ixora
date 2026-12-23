@@ -10,7 +10,8 @@ One transaction on the one database the platform uses, in this order:
    recorded as the caller's, and its secrets are sealed again under the
    caller (the vault binds a secret to its owner; a connection's keep their
    ids).
-3. The ``ixora`` schema: the user's stored agents' model overrides, their
+3. The ``ixora`` schema: the user's stored agents' model overrides, the MCP
+   tools of their agents and teams, their
    sources (the ``agent_sources`` rows, then the agent-owned connections
    whoever owns them, with their passwords and source secrets), the sources of
    other users' ixora/v3 agents that hold a connection the user owns (an
@@ -59,7 +60,7 @@ from uuid import UUID
 from agno.db.schemas.scheduler import build_run_endpoint
 from agno.db.schemas.service_accounts import SERVICE_ACCOUNT_PRINCIPAL_PREFIX
 from pydantic import SecretStr
-from sqlalchemy import and_, delete, insert, or_, select, text, update
+from sqlalchemy import and_, delete, insert, or_, select, text, tuple_, update
 from sqlalchemy.engine import Connection, Engine
 
 from app.errors import ApiError
@@ -84,6 +85,7 @@ from db.tables import (
     agent_wiring,
     connections,
     ixora_metadata,
+    mcp_tools,
     one_time_codes,
     principals,
     run_overrides,
@@ -268,6 +270,15 @@ def _remove(
         agent_wiring.fullname,
         tx.execute(
             delete(agent_wiring).where(agent_wiring.c.agent_id.in_(agent_ids))
+        ).rowcount,
+    )
+    published = {(cid, kind) for cid, kind in owned_agents}
+    count(
+        mcp_tools.fullname,
+        tx.execute(
+            delete(mcp_tools).where(
+                tuple_(mcp_tools.c.component_id, mcp_tools.c.kind).in_(published)
+            )
         ).rowcount,
     )
     # Their runs' overrides, and the override rows of their agents' runs.

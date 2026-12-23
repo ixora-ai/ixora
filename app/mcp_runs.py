@@ -471,12 +471,16 @@ def install() -> None:
             "Ixora's (app.mcp_runs)"
         )
 
+    # Imported here: app.mcp_tools takes its run functions from this module.
+    from app.mcp_tools.server import attach
+
     def build_mcp_server(os: AgentOS) -> FastMCP:
         mcp = build(os)
         config = os.mcp_config
         if config is not None and config.default_tools:
             _add_tools(mcp, os)
             mcp.add_middleware(_BoundedContinue())
+            attach(mcp, os)
         return mcp
 
     build_mcp_server.__ixora_run_tools__ = True  # type: ignore[attr-defined]

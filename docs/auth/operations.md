@@ -255,6 +255,7 @@ A run that `run_agent`, `run_team`, `run_workflow` or `continue_run` starts keep
 - `mcp add` mints a service account (`mcp-<client>-<you>` unless `--name` is given) through `POST /auth/service-accounts` and prints the client's configuration on stdout, with the token inline. The token is shown once. Lifetime is as for any account: 90 days by default.
 - A role that holds `agent_os:admin` is refused: the configuration would hold a standing admin credential.
 - Each tool needs the scope of the REST route it stands for (`agents:run` for `run_agent`, and so on), within the account's role. Database tools run on the connections the agent's sources name.
+- To give clients an agent as a tool of its own, publish it: `ixora mcp tools add --agent <id>`. A client sees the tool when its role can run the agent. `ixora mcp tools builtin off` leaves clients with the published tools only.
 - Rotate or revoke the account like any other: `ixora sa rotate <name>`, `ixora sa revoke <name>`.
 - `GET <api-url>/mcp/server-card` is public. Its `title` is the server name, and its `remotes[0].url` should be the public `https` URL. Behind a proxy, uvicorn must trust the proxy's `X-Forwarded-Proto` (`FORWARDED_ALLOW_IPS`) or the card shows `http`.
 - A tool call shows in the decision trail as a `POST /mcp` row and a row for the REST route the tool stands for.

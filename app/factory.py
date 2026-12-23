@@ -308,6 +308,7 @@ def ixora_base_app() -> FastAPI:
     from app.agents_builder_router import agents_builder_router
     from app.errors import install_error_handlers
     from app.manifest import manifest_router
+    from app.mcp_tools.router import mcp_tools_router
     from auth.roles_router import roles_router
     from auth.router import auth_router
     from auth.sa_router import service_accounts_router
@@ -342,6 +343,7 @@ def ixora_base_app() -> FastAPI:
         toolbox_router,
         file_stores_router,
         interfaces_router,
+        mcp_tools_router,
         knowledge_bases_router,
         learnings_router,
         agents_builder_router,
@@ -486,7 +488,8 @@ def create_agent_os(
 
     # MCP server: /mcp serves 9 tools: agno's 8 (``default_tools=True``), with
     # Ixora's run_agent and run_team in place of agno's, and get_run
-    # (app.mcp_runs). Mount, auth and lifespan are agno's. The server name is
+    # (app.mcp_runs), and the agents and teams published as tools
+    # (app.mcp_tools). Mount, auth and lifespan are agno's. The server name is
     # set here, not on AgentOS, whose name is its os_id; it differs per
     # instance so clients can tell servers apart.
     mcp_config: MCPConfig | bool = False
@@ -602,6 +605,7 @@ def create_agent_os(
 
         wire_company(agent_os)
     if base_app is not None:
+        from app.mcp_tools.router import AGENT_OS
         from runtime.router import AGENT_REGISTRY, CODE_AGENT_IDS
 
         # What this instance's GET /agents lists first, for /agents:runtime:
@@ -613,4 +617,6 @@ def create_agent_os(
         )
         # What /agents/{id}/inspect rebuilds a stored agent with.
         setattr(base_app.state, AGENT_REGISTRY, agent_os.registry)
+        # Whose MCP server /mcp-tools reads the built-in tools of.
+        setattr(base_app.state, AGENT_OS, agent_os)
     return agent_os, deployment
