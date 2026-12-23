@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from agno.os.mcp import _RunMessage, _RunSessionId, _task_support, _tasks_enabled
 from fastmcp import Context, FastMCP
-from fastmcp.exceptions import NotFoundError
+from fastmcp.exceptions import NotFoundError, ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.providers import Provider
@@ -125,7 +125,7 @@ class BuiltinSwitch(Middleware):
             if len(targets) != 1 or not await asyncio.to_thread(
                 get_mcp_tools().is_published, *targets[0]
             ):
-                raise NotFoundError(
+                raise ToolError(
                     f"{name} works only on runs of the agents and teams served here "
                     "as tools."
                 )
