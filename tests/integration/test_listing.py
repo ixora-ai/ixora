@@ -56,7 +56,9 @@ def store(bound_engine: Engine) -> Iterator[Callable[..., None]]:
                 component_id, kind, name=component_id, user_id=owner, metadata=MANAGED
             )
         db.upsert_config(
-            component_id, config, stage="published" if publish else "draft"
+            component_id,
+            config,
+            stage="published" if publish else "draft",
         )
 
     yield save
@@ -137,21 +139,30 @@ def test_agents_build_as_agno_builds_them(
     assert "filesystem" not in built["li-refused"]["tools"]
 
 
-def test_teams_build_with_the_members_the_caller_may_see(
+def test_teams_build_with_their_published_members(
     bound_engine: Engine, store: Callable[..., None]
 ) -> None:
+    """A list holds a team's published members, nested teams included, for
+    every caller: agno leaves a draft out, its owner's list too."""
     store("li-a", _agent("li-a"), owner="eve")
-    store("li-secret", _agent("li-secret"), owner="eve", publish=False)
-    a, secret = (
-        {"type": "agent", "agent_id": "li-a"},
-        {"type": "agent", "agent_id": "li-secret"},
-    )
+    store("li-draft", _agent("li-draft"), owner="eve", publish=False)
     team = {"metadata": MANAGED, "mode": "coordinate"}
+    a, draft = ({"type": "agent", "agent_id": i} for i in ("li-a", "li-draft"))
     store("li-inner", {**team, "name": "inner", "members": [a]})
     nested = {"type": "team", "team_id": "li-inner"}
-    store("li-outer", {**team, "name": "outer", "members": [a, secret, nested]})
+    store("li-outer", {**team, "name": "outer", "members": [a, draft, nested]})
+    store(
+        "li-hers",
+        {**team, "name": "hers", "members": [a]},
+        owner="eve",
+        publish=False,
+    )
 
-    for caller in (None, "adam", "eve"):
+    for caller, listed in (
+        (None, {"li-inner", "li-outer", "li-hers"}),
+        ("adam", {"li-inner", "li-outer"}),
+        ("eve", {"li-inner", "li-outer", "li-hers"}),
+    ):
         rows = [
             r
             for r in list_team_components(get_postgres_db(), user_id=caller)
@@ -161,9 +172,30 @@ def test_teams_build_with_the_members_the_caller_may_see(
             c["id"]: c
             for c in _both(teams_mod, "get_teams_from_components", rows, user_id=caller)
         }
-        assert [m["id"] for m in built["li-outer"]["members"]] == ["li-a", "li-inner"]
-        [inner] = [m for m in built["li-outer"]["members"] if m["id"] == "li-inner"]
-        assert [m["id"] for m in inner["members"]] == ["li-a"]
+        assert set(built) == listed
+        members = built["li-outer"]["members"]
+        assert [m["id"] for m in members] == ["li-a", "li-inner"]
+        assert [m["id"] for m in members[-1]["members"]] == ["li-a"]
+
+
+def test_a_page_is_the_callers_own(
+    bound_engine: Engine, store: Callable[..., None]
+) -> None:
+    store("li-shared", _agent("li-shared"), owner="eve")
+    store("li-hers", _agent("li-hers"), owner="eve", publish=False)
+    store("li-his", _agent("li-his"), owner="adam", publish=False)
+    for caller, expected in (
+        ("adam", {"li-shared", "li-his"}),
+        ("eve", {"li-shared", "li-hers"}),
+        (None, {"li-shared", "li-hers", "li-his"}),
+    ):
+        rows = [
+            r
+            for r in list_agent_components(get_postgres_db(), user_id=caller)
+            if r["component_id"].startswith("li-")
+        ]
+        built = _both(agents_mod, "get_agents_from_components", rows)
+        assert {c["id"] for c in built} == expected
 
 
 def test_a_longer_page_takes_no_more_queries(
