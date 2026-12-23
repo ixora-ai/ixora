@@ -7,6 +7,7 @@ path.
 
 from __future__ import annotations
 
+import gc
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -28,6 +29,11 @@ def pytest_configure(config: pytest.Config) -> None:
     modules that read ``settings`` at import time (``agents.config``) are
     built without it too.
     """
+    # The route tests build a whole AgentOS app each, which leaves millions of
+    # live objects: with Python's default thresholds a quarter of the run is
+    # garbage collection.
+    gc.set_threshold(50_000, 20, 20)
+
     from config.settings import Settings
 
     for cls in (Settings, *(f.annotation for f in Settings.model_fields.values())):
