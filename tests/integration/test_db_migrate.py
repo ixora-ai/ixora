@@ -192,3 +192,41 @@ def test_ensure_company_tables_creates_company_queue_and_file_tables(
     finally:
         with test_engine.begin() as conn:
             conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+
+
+def test_ensure_findings_index_adds_the_index_to_an_older_table(
+    test_engine: Engine,
+) -> None:
+    """agno 3.3.5 declares the index only on a Findings table it creates."""
+    from agno.db.postgres import PostgresDb
+
+    from db.migrate import ensure_findings_index
+
+    schema = f"findings_{uuid4().hex[:8]}"
+    db = PostgresDb(db_engine=test_engine, db_schema=schema)
+    table = db.findings_table_name
+    index = f"idx_{table}_goal_id"
+
+    def definition() -> str | None:
+        with test_engine.connect() as conn:
+            return conn.execute(
+                text(
+                    "SELECT indexdef FROM pg_indexes "
+                    "WHERE schemaname = :schema AND indexname = :index"
+                ),
+                {"schema": schema, "index": index},
+            ).scalar()
+
+    try:
+        ensure_findings_index(db)  # no table: nothing to do
+        db._get_table(table_type="findings", create_table_if_not_found=True)
+        by_agno = definition()
+        assert by_agno is not None
+        with test_engine.begin() as conn:
+            conn.execute(text(f'DROP INDEX "{schema}"."{index}"'))
+        ensure_findings_index(db)
+        ensure_findings_index(db)  # idempotent
+        assert definition() == by_agno
+    finally:
+        with test_engine.begin() as conn:
+            conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))

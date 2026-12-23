@@ -24,6 +24,8 @@ on first use where no lifespan runs, and its migrations do not cover them.
 The Company tables come last (:func:`ensure_company_tables`), after the
 manager: agno 3.3's migration renames the 3.2 Products tables to Goals, and
 agno refuses to create a Goals table while that rename is pending.
+It also adds the index agno 3.3.5 declares only on a new Findings table
+(:func:`ensure_findings_index`).
 Ixora's own tables are brought current here too: the ``ixora_skills`` store
 (``skills.store.migrate_skills_table``) and the ``ixora`` schema, which syncs
 only when its stored fingerprint is stale (``db.tables.ensure_ixora_tables``).
@@ -54,6 +56,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from agno.db.migrations.manager import MigrationManager
 from agno.db.postgres import PostgresDb
+from agno.db.utils import bound_index_name
 from agno.utils.log import log_info
 from agno.vectordb.pgvector import PgVector
 from sqlalchemy import func, select, text
@@ -166,6 +169,36 @@ def ensure_metrics_tables(db: PostgresDb | None = None) -> None:
             db._get_table(table_type=table_type, create_table_if_not_found=True)
 
 
+def ensure_findings_index(db: PostgresDb | None = None) -> None:
+    """Create agno 3.3.5's index of the unacknowledged Findings of a Goal, on
+    a Findings table an earlier agno created. agno counts them for each Goal
+    it lists, and declares the index only on a new table. A table that has the
+    index, or does not exist yet, gets no DDL.
+    """
+    db = db or get_postgres_db()
+    schema, table = db.db_schema, db.findings_table_name
+    index = bound_index_name("PostgresDb", f"idx_{table}_goal_id")
+    with db.db_engine.begin() as conn:
+        conn.execute(select(func.pg_advisory_xact_lock(SYNC_LOCK_KEY)))
+        missing = conn.execute(
+            text(
+                "SELECT to_regclass(:table) IS NOT NULL AND NOT EXISTS "
+                "(SELECT 1 FROM pg_indexes WHERE schemaname = :schema "
+                "AND indexname = :index)"
+            ),
+            {"table": f'"{schema}"."{table}"', "schema": schema, "index": index},
+        ).scalar_one()
+        if not missing:
+            return
+        log_info(f"Creating index {index} on {schema}.{table}")
+        conn.execute(
+            text(
+                f'CREATE INDEX IF NOT EXISTS "{index}" ON "{schema}"."{table}" '
+                "(goal_id) WHERE acknowledged_at IS NULL"
+            )
+        )
+
+
 def ensure_company_tables(db: PostgresDb | None = None) -> None:
     """Create the tables agno's Company OS, its durable run queue and its
     file store use in ``db`` (default: the main database) when they are
@@ -207,6 +240,7 @@ def ensure_company_tables(db: PostgresDb | None = None) -> None:
             db._get_table(table_type=table_type, create_table_if_not_found=True)
         db.ensure_jobs_table()
         DbFileSystem(db=db)._ensure_table()
+    ensure_findings_index(db)
 
 
 async def _migrate_databases() -> None:

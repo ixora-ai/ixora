@@ -56,7 +56,7 @@ rg -U -n --type py 'from agno[\w.]* import (\([^)]*|[^\n(]*)\b_[a-z]|agno[\w.]*\
   app agents auth runtime registry skills connections vault knowledge learning db
 ```
 
-`-U` matters: `app/mcp_async/tools.py` imports five private `agno.os.mcp` helpers inside one parenthesized import. An import alias such as `as _agno_get_model` also matches; skip it.
+`-U` matters: `app/mcp_runs.py` imports private `agno.os.mcp` helpers inside one parenthesized import. An import alias such as `as _agno_get_model` also matches; skip it.
 
 ## Not worth borrowing at this scale
 
@@ -72,7 +72,7 @@ rg -U -n --type py 'from agno[\w.]* import (\([^)]*|[^\n(]*)\b_[a-z]|agno[\w.]*\
 - agno decides a service-account token on its stored scopes and never applies a managed role to it. `auth/service_accounts.py:resync` keeps the stored scopes equal to the role, so any change to a role's scopes, an owner's role or a mint goes through it.
 - A token carries no scopes except an admin's `agent_os:admin` (`trust_token_scopes=True`). `auth/caller.py` copies a person's role scopes onto `request.state.scopes` so agno's schedule and approval gates see them.
 - Every route needs a policy in `auth/scopes.py`. An unmapped route answers 403 `route_unmapped` to everyone but admins, and `tests/http/test_route_scopes.py` fails.
-- agno gates only its built-in MCP tools. A custom tool passed through `MCPConfig(tools=...)` gets no scope or ownership check; apply the built-ins' gates yourself, as `app/mcp_async/tools.py` does.
+- agno gates only its built-in MCP tools. A custom tool passed through `MCPConfig(tools=...)` gets no scope or ownership check; apply the built-ins' gates yourself, as `app/mcp_runs.py` does.
 - Build databases only through `db.get_postgres_db()`. agno's registry dedupes databases by `id` and warns about every distinct instance that shares one.
 - The registry rehydrates a DB-backed agent's stored tools by toolkit name and function name, and its stored model by exact `(id, provider, name)`. A toolkit missing from `create_registry()` does not come back, and a model whose `name` or `provider` changes orphans every stored config (see `agents/base.py:_endpoint_model`).
 - agno falls back to `os.environ` for credentials, and a value set only in `.env` is visible to pydantic-settings but not to agno. Pass typed settings to agno constructors explicitly (`agents/utils/toolsets.py:slack_tools`).
