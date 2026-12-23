@@ -15,11 +15,13 @@ from app.mcp_tools.server import PUBLISHED_INSTRUCTIONS
 from app.mcp_tools.service import RUN_TOOLS
 from tests.integration.test_mcp_runs import (  # noqa: F401
     RAN,
+    RELEASE,
     SLOW_SECONDS,
     SQL,
     McpClient,
     Serve,
     _ref,
+    _settle,
     _yes,
     serve,
 )
@@ -58,23 +60,24 @@ def test_a_published_tool_runs_as_run_agent_does(serve: Serve, queue: bool) -> N
             RAN.clear()
             assert client.call(name, message="hello")["content"] == "ANSWER"
 
-            run = client.call(name, message="slow")
+            RELEASE.clear()
+            run = client.call(name, message="held")
             assert run["status"] == "RUNNING"
-            while run["status"] == "RUNNING":
-                run = client.call("get_run", **_ref(run, ids))
-            assert run["content"] == "ANSWER"
+            RELEASE.set()
+            assert _settle(client, run, ids)["content"] == "ANSWER"
 
             began = time.monotonic()
             whole = client.call(name, message="slow", background=False)
             assert whole["status"] == "COMPLETED"
             assert time.monotonic() - began >= SLOW_SECONDS
 
-            paused = client.call(name, message="write")
+            paused = _settle(client, client.call(name, message="write"), ids)
             assert paused["status"] == "PAUSED"
             assert SQL in paused["content"]
             done = client.call(
                 "continue_run", requirements=_yes(paused), **_ref(paused, ids)
             )
+            done = _settle(client, done, ids)
             assert (done["status"], done["content"]) == ("COMPLETED", "ANSWER")
             assert RAN == [SQL]
 

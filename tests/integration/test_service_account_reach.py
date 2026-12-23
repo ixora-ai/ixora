@@ -70,6 +70,7 @@ OURS = (
     "retired",
     "sa-made",
     "described",  # test_mcp_tools.py
+    "solo",  # test_mcp_tools.py
 )
 DRAFTS = ("order-draft", "other-draft", "ops-draft")
 _JSON = {"Accept": "application/json, text/event-stream"}
