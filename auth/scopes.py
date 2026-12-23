@@ -248,8 +248,9 @@ LISTINGS: dict[str, str] = {"GET /agents:runtime": "agents"}
 # Authenticated, no scope: who-am-I, the scope catalog, the roles the caller
 # may see, a person's own login link, the published MCP tools they may run, and
 # MCP. Each MCP tool checks the scopes of the REST route it stands
-# for: agno's built-in tools themselves, ixora's async tools through the same
-# agno helpers (app/mcp_async). A custom MCP tool without that gate is open to
+# for: agno's built-in tools themselves, ixora's run tools and the published
+# tools through the same agno helpers (app/mcp_runs.py). A custom MCP tool
+# without that gate is open to
 # every authenticated caller. The A2A interface (on only with A2A_INTERFACE)
 # maps no scope: agno authorizes each A2A method inside its route
 # (``agents:read`` or ``agents:run`` on the entity).
