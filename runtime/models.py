@@ -69,6 +69,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Connection, Engine
 
 from auth.principals import Principal
+from db import listing
 from db.engine import get_engine
 from db.tables import (
     agent_wiring,
@@ -206,7 +207,7 @@ def catalog_entries(engine: Engine | None = None) -> list[CatalogEntry]:
 
 def catalog_model_ids() -> list[str]:
     """The model IDs of :func:`catalog_entries`, in order."""
-    return [e.model for e in catalog_entries()]
+    return listing.once("models", lambda: [e.model for e in catalog_entries()])
 
 
 def provider_source(prefix: str) -> ProviderSource | None:
@@ -474,6 +475,9 @@ class ModelWiring:
         wanted = list(agent_ids)
         if not wanted:
             return {}
+        ahead = listing.current()
+        if self._engine is None and ahead is not None and ahead.ids.issuperset(wanted):
+            return {i: ahead.overrides[i] for i in wanted if i in ahead.overrides}
         with self._db().connect() as db:
             rows = db.execute(
                 select(agent_wiring.c.agent_id, agent_wiring.c.model).where(

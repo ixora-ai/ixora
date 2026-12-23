@@ -33,6 +33,7 @@ from datetime import datetime
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 
+from db import listing
 from db.engine import get_engine
 from db.tables import file_stores
 from filesystems.attach import NOTES_STORE
@@ -102,7 +103,7 @@ def _refuse_private(store: FileStore, agent_id: str, agent_owner: str | None) ->
 def check_attach(name: str, agent_id: str, agent_owner: str | None) -> None:
     """Refuse ``agent_id`` (owned by ``agent_owner``) attaching ``name`` when
     the store is private to another owner. A name nobody claimed is open."""
-    store = get(name)
+    store = listing.once(("store", name), lambda: get(name))
     if store is not None:
         _refuse_private(store, agent_id, agent_owner)
 

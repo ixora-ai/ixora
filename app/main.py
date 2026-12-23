@@ -8,6 +8,7 @@ Run:
     uvicorn app.main:app --host 0.0.0.0 --port 8000
 """
 
+import gc
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -94,10 +95,20 @@ app = agent_os.get_app()
 _agno_lifespan = app.router.lifespan_context
 
 
+def _settle_memory() -> None:
+    """Take what the boot built, which stays until the process ends, out of
+    garbage collection, and collect less often: a full collection stops every
+    request while it walks all of it."""
+    gc.collect()
+    gc.freeze()
+    gc.set_threshold(10_000, 20, 50)
+
+
 @asynccontextmanager
 async def _lifespan(started: Any) -> AsyncIterator[Any]:
     async with _agno_lifespan(started) as state:
         await check_scheduler_account(agent_os)
+        _settle_memory()
         yield state
 
 

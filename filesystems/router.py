@@ -41,10 +41,9 @@ class PrivacyRequest(BaseModel):
 
 
 def _attached(request: Request) -> dict:
-    from runtime.agents import stored_agents
+    from runtime.agents import file_markers
 
-    visible = stored_agents(get_scoped_user_id(request), exclude=())
-    return attachments((agent.id, agent.config) for agent in visible)
+    return attachments(file_markers(get_scoped_user_id(request)))
 
 
 def _get(name: str) -> stores.FileStore:

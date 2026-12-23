@@ -375,5 +375,6 @@ def test_the_boot_checks_the_scheduler_account_after_agnos_startup() -> None:
     assert ast.unparse(inside.items[0].context_expr) == "_agno_lifespan(started)"
     assert [ast.unparse(statement) for statement in inside.body] == [
         "await check_scheduler_account(agent_os)",
+        "_settle_memory()",
         "yield state",
     ]

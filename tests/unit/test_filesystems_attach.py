@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,9 @@ from agno.db.sqlite import SqliteDb
 from agno.fs import FileSystem
 from agno.fs.errors import InvalidPathError
 from agno.fs.toolkit import FileSystemTools
+from agno.run import RunContext
 from agno.tools.company_files import CompanyFileTools
+from agno.tools.function import FunctionCall
 
 from config import settings
 from filesystems import attach, stores
@@ -183,3 +186,62 @@ def test_store_filesystem_is_an_agno_filesystem(db: SqliteDb) -> None:
     assert isinstance(
         attach.store_filesystem({"scope": "agent"}, "perf-watch"), FileSystem
     )
+
+
+def test_agents_share_the_toolkit_of_a_shared_store(db: SqliteDb) -> None:
+    """agno keeps a tool's schema and a file's write locks on the toolkit's
+    objects; an agent's own store is still its own."""
+    notes = {
+        "company": "read",
+        "store": {"scope": "shared", "name": stores.NOTES_STORE},
+    }
+    first = attach.file_tools(notes, "perf-watch", _no_owner)
+    second = attach.file_tools(notes, "perf-report", _no_owner)
+    assert [a is b for a, b in zip(first, second, strict=True)] == [True, True]
+
+    own = {"store": {"scope": "agent"}}
+    [mine] = attach.file_tools(own, "perf-watch", _no_owner)
+    [other] = attach.file_tools(own, "perf-report", _no_owner)
+    assert (mine.fs.namespace, other.fs.namespace) == (
+        "agent/perf-watch",
+        "agent/perf-report",
+    )
+
+
+def test_a_user_store_keeps_people_apart_on_the_shared_toolkit(db: SqliteDb) -> None:
+    """Two people run one agent at once, and another agent beside it: each
+    reads back what they wrote, though the runs share one toolkit object."""
+    marker = {"store": {"scope": "user"}}
+
+    async def one(agent_id: str, user: str) -> str:
+        [toolkit] = attach.file_tools(marker, agent_id, _no_owner)
+        context = RunContext(run_id=f"{agent_id}-{user}", session_id="s", user_id=user)
+        functions = toolkit.get_async_functions()
+        mine = f"{agent_id} for {user}"
+        for tool, arguments in (
+            ("write_file", {"path": "a.md", "content": mine}),
+            ("read_file", {"path": "a.md"}),
+        ):
+            function = functions[tool]._per_run_copy()
+            function._run_context = context
+            function.process_entrypoint()
+            call = FunctionCall(function=function, arguments=arguments)
+            await asyncio.sleep(0)
+            result = await call.aexecute()
+            assert result.status == "success", result.error
+        return str(result.result)
+
+    async def everyone() -> list[str]:
+        runs = [one(a, u) for a in ("watch", "report") for u in ("adam", "eve")]
+        return await asyncio.gather(*runs)
+
+    found = asyncio.run(everyone())
+    [first] = attach.file_tools(marker, "watch", _no_owner)
+    [again] = attach.file_tools(marker, "watch", _no_owner)
+    assert first is again
+    for text, (agent_id, user) in zip(
+        found,
+        [(a, u) for a in ("watch", "report") for u in ("adam", "eve")],
+        strict=True,
+    ):
+        assert f"{agent_id} for {user}" in text

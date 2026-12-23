@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from functools import lru_cache
 from typing import Any, Literal
 
 logger = logging.getLogger(__name__)
@@ -80,25 +81,46 @@ def namespace(scope: str, agent_id: str, name: str | None) -> str:
 
 
 def _company_tools(access: str) -> list[Any]:
-    from agno.tools.company_files import CompanyFileTools
-
     from app.company_tools import _token_mode
     from config import settings
     from db import get_postgres_db
 
     if not settings.features.company:
         return []
-    read_only = access == "read"
+    return [_company_toolkit(get_postgres_db(), access == "read", _token_mode())]
+
+
+# The two toolkits below are shared by every agent that attaches them (see
+# "Listings" in ``app._agent_load``): agno resolves the caller on each call.
+@lru_cache(maxsize=8)
+def _company_toolkit(db: Any, read_only: bool, user_isolation: bool) -> Any:
+    from agno.tools.company_files import CompanyFileTools
+
     toolkit = CompanyFileTools(
-        get_postgres_db(),
-        user_isolation=_token_mode(),
+        db,
+        user_isolation=user_isolation,
         include_tools=list(COMPANY_READ_TOOLS) if read_only else None,
     )
     toolkit.instructions = COMPANY_INSTRUCTIONS.format(
         write="" if read_only else COMPANY_WRITE
     )
     toolkit.add_instructions = True
-    return [toolkit]
+    return toolkit
+
+
+@lru_cache(maxsize=512)
+def _store_toolkit(
+    db: Any, scope: str, name: str | None, access: str | None, agent_id: str
+) -> Any:
+    from agno.fs.toolkit import FileSystemTools
+
+    fs = store_filesystem({"scope": scope, "name": name, "access": access}, agent_id)
+    if fs.read_only:
+        return fs.tools(add_instructions=True)
+    return fs.tools(
+        add_instructions=True,
+        include_tools=[*FileSystemTools.DEFAULT_TOOLS, "check_lines"],
+    )
 
 
 def store_filesystem(store: Mapping[str, Any], agent_id: str) -> Any:
@@ -118,23 +140,24 @@ def store_filesystem(store: Mapping[str, Any], agent_id: str) -> Any:
 
 
 def _store_tools(store: Mapping[str, Any], agent_id: str, owner: Any) -> list[Any]:
-    from agno.fs.toolkit import FileSystemTools
+    from db import get_postgres_db
+    from filesystems.stores import RESERVED, StorePrivate, check_attach
 
-    if store.get("scope") == "shared":
-        from filesystems.stores import StorePrivate, check_attach
-
+    # The instance's own stores are open to every agent, always.
+    if store.get("scope") == "shared" and store.get("name") not in RESERVED:
         try:
             check_attach(str(store.get("name")), agent_id, owner())
         except StorePrivate as exc:
             logger.warning("Agent %r gets no file store: %s", agent_id, exc)
             return []
-    fs = store_filesystem(store, agent_id)
-    if fs.read_only:
-        return [fs.tools(add_instructions=True)]
+    scope = str(store["scope"])
     return [
-        fs.tools(
-            add_instructions=True,
-            include_tools=[*FileSystemTools.DEFAULT_TOOLS, "check_lines"],
+        _store_toolkit(
+            get_postgres_db(),
+            scope,
+            store.get("name"),
+            store.get("access"),
+            "" if scope == "shared" else agent_id,
         )
     ]
 

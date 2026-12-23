@@ -321,9 +321,11 @@ def test_stored_agents_page_through_what_the_caller_sees(
 
     monkeypatch.setattr(agents_mod, "get_postgres_db", _Db)
     monkeypatch.setattr(agents_mod, "_COMPONENT_PAGE", 2)
-    monkeypatch.setattr(agents_mod, "_current_configs", current_configs)
+    monkeypatch.setattr(agents_mod, "current_configs", current_configs)
 
-    stored = agents_mod.stored_agents("adam", exclude=["code"])
+    stored = agents_mod.stored_agents(
+        agents_mod.stored_components("adam", exclude=["code"])
+    )
 
     assert [(a.id, a.name, a.version, a.owner) for a in stored] == [
         ("a0", "A0", 2, "adam"),
