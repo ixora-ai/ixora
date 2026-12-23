@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from agno.db.in_memory import InMemoryDb
 from agno.os import AgentOS
-from agno.os.mcp import build_mcp_server
+from agno.os import mcp as agno_mcp
 from agno.registry import Registry
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -161,25 +161,25 @@ def test_mcp_server_card_names_the_server_and_trusts_no_forwarded_host(
     ]
 
 
-# The tool surface /mcp serves: agno's 8 default tools plus ixora's 4 async ones.
-_DEFAULT_TOOLS = {
+# The tool surface /mcp serves: agno's 8 default tools, with Ixora's run_agent
+# and run_team in place of agno's, and get_run.
+_TOOLS = {
     "get_agentos_config",
     "run_agent",
     "run_team",
     "run_workflow",
+    "get_run",
     "continue_run",
     "cancel_run",
     "get_sessions",
     "get_session_runs",
 }
-_KICKOFF_TOOLS = {"run_agent_async", "run_team_async"}
-_POLL_TOOLS = {"get_run_status", "get_run_result"}
-_KICKOFF_HINTS = {
+_RUN_HINTS = {
     "readOnlyHint": False,
     "destructiveHint": True,
     "openWorldHint": True,
 }
-_POLL_HINTS = {
+_READ_HINTS = {
     "readOnlyHint": True,
     "destructiveHint": False,
     "idempotentHint": True,
@@ -190,7 +190,7 @@ _POLL_HINTS = {
 async def _mcp_client_view(agent_os: AgentOS) -> tuple[str, str, dict[str, Any]]:
     """The server name, instructions and tools an MCP client sees, read through
     an in-memory client: no host guard, no session handshake over HTTP."""
-    async with Client(build_mcp_server(agent_os)) as client:
+    async with Client(agno_mcp.build_mcp_server(agent_os)) as client:
         tools = {tool.name: tool for tool in await client.list_tools()}
         assert client.server_info is not None
         return client.server_info.name, client.instructions or "", tools
@@ -202,17 +202,16 @@ def _hints(tool: Any) -> dict[str, bool]:
     return tool.annotations.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
-async def test_mcp_serves_the_twelve_tools_with_annotations(
+async def test_mcp_serves_nine_tools_with_annotations(
     build_os: Callable[[str], AgentOS],
 ) -> None:
     _, _, tools = await _mcp_client_view(build_os("AgentOS"))
 
-    assert set(tools) == _DEFAULT_TOOLS | _KICKOFF_TOOLS | _POLL_TOOLS
-    assert len(tools) == 12
-    for name in _KICKOFF_TOOLS:
-        assert _hints(tools[name]) == _KICKOFF_HINTS, name
-    for name in _POLL_TOOLS:
-        assert _hints(tools[name]) == _POLL_HINTS, name
+    assert set(tools) == _TOOLS
+    for name in ("run_agent", "run_team"):
+        assert _hints(tools[name]) == _RUN_HINTS, name
+        assert "background" in tools[name].input_schema["properties"], name
+    assert _hints(tools["get_run"]) == _READ_HINTS
     # A hint left unset reads as the protocol default, which for a tool that
     # can write is "destructive but not read-only": every tool states them all.
     for name, tool in tools.items():
@@ -232,11 +231,10 @@ async def test_mcp_instructions_name_tools_the_server_serves(
         "get_agentos_config",
         "run_agent",
         "run_team",
-        "run_agent_async",
-        "run_team_async",
-        "get_run_status",
-        "get_run_result",
+        "get_run",
         "continue_run",
+        "cancel_run",
+        "get_session_runs",
     ):
         assert name in instructions
         assert name in tools

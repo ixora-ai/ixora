@@ -362,6 +362,8 @@ def test_ensure_company_tables_creates_each_table_under_the_sync_lock(
             self.db.calls.append(("fs", {}))
 
     monkeypatch.setattr(agno.fs.db, "DbFileSystem", FileSystem)
+    # It reads the catalog of a real database (tests/integration/test_db_migrate.py).
+    monkeypatch.setattr("db.migrate.ensure_findings_index", lambda db: None)
     ensure_company_tables(db)  # type: ignore[arg-type]
 
     [(_, params)] = [call for call in db.calls if call[0] == "lock"]
@@ -430,6 +432,7 @@ def test_boot_asks_agno_only_for_table_types_it_has(
         "DbFileSystem",
         lambda db: SimpleNamespace(_ensure_table=lambda: None),
     )
+    monkeypatch.setattr(migrate, "ensure_findings_index", lambda db: None)
     db = Db()
     getattr(migrate, ensure)(db)
     assert db.asked

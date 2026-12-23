@@ -510,7 +510,7 @@ def test_an_mcp_tool_call_by_a_token_writes_both_rows(served: SimpleNamespace) -
         account,
         "tools/call",
         {
-            "name": "run_agent_async",
+            "name": "run_agent",
             "arguments": {"agent_id": ORDERS, "message": "hi"},
         },
         session,

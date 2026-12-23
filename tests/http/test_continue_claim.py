@@ -655,9 +655,11 @@ def test_two_mcp_continues_of_one_paused_run_run_its_call_once(
 
         first, second = _together(gate, send(2), send(3))
 
-    assert not first.get("isError"), first
+    # agno shares the first continue's result with the second.
+    for result in (first, second):
+        assert not result.get("isError"), result
+        assert result["structuredContent"]["status"] == "COMPLETED"
     assert ran == [DELETE]
-    _mcp_refused(second, "run_continue_in_progress")
 
 
 def _mcp_refused(result: dict[str, Any], error_id: str) -> None:
@@ -668,7 +670,7 @@ def _mcp_refused(result: dict[str, Any], error_id: str) -> None:
         assert _IN_PROGRESS in part["text"]
 
 
-def test_an_mcp_continue_whose_client_left_keeps_its_claim(
+def test_an_mcp_continue_whose_client_left_answers_the_retry(
     build: Callable[..., FastAPI],
     child: Agent,
     callers: Callers,
@@ -677,10 +679,9 @@ def test_an_mcp_continue_whose_client_left_keeps_its_claim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The continue keeps executing after its POST ends (a client timeout, a
-    dropped connection): on agno 3.3.3 the MCP tool awaits it in a task
-    agno shields from the call's cancellation, for a component that stores its
-    runs, as Ixora's do. The claim is held in that task, so a retry is still
-    refused."""
+    dropped connection): agno shields it from the call's cancellation, for a
+    component that stores its runs, as Ixora's do. A retry waits for it and
+    gets its result."""
     monkeypatch.setattr(models_mod, "_followers", [])
     monkeypatch.setattr(runtime.guard, "_conversion_refusal", lambda *_: None)
     app = build(agents=[child])
@@ -722,7 +723,8 @@ def test_an_mcp_continue_whose_client_left_keeps_its_claim(
 
     assert not entered
     assert ran == [DELETE]
-    _mcp_refused(second, "run_continue_in_progress")
+    assert not second.get("isError"), second
+    assert second["structuredContent"]["status"] == "COMPLETED"
 
 
 def test_a_person_at_their_claim_cap_is_refused_and_another_is_not(

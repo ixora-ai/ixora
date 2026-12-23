@@ -37,7 +37,8 @@ Who claims:
 - :func:`install_continue_claim`, around agno's ``continue_paused_run``
   service: the MCP ``continue_run`` tool and the A2A continue. The claim is
   held where the continue executes, so it outlives an MCP request whose
-  client left. A second continue is a tool error.
+  client left. A second continue is a tool error, or, sent to the same
+  process over MCP, gets the first one's result (agno's ``_continue_once``).
 - :mod:`app.assistant_approvals`, around each continue of a child run that
   Ixora Assistant approves or rejects (the service claim inside it is the
   same claim).
@@ -57,6 +58,7 @@ from contextvars import ContextVar
 from typing import Any
 from urllib.parse import unquote
 
+from agno.agent import Agent
 from agno.os.middleware.user_scope import get_scoped_user_id
 from agno.os.services import runs as run_service
 from agno.team import Team
@@ -72,6 +74,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.asgi import buffered, form_field
 from app.errors import ApiError
+from app.queued_runs import ContinueRefused, hand_over_answers, settled, ticket_status
 from auth.context import current_principal
 from db.session import get_postgres_db
 from runtime.override import RunRoute, run_route
@@ -399,20 +402,18 @@ def _readable_run(run_id: str, request: Request) -> dict[str, Any] | None:
 # --------------------------------------------------------------------------
 
 
-class ContinueRefused(Exception):
-    """A continue through agno's service that the claim refuses. The message
-    starts with the error id, as the tool error shows it."""
-
-    def __init__(self, error_id: str, detail: str) -> None:
-        super().__init__(f"{error_id}: {detail}")
-
-
 ContinueService = Callable[..., Awaitable[Any]]
 
 
 def claimed(continue_paused_run: ContinueService) -> ContinueService:
     """``continue_paused_run`` with the run claimed while it executes, for an
-    agent or team run."""
+    agent or team run.
+
+    agno's service refuses a run that rode the durable queue. Its answers go
+    to its ticket instead, and a queue worker continues it. The claim is held
+    for the hand-over alone, since the ticket takes one continue; then the
+    call waits for the run, and returns it as stored, still running if it is.
+    """
 
     @functools.wraps(continue_paused_run)
     async def claimed_continue(component: Any, *, run_id: str, **kwargs: Any) -> Any:
@@ -432,20 +433,59 @@ def claimed(continue_paused_run: ContinueService) -> ContinueService:
                 route = None
                 if not isinstance(component, Team):
                     route = await _continue_route(component, run_id, kwargs)
-                reset = run_route.set(route)
-                try:
-                    return await continue_paused_run(component, run_id=run_id, **kwargs)
-                finally:
-                    run_route.reset(reset)
+                if not await _handed_over(component, run_id, kwargs):
+                    reset = run_route.set(route)
+                    try:
+                        return await continue_paused_run(
+                            component, run_id=run_id, **kwargs
+                        )
+                    finally:
+                        run_route.reset(reset)
         except RunClaimed as exc:
             raise ContinueRefused("run_continue_in_progress", str(exc)) from None
         except TooManyClaims as exc:
             raise ContinueRefused("run_continue_limit", str(exc)) from None
         except ClaimsBusy as exc:
             raise ContinueRefused("run_continue_busy", str(exc)) from None
+        session_id, user_id = kwargs.get("session_id"), kwargs.get("user_id")
+        run = await settled(component, run_id, session_id, user_id)
+        if run is None:
+            run = await component.aget_run_output(
+                run_id=run_id, session_id=session_id, user_id=user_id
+            )
+        return run
 
     claimed_continue.__ixora_claimed__ = True  # type: ignore[attr-defined]
     return claimed_continue
+
+
+async def _handed_over(component: Any, run_id: str, kwargs: dict[str, Any]) -> bool:
+    """Whether the run's queue ticket took the answers of this continue."""
+    if not isinstance(component, (Agent, Team)):
+        return False
+    requirements = kwargs.get("requirements")
+    if not requirements:
+        if await ticket_status(run_id) == "paused":
+            raise ContinueRefused(
+                "run_needs_answers",
+                f"Run {run_id} waits for a decision. Send its requirements with "
+                "an answer in each one.",
+            )
+        return False
+    # agno's service makes this check for a run it continues itself.
+    await run_service._refuse_a_replayed_answer(
+        component,  # type: ignore[arg-type]
+        run_id,
+        kwargs.get("session_id"),
+        kwargs.get("user_id"),
+        requirements,
+    )
+    parsed = run_service.parse_run_requirements(requirements) or []
+    if not await hand_over_answers(component, run_id, parsed):
+        return False
+    if (accepted := kwargs.get("on_accepted")) is not None:
+        accepted()
+    return True
 
 
 async def _continue_route(

@@ -62,7 +62,7 @@ since agno 3.3) is approved here the same way: ``check_background_run``
 returns its ``PAUSED`` state in the runner's shape, and its session is the
 one the checks above expect. With the durable queue on (the default) the run
 rode the queue, which owns its continue, so the answered calls go to the
-run's ticket (``acontinue_via_queue``, as the continue route does with
+run's ticket (:func:`app.queued_runs.hand_over_answers`, as the continue route does with
 ``background=true``), with the person's authority as that route stamps it
 (tool permissions not enforced, as for an HTTP request), which the worker
 continues the run under. The tool then returns ``status`` ``PENDING``, and
@@ -82,11 +82,6 @@ from dataclasses import replace
 from typing import Any
 
 from agno.agent import Agent
-from agno.os.job_queue import (
-    acontinue_via_queue,
-    get_active_queue_worker,
-    payload_is_queueable,
-)
 from agno.os.services import runs as run_service
 from agno.os.services import sessions as session_service
 from agno.run import RunContext
@@ -100,6 +95,7 @@ from agno.team import Team
 from agno.tools import tool
 from agno.tools.studio_runner import StudioRunnerTools
 
+from app.queued_runs import ContinueRefused, hand_over_answers
 from app.run_claims import ClaimsBusy, RunClaim, RunClaimed
 
 logger = logging.getLogger(__name__)
@@ -257,49 +253,17 @@ async def _paused_child(
 
 
 async def _continue_queued(
-    component: Any, component_type: str, run_id: str, requirements: list[Any]
-) -> dict[str, Any] | None:
+    component: Any, run_id: str, requirements: list[Any]
+) -> bool:
     """Hand the answered ``requirements`` to the durable ticket of a run that
-    rode the queue, as its continue route does with ``background=true``; the
-    ticket carries the caller's authority to the worker. ``None`` when no
-    paused ticket owns the run, so it continues inline."""
-    worker = get_active_queue_worker()
-    if worker is None:
-        return None
-    # The shapes the agent and team continue routes give the ticket.
-    payload: dict[str, Any] = (
-        {"updated_tools": [r.tool_execution.to_dict() for r in requirements]}
-        if component_type == "agent"
-        else {"requirements": [r.to_dict() for r in requirements]}
-    )
-    if not payload_is_queueable(payload):
-        return {"error": "The answered calls cannot be stored on the run's queue."}
+    rode the queue. False when no paused ticket owns the run, so it continues
+    inline."""
     # The authority the continue route stamps: the person's, as an HTTP
     # request carries it (a chat turn's tool calls enforce tool permissions).
     authority = current_authorization()
     stamped = authority and replace(authority, enforce_tools=False)
     with authorization_scope(lambda: stamped):
-        continued = await acontinue_via_queue(
-            worker,
-            run_id,
-            payload,
-            component_type=component_type,
-            component_id=str(component.id),
-        )
-    if continued is None:
-        return None
-    outcome = continued.get("outcome")
-    if outcome == "queued":
-        return {"status": "PENDING"}
-    if outcome == "settling":
-        return {"error": "The run is between two steps. Try again in a moment."}
-    return {
-        "error": (
-            "Another continue of this run was accepted first; this one was not applied."
-            if outcome == "attach"
-            else f"The run cannot be continued (its queue status: {outcome})."
-        )
-    }
+        return await hand_over_answers(component, run_id, requirements)
 
 
 async def _continue(
@@ -312,16 +276,13 @@ async def _continue(
 ) -> str:
     id_key = f"{component_type}_id"
     try:
-        queued = await _continue_queued(component, component_type, run_id, requirements)
-        if queued is not None:
-            if "error" in queued:
-                return json.dumps(queued)
+        if await _continue_queued(component, run_id, requirements):
             return json.dumps(
                 {
                     id_key: str(component.id),
                     "run_id": run_id,
                     "session_id": session_id,
-                    **queued,
+                    "status": "PENDING",
                 }
             )
         result = await run_service.continue_paused_run(
@@ -331,6 +292,8 @@ async def _continue(
             user_id=run_context.user_id,
             requirements=requirements,
         )
+    except ContinueRefused as exc:
+        return json.dumps({"error": exc.detail})
     except Exception as exc:
         # The run tools' rule: a failed run is a tool result, never a crash.
         logger.exception("Failed to continue run %s", run_id)

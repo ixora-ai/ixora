@@ -42,11 +42,13 @@ logger = logging.getLogger(__name__)
 MCP_INSTRUCTIONS = (
     "Ixora runs AI agents and teams that work on databases, IBM i included. "
     "Call get_agentos_config first: it lists the agents, teams and workflows you can run, with their ids. "
-    "run_agent and run_team wait for the reply. A run whose call times out or disconnects keeps running: "
-    "read its result with get_session_runs, or stop it with cancel_run; do not start it again. "
-    "If your client times out sooner than a run takes, start it with run_agent_async or run_team_async, "
-    "poll get_run_status, then call get_run_result. "
-    "A run that returns PAUSED waits for a decision on a tool call: resolve its requirements and call continue_run. "
+    "run_agent and run_team start a run in the background and wait about 20 seconds for it. "
+    "A result with status RUNNING has a run_id: call get_run until the run ends. "
+    "Pass background=false to wait for the whole run in one call. "
+    "A run goes on when its call times out or disconnects: do not start it again. "
+    "Read it with get_run, find it with get_session_runs, or stop it with cancel_run. "
+    "A run that returns PAUSED waits for a decision on a tool call: ask the person, "
+    "then send its requirements with the answers to continue_run. "
     "Each tool runs on the connection its source names."
 )
 
@@ -482,25 +484,25 @@ def create_agent_os(
         else str(Path(__file__).parent / "config/app.yaml")
     )
 
-    # MCP server: /mcp serves 12 tools. ``default_tools=True`` adds agno's 8
-    # (get_agentos_config, run_agent, run_team, run_workflow, continue_run,
-    # cancel_run, get_sessions, get_session_runs), which MCPConfig leaves off
-    # by default; ``tools`` adds our 4 async kickoff and poll tools
-    # (app.mcp_async). Mount, auth and lifespan are agno's. The async tools need
-    # the constructed AgentOS, so they are bound right after AgentOS(...)
-    # returns. The server name is set here, not on AgentOS, whose name is its
-    # os_id; it differs per instance so clients can tell servers apart.
+    # MCP server: /mcp serves 9 tools: agno's 8 (``default_tools=True``), with
+    # Ixora's run_agent and run_team in place of agno's, and get_run
+    # (app.mcp_runs). Mount, auth and lifespan are agno's. The server name is
+    # set here, not on AgentOS, whose name is its os_id; it differs per
+    # instance so clients can tell servers apart.
     mcp_config: MCPConfig | bool = False
-    bind_async_tools = None
     if mcp_server:
-        from app.mcp_async import build_async_tools
+        from app.mcp_runs import install as install_run_tools
 
-        async_tools, bind_async_tools = build_async_tools()
+        install_run_tools()
         mcp_config = MCPConfig(
             name="ixora" if name == "AgentOS" else f"ixora-{name}",
             instructions=MCP_INSTRUCTIONS,
-            tools=async_tools,
             default_tools=True,
+            # A client that supports MCP Tasks gets an agent's background run
+            # as a task, and one that can ask its user is asked to approve a
+            # paused call, with the whole of its arguments.
+            enable_tasks=True,
+            elicit_on_pause=True,
         )
 
     kwargs: dict[str, object] = {
@@ -611,6 +613,4 @@ def create_agent_os(
         )
         # What /agents/{id}/inspect rebuilds a stored agent with.
         setattr(base_app.state, AGENT_REGISTRY, agent_os.registry)
-    if bind_async_tools is not None:
-        bind_async_tools(agent_os)
     return agent_os, deployment
