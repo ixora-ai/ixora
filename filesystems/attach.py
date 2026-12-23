@@ -40,7 +40,6 @@ logger = logging.getLogger(__name__)
 NOTES_STORE = "notes"
 
 Access = Literal["read", "read_write"]
-StoreScope = Literal["agent", "user", "shared"]
 
 # The Company file tools an agent with ``company: read`` gets
 # (agno.tools.company_files.READ_TOOLS).
