@@ -26,7 +26,7 @@ from agno.team import Team
 from agno.tools import tool
 from fastapi.testclient import TestClient
 from sqlalchemy import text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from app import queued_runs
 
@@ -144,8 +144,16 @@ def _ref(run: dict[str, Any], ids: dict[str, str]) -> dict[str, str]:
     return {"run_id": run["run_id"], "session_id": run["session_id"], **ids}
 
 
+def _exists(conn: Connection, table: str) -> bool:
+    return conn.execute(
+        text("SELECT to_regclass(:t) IS NOT NULL"), {"t": table}
+    ).scalar_one()
+
+
 def _ticket(engine: Engine, run_id: str) -> str | None:
     with engine.connect() as conn:
+        if not _exists(conn, "ai.agno_jobs"):  # no queue has run on this database
+            return None
         return conn.execute(
             text("SELECT status FROM ai.agno_jobs WHERE id = :id"), {"id": run_id}
         ).scalar()
@@ -153,6 +161,21 @@ def _ticket(engine: Engine, run_id: str) -> str | None:
 
 def _yes(run: dict[str, Any]) -> list[dict[str, Any]]:
     return [{**r, "confirmation": True} for r in run["requirements"]]
+
+
+def _forget(engine: Engine) -> None:
+    """Delete the rows these runs leave in agno's tables, which ``db_conn``
+    does not empty: they belong to ``admin``, a name other tests use."""
+    with engine.begin() as conn:
+        for name in (
+            "agno_sessions",
+            "agno_runs",
+            "agno_jobs",
+            "agno_component_metrics",
+            "agno_aggregate_metrics",
+        ):
+            if _exists(conn, f"ai.{name}"):
+                conn.execute(text(f"DELETE FROM ai.{name}"))
 
 
 Serve = Callable[..., Any]
@@ -241,6 +264,7 @@ def serve(
 
     yield _serve
     issuer.signing_keys.cache_clear()
+    _forget(bound_engine)
 
 
 @pytest.mark.parametrize("queue", [True, False], ids=["queue", "in-process"])
