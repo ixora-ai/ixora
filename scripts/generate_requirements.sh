@@ -19,6 +19,11 @@ REPO_ROOT="$(dirname "${CURR_DIR}")"
 # a2a-sdk's culsans (python < 3.13).
 PYTHON_VERSION="3.12"
 
+# --universal keeps the platform markers of the dependencies. Without it the
+# file lists what the machine that ran this script needs, and the ppc64le image
+# compiles hf-xet (Rust, under emulation) that huggingface-hub asks for only on
+# x86 and ARM.
+
 # Colors
 ORANGE='\033[38;5;208m'
 DIM='\033[2m'
@@ -31,16 +36,16 @@ echo ""
 
 if [[ "$1" = "upgrade" ]]; then
     echo -e "    ${DIM}Mode: upgrade${NC}"
-    echo -e "    ${DIM}> uv pip compile pyproject.toml --python-version ${PYTHON_VERSION} --no-cache --upgrade -o requirements.txt${NC}"
+    echo -e "    ${DIM}> uv pip compile pyproject.toml --python-version ${PYTHON_VERSION} --universal --no-cache --upgrade -o requirements.txt${NC}"
     echo ""
     UV_CUSTOM_COMPILE_COMMAND="./scripts/generate_requirements.sh upgrade" \
-        uv pip compile ${REPO_ROOT}/pyproject.toml --python-version ${PYTHON_VERSION} --no-cache --upgrade -o ${REPO_ROOT}/requirements.txt
+        uv pip compile ${REPO_ROOT}/pyproject.toml --python-version ${PYTHON_VERSION} --universal --no-cache --upgrade -o ${REPO_ROOT}/requirements.txt
 else
     echo -e "    ${DIM}Mode: standard${NC}"
-    echo -e "    ${DIM}> uv pip compile pyproject.toml --python-version ${PYTHON_VERSION} --no-cache -o requirements.txt${NC}"
+    echo -e "    ${DIM}> uv pip compile pyproject.toml --python-version ${PYTHON_VERSION} --universal --no-cache -o requirements.txt${NC}"
     echo ""
     UV_CUSTOM_COMPILE_COMMAND="./scripts/generate_requirements.sh" \
-        uv pip compile ${REPO_ROOT}/pyproject.toml --python-version ${PYTHON_VERSION} --no-cache -o ${REPO_ROOT}/requirements.txt
+        uv pip compile ${REPO_ROOT}/pyproject.toml --python-version ${PYTHON_VERSION} --universal --no-cache -o ${REPO_ROOT}/requirements.txt
 fi
 
 ############################################################################
@@ -74,6 +79,7 @@ if [[ -f "$HEAVY_FILE" ]]; then
         fi
 
         req_ver="${req_line#*==}"
+        req_ver="${req_ver%% *}"  # without the platform marker
 
         if [[ "$heavy_ver" != "$req_ver" ]]; then
             echo -e "    ${ORANGE}↑${NC}  ${BOLD}${pkg}${NC}: ${DIM}${heavy_ver}${NC} → ${BOLD}${req_ver}${NC}"
@@ -99,6 +105,7 @@ if [[ -f "$HEAVY_FILE" ]]; then
 
             if [[ -n "$req_line" ]]; then
                 req_ver="${req_line#*==}"
+                req_ver="${req_ver%% *}"
                 echo "${pkg}==${req_ver}" >> "$TMPFILE"
                 UPDATED=$((UPDATED + 1))
             else

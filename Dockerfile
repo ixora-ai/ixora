@@ -24,10 +24,12 @@ ARG PPC64LE_WHEELS=""
 
 WORKDIR /build
 
-# Layer 1: Heavy native extensions (changes rarely, expensive on ppc64le QEMU)
+# Layer 1: Heavy native extensions (changes rarely, expensive on ppc64le QEMU).
+# fastavro (cohere's dataset files need it) has no ppc64le wheel: -O0 makes its
+# compile under emulation several times faster.
 COPY requirements-heavy.txt ./
 RUN if [ -n "$PPC64LE_WHEELS" ]; then \
-      uv pip install -r requirements-heavy.txt \
+      CFLAGS=-O0 uv pip install -r requirements-heavy.txt \
         --extra-index-url="$PPC64LE_WHEELS" \
         --index-strategy unsafe-best-match \
         --system; \
