@@ -21,8 +21,6 @@ dependencies = [
   "openai",
   # Database
   "sqlalchemy",
-  # Tools
-  "duckduckgo-search",
   # agno's WebsiteReader: website Sources and page URL uploads
   "beautifulsoup4",
   "slack-sdk",

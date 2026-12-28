@@ -448,11 +448,6 @@ def _stamped(agent: Any, key: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def loaded_surface(agent: Any) -> str | None:
-    """The surface stamped on an agent agno loaded from the store, else ``None``."""
-    return _stamped(agent, SURFACE_KEY)
-
-
 def loaded_from_manifest(agent: Any) -> bool:
     """Whether agno loaded this agent from a stored config a manifest
     defines (the load stamp, never the agent's metadata)."""

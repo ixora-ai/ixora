@@ -113,9 +113,6 @@ DEFAULT_PORT = 8076
 PASSWORD_KIND = "connection.password"
 # The vault kind of a Toolbox connection's values (a connection someone added).
 SECRET_KIND = "connection.secret"
-# The vault kind of an agent-owned connection's values, named
-# ``<agent>/<NAME>``: two inline sources of one agent share a name's value.
-AGENT_SECRET_KIND = "agent.source.secret"
 IBMI = "ibmi"
 SQLITE = "sqlite"
 SCOPES = ("personal", "instance")
