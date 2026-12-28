@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gc
+import weakref
 from uuid import uuid4
 
 import sqlite3
@@ -842,3 +844,10 @@ def test_a_blocked_member_names_how_its_team_pins_it_again(
     assert (refusal.status_code, refusal.error_id) == (409, "sources_changed")
     assert "Team 'shop-team' runs version 2 of 'postgres-sales'" in refusal.detail
     assert fix in refusal.detail
+
+
+def test_an_unused_toolkit_is_freed() -> None:
+    """Each run and each listed agent builds one: none may outlive it (#391)."""
+    ref = weakref.ref(ToolboxMCPTools("sales", confirm=[]))
+    gc.collect()
+    assert ref() is None

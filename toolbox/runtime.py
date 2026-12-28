@@ -130,6 +130,9 @@ class ToolboxMCPTools(MCPTools):
             requires_confirmation_tools=confirm,
             timeout_seconds=60,
         )
+        # agno's finalizer refers to the toolkit, so none would ever be freed
+        # (#391). It does nothing else: agno sets no task for it to cancel.
+        self._cleanup_finalizer.detach()
         self.agent_id = agent_id
         # The stored config this agent was loaded from (dependencies only).
         self.config: dict[str, Any] = {
