@@ -40,13 +40,16 @@ middleware then:
   ``POST /service-accounts`` (``403 service_account_mint_moved``): an account
   holds a role, minted through ``POST /auth/service-accounts``; and agno's
   revoke of the scheduler's own account, ``scheduler-worker``
-  (``403 system_service_account``), in either auth mode;
+  (``403 system_service_account``), in either auth mode; and agno's other
+  writes to an account, which suspend it or give it named tokens
+  (``403 service_account_write_refused``): ixora mints and revokes tokens;
 - records each revoke agno accepts (``DELETE /service-accounts/{id}``) in the
   auth audit trail (:mod:`auth.audit`);
 - writes one row of agno's decision trail for each authenticated request, when
   the response starts: allowed unless it is a 401 or 403, with the refusal's
-  error id as the reason. agno's own gate has the row of a person's request to
-  an agno route that is not refused (:mod:`auth.decisions`);
+  error id as the reason. agno's own gate has the row of a person's or a service
+  account's request to an agno route that is not refused
+  (:mod:`auth.decisions`);
 - sets ``request.state.principal`` and :data:`auth.context.current_principal`,
   and :data:`auth.context.client_ip` for every request.
 
@@ -185,6 +188,17 @@ def _authz_write(method: str, path: str) -> bool:
 def _agno_mint(method: str, path: str) -> bool:
     """agno's own mint, ``POST /service-accounts``."""
     return method == "POST" and path.rstrip("/") == "/service-accounts"
+
+
+def _agno_account_write(method: str, path: str) -> bool:
+    """agno's writes below ``/service-accounts/{id}`` other than the revoke:
+    suspend and resume, and issue, rotate and revoke a named token."""
+    if method in ("GET", "HEAD", "OPTIONS") or not path.startswith(
+        "/service-accounts/"
+    ):
+        return False
+    account = path.rstrip("/").removeprefix("/service-accounts/")
+    return method != "DELETE" or "/" in account
 
 
 def _scheduler_account_revoke(method: str, path: str) -> bool:
@@ -358,6 +372,14 @@ class CallerMiddleware:
                     "Mint service accounts with a role: POST /auth/service-accounts "
                     "(`ixora sa create <name> --role <role>`).",
                 )
+            if _agno_account_write(method, path):
+                raise ApiError(
+                    403,
+                    "service_account_write_refused",
+                    "A service account here has one token and is not suspended or "
+                    "given others. Revoke it with `ixora sa revoke <name>` and mint "
+                    "a new one with `ixora sa create <name> --role <role>`.",
+                )
             if self._mode == "none":
                 principal = self._none_mode(scope, state, method, path)
             else:
@@ -422,13 +444,17 @@ class CallerMiddleware:
         """The request's decision row (:mod:`auth.decisions`): allowed unless
         ``status`` is 401 or 403 (``None``: no response started, the gate
         passed). None for a request that is not authenticated, one already
-        recorded, or a person's allowed request to an agno route, whose row
-        agno's gate wrote."""
+        recorded, or an allowed request of a person or a service account to an
+        agno route, whose row agno's gate wrote."""
         state = scope["state"]
         if state.get(RECORDED) or not state.get("authenticated"):
             return
         denied = status in (401, 403)
-        if not denied and policy.kind == "agno" and state.get("claims") is not None:
+        by_agno = (
+            state.get("claims") is not None
+            or state.get("service_account_name") is not None
+        )
+        if not denied and policy.kind == "agno" and by_agno:
             return
         await record_decision(
             scope,

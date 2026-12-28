@@ -71,6 +71,7 @@ The shared stores have routes of their own: `GET /file-stores` and `GET /file-st
 | `GET /service-accounts` | `service_accounts:read` | agno's listing. |
 | `POST /service-accounts` | `service_accounts:write` | agno's mint: refused for every caller, `403 service_account_mint_moved`. |
 | `DELETE /service-accounts/{id}` | `service_accounts:delete` | agno's revoke; recorded in the auth audit trail. `403 system_service_account` for `scheduler-worker`. |
+| `PATCH /service-accounts/{id}`, `POST` and `DELETE /service-accounts/{id}/tokens…` | `service_accounts:write`, `:delete` | agno's suspend and named tokens: refused for every caller, `403 service_account_write_refused`. |
 
 Under `IXORA_AUTH=none`, `DELETE /service-accounts*` answers `409 auth_disabled`.
 
@@ -80,7 +81,7 @@ An account's agno identity is `sa:<name>`, not its owner's. It sees what agno sh
 
 agno checks more than a route's own scope on three routes. Give an account a role with these in mind:
 
-- `POST /eval-runs` needs `run` on the target agent or team (`agents:<id>:run`) as well as `evals:write`; otherwise `403 Access denied to run this agent`.
+- `POST /eval-runs` and `POST /eval-suites` need `run` on the target agent or team (`agents:<id>:run`) as well as `evals:write`; otherwise `403 Access denied to run this agent`.
 - Continuing a workflow run that has a pending admin-required approval needs `approvals:write` as well as `workflows:run`.
 - `GET /config` lists only the code-defined agents, teams and workflows the account can read. Stored ones are on `GET /agents`, `GET /teams` and `GET /workflows` (`ixora agents list`) and in the `/mcp` tool `get_agentos_config`, filtered the same way.
 
@@ -333,7 +334,8 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 | `run_running` | 409 | A continue answers requirements of a run whose stored status is `PENDING` or `RUNNING`. When nothing is executing (the process of a background continue stopped), a continue with no answers resumes the run from its stored state: it runs a call stored as confirmed that has no result, and rejects each call still waiting for a confirmation. A run that rode the durable queue resumes on a queue worker, and that continue answers `202` with status `PENDING` when no worker starts it within 30 seconds. |
 | `run_continue_limit` | 429 | The caller (with their service accounts) already has 8 continues in flight in this API process (`CLAIMS_PER_PERSON`); carries `Retry-After`. Nothing of the continue ran. On MCP `continue_run`: a tool error with this text. |
 | `run_continue_busy` | 503 | The API process holds as many continue claims as it can; carries `Retry-After`. Nothing of the continue ran. On MCP `continue_run`: a tool error with this text. |
-| `model_not_in_catalog` | 400 | `PUT /agents/{id}/model` or a run's `model` form field names a model not in the instance catalog. |
+| `model_not_in_catalog` | 400 | `PUT /agents/{id}/model` or a run's `model` form field names a model not in the instance catalog, or an eval's model or a suite's judge model is not in it. |
+| `tool_args_not_editable` | 400 | `POST /approvals/{id}/resolve` sends `tool_args`: an approval does not change the call's arguments. |
 | `model_unavailable` | 400 | The named model cannot be built. |
 | `model_not_overridable` | 409 | The agent was built in Studio; its model is part of its definition. |
 | `mcp_tool_not_found` | 404 | No published MCP tool of that name. |

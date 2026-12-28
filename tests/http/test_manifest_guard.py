@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import FastAPI, Request, Response
 from fastapi.testclient import TestClient
+from starlette.middleware.gzip import GZipMiddleware
 
 import app.agents_builder_router as builder_mod
 import app.manifest.guard as guard_mod
@@ -514,47 +515,114 @@ def test_a_role_model_outside_the_catalog_never_reaches_agno(
     assert resp.json() == body
 
 
-def test_a_non_owner_reads_a_v3_agents_configs_with_credentials_masked() -> None:
-    """agno's config routes redact a config for a caller who does not own it;
-    ixora adds the v3 source documents to that redaction."""
-    from agno.os.routers.components.components import _config_response
+_LITERAL = {
+    "type": "http",
+    "baseUrl": "https://u:Hunter2@secret@example.invalid/api",
+    "headers": {"Cookie": "session=COOKIESECRET"},
+    "password": "${SHOP_PASSWORD}",
+}
+_MASKED = {
+    "type": "http",
+    "baseUrl": "https://u:***@example.invalid/api",
+    "headers": {"Cookie": "***"},
+    "password": "${SHOP_PASSWORD}",
+}
 
-    doc = {
-        "type": "http",
-        "baseUrl": "https://u:Hunter2@secret@example.invalid/api",
-        "headers": {"Cookie": "session=COOKIESECRET"},
-        "password": "${SHOP_PASSWORD}",
-    }
-    row = {
-        "component_id": "sales",
-        "version": 1,
-        "label": None,
-        "stage": "published",
-        "config": {
+
+@pytest.fixture
+def config_reader(tmp_path, monkeypatch) -> Any:
+    """agno's own config routes behind the guard, on a published ixora/v3 agent
+    of adam's. Returns ``read(path, caller)``; ``None`` is an unscoped admin."""
+    from agno.db.base import ComponentType
+    from agno.db.sqlite import SqliteDb
+    from agno.os.routers.components.components import get_components_router
+
+    db = SqliteDb(db_file=str(tmp_path / "components.db"))
+    db.create_component_with_config(
+        component_id="sales",
+        component_type=ComponentType.AGENT,
+        name="sales",
+        user_id="adam",
+        stage="published",
+        config={
             "id": "sales",
-            "ixora_definition": {"sources": {"api": doc}},
-            "dependencies": {"toolbox": {"sources": {"api": doc}}},
+            "name": "sales é",
+            "instructions": "long enough to be compressed " * 100,
+            "ixora_definition": {"sources": {"api": _LITERAL}},
+            "dependencies": {"toolbox": {"sources": {"api": _LITERAL}}},
         },
-        "notes": None,
-        "created_at": 1,
-        "updated_at": None,
-    }
-    owner = {"user_id": "adam"}
-    shown = _config_response(row, owner, "eve").config
-    assert shown is not None
-    for where in (
-        shown["ixora_definition"]["sources"]["api"],
-        shown["dependencies"]["toolbox"]["sources"]["api"],
-    ):
-        assert where == {
-            "type": "http",
-            "baseUrl": "https://u:***@example.invalid/api",
-            "headers": {"Cookie": "***"},
-            "password": "${SHOP_PASSWORD}",
-        }
-    # Its owner, and an admin (no scope), read it whole.
-    for caller in ("adam", None):
-        assert _config_response(row, owner, caller).config == row["config"]
+    )
+    monkeypatch.setattr(guard_mod, "get_postgres_db", lambda: db)
+    app = FastAPI()
+    app.include_router(get_components_router(os_db=db))
+    app.add_middleware(GZipMiddleware, minimum_size=1000)  # inside, as in app.main
+    app.add_middleware(DefinitionGuardMiddleware)
+
+    @app.middleware("http")
+    async def sign_in(request: Request, call_next: Any) -> Response:
+        caller = request.headers.get("x-caller")
+        request.state.authenticated = True
+        request.state.authorization_enabled = True
+        request.state.user_isolation_enabled = True
+        request.state.user_id = caller or "root"
+        request.state.scopes = ["components:read"] if caller else ["agent_os:admin"]
+        request.state.admin_scope = "agent_os:admin"
+        return await call_next(request)
+
+    http = TestClient(app)
+
+    def read(path: str, caller: str | None) -> dict[str, Any]:
+        response = http.get(path, headers={"x-caller": caller} if caller else {})
+        assert response.status_code == 200, response.text
+        if "content-encoding" not in response.headers:
+            assert int(response.headers["content-length"]) == len(response.content)
+        answer = response.json()
+        [row] = answer if isinstance(answer, list) else [answer]
+        config: dict[str, Any] = row["config"]
+        return config
+
+    return read
+
+
+@pytest.mark.parametrize("which", ["", "/current", "/1"])
+@pytest.mark.parametrize(
+    ("caller", "shown"), [("eve", _MASKED), ("adam", _LITERAL), (None, _LITERAL)]
+)
+def test_a_non_owner_reads_a_v3_agents_configs_with_credentials_masked(
+    config_reader: Any, which: str, caller: str | None, shown: dict[str, Any]
+) -> None:
+    """A credential written as literal text reads ``***`` for a caller who does
+    not own the component; its owner and an admin read it whole."""
+    config = config_reader(f"/components/sales/configs{which}", caller)
+
+    assert config["name"] == "sales é"
+    assert config["ixora_definition"]["sources"]["api"] == shown
+    assert config["dependencies"]["toolbox"]["sources"]["api"] == shown
+
+
+def test_a_config_read_that_cannot_be_masked_is_an_error(forgotten) -> None:
+    app = FastAPI()
+
+    @app.get("/components/{component_id}/configs")
+    def configs(component_id: str) -> Response:
+        return Response(b"COOKIESECRET", media_type="application/json")
+
+    app.add_middleware(DefinitionGuardMiddleware)
+
+    @app.middleware("http")
+    async def sign_in(request: Request, call_next: Any) -> Response:
+        request.state.authorization_enabled = True
+        request.state.user_isolation_enabled = True
+        request.state.user_id = "eve"
+        request.state.scopes = ["components:read"]
+        return await call_next(request)
+
+    response = TestClient(app, raise_server_exceptions=False).get(
+        "/components/plain/configs"
+    )
+
+    assert response.status_code == 500
+    assert "COOKIESECRET" not in response.text
 
 
 @pytest.mark.parametrize("path", ["/components", "/full/components"])

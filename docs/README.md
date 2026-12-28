@@ -27,6 +27,7 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 | [Multiple systems and instances](federation.md) | Working across several databases or instances |
 | [RAG pipeline](rag-integration.md) | The optional OpenSearch documentation index (`rag` profile). No deployed agent uses it |
 | [Railway](railway.md) | Internal test deployment only |
+| [Ixora on agno 3.3.6](release-notes/agno-3.3.6.md) | Tasks that continue after an approval, database credentials kept out of component configs, and the new agno routes that Ixora refuses |
 | [Ixora on agno 3.3.5](release-notes/agno-3.3.5.md) | One `run_agent` and `run_team` over MCP with a `background` option, `get_run`, MCP Tasks, approval prompts in the client, and the async tools that are gone |
 | [Ixora on agno 3.3.3](release-notes/agno-3.3.3.md) | The scheduler's service account, Source editing and the GitHub and Slack Sources, Routine skills, Goal archives that take their Routines, Ixora Assistant's notebook per person, MCP runs that outlive their call, and Slack thread follow-ups and background results |
 | [Upgrade to agno 3.3](release-notes/agno-3.3.md) | The one-way database migration, Product to Goal, the scope changes, and what to check after the upgrade |

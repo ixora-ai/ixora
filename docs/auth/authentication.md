@@ -270,8 +270,7 @@ What adding, rotating or removing a keyring line does to live JWTs:
 The middleware order in `app.main`, outermost first:
 
 1. `UnreachedRecorder` (`auth/decisions.py`): writes the decision-trail row
-   for a `401` or `403` that agno answers itself for a service-account token
-   it verified or the scheduler
+   for a `401` or `403` that agno answers itself for the scheduler
 2. CORS
 3. MCP routing
 4. trailing slash
@@ -296,9 +295,10 @@ too (`app/cors.py`).
 In token mode `CallerMiddleware` does this for each request:
 
 1. Refuses every method other than GET, HEAD and OPTIONS
-   on `/authz` and `/authz/*` with `403 authz_read_only`, and agno's own
-   mint, `POST /service-accounts`, with `403 service_account_mint_moved`, for
-   every caller.
+   on `/authz` and `/authz/*` with `403 authz_read_only`, agno's own mint,
+   `POST /service-accounts`, with `403 service_account_mint_moved`, and
+   agno's other writes to an account, except its revoke, with
+   `403 service_account_write_refused`, for every caller.
 2. Refuses WebSocket upgrades (close code 1008; see
    [auth/README.md](../../auth/README.md#websockets)), and passes `OPTIONS`
    requests and public routes through without resolving a principal.
@@ -353,8 +353,8 @@ In token mode `CallerMiddleware` does this for each request:
 6. For an unmapped route, refuses every non-admin with `403 route_unmapped`.
 7. When the response starts, writes the request's row of agno's decision
    trail (`access.denied` for a `401` or `403`, with the refusal's error id;
-   otherwise `access.allowed`), except for a person's allowed request to an
-   agno route, whose row agno's gate wrote. See
+   otherwise `access.allowed`), except for the allowed request of a person
+   or a service account to an agno route, whose row agno's gate wrote. See
    [auth/README.md](../../auth/README.md#agnos-audit-trail).
 
 The result is `request.state.principal` and the context variable

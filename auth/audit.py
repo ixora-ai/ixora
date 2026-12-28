@@ -41,6 +41,7 @@ from dataclasses import replace
 from functools import cache
 from typing import Any
 
+from agno.db.schemas.service_accounts import SERVICE_ACCOUNT_PRINCIPAL_PREFIX
 from agno.os.authz.audit import AuditEvent, DbAuditSink
 from sqlalchemy import BigInteger, Column, MetaData, Table, Text, delete, insert, select
 from sqlalchemy.engine import Connection, Engine
@@ -85,12 +86,31 @@ def record(
     )
 
 
-# agno's reason for an allowed request on a route it maps to no scope.
+# agno's reason for a person's allowed request on a route it maps to no scope.
 _NO_SCOPES_REQUIRED = "no_scopes_required"
+# ixora's own reason for an allowed request on a route that asks for no scope
+# (:func:`auth.decisions.record_decision`); never stored.
+ANY_CALLER = "any_caller"
 
 # Rows a prune deletes per transaction, and the time between prunes.
 PRUNE_BATCH = 10_000
 PRUNE_INTERVAL_SECONDS = 24 * 3600
+
+
+def is_passthrough(event: AuditEvent) -> bool:
+    """Whether agno wrote ``event`` for an allowed request on a route it maps to
+    no scope. A person's row says so in its reason; a service account's has no
+    reason, so it is told from ixora's by :data:`ANY_CALLER`."""
+    if event.action != "access.allowed":
+        return False
+    reason = event.metadata.get("reason")
+    if reason == _NO_SCOPES_REQUIRED:
+        return True
+    return (
+        reason is None
+        and not event.metadata.get("required")
+        and (event.actor or "").startswith(SERVICE_ACCOUNT_PRINCIPAL_PREFIX)
+    )
 
 
 def _shaped(event: AuditEvent) -> AuditEvent | None:
@@ -105,17 +125,18 @@ def _shaped(event: AuditEvent) -> AuditEvent | None:
       (``GET /connections (session_stale)``), which agno does not persist
       otherwise, and ``--search`` then finds it.
 
-    The reason is consumed, so shaping an event twice changes nothing more.
+    A denied row's reason is consumed, so shaping an event twice changes nothing
+    more.
     """
     if event.action not in ("access.allowed", "access.denied"):
         return event
+    if is_passthrough(event):
+        return None
     metadata = dict(event.metadata)
-    reason = metadata.pop("reason", None)
     if event.action == "access.allowed":
-        if reason == _NO_SCOPES_REQUIRED:
-            return None
         metadata["scopes"] = None
         return replace(event, metadata=metadata)
+    reason = metadata.pop("reason", None)
     target = f"{event.target} ({reason})" if reason else event.target
     return replace(event, target=target, metadata=metadata)
 

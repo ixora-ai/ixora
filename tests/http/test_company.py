@@ -25,9 +25,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator, Callable, Iterator
-from dataclasses import asdict
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -39,7 +39,7 @@ from agno.os.authz.provider import AuthorizationContext
 from agno.os.utils import flatten_routes
 from agno.team import Team
 from agno.registry._reserved import MINI_AGENT_ID
-from agno.run.authorization import AUTHORIZATION_HEADER
+from agno.run.authorization import AUTHORIZATION_HEADER, RunAuthorization
 from agno.tools.studio import StudioTools
 from agno.tools.studio_runner import StudioRunnerTools
 from fastapi import FastAPI
@@ -646,7 +646,9 @@ def test_a_routine_fires_as_its_owner(
     client = TestClient(company)
     owner = Principal(ADMIN.id, "admin", "admin", False, via="__scheduler__")
     authority = {
-        "context": asdict(AuthorizationContext(principal_id="admin")),
+        **RunAuthorization(
+            MagicMock(), AuthorizationContext(principal_id="admin")
+        ).snapshot(),
         "company_executor": True,
         "company_goal_id": "g1",
         "company_routine": True,

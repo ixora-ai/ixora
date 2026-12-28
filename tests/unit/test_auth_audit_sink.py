@@ -9,6 +9,7 @@ denial's reason in the target. Change events pass through untouched.
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,7 @@ import pytest
 from agno.db.sqlite import SqliteDb
 from agno.os.authz.audit import AuditEvent
 
-from auth.audit import IxoraAuditSink, audit_sink
+from auth.audit import ANY_CALLER, IxoraAuditSink, audit_sink
 
 
 @pytest.fixture
@@ -50,6 +51,23 @@ def test_it_drops_the_row_for_a_route_agno_maps_to_no_scope(
     sink.record(_decision(required=[], reason="no_scopes_required"))
 
     assert _decisions(sink) == []
+
+
+def test_it_drops_agnos_row_for_a_service_account_on_a_route_with_no_scope(
+    sink: IxoraAuditSink,
+) -> None:
+    """agno gives that row no reason; ixora's own is marked and kept, and so is
+    agno's row for a route it maps to a scope."""
+    account = replace(_decision(required=[]), actor="sa:ci")
+    sink.record(account)
+    assert _decisions(sink) == []
+
+    sink.record(replace(account, metadata={**account.metadata, "reason": ANY_CALLER}))
+    sink.record(replace(_decision(), actor="sa:ci"))
+    assert sorted(row["metadata"]["required"] for row in _decisions(sink)) == [
+        [],
+        ["connections:read"],
+    ]
 
 
 def test_an_allowed_row_keeps_what_the_route_required_and_stores_no_scopes(

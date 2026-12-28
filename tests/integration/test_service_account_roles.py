@@ -129,7 +129,8 @@ def test_the_boot_creates_the_table_the_mint_inserts_into(
         f"{get_postgres_db().db_schema}.{get_postgres_db().service_accounts_table_name}"
     )
     with bound_engine.begin() as conn:
-        conn.execute(text(f"DROP TABLE {table}"))
+        # agno's named tokens refer to it, once a boot has migrated the database.
+        conn.execute(text(f"DROP TABLE {table} CASCADE"))
     try:
         with bound_engine.connect() as conn:
             assert sa._accounts_table(conn) is None

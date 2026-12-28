@@ -427,7 +427,9 @@ SCHEDULER_V1: tuple[str, ...] = (
 )
 
 # The scheduler role, version 2: agno 3.3.4 added Findings to its SCHEDULER
-# scopes, so a Routine run can read and report them.
+# scopes, so a Routine run can read and report them. The evals scopes agno 3.3.6
+# added, for schedules that run an eval suite, are left out: this instance
+# registers no suite.
 SCHEDULER_V2: tuple[str, ...] = ("findings:read", "findings:write")
 
 # The role of the scheduler's account. Nobody can be given it.

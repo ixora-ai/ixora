@@ -150,7 +150,7 @@ def attach(server: FastMCP, os: AgentOS) -> None:
         ) -> ToolResult:
             return await runner(component_id, message, ctx, background, session_id)
 
-        # agno runs only agents as MCP tasks.
+        # Only an agent's run is an MCP task, as in app.mcp_runs.
         options: dict[str, Any] = _task_support(_tasks_enabled(os)) if agent else {}
         return Tool.from_function(
             run,

@@ -3,16 +3,17 @@
 agno records ``access.allowed`` and ``access.denied`` to the sink on
 ``app.state.authz_audit`` (:func:`auth.audit.audit_sink`, set by AgentOS from
 ``Authorization(audit=...)``) at its route gate and its MCP tool gate, for a
-JWT. It writes nothing for a route it maps to no scope, for what ixora refuses
-after its gate, or for a service-account request. Two writers of ixora's fill
-that in, so every authenticated request has a row:
+JWT and for a service account it verified. Its row for a route it maps to no
+scope is dropped (:func:`auth.audit.is_passthrough`), and it writes nothing for
+what ixora refuses after its gate. Two writers of ixora's fill that in, so every
+authenticated request has a row:
 
 - :class:`~auth.caller.CallerMiddleware` records each request it handles when
   the response starts, with :func:`record_decision`: allowed unless the
   response is 401 or 403, and the refusal's ``error_id`` as the reason;
 - :class:`UnreachedRecorder` sits outside agno's ``AuthMiddleware`` and
-  records the 401 and 403 that agno answers itself for a service account it
-  verified or the scheduler, which never reach the caller middleware.
+  records the 401 and 403 that agno answers itself for the scheduler, which
+  no gate of agno's records and which never reach the caller middleware.
 
 A scheduler request (agno's scheduler token, :mod:`auth.service_accounts`)
 also gets agno's own row: agno decides it on the scheduler account's role and
@@ -46,6 +47,7 @@ from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from auth.audit import ANY_CALLER
 from auth.scopes import ADMIN_SCOPE, Policy, route_policy
 
 # ``scope["state"]`` key: a decision row exists for this request.
@@ -89,7 +91,9 @@ async def record_decision(
     middleware left on ``scope["state"]``; a scheduled request's principal is
     the schedule's owner (:func:`scheduled_owner`), and its scopes the
     owner's (:data:`DECISION_SCOPES`). A write that fails is
-    logged by the sink and never refuses the request."""
+    logged by the sink and never refuses the request. An allowed request on a
+    route that asks for no scope is marked :data:`~auth.audit.ANY_CALLER`, which
+    tells its row from the one agno writes and the sink drops."""
     state = scope.setdefault("state", {})
     state[RECORDED] = True
     await arecord_decision(
@@ -101,22 +105,18 @@ async def record_decision(
         scopes=state.get(DECISION_SCOPES, state.get("scopes")),
         claims=state.get("claims"),
         token=bearer_token(scope),
-        reason=reason,
+        reason=reason or (ANY_CALLER if allowed and not required else None),
     )
 
 
 class UnreachedRecorder:
-    """Record the 401 and 403 agno answers for a service account it verified
-    or the scheduler, which no gate of agno's records and the caller
-    middleware never sees (a scope the account lacks, a scheduled run agno
+    """Record the 401 and 403 agno answers for the scheduler, which no gate of
+    agno's records and the caller middleware never sees (a scheduled run agno
     refuses).
 
     A pure ASGI middleware, added outside agno's ``AuthMiddleware``. It writes
     ``access.denied`` when the response is 401 or 403, nothing recorded the
-    request yet, and agno verified a service-account token (it sets
-    ``service_account_name`` only then) or the principal is the scheduler. The
-    row's token reference is the first 12 hex of the token's SHA-256, which is
-    the first 12 characters of the account's ``token_hash``.
+    request yet, and the principal is the scheduler.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -133,7 +133,7 @@ class UnreachedRecorder:
                 message["type"] == "http.response.start"
                 and message["status"] in (401, 403)
                 and not state.get(RECORDED)
-                and self._unreached(state)
+                and state.get("user_id") == INTERNAL_SCHEDULER_USER_ID
             ):
                 required = state.get("required_scopes") or required_scopes(
                     route_policy(scope["method"], get_route_path(scope))
@@ -142,10 +142,3 @@ class UnreachedRecorder:
             await send(message)
 
         await self.app(scope, receive, recording_send)
-
-    @staticmethod
-    def _unreached(state: dict[str, object]) -> bool:
-        return (
-            state.get("user_id") == INTERNAL_SCHEDULER_USER_ID
-            or state.get("service_account_name") is not None
-        )
