@@ -154,6 +154,13 @@ router calls. It returns a copy of the agent built for the request (a
 the run guard set :data:`runtime.models.run_model` for this agent, the copy
 runs that model. The shared and stored agents keep theirs; so does the copy's
 memory manager, which ``deep_copy`` shares with the shared agent.
+
+**Listings.** :mod:`runtime.listing` wraps agno's two list builders, so a page
+of agents or teams is read in a fixed number of queries. A toolkit that holds
+nothing of one agent or run (the Company tools, the file tools of one store)
+is built once and shared by the agents that attach it: agno keeps what it
+derives from a tool on the toolkit, so a new one for each load would derive
+every schema again, and write locks are held per toolkit's store.
 """
 
 from __future__ import annotations
@@ -238,9 +245,9 @@ def _attach_company(agent: Any, data: dict[str, Any]) -> None:
     try:
         if agent.tools is not None and not isinstance(agent.tools, list):
             raise TypeError("the agent's tools are not a list")
-        from app.company_tools import IxoraCompanyTools
+        from app.company_tools import shared_company_tools
 
-        agent.tools = [*(agent.tools or []), IxoraCompanyTools()]
+        agent.tools = [*(agent.tools or []), shared_company_tools()]
     except Exception:  # noqa: BLE001 — a bad toolkit must not break the load
         logger.exception("Could not attach Company tools to agent %r", data.get("name"))
 
@@ -635,8 +642,15 @@ def _install_run_model() -> None:
     setattr(agents_router, sentinel, True)
 
 
+def _install_read_ahead() -> None:
+    from runtime.listing import install
+
+    install()
+
+
 _install()
 _install_team()
 _install_db()
 _install_gating()
 _install_run_model()
+_install_read_ahead()

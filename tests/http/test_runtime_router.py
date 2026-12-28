@@ -226,12 +226,15 @@ def agents(monkeypatch: pytest.MonkeyPatch, drafts: set[str]) -> dict[str, Any]:
             user_id is None or agent.owner in (user_id, None) or agent.id not in drafts
         )
 
-    def stored_agents(user_id: str | None, exclude: list[str]) -> list[StoredAgent]:
-        return [
-            v
+    def stored_components(user_id: str | None, exclude: Any) -> dict[str, Any]:
+        return {
+            a: {"component_id": a}
             for a, v in registry.items()
             if isinstance(v, StoredAgent) and a not in exclude and visible(v, user_id)
-        ]
+        }
+
+    def file_markers(user_id: str | None) -> list[tuple[str, dict[str, Any]]]:
+        return [(a, registry[a].config) for a in stored_components(user_id, ())]
 
     def stored_agent(agent_id: str, user_id: str | None = None) -> StoredAgent | None:
         agent = registry.get(agent_id)
@@ -239,7 +242,13 @@ def agents(monkeypatch: pytest.MonkeyPatch, drafts: set[str]) -> dict[str, Any]:
             return agent
         return None
 
-    monkeypatch.setattr(router_mod, "stored_agents", stored_agents)
+    monkeypatch.setattr(router_mod, "stored_components", stored_components)
+    monkeypatch.setattr(
+        router_mod,
+        "stored_agents",
+        lambda components: [registry[a] for a in components],
+    )
+    monkeypatch.setattr(router_mod, "file_markers", file_markers)
 
     def code_components(agent_id: str) -> list[Any]:
         found = registry.get(agent_id)
@@ -1108,6 +1117,41 @@ def test_the_bulk_view_is_each_listed_agents_single_view(
 
     assert [v["id"] for v in views] == ids
     assert views == [client.get(f"/agents/{a}/runtime").json() for a in ids]
+
+
+def test_the_bulk_view_pages_as_get_agents_does(
+    client: TestClient, callers: Callers, listed: None
+) -> None:
+    """``page`` and ``limit`` answer that part of the whole list, with agno's
+    page ``meta``."""
+    _call_as(client, callers, ADMIN)
+    everyone = client.get("/agents:runtime").json()
+
+    first = client.get("/agents:runtime?limit=2").json()
+    last = client.get("/agents:runtime?limit=2&page=2").json()
+
+    assert first["data"] + last["data"] == everyone[:4]
+    assert first["meta"]["total_count"] == len(everyone)
+    assert (first["meta"]["page"], last["meta"]["page"]) == (1, 2)
+    assert client.get("/agents:runtime?limit=101").status_code == 422
+
+
+def test_the_bulk_view_leaves_out_who_else_attaches_a_store(
+    client: TestClient, agents: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every agent attaches ``notes`` by default: naming them all in each view
+    would grow the answer with the square of the agents."""
+    shared = {"scope": "shared", "name": "notes", "access": "read_write"}
+    agents["order-holds"] = _with_files(
+        MANIFEST_AGENT, {"company": "read", "store": shared}
+    )
+    store = FileStore("notes", None, False, NOW, NOW)
+    monkeypatch.setattr(router_mod, "list_file_stores", lambda: [store])
+
+    [view] = client.get("/agents:runtime").json()
+
+    assert view["filesystem"]["store"]["agents"] is None
+    assert view["filesystem"]["store"]["private"] is False
 
 
 def test_the_bulk_view_is_per_caller(

@@ -72,7 +72,7 @@ The read-only rule protects against a building assistant's mistakes. It is not a
 | Route | Returns |
 |---|---|
 | `GET /agents/{id}/runtime` | One agent as the caller runs it: `id`, `name`, `description`, `source` (`code`, `manifest`, `stored`), `version`, git source, `runnable`, `sources` (each source's connection, type and state), `model` (`id`, `rule`), `approval`, `filesystem`, `schedules` (the caller's own, as `GET /schedules` scopes them; an admin's lists every one). 404 `agent_not_found` |
-| `GET /agents:runtime` | The same view for every agent `GET /agents` lists for the caller, in its order: the instance's code agents, then the stored agents the caller sees. One request, a fixed number of queries |
+| `GET /agents:runtime` | The same view for every agent `GET /agents` lists for the caller, in its order: the instance's code agents, then the stored agents the caller sees. One request, a fixed number of queries. `?page=` and `?limit=` (at most 100) answer one page as `{data, meta}`, as `GET /agents` does; without them the answer is the whole list. A shared store's `filesystem.store.agents` is null here and filled in `GET /agents/{id}/runtime` |
 | `GET /agents/{id}/inspect` | Every agno setting of the agent as the instance builds it for a run: `id`, `name`, `source`, `version`, `agno_version`, and `settings`, one row per parameter of agno's `Agent.__init__` with `section`, `value`, `default` (agno's) and `source` (`manifest`, `stored`, `code`, `override`, `ixora`, `default`). A model shows as agno stores it (no key or URL); `dependencies` is left out. 404 `agent_not_found`, 422 `agent_not_loadable` |
 
 - `GET /agents/{id}/runtime` and `GET /agents/{id}/inspect` need `agents:read` or `agents:<id>:read`.

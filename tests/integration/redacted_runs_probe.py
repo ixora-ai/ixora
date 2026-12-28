@@ -4,9 +4,9 @@ JSON) every stored row that still holds its ``sensitive: true`` value.
 ``python tests/integration/redacted_runs_probe.py <scenario> <variant>``, run
 by ``test_redacted_runs.py`` with the test database's ``DATABASE_URL``. A real
 agno 3.2.1 Agent, Team or Workflow with a scripted model writes through the
-redacting main database, and agno's own tracing (``setup_tracing``: the
-SimpleSpanProcessor, the AgnoSpanFilterProcessor and the OpenInference
-instrumentor, as ``AgentOS(tracing=True)`` installs it) stores its spans. The
+redacting main database, and agno's own tracing, set up as the app sets it up
+(``app.factory.store_spans_in_batches``: a background thread), stores its
+spans. The
 tool registers its value exactly as ``IBMiToolkit._run_yaml_tool`` does. A
 fresh process per scenario: agno's tracing is process-wide, and a
 non-streaming team run moves the current span of the thread that ran it.
@@ -33,16 +33,19 @@ from agno.models.response import ModelResponse  # noqa: E402
 from agno.run.base import RunContext, RunStatus  # noqa: E402
 from agno.team import Team  # noqa: E402
 from agno.tools import Toolkit  # noqa: E402
-from agno.tracing import setup_tracing  # noqa: E402
+from opentelemetry import trace  # noqa: E402
 from agno.workflow import Step, Workflow  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
 from agents.tools.ibmi.toolkit import _register_sensitive  # noqa: E402
+from app.factory import store_spans_in_batches  # noqa: E402
 from db import get_postgres_db  # noqa: E402
 from vault import redact  # noqa: E402
 
 SPEC = {"parameters": [{"name": "key", "sensitive": True}]}
 USER = "mallory"
+# agno_spans.span_kind is OpenTelemetry's kind, INTERNAL for each of these.
+KIND = "attributes->>'openinference.span.kind'"
 
 
 class Scripted(Model):
@@ -358,9 +361,9 @@ def leaks(db: Any, secret: str) -> dict[str, list[list[Any]]]:
         "runs": "SELECT run_id, status FROM ai.agno_runs "
         f"WHERE {holding('run_data::text')}",
         "tool_spans": "SELECT name FROM ai.agno_spans "
-        f"WHERE span_kind = 'TOOL' AND ({holding(span)})",
+        f"WHERE {KIND} = 'TOOL' AND ({holding(span)})",
         "other_spans": "SELECT name FROM ai.agno_spans "
-        f"WHERE span_kind <> 'TOOL' AND ({holding(span)})",
+        f"WHERE {KIND} <> 'TOOL' AND ({holding(span)})",
     }
     with db.db_engine.connect() as conn:
         return {
@@ -376,13 +379,23 @@ def main() -> None:
     # modules: make the scripted ones such, so they produce model spans.
     for cls in (Scripted, Hangs, Fails):
         setattr(models_base, f"_Probe{cls.__name__}", cls)
-    setup_tracing(db=db)
+    store_spans_in_batches()
     secret, session_id = f"key-{uuid4().hex[:12]}", str(uuid4())
     if variant.endswith(":special"):
         variant, secret = variant.removesuffix(":special"), f'k"\\é-{uuid4().hex[:8]}'
     status = scenario(db, name, variant, secret, session_id)
+    assert trace.get_tracer_provider().force_flush()  # type: ignore[attr-defined]
     stored = rows(db, session_id)
-    print(json.dumps({"status": status, "stored": stored, **leaks(db, secret)}))
+    with db.db_engine.connect() as conn:
+        tool_spans = conn.execute(
+            text(
+                f"SELECT count(*) FROM ai.agno_spans WHERE {KIND} = 'TOOL' "
+                "AND strpos(attributes::text, :mask) > 0"
+            ),
+            {"mask": redact.MASK},
+        ).scalar_one()
+    found = {"status": status, "stored": stored, "masked_tool_spans": tool_spans}
+    print(json.dumps({**found, **leaks(db, secret)}))
 
 
 if __name__ == "__main__":

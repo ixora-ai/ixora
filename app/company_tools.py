@@ -53,6 +53,7 @@ used by none of the six.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from functools import lru_cache
 from typing import Any
 
 import json
@@ -125,6 +126,18 @@ class _CompanyTools(CompanyTools):
 
     def _authorization_on(self) -> bool:
         return _token_mode()
+
+
+def shared_company_tools() -> IxoraCompanyTools:
+    """The one toolkit every stored agent attaches: it holds nothing of an
+    agent or a run."""
+    return _company_toolkit(get_postgres_db(), _token_mode())
+
+
+@lru_cache(maxsize=4)
+def _company_toolkit(db: Any, token_mode: bool) -> IxoraCompanyTools:
+    # Keyed by what IxoraCompanyTools reads when it is built.
+    return IxoraCompanyTools()
 
 
 def _authority(run_context: Any) -> Any:

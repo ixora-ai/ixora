@@ -38,7 +38,10 @@ class StoreView(BaseModel):
     )
     agents: list[AttachedAgent] | None = Field(
         default=None,
-        description="A shared store: the agents you can see that attach it.",
+        description=(
+            "A shared store: the agents you can see that attach it. Null in "
+            "`GET /agents:runtime`."
+        ),
     )
 
 
@@ -84,9 +87,10 @@ def filesystem_view(
     agent_id: str,
     config: Mapping[str, Any] | None,
     stores: Mapping[str, FileStore],
-    attached: Mapping[str, list[AttachedAgent]],
+    attached: Mapping[str, list[AttachedAgent]] | None,
 ) -> FileSystemView:
-    """An agent's ``filesystem``; a code-defined agent (``config`` None) has none."""
+    """An agent's ``filesystem``; a code-defined agent (``config`` None) has
+    none. ``attached`` None leaves out who else attaches its shared store."""
     marker = marker_of(config or {})
     store = marker.get("store")
     view: StoreView | None = None
@@ -102,7 +106,9 @@ def filesystem_view(
                 {
                     "owner": None if shared is None else shared.owner,
                     "private": False if shared is None else shared.private,
-                    "agents": list(attached.get(str(name), [])),
+                    "agents": None
+                    if attached is None
+                    else list(attached.get(str(name), [])),
                 }
                 if scope == "shared"
                 else {}

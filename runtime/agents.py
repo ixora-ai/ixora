@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -135,7 +135,7 @@ class CodeComponent:
 
 _code_components: dict[str, list[CodeComponent]] = {}
 # agno's ``list_components`` page size when every stored agent is listed.
-_COMPONENT_PAGE = 100
+_COMPONENT_PAGE = 1000
 
 
 def _component_id(obj: Any) -> str | None:
@@ -285,12 +285,13 @@ def stored_agent(agent_id: str, user_id: str | None = None) -> StoredAgent | Non
     return _stored(agent_id, component, db.get_config(agent_id))
 
 
-def stored_agents(user_id: str | None, exclude: Iterable[str]) -> list[StoredAgent]:
-    """The stored agents ``GET /agents`` lists for ``user_id`` (agno's
-    ``get_scoped_user_id``: ``None`` for an admin), in its order, without the
-    ``exclude`` ids: agno's ``list_components`` a page at a time, then the
-    current version of each in one query (:func:`_current_configs`). As in
-    ``GET /agents``, a component with no current config is left out."""
+def stored_components(
+    user_id: str | None, exclude: Iterable[str]
+) -> dict[str, dict[str, Any]]:
+    """The component rows of the stored agents ``GET /agents`` lists for
+    ``user_id`` (agno's ``get_scoped_user_id``: ``None`` for an admin), by id
+    in its order, without the ``exclude`` ids: agno's ``list_components`` a
+    page at a time."""
     db = get_postgres_db()
     excluded = set(exclude)
     components: dict[str, dict[str, Any]] = {}
@@ -308,7 +309,14 @@ def stored_agents(user_id: str | None, exclude: Iterable[str]) -> list[StoredAge
             components.setdefault(row["component_id"], row)
         if not page or scanned >= total:
             break
-    configs = _current_configs(db, list(components))
+    return components
+
+
+def stored_agents(components: Mapping[str, Mapping[str, Any]]) -> list[StoredAgent]:
+    """The agents of these component rows (:func:`stored_components`) with
+    their current versions, read in one query (:func:`current_configs`). As in
+    ``GET /agents``, a component with no current config is left out."""
+    configs = current_configs(get_postgres_db(), list(components))
     return [
         _stored(agent_id, component, config)
         for agent_id, component in components.items()
@@ -317,19 +325,44 @@ def stored_agents(user_id: str | None, exclude: Iterable[str]) -> list[StoredAge
     ]
 
 
-def _current_configs(db: Any, component_ids: list[str]) -> dict[str, dict[str, Any]]:
+def file_markers(user_id: str | None) -> list[tuple[str, dict[str, Any]]]:
+    """The id of every agent ``user_id`` may see that attaches file systems,
+    with the ``dependencies.filesystem`` part of its config: the database
+    reads only that part of each config."""
+    rows = current_configs(
+        get_postgres_db(),
+        list(components := stored_components(user_id, exclude=())),
+        lambda config: config["dependencies"]["filesystem"],
+    )
+    return [
+        (agent_id, {"dependencies": {"filesystem": rows[agent_id]["config"]}})
+        for agent_id in components
+        if agent_id in rows and rows[agent_id]["config"]
+    ]
+
+
+def current_configs(
+    db: Any,
+    component_ids: list[str],
+    config: Callable[[Any], Any] | None = None,
+) -> dict[str, dict[str, Any]]:
     """agno's ``get_config(component_id)`` for many components in one query:
     the current version when one is set (none when it is tombstoned), else
     the latest version that is not. agno reads them one at a time, so this
-    queries its tables through its own handles (``_get_table``)."""
+    queries its tables through its own handles (``_get_table``). ``config``
+    maps the ``config`` column to what to read of it (default: all)."""
     if not component_ids:
         return {}
     configs = db._get_table(table_type="component_configs")
     components = db._get_table(table_type="components")
     if configs is None or components is None:
         return {}
+    columns = [
+        config(c).label(c.name) if config is not None and c.name == "config" else c
+        for c in configs.c
+    ]
     query = (
-        select(configs)
+        select(*columns)
         .join(components, components.c.component_id == configs.c.component_id)
         .where(
             configs.c.component_id.in_(component_ids),

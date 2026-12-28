@@ -60,8 +60,9 @@ from typing import Any, Literal
 
 from agno.exceptions import ComponentRehydrationError
 from agno.os.middleware.user_scope import get_scoped_user_id
+from agno.os.schema import PaginatedResponse, paginate_list
 from agno.team import Team
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -85,11 +86,13 @@ from runtime.agents import (
     NotAgentOwner,
     StoredAgent,
     code_components,
+    file_markers,
     personal_toolkits,
     require_owner,
     served_components,
     stored_agent,
     stored_agents,
+    stored_components,
 )
 from runtime import approvals as approval_modes
 from runtime.approvals import (
@@ -482,16 +485,18 @@ def _runtime_views(
     definitions: Mapping[str, Definition],
     principal: Principal,
     scoped_user_id: str | None,
+    attached: bool = False,
 ) -> list[RuntimeView]:
     """The runtime view of each agent for the caller, in ``definitions``
-    order: its connections, models and schedules read once for all of them."""
+    order: its connections, models and schedules read once for all of them.
+    ``attached`` adds the agents that attach each one's shared store."""
     runnable = _runnable(definitions)
     models = _models(definitions)
     approvals = approval_modes.get_approval_wiring().modes_of(
         set(definitions), _run_user_id(principal)
     )
     schedules = _schedules(definitions, scoped_user_id)
-    stores, attached = _file_stores(definitions, scoped_user_id)
+    stores, by_store = _file_stores(definitions, scoped_user_id, attached)
     # Read only when one of the agents is a manifest one.
     v3 = {
         agent_id: d.config
@@ -511,7 +516,7 @@ def _runtime_views(
                 agent_id,
                 definition.config if isinstance(definition, StoredAgent) else None,
                 stores,
-                attached,
+                by_store,
             ),
             sources.get(agent_id, []),
         )
@@ -520,19 +525,19 @@ def _runtime_views(
 
 
 def _file_stores(
-    definitions: Mapping[str, Definition], scoped_user_id: str | None
-) -> tuple[dict[str, FileStore], dict[str, list[AttachedAgent]]]:
-    """The shared stores the agents attach, and the agents the caller may see
-    that attach each; read only when one of ``definitions`` attaches one."""
+    definitions: Mapping[str, Definition], scoped_user_id: str | None, attached: bool
+) -> tuple[dict[str, FileStore], dict[str, list[AttachedAgent]] | None]:
+    """The shared stores the agents attach, and with ``attached`` the agents
+    the caller may see that attach each; read only when one of
+    ``definitions`` attaches one."""
     if not any(
         (marker_of(d.config).get("store") or {}).get("scope") == "shared"
         for d in definitions.values()
         if isinstance(d, StoredAgent)
     ):
         return {}, {}
-    visible = stored_agents(scoped_user_id, exclude=())
     stores = {store.name: store for store in list_file_stores()}
-    return stores, attachments((agent.id, agent.config) for agent in visible)
+    return stores, attachments(file_markers(scoped_user_id)) if attached else None
 
 
 def _runtime_view(
@@ -579,28 +584,42 @@ def _runtime_view(
     )
 
 
-@runtime_router.get("/agents:runtime", response_model=list[RuntimeView])
+@runtime_router.get(
+    "/agents:runtime", response_model=list[RuntimeView] | PaginatedResponse[RuntimeView]
+)
 def list_runtime(
-    request: Request, principal: Principal = Depends(current_principal)
-) -> list[RuntimeView]:
+    request: Request,
+    page: int | None = Query(default=None, ge=1, description="Page number, from 1."),
+    limit: int | None = Query(default=None, ge=1, le=100, description="Per page."),
+    principal: Principal = Depends(current_principal),
+) -> list[RuntimeView] | PaginatedResponse[RuntimeView]:
     """The runtime view of every agent ``GET /agents`` lists for the caller,
     in its order: the code-defined agents, then the stored ones they may see
     (their own, shared, and published), each one the caller may read (a
-    caller scoped to ``agents:<id>:read`` sees that agent)."""
+    caller scoped to ``agents:<id>:read`` sees that agent). ``page`` or
+    ``limit`` answers one page with its ``meta``, as ``GET /agents`` does. A
+    shared store's ``agents`` is null here: the view of one agent and
+    ``GET /file-stores`` list them."""
     scoped_user_id = get_scoped_user_id(request)
     # This instance's own: another mounted AgentOS may run other agents.
     code_ids = list(getattr(request.app.state, CODE_AGENT_IDS, ()))
-    definitions: dict[str, Definition] = {
-        agent_id: code_components(agent_id) for agent_id in code_ids
-    }
-    for stored in stored_agents(scoped_user_id, exclude=code_ids):
-        # agno serves the stored agent over a code-defined team member or
-        # step agent with its id, as in the single view.
-        definitions[stored.id] = stored
+    # agno serves the stored agent over a code-defined team member or step
+    # agent with its id, as in the single view.
+    components = stored_components(scoped_user_id, exclude=code_ids)
     ids = readable(getattr(request.state, "scopes", None) or [], "agents")
-    if "*" not in ids:
-        definitions = {k: v for k, v in definitions.items() if k in ids}
-    return _runtime_views(definitions, principal, scoped_user_id)
+    listed = [i for i in [*code_ids, *components] if "*" in ids or i in ids]
+    # Slice before reading configs, sources and schedules, as agno does.
+    paged, meta = paginate_list(listed, page, limit)
+    wanted = set(paged)
+    definitions: dict[str, Definition] = {
+        agent_id: code_components(agent_id)
+        for agent_id in code_ids
+        if agent_id in wanted
+    }
+    for stored in stored_agents({k: v for k, v in components.items() if k in wanted}):
+        definitions[stored.id] = stored
+    views = _runtime_views(definitions, principal, scoped_user_id)
+    return views if meta is None else PaginatedResponse(data=views, meta=meta)
 
 
 @runtime_router.get("/agents/{agent_id}/runtime", response_model=RuntimeView)
@@ -611,7 +630,7 @@ def get_runtime(
     schedules and sources."""
     scoped_user_id = get_scoped_user_id(request)
     definitions = {agent_id: _definition(agent_id, scoped_user_id)}
-    [view] = _runtime_views(definitions, principal, scoped_user_id)
+    [view] = _runtime_views(definitions, principal, scoped_user_id, attached=True)
     return view
 
 

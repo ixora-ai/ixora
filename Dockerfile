@@ -46,6 +46,10 @@ RUN if [ -n "$PPC64LE_WHEELS" ]; then \
       uv pip sync requirements.txt --system; \
     fi
 
+# Bytecode for every package: the runtime user cannot write it, so without it
+# each start compiles the whole tree again.
+RUN python -m compileall -q -j 0 /usr/local/lib/python3.12/site-packages || true
+
 # Runtime stage — slim image with only what's needed to run
 FROM python:3.12-slim-bookworm
 
@@ -83,7 +87,7 @@ COPY --chown=${USER}:${USER} . .
 # Regenerate the pack-catalog listing so the image ships one in sync with the
 # registry it loads at boot.
 # `python -m app.packs` writes app/config/deployments/manifest.json.
-RUN python -m app.packs
+RUN python -m app.packs && python -m compileall -q -j 0 ${APP_DIR}
 
 USER ${USER}
 

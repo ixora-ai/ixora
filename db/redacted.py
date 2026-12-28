@@ -59,6 +59,7 @@ from agno.offload.store import ResultStore
 from agno.utils.log import log_warning
 from sqlalchemy import select, update
 
+from db import listing
 from vault import redact
 
 # Runs whose stored copy agno reads back to carry on (see the module docstring).
@@ -204,7 +205,53 @@ def mask_results(
 
 
 class RedactingPostgresDb(PostgresDb):
-    """A :class:`PostgresDb` whose writes of run content are masked."""
+    """A :class:`PostgresDb` whose writes of run content are masked, and that
+    answers a listing's component reads from what it read ahead
+    (:mod:`db.listing`)."""
+
+    def get_component(
+        self,
+        component_id: str,
+        component_type: Any = None,
+        user_id: str | None = None,
+        include_deleted: bool = False,
+    ) -> dict[str, Any] | None:
+        def read() -> dict[str, Any] | None:
+            return super(RedactingPostgresDb, self).get_component(
+                component_id, component_type, user_id, include_deleted
+            )
+
+        ahead = listing.current()
+        if (
+            ahead is None
+            or component_id not in ahead.ids
+            or component_type is not None
+            or include_deleted
+        ):
+            return read()
+        if user_id is None:
+            return ahead.component(component_id)
+        # Who may see it is agno's rule, so agno's query decides it.
+        return ahead.once(("visible", component_id, user_id), read)
+
+    def get_config(
+        self,
+        component_id: str,
+        version: int | None = None,
+        label: str | None = None,
+        include_deleted: bool = False,
+    ) -> dict[str, Any] | None:
+        ahead = listing.current()
+        if (
+            ahead is not None
+            and component_id in ahead.ids
+            and label is None
+            and not include_deleted
+        ):
+            row = ahead.configs.get(component_id)
+            if version is None or (row is not None and row["version"] == version):
+                return ahead.config(component_id)
+        return super().get_config(component_id, version, label, include_deleted)
 
     def upsert_session(self, session: Any, *args: Any, **kwargs: Any) -> Any:
         return super().upsert_session(_session(session), *args, **kwargs)

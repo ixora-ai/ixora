@@ -36,3 +36,27 @@ is no server time without the proxy.
 
 Results live under `.project/` (gitignored). Rerun a no-change control before
 trusting a delta: identical code lands within about ±15 ms.
+
+## API and containers
+
+`api/` times the API itself: the agent and team lists, single views, agent runs
+and how long `/health` waits while a list is built. It needs an instance of its
+own with throwaway data, whose Postgres loads `pg_stat_statements`
+(`-c shared_preload_libraries=pg_stat_statements`), an instance `postgres`
+connection named `shop` to a database with an `orders` table, and a stand-in
+model (`IXORA_ENDPOINTS`, an OpenAI-compatible server that answers at once), so
+a run costs nothing and shows the API's own time.
+
+| File | Does |
+|---|---|
+| `api/seed.py N [T]` | Applies N agents and T teams of four |
+| `api/api_bench.py` | Median, worst case, SQL statements and size per route; runs per second at 1, 8 and 32 at once |
+| `api/snapshot.py DIR` | Saves what the lists answer, as an admin and as a member, to compare two builds with `diff -r` |
+
+```bash
+export PERF_URL=http://127.0.0.1:48000 PERF_KEY_FILE=<file with an admin key> PERF_DB=<Postgres container>
+uv run python dev/perf/api/seed.py 300 20
+uv run python dev/perf/api/api_bench.py --json before.json
+```
+
+Compare the statement counts first: they do not depend on how busy the machine is.
