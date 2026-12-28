@@ -33,7 +33,7 @@ from auth.context import current_principal
 from auth.principals import Principal
 from auth.roles import MEMBER_V1, MEMBER_V4, TEMPLATES, missing, role_scopes
 from auth.scopes import ADMIN_SCOPE
-from auth.service_accounts import Owner
+from auth.service_accounts import Owner, scheduler_account
 from tests.http.conftest import INTERNAL_TOKEN as INTERNAL
 from tests.fakes.audit_sink import RecordingSink
 from tests.http.conftest import FakeStore, FakeVerifier
@@ -651,6 +651,49 @@ def test_agnos_mint_is_refused_for_every_caller(
     )
     assert "POST /auth/service-accounts" in response.json()["detail"]
     assert store.events == []
+
+
+_ACCOUNT_WRITES = [
+    ("PATCH", ""),
+    ("PATCH", "/"),
+    ("POST", "/tokens"),
+    ("POST", "/tokens/t1/rotate"),
+    ("DELETE", "/tokens/t1"),
+]
+
+
+@pytest.mark.parametrize("account", ["sa-1", scheduler_account()._id])
+@pytest.mark.parametrize(("method", "path"), _ACCOUNT_WRITES)
+def test_agnos_other_account_writes_are_refused(
+    client: TestClient, store: FakeStore, account: str, method: str, path: str
+) -> None:
+    """agno can suspend an account and give it named tokens; ixora's own mint,
+    role and revoke are the only writes, and a token revoke is not recorded as
+    an account's."""
+    response = client.request(
+        method, f"/service-accounts/{account}{path}", headers=_admin(store)
+    )
+
+    assert (response.status_code, response.json()["error_id"]) == (
+        403,
+        "service_account_write_refused",
+    )
+    assert store.events == []
+
+
+@pytest.mark.parametrize(("method", "path"), _ACCOUNT_WRITES)
+def test_none_mode_refuses_agnos_other_account_writes_too(
+    monkeypatch: pytest.MonkeyPatch,
+    build_app: Callable[..., FastAPI],
+    method: str,
+    path: str,
+) -> None:
+    monkeypatch.setenv("IXORA_AUTH", "none")
+    client = TestClient(build_app(_routes), base_url="http://localhost")
+
+    response = client.request(method, f"/service-accounts/sa-1{path}")
+
+    assert response.json()["error_id"] == "service_account_write_refused"
 
 
 def test_a_revoke_agno_accepts_is_recorded(

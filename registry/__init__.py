@@ -88,7 +88,7 @@ def create_registry() -> Registry:
         description="IBM i multi-agent platform",
         tools=toolkits,
         models=models,
-        dbs=dbs,
+        dbs=[*dbs],
         vector_dbs=vector_dbs,
         knowledge=knowledge,
         learning=learning,

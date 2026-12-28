@@ -22,7 +22,7 @@ import json
 import logging
 from typing import Any
 
-from agno.db.base import ComponentType
+from agno.db.base import AsyncBaseDb, ComponentType
 from agno.os.routers.components.components import _resolve_db_in_config
 from agno.tools.studio import StudioTools
 
@@ -170,7 +170,8 @@ class IBMiStudioTools(StudioTools):
         """
         try:
             db = self._find_db(db_id)
-            if db is None:
+            # agno's registry may hold async databases too; the catalog is sync.
+            if db is None or isinstance(db, AsyncBaseDb):
                 return json.dumps(
                     {"ok": False, "error": f"Db not found: {db_id or 'default'}"}
                 )

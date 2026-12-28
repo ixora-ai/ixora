@@ -340,9 +340,9 @@ def _without_refused(kind: str, data: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in data.items() if key not in refused}
 
 
-def _os_db(db_data: dict[str, Any], registry: Any = None) -> Any:
+def _os_db(db_data: dict[str, Any], **_catalog: Any) -> Any:
     """agno's ``resolve_db_from_config`` for ixora: the OS database, whatever
-    the stored ``db`` names."""
+    the stored ``db`` names, so agno's registry and catalog are not asked."""
     from db.session import get_postgres_db
     from runtime.agents import db_divergence
 

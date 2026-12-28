@@ -118,11 +118,12 @@ def test_startup_creates_the_account_once(started: Callable[..., Any]) -> None:
 
 def test_the_role_is_the_shipped_template(roles: Authorization) -> None:
     """It holds agno's scheduler scopes and Ixora Assistant's, and nothing
-    agno's own default scheduler role lacks besides."""
+    agno's own default scheduler role lacks besides. agno's evals scopes, for
+    schedules that run an eval suite, are the only ones left out."""
     from agno.os.authz import SCHEDULER
 
     shipped = set(TEMPLATES[SCHEDULER_ROLE].scopes)
-    assert set(SCHEDULER) <= shipped
+    assert set(SCHEDULER) - shipped == {"evals:read", "evals:write"}
     assert shipped - set(SCHEDULER) == {
         "teams:superagent:read",
         "teams:superagent:run",

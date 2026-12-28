@@ -35,7 +35,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from agno.agent import Agent
-from agno.db.base import SessionType
+from agno.db.base import ComponentType, SessionType
 from agno.os import mcp as agno_mcp
 from agno.os import mcp_elicitation, mcp_results
 from agno.os.job_queue import (
@@ -47,11 +47,11 @@ from agno.os.job_queue import (
     resolve_queue_scope,
 )
 from agno.os.mcp import (
-    _answer_paused_agent_run,
+    _answer_paused_run,
     _answers_for,
     _assert_session_writable_mcp,
     _detached_trace_context,
-    _finish_agent_run,
+    _finish_run,
     _keep_until_done,
     _make_run_ownership_verifier,
     _report_progress,
@@ -182,10 +182,16 @@ async def _run(
 ) -> Any:
     owner = {_ID_KEYS[kind]: component_id}
     mode = _result_mode(os)
-    if kind == "agents" and (answered := _answers_for(ctx, component_id)) is not None:
+    if (
+        kind == "agents"
+        and (answered := _answers_for(ctx, ComponentType.AGENT, component_id))
+        is not None
+    ):
         # The client calls again with its user's answers to the paused run.
         return _or_still_running(
-            await _answer_paused_agent_run(ctx, os, component_id, answered, mode),
+            await _answer_paused_run(
+                ctx, os, ComponentType.AGENT, component_id, answered, mode
+            ),
             owner,
         )
     await _require_tool_scopes("POST", f"/{kind}/{component_id}/runs")
@@ -205,7 +211,13 @@ async def _run(
                 "stored here. Call again with background=false."
             )
         if isinstance(component, Agent) and await _started_as_task(
-            os, component_id, component, message, user_id, session_id
+            os,
+            ComponentType.AGENT,
+            component_id,
+            component,
+            message,
+            user_id,
+            session_id,
         ):
             return ToolResult(content="")  # the task takes the place of this result
         run_id = await _start(
@@ -225,8 +237,15 @@ async def _run(
     if kind == "agents":
         # Asks the client's user about a pause, when the client can.
         return _or_still_running(
-            await _finish_agent_run(
-                ctx, os, component_id, component, run, user_id, mode
+            await _finish_run(
+                ctx,
+                os,
+                ComponentType.AGENT,
+                component_id,
+                component,
+                run,
+                user_id,
+                mode,
             ),
             owner,
         )

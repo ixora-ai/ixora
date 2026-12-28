@@ -43,22 +43,25 @@ Paths match with any mount prefix, so the guard also works when the app is
 mounted under a path prefix.
 
 agno's config routes (``GET /components/{id}/configs``, ``…/configs/current``,
-``…/configs/{version}``) give a caller who does not own a published component
-its config with the database connection redacted
-(``_redact_db_connection``). :func:`_install_source_redaction` extends that
-redaction to an ixora/v3 agent's source documents: a credential written as
-literal text reads ``***`` (:func:`sources.service.masked_config`), as in
-``GET /agents/{id}/sources``. Its owner and admins read it whole.
+``…/configs/{version}``) give every caller who may read a component its config
+without database credentials, and know nothing of an ixora/v3 agent's source
+documents. This middleware masks those for a caller who does not own the
+component: a credential written as literal text reads ``***``
+(:func:`sources.service.masked_config`), as in ``GET /agents/{id}/sources``.
+Its owner and admins read it whole.
 """
 
 from __future__ import annotations
 
 import asyncio
-import inspect
+import json
 import logging
 import re
 from typing import Any
 
+from agno.os.middleware.user_scope import get_scoped_user_id
+from starlette.datastructures import MutableHeaders
+from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.asgi import buffered, json_object
@@ -119,33 +122,20 @@ def _masked_sources(config: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _install_source_redaction() -> None:
-    """Extend agno's redaction of a config shown to a caller who does not
-    own it to the ixora/v3 source documents (module docs). Stops the import
-    when agno no longer redacts there."""
-    import agno.os.routers.components.components as components
-
-    original = getattr(components, "_redact_db_connection", None)
-    if original is None or "_redact_db_connection" not in inspect.getsource(
-        components._config_response
-    ):
-        raise RuntimeError(
-            "agno no longer redacts a config through _redact_db_connection: a "
-            "member could read another user's literal source credentials "
-            "(app.manifest.guard)"
-        )
-    if getattr(original, "_ixora_sources", False):
-        return
-
-    def redact(value: Any) -> Any:
-        out = original(value)
-        return _masked_sources(out) if isinstance(out, dict) else out
-
-    redact._ixora_sources = True  # type: ignore[attr-defined]
-    components._redact_db_connection = redact
+def _hides_sources(component_id: str, reader: str) -> bool:
+    """Whether ``reader`` reads the component without owning it."""
+    component = get_postgres_db().get_component(component_id)
+    return (component or {}).get("user_id") != reader
 
 
-_install_source_redaction()
+def _masked_response(body: bytes) -> bytes:
+    """agno's answer to a config read, one config or a list, with each
+    config's source documents masked."""
+    answer = json.loads(body)
+    for row in answer if isinstance(answer, list) else [answer]:
+        if isinstance(row, dict) and isinstance(row.get("config"), dict):
+            row["config"] = _masked_sources(row["config"])
+    return json.dumps(answer, ensure_ascii=False).encode()
 
 
 def forget_agent(agent_id: str) -> None:
@@ -319,6 +309,9 @@ class DefinitionGuardMiddleware:
         if method == "DELETE" and rest is None:
             await self._delete(component_id, scope, receive, send)
             return
+        if method == "GET" and rest is not None:
+            await self._read_configs(component_id, scope, receive, send)
+            return
         edits = method == "PATCH" or (method == "POST" and rest == "/configs")
         if not edits:
             await self.app(scope, receive, send)
@@ -340,6 +333,41 @@ class DefinitionGuardMiddleware:
             await error.response()(scope, receive, send)
             return
         await self.app(scope, receive, send)
+
+    async def _read_configs(
+        self, component_id: str, scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        """Pass a config read on, its source documents masked for a caller who
+        does not own the component. The body is held back until it is masked:
+        an answer that cannot be is an error, never sent as it is. It is asked
+        for uncompressed, since GZip runs inside this middleware."""
+        reader = get_scoped_user_id(Request(scope))
+        if reader is None or not await asyncio.to_thread(
+            _hides_sources, component_id, reader
+        ):
+            await self.app(scope, receive, send)
+            return
+        plain = [h for h in scope["headers"] if h[0] != b"accept-encoding"]
+        scope = {**scope, "headers": plain}
+        start: Message = {}
+        chunks: list[bytes] = []
+
+        async def masking_send(message: Message) -> None:
+            nonlocal start
+            if message["type"] == "http.response.start":
+                start = message
+                return
+            chunks.append(message.get("body", b""))
+            if message.get("more_body"):
+                return
+            body = b"".join(chunks)
+            if start["status"] == 200:
+                body = _masked_response(body)
+                MutableHeaders(raw=start["headers"])["content-length"] = str(len(body))
+            await send(start)
+            await send({"type": "http.response.body", "body": body})
+
+        await self.app(scope, receive, masking_send)
 
     async def _delete(
         self, component_id: str, scope: Scope, receive: Receive, send: Send

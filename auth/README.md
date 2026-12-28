@@ -299,8 +299,9 @@ Every route has one policy (`auth/scopes.py:route_policy`), looked up in order:
 
 Before any of these, `CallerMiddleware` refuses, for every caller, every
 method other than GET, HEAD and OPTIONS on `/authz` and `/authz/*`
-(`403 authz_read_only`), and agno's own mint, `POST /service-accounts`
-(`403 service_account_mint_moved`).
+(`403 authz_read_only`), agno's own mint, `POST /service-accounts`
+(`403 service_account_mint_moved`), and every other agno write to an account
+except its revoke (`403 service_account_write_refused`).
 
 Paths are matched relative to the AgentOS mount, so the same policy applies
 when the app is mounted under a path prefix such as `/full`.
@@ -326,7 +327,11 @@ so ixora keeps the stored scopes in sync.
   (`409 service_account_name_taken`); an active account of the same name is
   `409 service_account_exists`. agno's own mint, `POST /service-accounts`, is
   refused (`403 service_account_mint_moved`): it would store raw scopes and
-  no role. agno's list and revoke routes stay.
+  no role. agno 3.3.6 can also suspend an account (`PATCH
+  /service-accounts/{id}`) and issue, rotate and revoke named tokens under it
+  (`/service-accounts/{id}/tokens…`): those writes are refused
+  (`403 service_account_write_refused`), because an account here has one token.
+  agno's read and revoke routes stay.
 - **The scheduler's account.** `scheduler-worker` is the system's: agno
   creates it at startup (see Scheduled runs), with no owner. The listing
   shows it with `system: true` and role `scheduler`. Minting its name,
@@ -490,6 +495,7 @@ own refusals carry `detail` only, for example
 | 403 | `role_exceeds_owner` | An admin set a role that grants scopes the account owner's role does not. Carries `missing`. A person who is not an admin gets `404 role_not_found` for such a role. |
 | 403 | `system_service_account` | The scheduler's account, `scheduler-worker`, cannot be minted, given another role, rotated or revoked. |
 | 403 | `service_account_mint_moved` | agno's `POST /service-accounts`: mint at `POST /auth/service-accounts` with a role. |
+| 403 | `service_account_write_refused` | agno's routes that suspend an account or manage named tokens: revoke the account and mint a new one. |
 | 403 | `schedule_owner_denied` | A schedule fired for an owner whose role (or account) no longer holds the route's scopes. |
 | 403 | `loopback_only` | `IXORA_AUTH=none`: the request's `Host` or `Origin` is not on this machine. |
 | 403 | `not_invited` | os.agno.com: no Ixora user has the token's email. An admin runs `ixora users invite <email>` or `ixora users edit <name> --email <email>`. |
@@ -809,12 +815,12 @@ row for a route agno maps to no scope, which ixora's own row replaces:
 
 | Request | Row |
 |---|---|
-| A person's request to an agno route, allowed | agno's route gate |
+| A person's or a service account's request to an agno route, allowed | agno's route gate |
 | An MCP tool call | agno's tool gate (under the REST route the tool stands for, for example `POST /agents/<id>/runs`), and `POST /mcp` from the caller middleware |
-| A person's request refused by agno's gate | agno's route gate |
-| A person's request to an ixora, any-caller or unmapped route; any request of a service account or the scheduler that reaches the caller middleware | `CallerMiddleware`, when the response starts: denied when it is `401` or `403` (the reason is the refusal's `error_id`), else allowed |
-| A person's request to an agno route that the caller middleware or the route then refuses | agno's allowed row, and the caller middleware's denied row |
-| A `401` or `403` agno answers itself for a service-account token it verified or the scheduler (a scope the account lacks) | `UnreachedRecorder` (`auth/decisions.py`), outside agno's `AuthMiddleware` |
+| A person's or a service account's request refused by agno's gate | agno's route gate |
+| A person's or a service account's request to an ixora, any-caller or unmapped route; any request of the scheduler that reaches the caller middleware | `CallerMiddleware`, when the response starts: denied when it is `401` or `403` (the reason is the refusal's `error_id`), else allowed |
+| A person's or a service account's request to an agno route that the caller middleware or the route then refuses | agno's allowed row, and the caller middleware's denied row |
+| A `401` or `403` agno answers itself for the scheduler | `UnreachedRecorder` (`auth/decisions.py`), outside agno's `AuthMiddleware` |
 | A request with the scheduler token | agno's row for the scheduler account's dispatch (actor `sa:scheduler-worker`, reason `scheduler_account_allowed` or `scheduler_account_denied`), and, when agno lets it through, the caller middleware's row for the owner |
 
 Not recorded: a request with no credential, a JWT that does not verify (expired

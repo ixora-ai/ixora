@@ -54,7 +54,14 @@ the run paused on and publishes them the same way
 Evals: ``POST /eval-runs`` with both ``model_id`` and ``model_provider`` runs
 the agent or team on that model, which agno builds as
 ``<provider>:<model_id>`` lowercased. That model must be in the instance
-catalog, else 400 ``model_not_in_catalog``. The body is read and replayed.
+catalog, else 400 ``model_not_in_catalog``; so must the ``judge_model_provider``
+and ``judge_model_id`` of each case that ``POST /eval-suites`` posts. The body
+is read and replayed.
+
+Approvals: ``POST /approvals/{id}/resolve`` with ``tool_args`` in its
+``resolution_data``, which agno takes as the approver's own arguments for the
+approved call, is refused with 400 ``tool_args_not_editable``: a call runs with
+the arguments the approval showed, or not at all.
 
 Schedules: ``POST /schedules``, and ``PATCH /schedules/{id}`` that sets the
 endpoint or method, are refused as a run would be when the schedule then
@@ -127,6 +134,7 @@ from uuid import UUID
 
 from agno.db.schemas.scheduler import RUN_ENDPOINT_RE
 from agno.os.middleware.user_scope import get_scoped_user_id
+from agno.run.approval import EDITED_TOOL_ARGS_KEY
 from fastapi import HTTPException
 from pydantic import TypeAdapter, ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -194,7 +202,8 @@ logger = logging.getLogger(__name__)
 
 _RUNS = re.compile(r"/(agents|teams|workflows)/([^/]+)/runs/?$")
 _CONTINUE = re.compile(r"/(agents|teams|workflows)/([^/]+)/runs/([^/]+)/continue/?$")
-_EVAL_RUNS = re.compile(r"/eval-runs/?$")
+_EVAL_RUNS = re.compile(r"/eval-(?:runs|suites)/?$")
+_RESOLVE = re.compile(r"/approvals/[^/]+/resolve/?$")
 _SCHEDULES = re.compile(r"/schedules(?:/(?P<id>[^/]+))?/?$")
 
 
@@ -327,6 +336,9 @@ class RunGuardMiddleware:
             elif method == "POST" and _EVAL_RUNS.search(path):
                 body, receive = await buffered(receive)
                 refusal = await run_in_threadpool(_eval_refusal, body)
+            elif method == "POST" and _RESOLVE.search(path):
+                body, receive = await buffered(receive)
+                refusal = _edited_args_refusal(body)
             elif schedules is not None and (
                 (method == "POST" and schedules["id"] is None)
                 or (method == "PATCH" and schedules["id"] is not None)
@@ -779,21 +791,47 @@ async def _queued(scope: Scope, body: bytes) -> bool:
 
 
 def _eval_refusal(body: bytes) -> ApiError | None:
-    """The refusal of an eval run whose model, as agno builds it, is not in
-    the catalog."""
+    """The refusal of an eval run or a posted eval suite that names a model, as
+    agno builds it, outside the catalog."""
     request = json_object(body) or {}
+    # agno lowercases an eval run's model, and takes a judge's id as it is.
+    named: list[str] = []
     model_id, provider = request.get("model_id"), request.get("model_provider")
-    if not isinstance(model_id, str) or not isinstance(provider, str):
+    if isinstance(model_id, str) and isinstance(provider, str):
+        named.append(f"{provider}:{model_id}".lower())
+    cases = request.get("cases")
+    for case in cases if isinstance(cases, list) else []:
+        judge = case if isinstance(case, dict) else {}
+        model_id, provider = (
+            judge.get("judge_model_id"),
+            judge.get("judge_model_provider"),
+        )
+        if isinstance(model_id, str) and isinstance(provider, str):
+            named.append(f"{provider.lower()}:{model_id}")
+    if not named:
         return None  # agno keeps the agent's model, or answers 422
-    model = f"{provider.lower()}:{model_id.lower()}"
     catalog = catalog_model_ids()
-    if model in catalog:
+    model = next((m for m in named if m not in catalog), None)
+    if model is None:
         return None
     return ApiError(
         400,
         "model_not_in_catalog",
         f"Model '{model}' is not in this instance's catalog. An admin can add it "
         f"with 'ixora models add {model}', or choose one of: {', '.join(catalog)}",
+    )
+
+
+def _edited_args_refusal(body: bytes) -> ApiError | None:
+    """The refusal of an approval that would change the call it approves."""
+    resolution = (json_object(body) or {}).get("resolution_data")
+    if not isinstance(resolution, dict) or EDITED_TOOL_ARGS_KEY not in resolution:
+        return None
+    return ApiError(
+        400,
+        "tool_args_not_editable",
+        "An approval does not change a tool call's arguments. Approve the call as "
+        "it is, or reject it with a note that says what to change.",
     )
 
 
