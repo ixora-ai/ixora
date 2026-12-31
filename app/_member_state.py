@@ -12,7 +12,9 @@ Four functions are wrapped. ``agno.team._run`` calls
 ``_replace_member_response`` after it, in the sync, async and streamed paths.
 In between, the loaders (``agno.agent._storage.load_session_state`` and
 ``agno.team._storage._load_session_state``) give the member the keys its own
-state lacks. A sub-team's members read the sub-team's state.
+state lacks. A sub-team's members read the sub-team's state. The state is given only
+to a load of the same session, so one left behind by a continue that failed
+reaches no other session.
 
 :func:`_install` stops the boot when one of them is gone.
 """
@@ -28,8 +30,9 @@ _SENTINEL = "_ixora_member_state_patched"
 # agno sets these on every run's state and strips them before it stores it.
 _PER_RUN = frozenset({"current_user_id", "current_session_id", "current_run_id"})
 
-# The state of each team run that is continuing a member, innermost last.
-_continuing: ContextVar[dict[str, dict[str, Any]]] = ContextVar(
+# The session and state of each team run that is continuing a member, by run id,
+# innermost last.
+_continuing: ContextVar[dict[str, tuple[str, dict[str, Any]]]] = ContextVar(
     "ixora_continuing_teams", default={}
 )
 
@@ -43,30 +46,34 @@ def _begin(run_context: Any) -> None:
     state = getattr(run_context, "session_state", None)
     if run_id and isinstance(state, dict):
         others = {k: v for k, v in _continuing.get().items() if k != run_id}
-        _continuing.set({**others, run_id: state})
+        _continuing.set({**others, run_id: (run_context.session_id, state)})
 
 
 def _end(run_response: Any, member_response: Any) -> None:
     from agno.utils.merge_dict import merge_dictionaries
 
-    states = dict(_continuing.get())
-    state = states.pop(getattr(run_response, "run_id", None) or "", None)
-    if state is None:
+    entries = dict(_continuing.get())
+    entry = entries.pop(getattr(run_response, "run_id", None) or "", None)
+    if entry is None:
         return
-    _continuing.set(states)
+    _continuing.set(entries)
     changed = getattr(member_response, "session_state", None)
     if isinstance(changed, dict):
-        merge_dictionaries(state, _shared(changed))
+        merge_dictionaries(entry[1], _shared(changed))
 
 
-def _fill(state: dict[str, Any]) -> None:
+def _fill(state: dict[str, Any], session_id: str) -> None:
     from copy import deepcopy
 
-    states = _continuing.get()
-    if states:
-        for key, value in _shared(list(states.values())[-1]).items():
-            if key not in state:
-                state[key] = deepcopy(value)
+    entries = _continuing.get()
+    if not entries:
+        return
+    team_session_id, team_state = list(entries.values())[-1]
+    if team_session_id != session_id:
+        return
+    for key, value in _shared(team_state).items():
+        if key not in state:
+            state[key] = deepcopy(value)
 
 
 def _install() -> None:
@@ -104,14 +111,14 @@ def _install() -> None:
     def _load_agent(agent: Any, session: Any, session_state: dict[str, Any]) -> Any:
         state = load_agent(agent, session=session, session_state=session_state)
         if agent.team_id is not None:
-            _fill(state)
+            _fill(state, session.session_id)
         return state
 
     @functools.wraps(load_team)
     def _load_team(team: Any, session: Any, session_state: dict[str, Any]) -> Any:
         state = load_team(team, session=session, session_state=session_state)
         if team.parent_team_id is not None:
-            _fill(state)
+            _fill(state, session.session_id)
         return state
 
     for (module, name), wrapper in zip(

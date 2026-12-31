@@ -137,3 +137,48 @@ def test_a_continued_member_keeps_the_state(stream: bool, nested: bool) -> None:
     run = asyncio.run(drive())
     assert not run.is_paused
     assert seen == [("a", ["a"]), ("b", ["a", "b"])]
+
+
+def test_a_failed_continue_leaves_nothing_to_another_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The state of a continue that failed does not reach the context's next run."""
+    from agno.team import _run as team_run
+
+    seen: list[tuple[str, list[str]]] = []
+    failing = _team(seen, nested=False)
+    other = _team(seen, nested=False)
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("stopped midway")
+
+    async def stream(team: Team, run: Any, session_id: str) -> None:
+        for requirement in run.active_requirements:
+            requirement.confirm()
+        async for _ in team.acontinue_run(
+            run_id=run.run_id,
+            session_id=session_id,
+            requirements=run.requirements,
+            stream=True,
+        ):
+            pass
+
+    async def drive() -> None:
+        paused = await failing.arun("go", session_id="s1")
+        with monkeypatch.context() as patch:
+            patch.setattr(team_run, "_replace_member_response", fail)
+            try:
+                await stream(failing, paused, "s1")
+            except RuntimeError:
+                pass
+        assert app._member_state._continuing.get()  # the entry is left behind
+        member = other.members[0]
+        assert isinstance(member, Agent)
+        member.team_id = "outer"
+        from agno.agent._storage import load_session_state
+        from agno.session import AgentSession
+
+        fresh = AgentSession(session_id="s2", session_data={})
+        assert load_session_state(member, session=fresh, session_state={}) == {}
+
+    asyncio.run(drive())
