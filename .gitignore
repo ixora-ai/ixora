@@ -13,6 +13,7 @@ dist/
 *.egg
 
 # Test / coverage
+.hypothesis/
 .pytest_cache/
 
 # Example repositories cloned by `make examples`

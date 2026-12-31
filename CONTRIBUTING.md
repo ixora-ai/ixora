@@ -167,17 +167,16 @@ make reset-test-db      # drop and re-create agentos_test
 
 Tests never read the repo-root `.env`. A test that needs a value sets it with `monkeypatch.setenv`.
 
-CI (`.github/workflows/`) runs `ruff format --check`, `ruff check`, `mypy`, `make manifest-check`, `make manifest-schema-check`, and the unit, http, tools, yaml, integration and registry tiers.
+CI (`.github/workflows/`) runs `ruff format --check`, `ruff check`, `mypy`, `make manifest-check`, `make manifest-schema-check`, `make sync-env-check`, and the unit, http, tools, yaml, integration and registry tiers. A change under `carbon-ui/` runs its type check and its tests.
 
 Regenerate these after you edit their source. CI does not check them, so do it by hand:
 
 | After editing | Run |
 |---|---|
 | `tools/*.yaml` | `uv run python parse_mcp_tools.py` |
-| Typed config in `config/*.py` | `make sync-env` (rewrites `example.env`) |
 | `pyproject.toml` dependencies | `uv lock`, then `./scripts/generate_requirements.sh`, then rebuild the image |
 
-The pack manifest (`make manifest`) and the manifest JSON Schema (`make manifest-schema`) are CI-checked: regenerate and commit them after a change.
+The pack manifest (`make manifest`), the manifest JSON Schema (`make manifest-schema`) and `example.env` (`make sync-env`, after a change to the typed config in `config/*.py`) are CI-checked: regenerate and commit them after a change.
 
 Green tests are not verification. Check a change end to end against the running stack with the `ixora` CLI (`agents run`, `teams run`, `traces`, `sessions`).
 

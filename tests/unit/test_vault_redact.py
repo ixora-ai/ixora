@@ -16,6 +16,8 @@ from collections.abc import Callable, Iterator
 from uuid import uuid4
 
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from vault import redact
 
@@ -548,3 +550,38 @@ def test_a_punctuation_only_sensitive_value_still_masks_its_run() -> None:
     redact.register_sensitive(secret, principal="alice", run_id=run_id, owner="alice")
 
     assert secret in redact.stored_values([run_id], user="alice")
+
+
+_CHARS = "aB1é\"\\'*() \n📝"
+
+
+# Each example forgets its values, so sharing the test's one registry is safe.
+@settings(
+    max_examples=500,
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
+@given(
+    values=st.lists(
+        st.text(_CHARS, min_size=redact.MIN_LENGTH, max_size=12).filter(
+            lambda value: any(c.isalnum() for c in value)
+        ),
+        min_size=1,
+        max_size=3,
+    ),
+    before=st.text(_CHARS, max_size=20),
+    after=st.text(_CHARS, max_size=20),
+    ascii_only=st.booleans(),
+)
+def test_no_registered_value_survives_in_text_or_in_json(
+    values: list[str], before: str, after: str, ascii_only: bool
+) -> None:
+    text = before + values[0] + after
+    try:
+        for value in values:
+            redact.register(value, owner="example")
+        assert values[0] not in redact.redact(text)
+        stored = redact.redact(json.dumps({"key": text}, ensure_ascii=ascii_only))
+        assert json.dumps(values[0], ensure_ascii=ascii_only)[1:-1] not in stored
+    finally:
+        redact.forget("example")

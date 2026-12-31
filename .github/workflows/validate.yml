@@ -55,3 +55,6 @@ jobs:
 
       - name: Check manifest JSON Schema is up to date
         run: make manifest-schema-check
+
+      - name: Check example.env is up to date
+        run: make sync-env-check

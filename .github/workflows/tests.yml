@@ -82,8 +82,8 @@ jobs:
       - name: Clone the example repositories
         run: make examples
 
-      - name: Run YAML schema tier
-        run: uv run pytest tests/yaml
+      - name: Run YAML schema tier and the demo stack's checks
+        run: uv run pytest tests/yaml dev/ixora-tb/test_demo.py
 
       - name: Upload coverage HTML (for inspection on failure)
         if: failure()

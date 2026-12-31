@@ -19,7 +19,7 @@ from pydantic import BaseModel
 import app._anthropic_strict_tools  # noqa: F401  — installs the patch on import
 from agno.models.anthropic.claude import Claude
 
-# Structured-output-capable model id, matching tests/test_structured_outputs.py.
+# A structured-output-capable model id.
 MODEL_ID = "claude-sonnet-4-6"
 
 

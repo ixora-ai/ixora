@@ -13,6 +13,14 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _no_database_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A shell set up for the integration tier must not change a unit test."""
+    for name in ("HOST", "PORT", "USER", "PASS", "DATABASE", "DRIVER"):
+        monkeypatch.delenv(f"DB_{name}", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _no_vector_table(monkeypatch: pytest.MonkeyPatch) -> None:
     """Building a knowledge base must not open Postgres.
 

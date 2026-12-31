@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from agents.tools.ibmi.envelope import (
     PREFLIGHT_INVALID_INPUT,
@@ -342,3 +344,51 @@ def test_explore_passes_the_read_only_gates_refusal_through(statement: str) -> N
 )
 def test_explore_allows_names_that_only_look_alike(statement: str) -> None:
     assert require_explore_sql(statement) is None
+
+
+# Whitespace and comments, with the quotes and markers that could end one early.
+_GAP = st.lists(
+    st.sampled_from(
+        [
+            " ",
+            "\n",
+            "\t",
+            "/* x */",
+            "/* ' */",
+            '/* " ; */',
+            "/* /* n */ ' */",
+            "-- it's\n",
+            "--\n",
+        ]
+    ),
+    min_size=1,
+    max_size=4,
+).map(" ".join)
+# Values and names that hold a comment marker, a semicolon or an escaped quote.
+_COLUMN = st.sampled_from(
+    ["'a'", "'it''s'", "'--'", "'/*'", "';'", "'\"'", "1", "X'00'"]
+    + ['"C"', '"a--b"', '"/*"', '"a;b"', '"a""b"']
+)
+
+
+@settings(max_examples=500, deadline=None)
+@given(
+    columns=st.lists(st.tuples(_GAP, _COLUMN), min_size=1, max_size=5),
+    gap=_GAP,
+    write=st.sampled_from(["DELETE FROM T", "DROP TABLE T", "CALL P()"]),
+)
+def test_no_mix_of_comments_and_quotes_hides_a_write_or_breaks_a_query(
+    columns: list[tuple[str, str]], gap: str, write: str
+) -> None:
+    query = "SELECT" + ",".join(g + column for g, column in columns) + gap + " FROM T"
+    assert require_read_only_sql(query) is None
+    assert require_explore_sql(query) is None
+
+    for hidden in (
+        f"{query}{gap};{gap}{write}",
+        f"{gap}{write}{gap}{query}",
+        f"{query}{gap}, FINAL{gap}TABLE{gap}(INSERT INTO T VALUES 1)",
+    ):
+        assert require_read_only_sql(hidden) is not None
+    http = f"{query}{gap}, TABLE(QSYS2.{gap}HTTP_GET{gap}('x'))"
+    assert require_explore_sql(http) is not None
