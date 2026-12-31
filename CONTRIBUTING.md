@@ -167,7 +167,7 @@ make reset-test-db      # drop and re-create agentos_test
 
 Tests never read the repo-root `.env`. A test that needs a value sets it with `monkeypatch.setenv`.
 
-CI (`.github/workflows/`) runs `ruff format --check`, `ruff check`, `mypy`, `make manifest-check`, `make manifest-schema-check`, `make sync-env-check`, and the unit, http, tools, yaml, integration and registry tiers. A change under `carbon-ui/` runs its type check and its tests.
+CI (`.github/workflows/`) runs `ruff format --check`, `ruff check`, `mypy`, `make manifest-check`, `make manifest-schema-check`, `make sync-env-check`, and the unit, http, tools, yaml, integration and registry tiers.
 
 Regenerate these after you edit their source. CI does not check them, so do it by hand:
 
