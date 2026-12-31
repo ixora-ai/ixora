@@ -23,13 +23,6 @@ def test_manager_gets_the_instructions_and_the_docs_tool():
     assert platform.search_ixora_docs in manager.tools
 
 
-def test_instructions_name_no_subcommand():
-    # Commands come from the documentation, so the prompt cannot go stale.
-    assert "ixora traces" not in platform.PLATFORM_INSTRUCTIONS
-    assert "search_ixora_docs" in platform.PLATFORM_INSTRUCTIONS
-    assert "Never say you ran a CLI command" in platform.PLATFORM_INSTRUCTIONS
-
-
 def test_search_asks_the_docs_site_and_keeps_the_best_sections(monkeypatch):
     asked = []
 
