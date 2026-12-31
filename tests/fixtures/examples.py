@@ -20,14 +20,20 @@ requires_examples = pytest.mark.skipif(
 )
 
 
-def manifests(filename: str) -> list[Path]:
-    """Every ``agent.yaml`` or ``team.yaml`` in both repositories."""
-    return sorted(p for repo in (IBMI_EXAMPLES, COOKBOOK) for p in repo.rglob(filename))
+def manifests(kind: str) -> list[Path]:
+    """Every ``agent`` or ``team`` manifest in both repositories, ``.md`` or
+    ``.yaml``."""
+    return sorted(
+        p
+        for repo in (IBMI_EXAMPLES, COOKBOOK)
+        for suffix in ("md", "yaml")
+        for p in repo.rglob(f"{kind}.{suffix}")
+    )
 
 
 def example(name: str) -> Path:
     """The folder of the example named ``name``, in either repository."""
-    found = [p.parent for p in manifests("agent.yaml") if p.parent.name == name]
-    found += [p.parent for p in manifests("team.yaml") if p.parent.name == name]
+    found = [p.parent for p in manifests("agent") if p.parent.name == name]
+    found += [p.parent for p in manifests("team") if p.parent.name == name]
     assert len(found) == 1, f"example {name!r}: found {found}"
     return found[0]

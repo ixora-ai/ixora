@@ -4,28 +4,32 @@ A team is a leader model plus member agents. The leader reads the request, deleg
 
 ## Team manifests
 
-A team manifest names applied agents by id and gives the leader its instructions, a model preference and a mode. [`cookbook/teams/shop-team`](https://github.com/ixora-ai/cookbook/tree/main/teams/shop-team) puts the two demo agents `postgres-sales` and `mysql-support` behind one leader:
+A team manifest is a Markdown file, `team.md`. Its YAML front matter names applied agents by id and sets a model preference and a mode, and its body is the leader's instructions. A `team.yaml` with the same keys and the instructions under `instructions` works too. [`cookbook/teams/shop-team`](https://github.com/ixora-ai/cookbook/tree/main/teams/shop-team) puts the two demo agents `postgres-sales` and `mysql-support` behind one leader:
 
-```yaml
+```markdown
+---
 apiVersion: ixora/v3
 kind: Team
 id: shop-team
 name: Shop Team
 description: Answers questions that span the demo shop's sales database on Postgres and its support database on MySQL.
-instructions: { file: instructions.md }
 model: anthropic:claude-sonnet-4-6
 mode: coordinate
 members:
   - postgres-sales
   - mysql-support
+---
+
+You lead the shop team. Send questions about customers, products and orders to
+the Sales Analyst, and questions about tickets to the Support Desk Analyst.
 ```
 
-The schema is narrow on purpose and refuses any other key. The leader has no `sources`, `tools`, `prebuilt`, `toolkits`, `skills`, `knowledge`, `learning` or `options`, so it can only delegate: every database call a team run makes is a member's call, on the member's own sources and connections and under the member's own approval settings. The editor schema is [`docs/schemas/team-manifest.v3.schema.json`](schemas/team-manifest.v3.schema.json).
+The schema is narrow on purpose and refuses any other key. The leader has no `sources`, `tools`, `prebuilt`, `toolkits`, `skills`, `knowledge`, `learning` or `options`, so it can only delegate: every database call a team run makes is a member's call, on the member's own sources and connections and under the member's own approval settings. The schema is [`docs/schemas/team-manifest.v3.schema.json`](schemas/team-manifest.v3.schema.json).
 
 | Field | Meaning |
 |---|---|
 | `id`, `name`, `description` | As for an agent. The id must be free, or belong to a team that a team manifest defines. |
-| `instructions` | The leader's instructions, inline or `{file: path}`. A credential in them, or in the description, is refused. |
+| `instructions` | Instructions added after the body, inline or `{file: path}`. In a `team.yaml`, all of the leader's instructions. A credential in them, or in the description, is refused. |
 | `model` | The leader's preferred `provider:model-id`. It runs while the instance catalog holds it; otherwise the instance default runs, and the apply reports a warning. |
 | `mode` | `coordinate` (the default) delegates and combines the answers, `route` hands the request to one member and returns its answer, and `broadcast` asks every member. |
 | `members` | One to 32 ids, each listed once. Each must be an agent applied from an `ixora/v3` manifest that the applier may see: their own, an unowned one, or a published one. An applied manifest agent is always published, so a team may name another person's agent. A code-defined agent, a Studio-built agent and a team are refused. |

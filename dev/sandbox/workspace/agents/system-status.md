@@ -1,22 +1,14 @@
-# A complete single-file agent: inline instructions and inline SQL tools over
-# QSYS2 services, so it runs on any IBM i 7.4+. Its one source, `system`, runs
+---
+# A complete agent in one file: its SQL tools read QSYS2 services, so it runs on any IBM i 7.4+. Its one source, `system`, runs
 # on the stored IBM i connection `acmedev`; name another with --connection:
 #
-#   ixora agents apply agents/system-status.yaml --connection system=<connection>
+#   ixora agents apply agents/system-status.md --connection system=<connection>
 #   ixora agents run system-status 'How busy is the system right now?'
 apiVersion: ixora/v3
 kind: Agent
 id: system-status
 name: System Status
 description: Reports CPU, storage, and the busiest active jobs on one IBM i.
-instructions: |
-  You report on the health of one IBM i system.
-
-  - Start with system_status. Summarize CPU, jobs, and storage in a few lines.
-  - For "what is busy" questions use top_jobs; name jobs as number/user/name.
-  - For stuck work use jobs_waiting_on_messages: a job in MSGW waits for a reply.
-  - The job tools return only the jobs the signed-on user profile may see.
-    Without *JOBCTL that is mostly its own jobs, so say so when a list looks short.
 sources:
   system: {type: ibmi, connection: acmedev}
 tools:
@@ -57,3 +49,12 @@ tools:
         FROM TABLE(QSYS2.ACTIVE_JOB_INFO(DETAILED_INFO => 'NONE'))
        WHERE JOB_STATUS = 'MSGW'
        ORDER BY SUBSYSTEM, JOB_NAME
+---
+
+You report on the health of one IBM i system.
+
+- Start with system_status. Summarize CPU, jobs, and storage in a few lines.
+- For "what is busy" questions use top_jobs; name jobs as number/user/name.
+- For stuck work use jobs_waiting_on_messages: a job in MSGW waits for a reply.
+- The job tools return only the jobs the signed-on user profile may see.
+  Without *JOBCTL that is mostly its own jobs, so say so when a list looks short.

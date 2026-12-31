@@ -1,6 +1,7 @@
 """The agent-runtime spec's ``order-holds`` agent, as a folder and as one file,
 and a bundle builder that mirrors ``ixora agents apply``: a directory means its
-``agent.yaml``, and the bundle is the manifest plus the files it references."""
+``agent.md`` or ``agent.yaml``, and the bundle is the manifest, with the Markdown body
+as its instructions, plus the files it references."""
 
 from __future__ import annotations
 
@@ -36,6 +37,25 @@ Yaml12Loader.add_implicit_resolver(
 )
 
 
+def read_manifest(path: Path) -> dict[str, Any]:
+    """The manifest in ``path``: a YAML file, or the front matter of a Markdown
+    file with the body, then its ``instructions``, as the instructions."""
+    text = path.read_text()
+    if path.suffix != ".md":
+        return yaml.load(text, Loader=Yaml12Loader)
+    _, front_matter, body = re.split(r"^---[ \t]*\n", text, maxsplit=2, flags=re.M)
+    manifest = yaml.load(front_matter, Loader=Yaml12Loader)
+    body = body.lstrip("\n")
+    if not body.strip():
+        return manifest
+    extra = manifest.get("instructions") or ""
+    if isinstance(extra, dict):
+        extra = (path.parent / extra["file"]).read_text()
+    if extra.strip():
+        body = f"{body.rstrip()}\n\n{extra}"
+    return {**manifest, "instructions": body}
+
+
 def load_bundle(
     path: Path,
     *,
@@ -45,8 +65,12 @@ def load_bundle(
     expected_version: int | None = None,
 ) -> dict[str, Any]:
     """The JSON body ``POST /manifests:apply`` takes for the manifest at ``path``."""
-    manifest_path = path / "agent.yaml" if path.is_dir() else path
-    manifest = yaml.load(manifest_path.read_text(), Loader=Yaml12Loader)
+    manifest_path = path
+    if path.is_dir():
+        found = [f for f in (path / "agent.md", path / "agent.yaml") if f.is_file()]
+        assert len(found) == 1, f"{path}: found {found}"
+        manifest_path = found[0]
+    manifest = read_manifest(manifest_path)
     referenced = list(manifest.get("tool_files") or [])
     instructions = manifest.get("instructions")
     if isinstance(instructions, dict):

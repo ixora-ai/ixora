@@ -32,7 +32,7 @@ The host needs `podman compose` (or `podman-compose`) and Node 22 or later.
 4. Apply and run an example agent. Apply asks you to confirm that the agent lends your personal connection `acmedev` to everyone who may run it; `--yes` confirms without the prompt.
 
    ```bash
-   dev/sandbox/sbx ixora agents apply dev/sandbox/workspace/agents/system-status.yaml
+   dev/sandbox/sbx ixora agents apply dev/sandbox/workspace/agents/system-status.md
    dev/sandbox/sbx ixora agents run system-status 'How busy is the system right now?'
    ```
 
@@ -41,7 +41,7 @@ The host needs `podman compose` (or `podman-compose`) and Node 22 or later.
 Each example declares its IBM i sources in its manifest, and each source names the stored connection it runs on. Every run, scheduled runs and other users' runs included, uses that connection. To run a source on another connection, name it when you apply:
 
 ```bash
-dev/sandbox/sbx ixora agents apply dev/sandbox/workspace/agents/system-status.yaml --connection system=<connection>
+dev/sandbox/sbx ixora agents apply dev/sandbox/workspace/agents/system-status.md --connection system=<connection>
 ```
 
 The two-source example runs `inspect` and `jobs` on `acmedev` until you name a connection for each. Give each its own connection to give it its own user profile. Apply reports what a source's user profile lacks of the authority its `requires` declares, with the fix; on a user without `*JOBCTL`, the `jobs` source reports that missing authority.

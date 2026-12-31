@@ -167,7 +167,7 @@ Routes, scopes and error ids behind these commands: [docs/auth/reference.md](../
 | Command | Does |
 |---|---|
 | `ixora connections add \| list \| get \| check \| update \| remove` | Stored sign-ons. `add` shows the certificate and asks you to trust it |
-| `ixora agents init <dir> [--source-type <type>]` | Create a starter agent folder: `agent.yaml` (one inline source, `main`, and one tool) and `instructions.md` |
+| `ixora agents init <dir> [--source-type <type>]` | Create a starter agent folder with an `agent.md`: one inline source, `main`, one tool, and starter instructions |
 | `ixora agents apply \| diff <manifest \| dir> [--connection <source>=<name>]` | Send the definition; a new version only if it changed. Reports change classes and authority findings |
 | `ixora agents sources <agent>`, `ixora agents sources check <agent>` | Each source's connection, scope, access and state; connect to each now |
 | `ixora agents call <agent> <tool>` | Run one tool on the agent's own connection, without a model |

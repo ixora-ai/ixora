@@ -12,12 +12,12 @@ sbx() { "$root/dev/sandbox/sbx" --name "$name" "$@"; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-sbx ixora agents apply "$root/dev/sandbox/workspace/agents/system-status.yaml" >/dev/null
+sbx ixora agents apply "$root/dev/sandbox/workspace/agents/system-status.md" >/dev/null
 sbx ixora agents apply "$root/dev/sandbox/workspace/agents/system-triage" >/dev/null
 for i in $(seq -w 1 10); do
   sed -e "s/^id: system-status$/id: perf-status-$i/" \
       -e "s/^name: System Status$/name: Perf Status $i/" \
-      "$root/dev/sandbox/workspace/agents/system-status.yaml" > "$work/perf-status-$i.yaml"
-  sbx ixora agents apply "$work/perf-status-$i.yaml" >/dev/null
+      "$root/dev/sandbox/workspace/agents/system-status.md" > "$work/perf-status-$i.md"
+  sbx ixora agents apply "$work/perf-status-$i.md" >/dev/null
 done
 sbx ixora agents list -o json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(`seeded: ${JSON.parse(s).data.length} agents`))'

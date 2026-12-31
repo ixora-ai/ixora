@@ -26,10 +26,10 @@ ixora connections add acmedev --type ibmi --host <ibmi-host> --user <USER>
 
 ## Example agents
 
-`agents/system-status.yaml` (one file, one IBM i source) and `agents/system-triage/` (a folder with two IBM i sources) work on any IBM i 7.4 or later. Their sources run on the connection `acmedev`; `--connection <source>=<name>` at apply names another. Apply asks you to confirm that the agent lends your personal connection to everyone who may run it:
+`agents/system-status.md` (one file, one IBM i source) and `agents/system-triage/` (two IBM i sources) work on any IBM i 7.4 or later. Their sources run on the connection `acmedev`; `--connection <source>=<name>` at apply names another. Apply asks you to confirm that the agent lends your personal connection to everyone who may run it:
 
 ```bash
-ixora agents apply agents/system-status.yaml
+ixora agents apply agents/system-status.md
 ixora agents run system-status 'How busy is the system right now?'
 ```
 
@@ -38,7 +38,7 @@ ixora agents run system-status 'How busy is the system right now?'
 Ask for an agent, for example "build an agent that lists jobs waiting on messages". The skill:
 
 1. explores the IBM i with `ixora explore -c <connection>`;
-2. writes `agents/<id>/agent.yaml` (or `agents/<id>.yaml`);
+2. writes `agents/<id>/agent.md`;
 3. shows `ixora agents diff agents/<id>`;
 4. applies it once you agree;
 5. runs it with `ixora agents run <id> '<question>'`.
