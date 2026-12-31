@@ -39,14 +39,21 @@ Yaml12Loader.add_implicit_resolver(
 
 def read_manifest(path: Path) -> dict[str, Any]:
     """The manifest in ``path``: a YAML file, or the front matter of a Markdown
-    file with the body as its ``instructions``."""
+    file with the body, then its ``instructions``, as the instructions."""
     text = path.read_text()
     if path.suffix != ".md":
         return yaml.load(text, Loader=Yaml12Loader)
     _, front_matter, body = re.split(r"^---[ \t]*\n", text, maxsplit=2, flags=re.M)
     manifest = yaml.load(front_matter, Loader=Yaml12Loader)
-    assert "instructions" not in manifest, f"{path}: instructions beside a body"
-    return {**manifest, "instructions": body.lstrip("\n")}
+    body = body.lstrip("\n")
+    if not body.strip():
+        return manifest
+    extra = manifest.get("instructions") or ""
+    if isinstance(extra, dict):
+        extra = (path.parent / extra["file"]).read_text()
+    if extra.strip():
+        body = f"{body.rstrip()}\n\n{extra}"
+    return {**manifest, "instructions": body}
 
 
 def load_bundle(
