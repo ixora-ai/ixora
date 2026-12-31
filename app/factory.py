@@ -521,9 +521,9 @@ def create_agent_os(
             name="ixora" if name == "AgentOS" else f"ixora-{name}",
             instructions=MCP_INSTRUCTIONS,
             default_tools=True,
-            # A client that supports MCP Tasks gets an agent's background run
-            # as a task, and one that can ask its user is asked to approve a
-            # paused call, with the whole of its arguments.
+            # A client that supports MCP Tasks gets a background run as a task,
+            # and one that can ask its user is asked to approve a paused call,
+            # with the whole of its arguments.
             enable_tasks=True,
             elicit_on_pause=True,
         )

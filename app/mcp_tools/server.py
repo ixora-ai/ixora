@@ -138,8 +138,7 @@ def attach(server: FastMCP, os: AgentOS) -> None:
     runners = run_functions(os)
 
     def build(tool: PublishedTool) -> Tool:
-        agent = tool.kind == "agent"
-        runner = runners["agents" if agent else "teams"]
+        runner = runners["agents" if tool.kind == "agent" else "teams"]
         component_id = tool.component_id
 
         async def run(
@@ -150,8 +149,6 @@ def attach(server: FastMCP, os: AgentOS) -> None:
         ) -> ToolResult:
             return await runner(component_id, message, ctx, background, session_id)
 
-        # Only an agent's run is an MCP task, as in app.mcp_runs.
-        options: dict[str, Any] = _task_support(_tasks_enabled(os)) if agent else {}
         return Tool.from_function(
             run,
             name=tool.name,
@@ -160,7 +157,7 @@ def attach(server: FastMCP, os: AgentOS) -> None:
             annotations=ToolAnnotations(
                 readOnlyHint=False, destructiveHint=True, openWorldHint=True
             ),
-            **options,
+            **_task_support(_tasks_enabled(os)),
         )
 
     server.add_provider(PublishedTools(build))

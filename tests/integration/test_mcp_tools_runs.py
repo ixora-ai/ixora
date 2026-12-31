@@ -96,39 +96,40 @@ def test_the_switch_changes_what_a_client_discovers(serve: Serve) -> None:  # no
         assert client.rpc("server/discover")["instructions"] == PUBLISHED_INSTRUCTIONS
 
 
-def test_a_client_that_can_ask_answers_a_published_tool(serve: Serve) -> None:  # noqa: F811
+@pytest.mark.parametrize("name", [name for name, _ in TOOLS])
+def test_a_client_that_can_ask_answers_a_published_tool(
+    serve: Serve,  # noqa: F811
+    name: str,
+) -> None:
     arguments = {"message": "write"}
     with serve() as (http, key, _):
         _publish(http, key, builtin=False)
         client = McpClient(http, key, asks=True)
-        asked = client.rpc("tools/call", name="write-report", arguments=arguments)
+        asked = client.rpc("tools/call", name=name, arguments=arguments)
         assert asked["resultType"] == "input_required", asked
         ((question, request),) = asked["inputRequests"].items()
         assert SQL in json.dumps(request)
         yes = {question: {"action": "accept", "content": {"confirm": True}}}
         for _ in range(2):  # a client may send its answer twice
             answered = client.rpc(
-                "tools/call",
-                name="write-report",
-                arguments=arguments,
-                inputResponses=yes,
+                "tools/call", name=name, arguments=arguments, inputResponses=yes
             )
             assert answered["structuredContent"]["status"] == "COMPLETED", answered
         assert RAN == [SQL]
 
 
-def test_a_client_with_tasks_gets_a_published_agent_as_a_task(serve: Serve) -> None:  # noqa: F811
+@pytest.mark.parametrize("name", [name for name, _ in TOOLS])
+def test_a_client_with_tasks_gets_a_published_tool_as_a_task(
+    serve: Serve,  # noqa: F811
+    name: str,
+) -> None:
     with serve() as (http, key, _):
         _publish(http, key, builtin=True)
         client = McpClient(http, key, tasks=True)
-        task = client.rpc(
-            "tools/call", name="write-report", arguments={"message": "slow"}
-        )
+        task = client.rpc("tools/call", name=name, arguments={"message": "slow"})
         for _ in range(100):
             state = client.rpc("tasks/get", taskId=task["taskId"])
             if state["status"] == "completed":
                 break
             time.sleep(0.1)
         assert state["result"]["structuredContent"]["content"] == "ANSWER"
-        # agno runs no team as a task: the call itself answers.
-        assert client.call("ask-crew", message="hello")["content"] == "ANSWER"
