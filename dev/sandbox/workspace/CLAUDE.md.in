@@ -18,9 +18,10 @@ This workspace builds ixora agents and applies them to **dev sandbox '@NAME@'**
 
 ## Agents
 
-- One agent per `agents/<id>/` (agent.yaml, instructions.md, tools/) or
-  `agents/<id>.yaml` (single file), named after the manifest's `id`.
-  `agents/system-status.yaml` and `agents/system-triage/` are working examples.
+- One agent per `agents/<id>/agent.md` (or `agents/<id>.md`), named after the
+  manifest's `id`: settings, sources and SQL tools in the YAML front matter,
+  instructions in the body.
+  `agents/system-status.md` and `agents/system-triage/` are working examples.
 - Loop: `ixora agents diff agents/<id>` → show the user and get a yes →
   `ixora agents apply agents/<id>` (with `--connection <source>=<name>` when a
   source should run on another connection than its manifest names; a source on

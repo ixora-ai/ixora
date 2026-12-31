@@ -1,4 +1,4 @@
-"""Every IBM i example manifest (``ibmi-examples/ibmi-agents/<id>/agent.yaml``)
+"""Every IBM i example manifest (``ibmi-examples/ibmi-agents/<id>``)
 validates and compiles, its IBM i source taking the built-in tools its
 prebuilt entry names."""
 
@@ -18,8 +18,8 @@ from app.manifest.schema import API_VERSION_V3
 from auth.principals import Principal
 from connections.service import Connection
 from skills.store import SkillRecord
-from tests.fixtures.examples import IBMI_EXAMPLES, requires_examples
-from tests.fixtures.manifests import load_bundle, stub_platform
+from tests.fixtures.examples import IBMI_EXAMPLES, manifests, requires_examples
+from tests.fixtures.manifests import load_bundle, read_manifest, stub_platform
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES_DIR = IBMI_EXAMPLES / "ibmi-agents"
@@ -94,13 +94,14 @@ def _compile(agent_id: str) -> Any:
 
 @requires_examples
 def test_the_examples_are_the_agents_the_team_names() -> None:
-    """The folder of each example holds an ``agent.yaml``, and the team
+    """The folder of each example holds an agent manifest, and the team
     example names exactly these agents."""
-    import yaml
-
-    found = tuple(sorted(p.parent.name for p in EXAMPLES_DIR.glob("*/agent.yaml")))
+    found = tuple(
+        sorted(p.parent.name for p in manifests("agent") if EXAMPLES_DIR in p.parents)
+    )
     assert found == EXAMPLES
-    team = yaml.safe_load((EXAMPLES_DIR / "ibmi-team" / "team.yaml").read_text())
+    (team_file,) = [p for p in manifests("team") if p.parent.name == "ibmi-team"]
+    team = read_manifest(team_file)
     assert sorted(team["members"]) == list(EXAMPLES)
 
 

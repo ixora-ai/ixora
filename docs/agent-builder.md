@@ -1,6 +1,6 @@
 # Building Agents
 
-A custom agent is a **manifest**: an `agent.yaml` file, plus the instruction and tool files it references. `ixora agents apply` sends the manifest to an instance, which compiles it to an agno agent config and stores it as a new component version. The agent runs at once; no restart.
+A custom agent is a **manifest**: one Markdown file, `agent.md`. Its YAML front matter holds the settings, the database sources and the SQL tools, and its body is the agent's instructions. `ixora agents apply` sends the manifest to an instance, which compiles it to an agno agent config and stores it as a new component version. The agent runs at once; no restart.
 
 This page covers the platform side: the manifest format, what apply stores, versions and ownership, and the SQL tool YAML format. The command reference is `docs/runtime/agents.md` in the ixora-cli repo. The server code is in `app/manifest/`. Design decisions are in [agent-runtime/DECISIONS.md](agent-runtime/DECISIONS.md).
 
@@ -12,7 +12,7 @@ This page covers the platform side: the manifest format, what apply stores, vers
    ixora agents init agents/order-holds --source-type ibmi
    ```
 
-   This writes `agent.yaml` and `instructions.md`. `--source-type` is required and picks the type of the starter's one inline source: `postgres`, `mysql`, `sqlite` or `ibmi`. With `ibmi`, the manifest has one inline `ibmi` source named `main` and one read-only tool, `system_status`.
+   This writes `agent.md`. `--source-type` is required and picks the type of the starter's one inline source: `postgres`, `mysql`, `sqlite` or `ibmi`. With `ibmi`, the manifest has one inline `ibmi` source named `main` and one read-only tool, `system_status`.
 
 2. Edit the manifest and tools. Run one SQL tool as one of your connections or an instance connection (read-only on an IBM i; on another type, limited by the login's grants):
 
@@ -41,6 +41,15 @@ This page covers the platform side: the manifest format, what apply stores, vers
 ## The manifest
 
 Every manifest is `ixora/v3`; [Database sources](#database-sources-ixorav3-prototype) shows its format, and an `ixora/v2` manifest is refused with 400 `manifest_invalid`.
+
+A manifest file takes one of two forms, and both make the same agent:
+
+| File | Settings, sources and tools | Instructions |
+|---|---|---|
+| `agent.md`, the form to use by default | The YAML front matter | The body. `instructions` in the front matter, inline or `{file: <path>}`, is added after it |
+| `agent.yaml` | The whole file | `instructions`, inline or `{file: <path>}` |
+
+The instance takes a JSON bundle and never sees the Markdown: the CLI and the Python SDK send the body as the bundle's `instructions` string. Keep the SQL tools in the front matter so that one file defines the agent, and link skills as folders. `tool_files` is for an agent with more tools than you want in one file.
 
 Rules:
 

@@ -223,7 +223,7 @@ With `IXORA_COMPANY` on, every manifest agent gets `IxoraCompanyTools` (`app/com
 
 ## Custom agents
 
-Users build agents from a manifest (`agent.yaml`) with `ixora agents apply`. The instance stores each one as an agno component. To give a manifest agent a knowledge base, set `knowledge:` to the base's display name, for example `knowledge: User Documents`. `POST /manifests:apply` refuses an unknown name with 400 and lists the available ones. List names with `ixora knowledge bases`. Details: [agent-builder.md](agent-builder.md).
+Users build agents from a manifest (`agent.md`) with `ixora agents apply`. The instance stores each one as an agno component. To give a manifest agent a knowledge base, set `knowledge:` to the base's display name, for example `knowledge: User Documents`. `POST /manifests:apply` refuses an unknown name with 400 and lists the available ones. List names with `ixora knowledge bases`. Details: [agent-builder.md](agent-builder.md).
 
 ## Add a code-defined agent
 

@@ -4,7 +4,7 @@ How to write the instructions of an IBM i agent, and the prompting principles th
 
 ## Where the mission fits
 
-A manifest agent's mission is its `instructions` text, usually a Markdown file next to `agent.yaml` (`instructions: { file: instructions.md }`), and it is the whole of the agent's instructions. A code-defined agent's mission is `agents/instructions/<agent-id>.md`. `build_instructions(..., agent_id=AGENT_ID)` loads it, puts it first, and appends the shared blocks the agent lists:
+A manifest agent's mission is the body of its `agent.md`, below the YAML front matter, and it is the whole of the agent's instructions. A code-defined agent's mission is `agents/instructions/<agent-id>.md`. `build_instructions(..., agent_id=AGENT_ID)` loads it, puts it first, and appends the shared blocks the agent lists:
 
 ```python
 INSTRUCTIONS = build_instructions(
@@ -218,9 +218,9 @@ Minimal, unambiguous tool sets work better than large, overlapping ones. In Ixor
 
 Read a shipped mission end to end:
 
-- [`ibmi-examples/ibmi-agents/ibmi-sysadmin-agent/instructions.md`](https://github.com/ixora-ai/ibmi-examples/blob/main/ibmi-agents/ibmi-sysadmin-agent/instructions.md)
-- [`ibmi-examples/ibmi-agents/ibmi-agent/instructions.md`](https://github.com/ixora-ai/ibmi-examples/blob/main/ibmi-agents/ibmi-agent/instructions.md)
-- [`ibmi-examples/ibmi-agents/ibmi-security-agent/instructions.md`](https://github.com/ixora-ai/ibmi-examples/blob/main/ibmi-agents/ibmi-security-agent/instructions.md)
+- [`ibmi-examples/ibmi-agents/ibmi-sysadmin-agent/agent.md`](https://github.com/ixora-ai/ibmi-examples/blob/main/ibmi-agents/ibmi-sysadmin-agent/agent.md)
+- [`ibmi-examples/ibmi-agents/ibmi-agent/agent.md`](https://github.com/ixora-ai/ibmi-examples/blob/main/ibmi-agents/ibmi-agent/agent.md)
+- [`ibmi-examples/ibmi-agents/ibmi-security-agent/agent.md`](https://github.com/ixora-ai/ibmi-examples/blob/main/ibmi-agents/ibmi-security-agent/agent.md)
 
 ## Further reading
 

@@ -71,7 +71,7 @@ This guide installs Ixora, connects it to one of your databases and gets a first
    ixora connections add shop --type postgres --host db.example.com --port 5432 --database shop --user agent_ro
    ```
 
-4. Create a starter agent. This writes a folder `my-agent` with an `agent.yaml` that has one database source, named `main`:
+4. Create a starter agent. This writes a folder `my-agent` with an `agent.md` whose YAML front matter has one database source, named `main`, and whose body is the agent's instructions:
 
    ```bash
    ixora agents init my-agent --source-type postgres
@@ -114,7 +114,7 @@ ixora agents list
 ixora explore --connection shop tables
 ```
 
-To make the agent your own, edit its SQL tools in `my-agent/agent.yaml` and its instructions in `my-agent/instructions.md`, then run the apply command from step 5 again.
+To make the agent your own, edit the SQL tools and the instructions in `my-agent/agent.md`, then run the apply command from step 5 again.
 
 ## Where to go next
 

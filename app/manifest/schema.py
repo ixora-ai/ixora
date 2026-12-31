@@ -1,4 +1,5 @@
-"""The pydantic schema for an agent manifest (``agent.yaml``, ``ixora/v3``).
+"""The pydantic schema for an agent manifest (``ixora/v3``): the front matter of
+an ``agent.md``, or an ``agent.yaml``.
 
 The manifest is an input format. The CLI sends it with the files it references
 as one bundle (:class:`Bundle`); :mod:`app.manifest.compile` turns the bundle
@@ -1007,7 +1008,7 @@ def manifest_json_schema_v3() -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Team manifest (``team.yaml``, ``kind: Team``)
+# Team manifest (``team.md`` or ``team.yaml``, ``kind: Team``)
 # ---------------------------------------------------------------------------
 
 # The members a team names; a leader delegating to more than this many

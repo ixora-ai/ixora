@@ -19,6 +19,8 @@ from typing import Any
 import pytest
 import yaml
 
+from tests.fixtures.manifests import read_manifest
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 # The cookbook and ibmi-examples repositories, cloned by `make examples`.
@@ -33,7 +35,10 @@ requires_examples = pytest.mark.skipif(
 def example(name: str) -> Path:
     """The folder of the example agent named ``name``."""
     found = [
-        p.parent for p in EXAMPLES_DIR.glob("*/**/agent.yaml") if p.parent.name == name
+        p.parent
+        for suffix in ("md", "yaml")
+        for p in EXAMPLES_DIR.glob(f"*/**/agent.{suffix}")
+        if p.parent.name == name
     ]
     assert len(found) == 1, f"example {name!r}: found {found}"
     return found[0]
@@ -130,7 +135,8 @@ COLLECTIONS = {
 
 def _load(agent: str) -> tuple[dict, dict]:
     folder = example(agent)
-    manifest = yaml.safe_load((folder / "agent.yaml").read_text())
+    (path,) = [f for f in (folder / "agent.md", folder / "agent.yaml") if f.is_file()]
+    manifest = read_manifest(path)
     tools = dict(manifest.get("tools") or {})
     for rel in manifest.get("tool_files") or []:
         extra = yaml.safe_load((folder / rel).read_text())["tools"]
@@ -162,7 +168,10 @@ def test_manifest_shape(agent: str) -> None:
     assert manifest["id"] == agent
     assert set(manifest) <= TOP_KEYS
     assert "model" not in manifest
-    assert (folder / manifest["instructions"]["file"]).is_file()
+    instructions = manifest["instructions"]
+    if isinstance(instructions, dict):
+        instructions = (folder / instructions["file"]).read_text()
+    assert instructions.strip()
 
     sources = manifest["sources"]
     for name, src in sources.items():

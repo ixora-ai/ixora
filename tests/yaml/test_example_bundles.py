@@ -17,7 +17,7 @@ from tests.fixtures.examples import EXAMPLES_DIR, example, manifests, requires_e
 from tests.fixtures.manifests import fake_connection, load_bundle, stub_platform
 from tests.yaml.test_ibmi_agent_examples import ADMIN, _BuiltinSkills
 
-EXAMPLES = [p.parent for p in manifests("agent.yaml") if "ibmi-agents" not in p.parts]
+EXAMPLES = [p.parent for p in manifests("agent") if "ibmi-agents" not in p.parts]
 
 pytestmark = requires_examples
 
