@@ -9,7 +9,7 @@ of the same names with one more argument, ``background``:
   :data:`~app.queued_runs.WAIT_SECONDS` for it. A run that has stopped by then
   returns its result, as an ordinary call does; one that has not returns its
   ``run_id``, and ``get_run`` waits for it the same way. A client that
-  supports MCP Tasks gets the run of an agent as a task instead.
+  supports MCP Tasks gets the run as a task instead.
 - ``background=false``: the call waits until the run ends, as agno's tools do.
 
 ``continue_run`` stays agno's, held to the same wait (:class:`_BoundedContinue`).
@@ -99,6 +99,7 @@ Background = Annotated[bool, Field(description=BACKGROUND_DESCRIPTION)]
 
 _SESSIONS = {"agents": SessionType.AGENT, "teams": SessionType.TEAM}
 _ID_KEYS = {"agents": "agent_id", "teams": "team_id"}
+_TYPES = {"agents": ComponentType.AGENT, "teams": ComponentType.TEAM}
 
 _RUNS = {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": True}
 _READS = {
@@ -181,16 +182,13 @@ async def _run(
     session_id: str | None,
 ) -> Any:
     owner = {_ID_KEYS[kind]: component_id}
+    component_type = _TYPES[kind]
     mode = _result_mode(os)
-    if (
-        kind == "agents"
-        and (answered := _answers_for(ctx, ComponentType.AGENT, component_id))
-        is not None
-    ):
+    if (answered := _answers_for(ctx, component_type, component_id)) is not None:
         # The client calls again with its user's answers to the paused run.
         return _or_still_running(
             await _answer_paused_run(
-                ctx, os, ComponentType.AGENT, component_id, answered, mode
+                ctx, os, component_type, component_id, answered, mode
             ),
             owner,
         )
@@ -210,9 +208,9 @@ async def _run(
                 f"{component_id!r} cannot run in the background: its runs are not "
                 "stored here. Call again with background=false."
             )
-        if isinstance(component, Agent) and await _started_as_task(
+        if await _started_as_task(
             os,
-            ComponentType.AGENT,
+            component_type,
             component_id,
             component,
             message,
@@ -234,22 +232,13 @@ async def _run(
         run = await _run_agentic_component(
             ctx, component, message, user_id, session_id, label=label
         )
-    if kind == "agents":
-        # Asks the client's user about a pause, when the client can.
-        return _or_still_running(
-            await _finish_run(
-                ctx,
-                os,
-                ComponentType.AGENT,
-                component_id,
-                component,
-                run,
-                user_id,
-                mode,
-            ),
-            owner,
-        )
-    return build_run_tool_result(run, mode)
+    # Asks the client's user about a pause, when the client can.
+    return _or_still_running(
+        await _finish_run(
+            ctx, os, component_type, component_id, component, run, user_id, mode
+        ),
+        owner,
+    )
 
 
 async def _start(
@@ -431,7 +420,7 @@ def _add_tools(mcp: FastMCP, os: AgentOS) -> None:
             "Run Team",
             f"Run a team of agents with a message and get its answer. {_STILL_RUNNING} {paused}",
             _RUNS,
-            {},
+            _task_support(_tasks_enabled(os)),
         ),
         (
             get_run,

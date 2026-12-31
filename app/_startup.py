@@ -21,6 +21,8 @@ Patches applied:
       leader of a team Ixora knows under an instance default of ``bypass``,
       runs its confirmation-required tools without pausing
       (``runtime.approvals``)
+    - _member_state: A team member continued after an approval keeps the team's
+      session state, where the IBM i toolkit keeps the described tools
     - _schedule_owner: A schedule created before its owner (a name freed by
       a removal and given again) never fires
     - company_evidence: A Finding may cite the agent's own tool results in the
@@ -39,6 +41,7 @@ import app._describe_no_connect  # noqa: F401
 import app._schedule_owner  # noqa: F401
 import app.company_evidence  # noqa: F401
 import app._company_executor_kind  # noqa: F401
+import app._member_state  # noqa: F401
 import app._pin_toolkit_connect  # noqa: F401
 
 # A sync of the ixora schema (db.tables) prints each change to stdout at INFO,

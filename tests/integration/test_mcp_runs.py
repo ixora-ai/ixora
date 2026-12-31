@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 from agno.agent import Agent
+from agno.approval import approval
 from agno.models.base import Model
 from agno.models.response import ModelResponse
 from agno.registry import Registry
@@ -41,7 +42,25 @@ SQL = (
 SLOW_SECONDS = 2.5  # longer than the wait that ``serve`` sets
 RELEASE = threading.Event()  # ends the model's wait for "held"
 KINDS = [("run_agent", {"agent_id": "writer"}), ("run_team", {"team_id": "crew"})]
+# Who calls ``run_sql``: an agent, a team's leader, or a team's member.
+WRITERS = pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("run_agent", {"agent_id": "writer", "message": "write"}),
+        ("run_team", {"team_id": "crew", "message": "write"}),
+        ("run_team", {"team_id": "crew", "message": "delegate"}),
+    ],
+    ids=["agent", "leader", "member"],
+)
 RAN: list[str] = []
+CALLS = {
+    "write": ("run_sql", {"statement": SQL}),
+    "drop": ("drop_table", {"name": "ORDERS"}),
+    "delegate": (
+        "delegate_task_to_member",
+        {"member_id": "member", "task": "write"},
+    ),
+}
 
 
 @tool(requires_confirmation=True)
@@ -51,10 +70,18 @@ async def run_sql(statement: str) -> str:
     return "1 row"
 
 
+@approval
+@tool(requires_confirmation=True)
+async def drop_table(name: str) -> str:
+    """Drop a table, once an admin approves it."""
+    RAN.append(name)
+    return "dropped"
+
+
 class ScriptedModel(Model):
     """Answers at once, after ``SLOW_SECONDS`` ("slow"), after the test sets
-    ``RELEASE`` ("held"), or with a call of
-    ``run_sql`` ("write")."""
+    ``RELEASE`` ("held"), or with a call of ``run_sql`` ("write"), of
+    ``drop_table`` ("drop") or of the team's member, who writes ("delegate")."""
 
     def __init__(self) -> None:
         super().__init__(id="scripted", name="Scripted", provider="Scripted")
@@ -66,8 +93,10 @@ class ScriptedModel(Model):
             await asyncio.sleep(SLOW_SECONDS)
         while "held" in asked and not RELEASE.is_set():
             await asyncio.sleep(0.05)
-        if "write" in asked and not any(m.role == "tool" for m in messages):
-            call = {"name": "run_sql", "arguments": json.dumps({"statement": SQL})}
+        for word, (name, arguments) in CALLS.items():
+            if word not in asked or any(m.role == "tool" for m in messages):
+                continue
+            call = {"name": name, "arguments": json.dumps(arguments)}
             return ModelResponse(
                 role="assistant",
                 tool_calls=[{"id": "c1", "type": "function", "function": call}],
@@ -246,11 +275,10 @@ def serve(
 
     @contextmanager
     def _serve(queue: bool = True) -> Iterator[tuple[TestClient, str, str]]:
-        agent = Agent(id="writer", name="writer", model=model, tools=[run_sql])
-        member = Agent(id="member", name="member", model=model)
-        team = Team(
-            id="crew", name="crew", model=model, tools=[run_sql], members=[member]
-        )
+        tools: list[Any] = [run_sql, drop_table]
+        agent = Agent(id="writer", name="writer", model=model, tools=tools)
+        member = Agent(id="member", name="member", model=model, tools=tools)
+        team = Team(id="crew", name="crew", model=model, tools=tools, members=[member])
         monkeypatch.setattr(
             factory,
             "load_deployment",
@@ -391,26 +419,73 @@ def test_get_run_refuses_what_it_cannot_read(serve: Serve) -> None:
         assert "not found" in client.error("get_run", **missing)
 
 
-def test_a_client_that_can_ask_shows_the_whole_statement(serve: Serve) -> None:
-    arguments = {"agent_id": "writer", "message": "write"}
-    with serve() as (http, key, _):
+@pytest.mark.parametrize("queue", [True, False], ids=["queue", "in-process"])
+@WRITERS
+def test_a_client_that_can_ask_shows_the_whole_statement(
+    serve: Serve, queue: bool, name: str, arguments: dict[str, str]
+) -> None:
+    with serve(queue) as (http, key, _):
         client = McpClient(http, key, asks=True)
-        asked = client.rpc("tools/call", name="run_agent", arguments=arguments)
+        asked = client.rpc("tools/call", name=name, arguments=arguments)
         assert asked["resultType"] == "input_required", asked
         ((question, request),) = asked["inputRequests"].items()
         assert SQL in json.dumps(request)
+        assert RAN == []
         yes = {question: {"action": "accept", "content": {"confirm": True}}}
         for _ in range(2):  # a client may send its answer twice
             answered = client.rpc(
-                "tools/call", name="run_agent", arguments=arguments, inputResponses=yes
+                "tools/call", name=name, arguments=arguments, inputResponses=yes
             )
             assert answered["structuredContent"]["status"] == "COMPLETED", answered
         assert RAN == [SQL]
 
 
-def test_a_client_with_tasks_gets_an_agent_run_as_a_task(serve: Serve) -> None:
-    arguments = {"agent_id": "writer", "message": "write"}
+@WRITERS
+def test_a_declined_statement_does_not_run(
+    serve: Serve, name: str, arguments: dict[str, str]
+) -> None:
     with serve() as (http, key, _):
+        client = McpClient(http, key, asks=True)
+        asked = client.rpc("tools/call", name=name, arguments=arguments)
+        ((question, _),) = asked["inputRequests"].items()
+        answered = client.rpc(
+            "tools/call",
+            name=name,
+            arguments=arguments,
+            inputResponses={question: {"action": "decline"}},
+        )
+        assert answered["structuredContent"]["status"] == "COMPLETED", answered
+        assert RAN == []
+
+
+@pytest.mark.parametrize("tasks", [True, False], ids=["task", "call"])
+@pytest.mark.parametrize(("name", "ids"), KINDS)
+def test_an_admins_approval_is_never_asked_of_the_client(
+    serve: Serve, name: str, ids: dict[str, str], tasks: bool
+) -> None:
+    arguments = {"message": "drop", **ids}
+    with serve() as (http, key, _):
+        client = McpClient(http, key, tasks=tasks, asks=True)
+        run = client.rpc("tools/call", name=name, arguments=arguments)
+        if tasks:
+            for _ in range(60):
+                task = client.rpc("tasks/get", taskId=run["taskId"])
+                if task.get("statusMessage"):
+                    break
+                time.sleep(0.1)
+            assert (task["status"], "inputRequests" in task) == ("working", False)
+            assert "admin approval" in task["statusMessage"]
+        else:
+            assert run["structuredContent"]["status"] == "PAUSED", run
+        assert RAN == []
+
+
+@pytest.mark.parametrize("queue", [True, False], ids=["queue", "in-process"])
+@WRITERS
+def test_a_client_with_tasks_gets_a_run_as_a_task(
+    serve: Serve, queue: bool, name: str, arguments: dict[str, str]
+) -> None:
+    with serve(queue) as (http, key, _):
         client = McpClient(http, key, tasks=True, asks=True)
 
         def until(task_id: str, status: str) -> dict[str, Any]:
@@ -421,20 +496,16 @@ def test_a_client_with_tasks_gets_an_agent_run_as_a_task(serve: Serve) -> None:
                 time.sleep(0.1)
             raise AssertionError(f"never {status}: {task}")
 
-        task = client.rpc("tools/call", name="run_agent", arguments=arguments)
+        task = client.rpc("tools/call", name=name, arguments=arguments)
         waiting = until(task["taskId"], "input_required")
-        ((question, _),) = waiting["inputRequests"].items()
+        ((question, request),) = waiting["inputRequests"].items()
+        assert SQL in json.dumps(request)
         yes = {question: {"action": "accept", "content": {"confirm": True}}}
         client.rpc("tasks/update", taskId=task["taskId"], inputResponses=yes)
         done = until(task["taskId"], "completed")
         assert done["result"]["structuredContent"]["content"] == "ANSWER"
         assert RAN == [SQL]
 
-        # A caller that wants the answer in the call, and a team, get no task.
-        whole = client.call(
-            "run_agent", agent_id="writer", message="hello", background=False
-        )
+        # A caller that wants the answer in the call gets no task.
+        whole = client.call(name, **{**arguments, "message": "hello"}, background=False)
         assert whole["content"] == "ANSWER"
-        assert client.call("run_team", team_id="crew", message="hello")["content"] == (
-            "ANSWER"
-        )
