@@ -16,8 +16,10 @@ reveals nothing; a run still connects.
 from __future__ import annotations
 
 import asyncio
+import gc
 import socket
 import time
+import weakref
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
@@ -481,3 +483,10 @@ async def test_a_toolkit_with_private_reach_dials_the_host(dns, dials) -> None:
         _tools(_stored(owner_is_admin=True), Reveals())
     )
     assert dials and set(dials) == {"mcp.acmedev.example.com"}
+
+
+def test_an_unused_toolkit_is_freed() -> None:
+    """Each run and each listed agent builds one: none may outlive it (#391)."""
+    ref = weakref.ref(_tools(_stored(), Reveals()))
+    gc.collect()
+    assert ref() is None

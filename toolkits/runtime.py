@@ -101,6 +101,9 @@ class IxoraMCPTools(MCPTools):
             timeout_seconds=toolkit.timeout_seconds or 30,
             header_provider=self._provide_headers if headers is not None else None,
         )
+        # agno's finalizer refers to the toolkit, so none would ever be freed
+        # (#391). It does nothing else: agno sets no task for it to cancel.
+        self._cleanup_finalizer.detach()
 
     def _provide_headers(
         self, run_context: Any = None, agent: Any = None
