@@ -18,7 +18,7 @@ A finished release reaches users: the install and upgrade docs download its `com
 
 - The commits on `main` since the last release.
 - The latest `tests.yml` result on `main`.
-- The bump. Take it from the user; if they did not give one, propose one. Preview releases were patches (`v0.0.1` to `v0.0.42`); `v1.0.0` is `bump=major` from `v0.0.42`. Within a major, use `patch` for fixes and `minor` for features. A new major is only for a break in the AgentOS API that the CLI calls, because each CLI major is built for servers of its own major and warns on any other.
+- The bump. It is `patch` for every release, new features included, unless the user names another. A new major is only for a break in the AgentOS API that the CLI calls, because each CLI major is built for servers of its own major and warns on any other.
 - Whether `main` changes the AgentOS API that the released CLI calls. If it does, the CLI has to be released in step (release-ixora-cli); tell the user.
 
 ```bash
@@ -32,7 +32,7 @@ For a major release, the images go first and the CLI second. The CLI's version g
 ## Release
 
 ```bash
-gh workflow run release.yml -f bump=patch        # or minor, major
+gh workflow run release.yml -f bump=patch        # minor or major only when the user names it
 gh run list --workflow=release.yml --limit 1 --json databaseId,status,createdAt
 gh run watch <release-run-id> --exit-status
 
