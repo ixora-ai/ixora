@@ -92,7 +92,7 @@ The shipped roles:
   to a minted account is `409 role_reserved`. It holds agno's `SCHEDULER`
   scopes (read and run on agents, teams, workflows and Mini Agent,
   `schedules:read`, `schedules:run`, `goals:read`, `projects:read` and
-  `:write`, `tasks:read` and `:write`, `wiki:read`) plus read and run on Ixora
+  `:write`, `tasks:read` and `:write`, `wiki:read`, `findings:read` and `:write`) plus read and run on Ixora
   Assistant (`teams:superagent`). It does not name Platform Builder, because
   agno refuses a schedule on it. It is locked.
 - `member` is the default role for invites. It holds:
@@ -144,11 +144,15 @@ The shipped roles:
     `registry:read` lets os.agno.com Studio's builder and Platform Builder
     list the registry's tools, models and knowledge bases (`GET /registry`).
     The registry shows class paths, model ids and provider names, never a
-    URL or a key. `metrics:write` refreshes the metrics members read.
+    URL or a key. `metrics:write` refreshes the metrics members read;
+  - `findings:read` (template version 6). Members read the Findings that
+    Routines and agents reported. A Finding has no owner and acknowledging
+    one clears it for everyone, so `findings:write` stays with admins.
 
   Members do not hold `agents:write`, `teams:write`, `teams:delete`,
   `workflows:write`, `workflows:delete`, `approvals:delete`, `config:write`,
-  `company:write`, `decisions:write`, `users:*` or `vault:*`. A member builds
+  `company:write`, `decisions:write`, `findings:write`, `users:*` or
+  `vault:*`. A member builds
   agents, teams and workflows in Studio through `/components`
   (`components:write`), so the agents, teams and workflows write and delete
   scopes guard no route a member needs: agno 3.3 lists create, edit and

@@ -124,7 +124,10 @@ The shipped roles:
   - `registry:read` and `metrics:write` (template version 5).
     `registry:read` lets os.agno.com Studio's builder and Platform Builder
     list the registry's tools, models and knowledge bases (`GET /registry`),
-    which shows no URL or key. `metrics:write` refreshes the metrics.
+    which shows no URL or key. `metrics:write` refreshes the metrics;
+  - `findings:read` (template version 6). A member reads the Findings that
+    Routines and agents reported. Acknowledging one needs `findings:write`,
+    which only an admin holds.
 
 Members do not hold:
 
